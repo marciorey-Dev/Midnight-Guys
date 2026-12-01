@@ -21,7 +21,12 @@
         "target": "nsis",
         "arch": ["x64"]
       }
-    ],
-    "artifactName": "Midnight-Guys-${version}-${target}.${ext}"
+    ]
+  },
+  "portable": {
+    "artifactName": "Midnight-Guys-Portable-${version}.${ext}"
+  },
+  "nsis": {
+    "artifactName": "Midnight-Guys-Setup-${version}.${ext}"
   }
 }
