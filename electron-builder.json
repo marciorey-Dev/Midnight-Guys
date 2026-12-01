@@ -1,0 +1,27 @@
+{
+  "appId": "com.midnightguys.game",
+  "productName": "Midnight Guys",
+  "directories": {
+    "output": "release/win"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*"
+  ],
+  "extraMetadata": {
+    "main": "electron/main.cjs"
+  },
+  "win": {
+    "target": [
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      },
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "Midnight-Guys-${version}-${target}.${ext}"
+  }
+}

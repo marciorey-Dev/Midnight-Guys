@@ -1,0 +1,6 @@
+{
+  "name": "Fogueira 06AM",
+  "description": "Jogo topdown voxel de sobrevivência e tiro em acampamento na floresta até o amanhecer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
