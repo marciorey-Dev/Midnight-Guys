@@ -1,3 +1,4 @@
+import { PLAYER_COLORS } from './settings';
 import { Bullet, DropItem, Obstacle, Particle, Player, Zombie } from './types';
 
 // Ordered 4x4 Bayer dithering matrix normalized 0..15
@@ -9,8 +10,8 @@ const BAYER_4X4 = [
 ];
 
 // Deterministic integer hash for procedural pixel texture
-function hash2d(x: number, y: number): number {
-  let n = (x * 374761393 + y * 668265263) ^ 0x5bf03635;
+function hash2d(x: number, y: number, seed = 0): number {
+  let n = (x * 374761393 + y * 668265263 + seed * 1442695041) ^ 0x5bf03635;
   n = (n ^ (n >> 13)) * 1274126177;
   return ((n ^ (n >> 16)) >>> 0) / 4294967295;
 }
@@ -51,7 +52,8 @@ function drawVoxel(
 export function buildGroundCanvas(
   width: number,
   height: number,
-  obstacles: Obstacle[]
+  obstacles: Obstacle[],
+  seed = 1
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -68,7 +70,7 @@ export function buildGroundCanvas(
       const dx = x - cx;
       const dy = (y - cy) * 1.15;
       const dist = Math.sqrt(dx * dx + dy * dy);
-      const n = hash2d(x >> 1, y >> 1);
+      const n = hash2d(x >> 1, y >> 1, seed);
 
       let color = '#172318';
 
@@ -277,19 +279,31 @@ export function drawDropItem(ctx: CanvasRenderingContext2D, item: DropItem, time
     ctx.fillStyle = '#e0b379';
     ctx.fillRect(x + 2, y - 4 + bob, 2, 3);
   } else {
-    // Zombie drop: glowing dry kindling / resin amber chunk
-    drawVoxel(ctx, x - 3, y - 2 + bob, 6, 4, 3, '#d98a2b', '#7d4414', '#ffd06b');
-    // Tiny sparkle pixel
-    if (Math.sin(time * 8 + item.bobPhase) > 0.3) {
-      ctx.fillStyle = '#fff6b3';
-      ctx.fillRect(x - 1, y - 6 + bob, 1, 1);
-    }
+    // Zombie remains: pale bone + moss-green necrotic chunk + dark crimson core
+    drawVoxel(ctx, x - 4, y - 2 + bob, 7, 4, 2, '#5c854e', '#324a2b', '#7dad6c');
+    drawVoxel(ctx, x - 2, y - 4 + bob, 4, 3, 2, '#cfc8b0', '#8f8875', '#ebe4ce');
+    ctx.fillStyle = '#8a2631';
+    ctx.fillRect(x + 1, y - 3 + bob, 2, 2);
   }
 }
 
-export function drawPlayer(ctx: CanvasRenderingContext2D, player: Player, time: number) {
+export function drawPlayer(
+  ctx: CanvasRenderingContext2D,
+  player: Player,
+  time: number,
+  isCoop = false
+) {
   const x = Math.round(player.x);
   const y = Math.round(player.y);
+  const theme = PLAYER_COLORS[player.colorId] ?? PLAYER_COLORS.red;
+
+  if (!player.alive) {
+    // Fallen camper backpack/hat marker on ground
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(x - 5, y - 2, 10, 4);
+    drawVoxel(ctx, x - 3, y - 3, 6, 4, 2, theme.front, '#1a1d24');
+    return;
+  }
 
   // Blink during invulnerability
   if (player.invulnTimer > 0 && Math.floor(time * 20) % 2 === 0) {
@@ -311,8 +325,8 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, player: Player, time: 
   ctx.fillRect(x - 3, y - 3 + leftLegY, 2, 3);
   ctx.fillRect(x + 1, y - 3 + rightLegY, 2, 3);
 
-  // Torso (camper crimson-rust parka with dark front depth)
-  drawVoxel(ctx, x - 4, y - 7 - bodyBob, 8, 5, 5, '#d64533', '#8c261b', '#eb6752');
+  // Torso (camper colored parka with dark front depth)
+  drawVoxel(ctx, x - 4, y - 7 - bodyBob, 8, 5, 5, theme.top, theme.front, theme.highlight);
 
   // Backpack hint on back depending on aim direction
   const facingUp = Math.sin(player.aimAngle) < -0.2;
@@ -324,8 +338,18 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, player: Player, time: 
   // Head (voxel skin + hair/hat)
   drawVoxel(ctx, x - 3, y - 12 - bodyBob, 6, 5, 4, '#f0c497', '#bd8b61');
 
-  // Ranger/Camper wool beanie / cap
-  drawVoxel(ctx, x - 4, y - 14 - bodyBob, 8, 5, 2, '#4a6b3b', '#2f4725', '#689154');
+  // Ranger/Camper colored wool beanie / cap
+  drawVoxel(
+    ctx,
+    x - 4,
+    y - 14 - bodyBob,
+    8,
+    5,
+    2,
+    theme.hatTop,
+    theme.hatFront,
+    theme.hatHighlight
+  );
 
   // Eyes looking slightly toward aim
   const lookX = Math.round(Math.cos(player.aimAngle) * 1.2);
@@ -337,6 +361,16 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, player: Player, time: 
 
   // Rotating Voxel Rifle around player center
   drawWeapon(ctx, x, y - 7 - bodyBob, player.aimAngle, player.recoilOffset, player.reloadTimer > 0);
+
+  // Subtle player ID tag in Co-op mode
+  if (isCoop) {
+    ctx.font = 'bold 5px "Press Start 2P", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#090b10';
+    ctx.fillText(`J${player.id}`, x + 1, y - 19 - bodyBob);
+    ctx.fillStyle = theme.uiHex;
+    ctx.fillText(`J${player.id}`, x, y - 20 - bodyBob);
+  }
 
   // Minimal diegetic 1s reload progress bar directly under camper when reloading
   if (player.reloadTimer > 0) {
@@ -476,8 +510,7 @@ export class PixelLightRenderer {
     height: number,
     cx: number,
     cy: number,
-    px: number,
-    py: number,
+    playerPositions: Array<{ x: number; y: number }>,
     fireLevel: number,
     time: number,
     dawnFactor: number
@@ -497,11 +530,11 @@ export class PixelLightRenderer {
     const buf = this.buf32!;
     const imgData = this.imgData!;
 
-    // 7 distinct campfire light radii (in virtual pixels)
+    // 6 distinct campfire light radii (in virtual pixels)
     // Level 1: minimum campfire + player area only
-    // Level 7: illuminates almost the entire arena
-    const levelRadii = [40, 66, 94, 124, 156, 192, 238];
-    const clampedLevel = Math.max(1, Math.min(7, Math.round(fireLevel)));
+    // Level 6: new maximum visibility covering most of the arena
+    const levelRadii = [40, 68, 98, 130, 166, 206];
+    const clampedLevel = Math.max(1, Math.min(6, Math.round(fireLevel)));
     const flicker = Math.sin(time * 9.5) * 1.8 + Math.cos(time * 15.2) * 1.1;
     const fireRadius = (levelRadii[clampedLevel - 1] + flicker) * 0.5; // half-res units
     const playerRadius = (24 + clampedLevel * 1.5) * 0.5; // half-res units
@@ -513,19 +546,20 @@ export class PixelLightRenderer {
 
     const hcx = cx * 0.5;
     const hcy = cy * 0.5;
-    const hpx = px * 0.5;
-    const hpy = (py - 5) * 0.5;
+    const halfPlayers = playerPositions.map((p) => ({
+      x: p.x * 0.5,
+      y: (p.y - 5) * 0.5,
+    }));
 
     // Max darkness alpha decreases smoothly only when 06AM dawn breaks
     const darknessScale = 1 - dawnFactor * 0.88;
 
     // Precomputed ABGR little-endian colors for 5 stepped pixel lighting bands
-    // Night shadow tone: deep forest-midnight (#04060b)
-    const a0 = 0; // Lit center
+    const a0 = 0;
     const a1 = Math.round(42 * darknessScale);
     const a2 = Math.round(115 * darknessScale);
     const a3 = Math.round(192 * darknessScale);
-    const a4 = Math.round(247 * darknessScale); // Pitch dark extremes
+    const a4 = Math.round(247 * darknessScale);
 
     const c0 = (a0 << 24) | 0x0b0604;
     const c1 = (a1 << 24) | 0x0d0908;
@@ -535,10 +569,8 @@ export class PixelLightRenderer {
 
     let idx = 0;
     for (let y = 0; y < lh; y++) {
-      const dyF = (y - hcy) * 1.12; // subtle vertical oval perspective
+      const dyF = (y - hcy) * 1.12;
       const dyF2 = dyF * dyF;
-      const dyP = (y - hpy) * 1.12;
-      const dyP2 = dyP * dyP;
       const bayerRow = BAYER_4X4[y & 3];
 
       for (let x = 0; x < lw; x++) {
@@ -547,12 +579,16 @@ export class PixelLightRenderer {
         const fNorm = dF2 * invFireR2;
         let light = fNorm < 1 ? 1 - Math.sqrt(fNorm) : 0;
 
-        // Player personal small visibility aura
-        const dxP = x - hpx;
-        const dP2 = dxP * dxP + dyP2;
-        if (dP2 < playerR2) {
-          const pLight = (1 - Math.sqrt(dP2 * invPlayerR2)) * 0.72;
-          if (pLight > light) light = pLight;
+        // Personal small visibility aura for each living player
+        for (let pi = 0; pi < halfPlayers.length; pi++) {
+          const hp = halfPlayers[pi];
+          const dxP = x - hp.x;
+          const dyP = (y - hp.y) * 1.12;
+          const dP2 = dxP * dxP + dyP * dyP;
+          if (dP2 < playerR2) {
+            const pLight = (1 - Math.sqrt(dP2 * invPlayerR2)) * 0.72;
+            if (pLight > light) light = pLight;
+          }
         }
 
         // Quantize light with Bayer 4x4 dithering into 5 crisp pixel bands

@@ -1,4 +1,5 @@
 import { soundEngine } from './audio';
+import { getDefaultSettings, PLAYER_COLORS } from './settings';
 import {
   buildGroundCanvas,
   drawBullet,
@@ -16,6 +17,7 @@ import {
   Bullet,
   DropItem,
   FloatingText,
+  GameSettings,
   GameStatus,
   HudSnapshot,
   Obstacle,
@@ -24,18 +26,27 @@ import {
   Zombie,
 } from './types';
 
-const ROUND_DURATION_SECONDS = 540; // 9 real minutes (90s per in-game hour, 12PM -> 06AM)
 const FIRE_DECAY_INTERVAL = 18.0; // Extended time between campfire levels
-const LOG_SPAWN_INTERVAL = 8.0; // Natural firewood spawn interval
-const MAX_GROUND_LOGS = 5;
+const MAX_FIRE_LEVEL = 6; // Maximum campfire light level
+const LOG_SPAWN_INTERVAL = 17.5; // Scarcer natural firewood spawns
+const MAX_GROUND_LOGS = 3;
 const FEED_FRAMES_PER_ITEM = 20; // 20 frames colliding with campfire per item
+
+function createSeededRng(seed: number) {
+  let state = seed >>> 0 || 1;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
 
 export class GameEngine {
   public width = 480;
   public height = 270;
 
+  private settings: GameSettings;
   private status: GameStatus = 'TITLE';
-  private player: Player;
+  private players: Player[] = [];
   private zombies: Zombie[] = [];
   private bullets: Bullet[] = [];
   private items: DropItem[] = [];
@@ -48,17 +59,17 @@ export class GameEngine {
 
   private time = 0;
   private roundElapsed = 0;
+  private roundDurationSeconds = 540;
   private dawnFactor = 0;
-  private fireLevel = 7; // 1..7
+  private fireLevel = MAX_FIRE_LEVEL; // 1..6
   private fireDecayTimer = FIRE_DECAY_INTERVAL;
   private itemProgress = 0; // 0..2 deposited into fire -> at 3, +1 fireLevel
-  private carriedItems = 0; // items collected from map waiting to be fed to campfire
-  private feedFrames = 0; // 0..20 frames while colliding with campfire
   private itemsCollected = 0;
   private kills = 0;
+  private mapSeed = Math.floor(Math.random() * 1000000) + 1;
 
   private spawnTimer = 1.6;
-  private logSpawnTimer = 4.0;
+  private logSpawnTimer = 10.0;
   private nextEntityId = 1;
   private screenShake = 0;
 
@@ -74,30 +85,84 @@ export class GameEngine {
   private onHudUpdate: (hud: HudSnapshot) => void;
   private lastHudPush = 0;
 
-  constructor(width: number, height: number, onHudUpdate: (hud: HudSnapshot) => void) {
+  constructor(
+    width: number,
+    height: number,
+    initialSettings: GameSettings,
+    onHudUpdate: (hud: HudSnapshot) => void
+  ) {
     this.width = width;
     this.height = height;
+    this.settings = initialSettings;
+    this.roundDurationSeconds = Math.max(60, initialSettings.durationMinutes * 60);
     this.onHudUpdate = onHudUpdate;
-    this.player = this.createInitialPlayer();
+    this.players = this.createInitialPlayers();
     this.buildArena();
     this.pushHud(true);
   }
 
-  private createInitialPlayer(): Player {
-    return {
-      x: this.width / 2,
-      y: this.height / 2 + 26,
-      vx: 0,
-      vy: 0,
-      hp: 5,
-      maxHp: 5,
-      aimAngle: -Math.PI / 2,
-      reloadTimer: 0,
-      reloadDuration: 1.0,
-      invulnTimer: 0,
-      walkPhase: 0,
-      recoilOffset: 0,
-    };
+  public applySettings(next: GameSettings) {
+    this.settings = next;
+    // Update live colors & duration if on Title/Paused
+    if (this.status === 'TITLE') {
+      this.roundDurationSeconds = Math.max(60, next.durationMinutes * 60);
+      this.players = this.createInitialPlayers();
+    } else {
+      // Update colors on active players
+      this.players.forEach((p, idx) => {
+        const cfg = next.players[idx];
+        if (cfg) p.colorId = cfg.colorId;
+      });
+    }
+    this.pushHud(true);
+  }
+
+  private createInitialPlayers(): Player[] {
+    const cx = this.width / 2;
+    const cy = this.height / 2;
+    const count = this.settings.playerCount;
+
+    const offsets: Array<{ dx: number; dy: number }> =
+      count === 1
+        ? [{ dx: 0, dy: 26 }]
+        : count === 2
+          ? [
+              { dx: -24, dy: 22 },
+              { dx: 24, dy: 22 },
+            ]
+          : [
+              { dx: -24, dy: 22 },
+              { dx: 24, dy: 22 },
+              { dx: -24, dy: -22 },
+              { dx: 24, dy: -22 },
+            ];
+
+    const list: Player[] = [];
+    for (let i = 0; i < count; i++) {
+      const cfg = this.settings.players[i] ?? getDefaultSettings().players[i];
+      const off = offsets[i] ?? { dx: 0, dy: 26 };
+      list.push({
+        id: i + 1,
+        colorId: cfg.colorId,
+        x: cx + off.dx,
+        y: cy + off.dy,
+        vx: 0,
+        vy: 0,
+        hp: 5,
+        maxHp: 5,
+        alive: true,
+        aimAngle: -Math.PI / 2,
+        lastMoveAngle: -Math.PI / 2,
+        reloadTimer: 0,
+        reloadDuration: 1.0,
+        invulnTimer: 0,
+        walkPhase: 0,
+        recoilOffset: 0,
+        carriedItems: 0,
+        feedFrames: 0,
+      });
+    }
+    return list;
   }
 
   public resize(width: number, height: number) {
@@ -107,11 +172,12 @@ export class GameEngine {
     this.width = width;
     this.height = height;
 
-    // Keep player relative to center
-    const dx = this.player.x - prevW / 2;
-    const dy = this.player.y - prevH / 2;
-    this.player.x = Math.max(24, Math.min(width - 24, width / 2 + dx));
-    this.player.y = Math.max(24, Math.min(height - 24, height / 2 + dy));
+    for (const p of this.players) {
+      const dx = p.x - prevW / 2;
+      const dy = p.y - prevH / 2;
+      p.x = Math.max(24, Math.min(width - 24, width / 2 + dx));
+      p.y = Math.max(24, Math.min(height - 24, height / 2 + dy));
+    }
 
     this.buildArena();
   }
@@ -119,6 +185,7 @@ export class GameEngine {
   private buildArena() {
     const cx = this.width / 2;
     const cy = this.height / 2;
+    const rng = createSeededRng(this.mapSeed);
     const obs: Obstacle[] = [];
 
     // Perimeter pine tree framing (leaving corner & edge entry gaps for zombies)
@@ -127,48 +194,93 @@ export class GameEngine {
     const stepY = 36;
 
     for (let x = 32; x < this.width - 32; x += stepX) {
-      // Leave clear lanes near center-top/bottom and corners
       if (Math.abs(x - cx) > 34) {
-        obs.push({ x: x + ((x % 7) - 3), y: borderMargin, radius: 9, kind: 'pine', variant: x });
-        obs.push({ x: x - ((x % 5) - 2), y: this.height - borderMargin + 4, radius: 9, kind: 'pine', variant: x + 1 });
+        obs.push({
+          x: x + Math.round((rng() - 0.5) * 6),
+          y: borderMargin + Math.round((rng() - 0.5) * 3),
+          radius: 9,
+          kind: 'pine',
+          variant: Math.floor(rng() * 100),
+        });
+        obs.push({
+          x: x + Math.round((rng() - 0.5) * 6),
+          y: this.height - borderMargin + 4 + Math.round((rng() - 0.5) * 3),
+          radius: 9,
+          kind: 'pine',
+          variant: Math.floor(rng() * 100),
+        });
       }
     }
 
     for (let y = 46; y < this.height - 46; y += stepY) {
       if (Math.abs(y - cy) > 32) {
-        obs.push({ x: borderMargin, y, radius: 9, kind: 'pine', variant: y });
-        obs.push({ x: this.width - borderMargin, y, radius: 9, kind: 'pine', variant: y + 1 });
+        obs.push({
+          x: borderMargin + Math.round((rng() - 0.5) * 3),
+          y: y + Math.round((rng() - 0.5) * 5),
+          radius: 9,
+          kind: 'pine',
+          variant: Math.floor(rng() * 100),
+        });
+        obs.push({
+          x: this.width - borderMargin + Math.round((rng() - 0.5) * 3),
+          y: y + Math.round((rng() - 0.5) * 5),
+          radius: 9,
+          kind: 'pine',
+          variant: Math.floor(rng() * 100),
+        });
       }
     }
 
-    // Tactical mid-ring boulders, stumps & scattered pines (never blocking campfire or corners)
-    const placements: Array<{ ox: number; oy: number; kind: Obstacle['kind']; r: number }> = [
-      { ox: -96, oy: -54, kind: 'pine', r: 8 },
-      { ox: 102, oy: -48, kind: 'rock', r: 7 },
-      { ox: -108, oy: 52, kind: 'rock', r: 7 },
-      { ox: 94, oy: 56, kind: 'pine', r: 8 },
-      { ox: -52, oy: -72, kind: 'stump', r: 5 },
-      { ox: 58, oy: 68, kind: 'stump', r: 5 },
-      { ox: -158, oy: -12, kind: 'pine', r: 8 },
-      { ox: 158, oy: 10, kind: 'pine', r: 8 },
+    // Procedural interior placement using the same obstacles (pines, rocks, stumps)
+    const interiorSpecs: Array<{ kind: Obstacle['kind']; r: number }> = [
+      { kind: 'pine', r: 8 },
+      { kind: 'pine', r: 8 },
+      { kind: 'pine', r: 8 },
+      { kind: 'pine', r: 8 },
+      { kind: 'rock', r: 7 },
+      { kind: 'rock', r: 7 },
+      { kind: 'stump', r: 5 },
+      { kind: 'stump', r: 5 },
     ];
 
-    placements.forEach((p, idx) => {
-      const px = cx + p.ox;
-      const py = cy + p.oy;
-      if (px > 34 && px < this.width - 34 && py > 34 && py < this.height - 34) {
-        obs.push({ x: px, y: py, radius: p.r, kind: p.kind, variant: idx });
+    const edgePad = 38;
+
+    interiorSpecs.forEach((spec, idx) => {
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const px = edgePad + rng() * Math.max(20, this.width - edgePad * 2);
+        const py = edgePad + rng() * Math.max(20, this.height - edgePad * 2);
+
+        // Keep central campfire clearing & player spawn ring open
+        if (Math.hypot(px - cx, py - cy) < 52 + spec.r) continue;
+
+        const tooClose = obs.some((other) => {
+          const minGap = other.radius + spec.r + 26;
+          return Math.hypot(px - other.x, py - other.y) < minGap;
+        });
+        if (tooClose) continue;
+
+        obs.push({
+          x: Math.round(px),
+          y: Math.round(py),
+          radius: spec.r,
+          kind: spec.kind,
+          variant: idx + Math.floor(rng() * 10),
+        });
+        break;
       }
     });
 
     this.obstacles = obs;
-    this.groundCanvas = buildGroundCanvas(this.width, this.height, this.obstacles);
+    this.groundCanvas = buildGroundCanvas(this.width, this.height, this.obstacles, this.mapSeed);
   }
 
   public startNewGame() {
     soundEngine.unlock();
+    this.mapSeed = Math.floor(Math.random() * 1000000) + 1;
+    this.buildArena();
+    this.roundDurationSeconds = Math.max(60, this.settings.durationMinutes * 60);
     this.status = 'PLAYING';
-    this.player = this.createInitialPlayer();
+    this.players = this.createInitialPlayers();
     this.zombies = [];
     this.bullets = [];
     this.items = [];
@@ -176,22 +288,32 @@ export class GameEngine {
     this.floatingTexts = [];
     this.roundElapsed = 0;
     this.dawnFactor = 0;
-    this.fireLevel = 7;
+    this.fireLevel = MAX_FIRE_LEVEL;
     this.fireDecayTimer = FIRE_DECAY_INTERVAL;
     this.itemProgress = 0;
-    this.carriedItems = 0;
-    this.feedFrames = 0;
     this.itemsCollected = 0;
     this.kills = 0;
     this.spawnTimer = 1.4;
-    this.logSpawnTimer = 4.5;
+    this.logSpawnTimer = 11.0;
     this.screenShake = 0;
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
 
-    // Seed 2 initial firewood logs near the outer clearing
+    // Seed 1 initial scarce firewood log near the outer clearing
     this.spawnRandomLog();
-    this.spawnRandomLog();
+    this.pushHud(true);
+  }
+
+  public returnToTitle() {
+    this.status = 'TITLE';
+    this.zombies = [];
+    this.bullets = [];
+    this.items = [];
+    this.floatingTexts = [];
+    this.dawnFactor = 0;
+    this.fireLevel = MAX_FIRE_LEVEL;
+    this.players = this.createInitialPlayers();
+    this.clearInputs();
     this.pushHud(true);
   }
 
@@ -214,7 +336,7 @@ export class GameEngine {
 
   public setKey(code: string, down: boolean) {
     if (down) {
-      if (code === 'Escape' || code === 'KeyP') {
+      if (code === 'Escape') {
         if (this.status === 'PLAYING' || this.status === 'PAUSED') {
           this.togglePause();
         }
@@ -243,9 +365,7 @@ export class GameEngine {
   }
 
   public formatClockText(): string {
-    const progress = Math.max(0, Math.min(1, this.roundElapsed / ROUND_DURATION_SECONDS));
-    // 360 total in-game minutes from 12:00 PM to 06:00 AM
-    // Tick in 10-minute increments for crisp arcade readability
+    const progress = Math.max(0, Math.min(1, this.roundElapsed / this.roundDurationSeconds));
     const totalMinutes = Math.floor((progress * 360) / 10) * 10;
     const hourOffset = Math.floor(totalMinutes / 60);
     const mins = totalMinutes % 60;
@@ -253,7 +373,7 @@ export class GameEngine {
     if (hourOffset === 0) {
       return `12:${mins.toString().padStart(2, '0')} PM`;
     }
-    const hour = hourOffset; // 1..6
+    const hour = hourOffset;
     return `${hour.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')} AM`;
   }
 
@@ -262,11 +382,16 @@ export class GameEngine {
     this.lastHudPush = this.time;
     this.onHudUpdate({
       status: this.status,
-      hp: this.player.hp,
-      maxHp: this.player.maxHp,
+      players: this.players.map((p) => ({
+        id: p.id,
+        colorId: p.colorId,
+        hp: p.hp,
+        maxHp: p.maxHp,
+        alive: p.alive,
+        carriedItems: p.carriedItems,
+      })),
       fireLevel: this.fireLevel,
       itemProgress: this.itemProgress,
-      carriedItems: this.carriedItems,
       clockText: this.formatClockText(),
       kills: this.kills,
       itemsCollected: this.itemsCollected,
@@ -282,7 +407,6 @@ export class GameEngine {
       this.screenShake = Math.max(0, this.screenShake - clampedDt * 18);
     }
 
-    // Gentle ambient campfire embers even on Title / Round Clear
     if (this.status === 'TITLE') {
       this.updateParticles(clampedDt);
       return;
@@ -301,13 +425,13 @@ export class GameEngine {
 
     // 1. Round clock progression (12PM -> 06AM)
     this.roundElapsed += clampedDt;
-    if (this.roundElapsed >= ROUND_DURATION_SECONDS) {
-      this.roundElapsed = ROUND_DURATION_SECONDS;
+    if (this.roundElapsed >= this.roundDurationSeconds) {
+      this.roundElapsed = this.roundDurationSeconds;
       this.completeRound();
       return;
     }
 
-    // 2. Campfire decay (7 down to 1)
+    // 2. Campfire decay (6 down to 1)
     if (this.fireLevel > 1) {
       this.fireDecayTimer -= clampedDt;
       if (this.fireDecayTimer <= 0) {
@@ -319,23 +443,21 @@ export class GameEngine {
       }
     }
 
-    // 3. Player movement & aiming
-    this.updatePlayer(clampedDt);
-
-    // 4. Campfire collision deposit (20 frames per carried item)
+    // 3. Players movement, aiming, shooting & campfire deposit
+    this.updatePlayers(clampedDt);
     this.updateCampfireFeed(clampedDt);
 
-    // 5. Bullets
+    // 4. Bullets
     this.updateBullets(clampedDt);
 
-    // 6. Zombie wave spawner & AI
+    // 5. Zombie wave spawner & AI
     this.updateSpawner(clampedDt);
     this.updateZombies(clampedDt);
 
-    // 7. Ground firewood spawner & item pickup
+    // 6. Ground firewood spawner & item pickup
     this.updateItems(clampedDt);
 
-    // 8. Particles & floating feedback
+    // 7. Particles & floating feedback
     this.updateParticles(clampedDt);
     this.updateFloatingTexts(clampedDt);
 
@@ -345,7 +467,6 @@ export class GameEngine {
   private completeRound() {
     this.status = 'ROUND_CLEAR';
     soundEngine.playDawn();
-    // Disintegrate remaining zombies in dawn light
     for (const z of this.zombies) {
       for (let i = 0; i < 8; i++) {
         this.particles.push({
@@ -368,73 +489,119 @@ export class GameEngine {
     this.pushHud(true);
   }
 
-  private updatePlayer(dt: number) {
-    const p = this.player;
-
-    let ix = this.virtualMoveX;
-    let iy = this.virtualMoveY;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
-
-    const inputMag = Math.hypot(ix, iy);
-    if (inputMag > 1) {
-      ix /= inputMag;
-      iy /= inputMag;
-    }
-
-    const speed = 88;
-    p.vx = ix * speed;
-    p.vy = iy * speed;
-
-    if (ix !== 0 || iy !== 0) {
-      p.walkPhase += dt * 14;
-    }
-
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-
-    // Resolve collisions against arena bounds, campfire stone pit, and obstacles
-    const margin = 18;
-    p.x = Math.max(margin, Math.min(this.width - margin, p.x));
-    p.y = Math.max(margin + 4, Math.min(this.height - margin, p.y));
-
-    this.resolveSolidCollisions(p, 5);
-
-    // Aim weapon cleanly toward mouse cursor
-    p.aimAngle = Math.atan2(this.mouseY - (p.y - 7), this.mouseX - p.x);
-
-    // Reload timer (1.0s after each shot)
-    if (p.reloadTimer > 0) {
-      p.reloadTimer = Math.max(0, p.reloadTimer - dt);
-      if (p.reloadTimer === 0) {
-        soundEngine.playReloadReady();
+  private findNearestZombie(px: number, py: number): Zombie | null {
+    let best: Zombie | null = null;
+    let bestD2 = Infinity;
+    for (const z of this.zombies) {
+      if (z.hp <= 0) continue;
+      const dx = z.x - px;
+      const dy = z.y - py;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = z;
       }
     }
+    return best;
+  }
 
-    if (p.recoilOffset > 0) {
-      p.recoilOffset = Math.max(0, p.recoilOffset - dt * 16);
-    }
+  private updatePlayers(dt: number) {
+    const isCoop = this.settings.playerCount > 1;
+    const speed = 88;
+    const margin = 18;
 
-    if (p.invulnTimer > 0) {
-      p.invulnTimer = Math.max(0, p.invulnTimer - dt);
-    }
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      if (!p.alive) continue;
 
-    // Fire when mouse pressed & 1s reload complete
-    if (this.mouseDown && p.reloadTimer <= 0) {
-      this.fireWeapon();
+      const cfg = this.settings.players[i];
+      if (!cfg) continue;
+
+      let ix = i === 0 ? this.virtualMoveX : 0;
+      let iy = i === 0 ? this.virtualMoveY : 0;
+
+      if (this.keys.has(cfg.keys.up)) iy -= 1;
+      if (this.keys.has(cfg.keys.down)) iy += 1;
+      if (this.keys.has(cfg.keys.left)) ix -= 1;
+      if (this.keys.has(cfg.keys.right)) ix += 1;
+
+      // In 1P solo mode, allow Arrow keys as fallback if P1 uses default WASD
+      if (!isCoop && i === 0) {
+        if (this.keys.has('ArrowUp')) iy -= 1;
+        if (this.keys.has('ArrowDown')) iy += 1;
+        if (this.keys.has('ArrowLeft')) ix -= 1;
+        if (this.keys.has('ArrowRight')) ix += 1;
+      }
+
+      const inputMag = Math.hypot(ix, iy);
+      if (inputMag > 1) {
+        ix /= inputMag;
+        iy /= inputMag;
+      }
+
+      p.vx = ix * speed;
+      p.vy = iy * speed;
+
+      if (Math.abs(ix) > 0.05 || Math.abs(iy) > 0.05) {
+        p.walkPhase += dt * 14;
+        p.lastMoveAngle = Math.atan2(iy, ix);
+      }
+
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+
+      p.x = Math.max(margin, Math.min(this.width - margin, p.x));
+      p.y = Math.max(margin + 4, Math.min(this.height - margin, p.y));
+
+      this.resolveSolidCollisions(p, 5);
+
+      // Aiming: mouse mode (1P only or explicitly set) vs nearest target
+      const useMouseAim = this.settings.aimMode === 'mouse' && i === 0 && !isCoop;
+      if (useMouseAim) {
+        p.aimAngle = Math.atan2(this.mouseY - (p.y - 7), this.mouseX - p.x);
+      } else {
+        const nearest = this.findNearestZombie(p.x, p.y - 6);
+        if (nearest) {
+          p.aimAngle = Math.atan2(nearest.y - 6 - (p.y - 7), nearest.x - p.x);
+        } else {
+          p.aimAngle = p.lastMoveAngle;
+        }
+      }
+
+      // Reload timer (1.0s after each shot)
+      if (p.reloadTimer > 0) {
+        p.reloadTimer = Math.max(0, p.reloadTimer - dt);
+        if (p.reloadTimer === 0) {
+          soundEngine.playReloadReady();
+        }
+      }
+
+      if (p.recoilOffset > 0) {
+        p.recoilOffset = Math.max(0, p.recoilOffset - dt * 16);
+      }
+
+      if (p.invulnTimer > 0) {
+        p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+      }
+
+      // Shooting: mapped shoot key OR mouse button for P1 in solo/touch mode
+      const wantShoot =
+        this.keys.has(cfg.keys.shoot) ||
+        (i === 0 && this.mouseDown && (!isCoop || this.isTouchMode));
+
+      if (wantShoot && p.reloadTimer <= 0) {
+        this.fireWeapon(p);
+      }
     }
   }
 
-  private fireWeapon() {
-    const p = this.player;
+  private fireWeapon(p: Player) {
     soundEngine.unlock();
     soundEngine.playShot();
 
-    p.reloadTimer = p.reloadDuration; // 1.0s reload
+    p.reloadTimer = p.reloadDuration;
     p.recoilOffset = 3.2;
-    this.screenShake = Math.max(this.screenShake, 2.2);
+    this.screenShake = Math.max(this.screenShake, 2.0);
 
     const gunOriginY = p.y - 7;
     const muzzleDist = 12;
@@ -452,7 +619,6 @@ export class GameEngine {
       life: 1.35,
     });
 
-    // Muzzle flash & smoke particles
     for (let i = 0; i < 6; i++) {
       const spread = p.aimAngle + (Math.random() - 0.5) * 0.7;
       const spd = 30 + Math.random() * 65;
@@ -486,7 +652,6 @@ export class GameEngine {
         continue;
       }
 
-      // Check obstacle impact (rocks & pine trunks)
       let hitSolid = false;
       for (const obs of this.obstacles) {
         const hitR = obs.kind === 'pine' ? 4.5 : obs.radius;
@@ -500,7 +665,6 @@ export class GameEngine {
       }
       if (hitSolid) continue;
 
-      // Check zombie hit (swept segment/point check against zombie body)
       let hitZombie: Zombie | null = null;
       for (const z of this.zombies) {
         const dx = b.x - z.x;
@@ -532,28 +696,28 @@ export class GameEngine {
     this.spawnTimer -= dt;
     if (this.spawnTimer > 0) return;
 
-    const progress = Math.max(0, Math.min(1, this.roundElapsed / ROUND_DURATION_SECONDS));
-    // Waves accelerate smoothly from 3.4s at 12PM down to 1.25s near 06AM
-    const nextInterval = 3.4 - progress * 2.15;
-    this.spawnTimer = Math.max(1.15, nextInterval + (Math.random() - 0.5) * 0.3);
+    const progress = Math.max(0, Math.min(1, this.roundElapsed / this.roundDurationSeconds));
+    const playerCount = this.settings.playerCount;
+    const coopScale = 1 + (playerCount - 1) * 0.42;
 
-    // Occasional double spawn in late night hours, capped if arena already crowded
+    const baseInterval = (3.4 - progress * 2.15) / coopScale;
+    this.spawnTimer = Math.max(0.55, baseInterval + (Math.random() - 0.5) * 0.28);
+
+    const maxZombies = 14 + (playerCount - 1) * 6;
     const count =
-      this.zombies.length < 14 && progress > 0.5 && Math.random() < progress * 0.28 ? 2 : 1;
+      this.zombies.length < maxZombies && progress > 0.45 && Math.random() < progress * 0.3 ? 2 : 1;
     for (let i = 0; i < count; i++) {
       this.spawnZombieFromCorner(progress);
     }
   }
 
   private spawnZombieFromCorner(nightProgress: number) {
-    // Spawn from corners and outer edges of the screen
     const cornerRoll = Math.random();
     const pad = 10;
     let sx = 0;
     let sy = 0;
 
     if (cornerRoll < 0.7) {
-      // Pure corners (with small jitter along the adjacent edges)
       const c = Math.floor(Math.random() * 4);
       const jitter = Math.random() * 48;
       if (c === 0) {
@@ -570,7 +734,6 @@ export class GameEngine {
         sy = sx > this.width ? this.height - jitter : this.height + pad;
       }
     } else {
-      // Mid-edge lanes
       const side = Math.floor(Math.random() * 4);
       if (side === 0) {
         sx = this.width / 2 + (Math.random() - 0.5) * 44;
@@ -604,9 +767,24 @@ export class GameEngine {
     });
   }
 
+  private findNearestLivingPlayer(zx: number, zy: number): Player | null {
+    let best: Player | null = null;
+    let bestD2 = Infinity;
+    for (const p of this.players) {
+      if (!p.alive) continue;
+      const dx = p.x - zx;
+      const dy = p.y - zy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = p;
+      }
+    }
+    return best;
+  }
+
   private updateZombies(dt: number) {
     const survivors: Zombie[] = [];
-    const p = this.player;
 
     for (const z of this.zombies) {
       if (z.hitFlash > 0) {
@@ -618,21 +796,25 @@ export class GameEngine {
         continue;
       }
 
-      const dx = p.x - z.x;
-      const dy = p.y - z.y;
-      const dist = Math.hypot(dx, dy) || 1;
+      const target = this.findNearestLivingPlayer(z.x, z.y);
+      if (target) {
+        const dx = target.x - z.x;
+        const dy = target.y - z.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        z.vx = (dx / dist) * z.speed;
+        z.vy = (dy / dist) * z.speed;
+      } else {
+        z.vx = 0;
+        z.vy = 0;
+      }
 
-      z.vx = (dx / dist) * z.speed;
-      z.vy = (dy / dist) * z.speed;
       z.walkPhase += dt * 7.5;
-
       z.x += (z.vx + z.knockX) * dt;
       z.y += (z.vy + z.knockY) * dt;
 
       z.knockX *= Math.pow(0.01, dt);
       z.knockY *= Math.pow(0.01, dt);
 
-      // Soft separation between zombies so they don't stack identically
       for (const other of survivors) {
         const sdx = z.x - other.x;
         const sdy = z.y - other.y;
@@ -647,11 +829,15 @@ export class GameEngine {
 
       this.resolveSolidCollisions(z, 5);
 
-      // Attack player on contact
-      const pdx = p.x - z.x;
-      const pdy = p.y - z.y;
-      if (pdx * pdx + pdy * pdy < 10.5 * 10.5 && p.invulnTimer <= 0 && z.hp > 0) {
-        this.damagePlayer(z);
+      // Attack any living player on contact
+      for (const p of this.players) {
+        if (!p.alive || p.invulnTimer > 0 || z.hp <= 0) continue;
+        const pdx = p.x - z.x;
+        const pdy = p.y - z.y;
+        if (pdx * pdx + pdy * pdy < 10.5 * 10.5) {
+          this.damagePlayer(p, z);
+          break;
+        }
       }
 
       survivors.push(z);
@@ -662,7 +848,6 @@ export class GameEngine {
 
   private handleZombieDeath(z: Zombie) {
     this.kills += 1;
-    // Voxel defeat burst
     for (let i = 0; i < 9; i++) {
       this.particles.push({
         x: z.x + (Math.random() - 0.5) * 4,
@@ -679,27 +864,25 @@ export class GameEngine {
       });
     }
 
-    // High chance (80%) to drop fuel/item for the campfire
-    if (Math.random() < 0.8) {
+    // Scarcer zombie remains drop (38% chance) that can be burned in the campfire
+    if (Math.random() < 0.38) {
       this.items.push({
         id: this.nextEntityId++,
         x: Math.max(22, Math.min(this.width - 22, z.x)),
         y: Math.max(24, Math.min(this.height - 22, z.y)),
         kind: 'drop',
         bobPhase: Math.random() * Math.PI * 2,
-        life: 24,
+        life: 22,
       });
     }
   }
 
-  private damagePlayer(attacker: Zombie) {
-    const p = this.player;
+  private damagePlayer(p: Player, attacker: Zombie) {
     p.hp = Math.max(0, p.hp - 1);
     p.invulnTimer = 1.1;
     this.screenShake = 4.5;
     soundEngine.playPlayerHurt();
 
-    // Knock attacker back slightly so player isn't trapped
     const dx = attacker.x - p.x;
     const dy = attacker.y - p.y;
     const dist = Math.hypot(dx, dy) || 1;
@@ -723,9 +906,17 @@ export class GameEngine {
     }
 
     if (p.hp <= 0) {
-      this.status = 'GAME_OVER';
-      this.keys.clear();
-      this.mouseDown = false;
+      p.alive = false;
+      p.feedFrames = 0;
+      const anyAlive = this.players.some((pl) => pl.alive);
+      if (!anyAlive) {
+        this.status = 'GAME_OVER';
+        this.keys.clear();
+        this.mouseDown = false;
+      } else if (this.settings.playerCount > 1) {
+        const theme = PLAYER_COLORS[p.colorId];
+        this.spawnFloatingText(p.x, p.y - 16, `J${p.id} CAIU`, theme?.uiHex ?? '#ff6b6b');
+      }
     }
     this.pushHud(true);
   }
@@ -738,17 +929,25 @@ export class GameEngine {
       this.spawnRandomLog();
     }
 
-    const p = this.player;
     const remaining: DropItem[] = [];
 
     for (const item of this.items) {
       item.life -= dt;
       if (item.life <= 0) continue;
 
-      const dx = p.x - item.x;
-      const dy = p.y - item.y;
-      if (dx * dx + dy * dy <= 14 * 14) {
-        this.collectItem(item);
+      let collector: Player | null = null;
+      for (const p of this.players) {
+        if (!p.alive) continue;
+        const dx = p.x - item.x;
+        const dy = p.y - item.y;
+        if (dx * dx + dy * dy <= 14 * 14) {
+          collector = p;
+          break;
+        }
+      }
+
+      if (collector) {
+        this.collectItem(collector, item);
         continue;
       }
       remaining.push(item);
@@ -787,12 +986,12 @@ export class GameEngine {
     }
   }
 
-  private collectItem(item: DropItem) {
+  private collectItem(p: Player, item: DropItem) {
     this.itemsCollected += 1;
-    this.carriedItems += 1;
-    soundEngine.playPickup(this.carriedItems - 1);
+    p.carriedItems += 1;
+    soundEngine.playPickup(p.carriedItems - 1);
 
-    // Small pickup burst
+    const isRemains = item.kind === 'drop';
     for (let i = 0; i < 6; i++) {
       this.particles.push({
         x: item.x,
@@ -801,7 +1000,7 @@ export class GameEngine {
         vx: (Math.random() - 0.5) * 40,
         vy: (Math.random() - 0.5) * 30,
         vz: 24 + Math.random() * 20,
-        color: '#ffd269',
+        color: isRemains ? '#96cc78' : '#ffd269',
         size: 1,
         life: 0.35,
         maxLife: 0.35,
@@ -809,37 +1008,44 @@ export class GameEngine {
       });
     }
 
-    this.spawnFloatingText(item.x, item.y - 10, `+1 LENHA`, '#f2d08a');
+    this.spawnFloatingText(
+      item.x,
+      item.y - 10,
+      isRemains ? `+1 RESTO` : `+1 LENHA`,
+      isRemains ? '#a8d48a' : '#f2d08a'
+    );
     this.pushHud(true);
   }
 
   private updateCampfireFeed(dt: number) {
-    if (this.carriedItems <= 0) {
-      this.feedFrames = 0;
-      return;
-    }
-
     const cx = this.width / 2;
     const cy = this.height / 2;
-    const dx = this.player.x - cx;
-    const dy = this.player.y - cy;
-    // Player stone-ring collision distance is 16.5px; allow clean contact up to 21.5px
-    const isCollidingCampfire = dx * dx + dy * dy <= 21.5 * 21.5;
 
-    if (!isCollidingCampfire) {
-      this.feedFrames = 0;
-      return;
-    }
+    for (const p of this.players) {
+      if (!p.alive || p.carriedItems <= 0) {
+        p.feedFrames = 0;
+        continue;
+      }
 
-    this.feedFrames += dt * 60;
-    while (this.feedFrames >= FEED_FRAMES_PER_ITEM && this.carriedItems > 0) {
-      this.feedFrames -= FEED_FRAMES_PER_ITEM;
-      this.carriedItems -= 1;
-      this.depositOneItemToFire();
-    }
+      const dx = p.x - cx;
+      const dy = p.y - cy;
+      const isCollidingCampfire = dx * dx + dy * dy <= 21.5 * 21.5;
 
-    if (this.carriedItems <= 0) {
-      this.feedFrames = 0;
+      if (!isCollidingCampfire) {
+        p.feedFrames = 0;
+        continue;
+      }
+
+      p.feedFrames += dt * 60;
+      while (p.feedFrames >= FEED_FRAMES_PER_ITEM && p.carriedItems > 0) {
+        p.feedFrames -= FEED_FRAMES_PER_ITEM;
+        p.carriedItems -= 1;
+        this.depositOneItemToFire();
+      }
+
+      if (p.carriedItems <= 0) {
+        p.feedFrames = 0;
+      }
     }
   }
 
@@ -849,10 +1055,9 @@ export class GameEngine {
     const cy = this.height / 2;
 
     if (this.itemProgress >= 3) {
-      // Every 3 items deposited increases campfire illumination by +1 level (up to 7)
       this.itemProgress = 0;
       const prevLevel = this.fireLevel;
-      this.fireLevel = Math.min(7, this.fireLevel + 1);
+      this.fireLevel = Math.min(MAX_FIRE_LEVEL, this.fireLevel + 1);
       this.fireDecayTimer = FIRE_DECAY_INTERVAL;
 
       soundEngine.playFireLevelUp();
@@ -903,7 +1108,6 @@ export class GameEngine {
   }
 
   private resolveSolidCollisions(entity: { x: number; y: number }, radius: number) {
-    // Campfire stone ring at center
     const cx = this.width / 2;
     const cy = this.height / 2;
     const fireR = 11.5;
@@ -917,7 +1121,6 @@ export class GameEngine {
       entity.y = cy + (dy / d) * minFire;
     }
 
-    // Forest obstacles
     for (const obs of this.obstacles) {
       dx = entity.x - obs.x;
       dy = entity.y - obs.y;
@@ -968,7 +1171,7 @@ export class GameEngine {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z = Math.max(0, p.z + p.vz * dt);
-      p.vz -= 65 * dt; // voxel gravity
+      p.vz -= 65 * dt;
       if (p.z === 0) {
         p.vx *= 0.6;
         p.vy *= 0.6;
@@ -1004,14 +1207,15 @@ export class GameEngine {
       ctx.drawImage(this.groundCanvas, 0, 0);
     }
 
-    // 2. Items on ground (drawn under characters)
+    // 2. Items on ground
     for (const item of this.items) {
       drawDropItem(ctx, item, this.time);
     }
 
-    // 3. Y-sorted 2.5D voxel entities (campfire, obstacles, player, zombies)
+    // 3. Y-sorted 2.5D voxel entities
     const cx = this.width / 2;
     const cy = this.height / 2;
+    const isCoop = this.settings.playerCount > 1;
 
     type DrawEntry = { y: number; draw: () => void };
     const drawList: DrawEntry[] = [];
@@ -1029,10 +1233,12 @@ export class GameEngine {
     }
 
     if (this.status !== 'TITLE') {
-      drawList.push({
-        y: this.player.y,
-        draw: () => drawPlayer(ctx, this.player, this.time),
-      });
+      for (const p of this.players) {
+        drawList.push({
+          y: p.y,
+          draw: () => drawPlayer(ctx, p, this.time, isCoop),
+        });
+      }
     }
 
     for (const z of this.zombies) {
@@ -1055,29 +1261,34 @@ export class GameEngine {
       drawParticle(ctx, p);
     }
 
-    // 5. 7-tier Bayer-dithered pixel illumination & darkness mask
+    // 5. 6-tier Bayer-dithered pixel illumination & darkness mask
+    const lightPlayers = this.players
+      .filter((p) => p.alive)
+      .map((p) => ({ x: p.x, y: p.y }));
+
     this.lightRenderer.render(
       ctx,
       this.width,
       this.height,
       cx,
       cy,
-      this.player.x,
-      this.player.y,
+      lightPlayers,
       this.fireLevel,
       this.time,
       this.dawnFactor
     );
 
-    // 6. Campfire 20-frame deposit progress bar + floating pixel world feedback (drawn above darkness)
+    // 6. Campfire 20-frame deposit progress bar + floating pixel world feedback
     if (this.status === 'PLAYING') {
-      drawCampfireFeedBar(
-        ctx,
-        cx,
-        cy,
-        this.feedFrames / FEED_FRAMES_PER_ITEM,
-        this.carriedItems
-      );
+      let activeFeedProgress = 0;
+      let activeCarried = 0;
+      for (const p of this.players) {
+        if (p.alive && p.carriedItems > 0 && p.feedFrames > activeFeedProgress * FEED_FRAMES_PER_ITEM) {
+          activeFeedProgress = p.feedFrames / FEED_FRAMES_PER_ITEM;
+          activeCarried = p.carriedItems;
+        }
+      }
+      drawCampfireFeedBar(ctx, cx, cy, activeFeedProgress, activeCarried);
     }
 
     ctx.font = 'bold 7px "Press Start 2P", monospace';
@@ -1092,9 +1303,17 @@ export class GameEngine {
       ctx.globalAlpha = 1;
     }
 
-    // 7. Custom pixel crosshair during active desktop play
-    if (this.status === 'PLAYING' && !this.isTouchMode) {
-      drawCrosshair(ctx, this.mouseX, this.mouseY, this.player.reloadTimer, this.player.reloadDuration);
+    // 7. Custom pixel crosshair only when mouse aiming is active in 1P desktop play
+    if (
+      this.status === 'PLAYING' &&
+      !this.isTouchMode &&
+      this.settings.aimMode === 'mouse' &&
+      this.settings.playerCount === 1
+    ) {
+      const p1 = this.players[0];
+      if (p1 && p1.alive) {
+        drawCrosshair(ctx, this.mouseX, this.mouseY, p1.reloadTimer, p1.reloadDuration);
+      }
     }
 
     ctx.restore();

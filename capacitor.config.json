@@ -1,8 +1,0 @@
-{
-  "appId": "com.midnightguys.game",
-  "appName": "Midnight Guys",
-  "webDir": "dist",
-  "server": {
-    "androidScheme": "https"
-  }
-}

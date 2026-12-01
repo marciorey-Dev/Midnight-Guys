@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { GameEngine } from './game/engine';
-import { HudSnapshot } from './game/types';
+import {
+  DURATION_OPTIONS,
+  formatKeyCode,
+  getDefaultSettings,
+  loadSettings,
+  PLAYER_COLOR_LIST,
+  PLAYER_COLORS,
+  saveSettings,
+} from './game/settings';
+import { AimMode, GameSettings, HudSnapshot, PlayerColorId, PlayerKeybinds } from './game/types';
 
-function PixelHeart({ filled }: { filled: boolean }) {
+function PixelHeart({ filled, small = false }: { filled: boolean; small?: boolean }) {
   return (
     <svg
-      width="18"
-      height="16"
+      width={small ? 13 : 18}
+      height={small ? 12 : 16}
       viewBox="0 0 9 8"
       className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]"
       shapeRendering="crispEdges"
@@ -35,7 +44,7 @@ function PixelHeart({ filled }: { filled: boolean }) {
 }
 
 function PixelFlame({ level }: { level: number }) {
-  const hot = level >= 5;
+  const hot = level >= 4;
   const low = level <= 2;
   return (
     <svg
@@ -106,26 +115,83 @@ function detectMobileDevice(): boolean {
   return coarse || (hasTouch && narrow);
 }
 
+const KEY_ACTION_LABELS: Array<{ field: keyof PlayerKeybinds; label: string }> = [
+  { field: 'up', label: 'Cima' },
+  { field: 'down', label: 'Baixo' },
+  { field: 'left', label: 'Esq' },
+  { field: 'right', label: 'Dir' },
+  { field: 'shoot', label: 'Atirar' },
+];
+
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const dpadRef = useRef<HTMLDivElement | null>(null);
+
+  const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
+  const [showSettings, setShowSettings] = useState(false);
+  const [selectedConfigPlayer, setSelectedConfigPlayer] = useState(0);
+  const [listeningKey, setListeningKey] = useState<{
+    playerIndex: number;
+    field: keyof PlayerKeybinds;
+  } | null>(null);
+
   const [isMobile, setIsMobile] = useState<boolean>(() => detectMobileDevice());
   const [activeDir, setActiveDir] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const [shootHeld, setShootHeld] = useState(false);
 
   const [hud, setHud] = useState<HudSnapshot>({
     status: 'TITLE',
-    hp: 5,
-    maxHp: 5,
-    fireLevel: 7,
+    players: [
+      { id: 1, colorId: 'red', hp: 5, maxHp: 5, alive: true, carriedItems: 0 },
+    ],
+    fireLevel: 6,
     itemProgress: 0,
-    carriedItems: 0,
     clockText: '12:00 PM',
     kills: 0,
     itemsCollected: 0,
     muted: false,
   });
+
+  // Sync settings changes to engine & localStorage
+  useEffect(() => {
+    saveSettings(settings);
+    engineRef.current?.applySettings(settings);
+  }, [settings]);
+
+  // Listen for key remapping when waiting on a key slot
+  useEffect(() => {
+    if (!listeningKey) return;
+
+    const handleCapture = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.code === 'Escape') {
+        setListeningKey(null);
+        return;
+      }
+
+      setSettings((prev) => {
+        const nextPlayers = prev.players.map((p, idx) =>
+          idx === listeningKey.playerIndex
+            ? {
+                ...p,
+                keys: {
+                  ...p.keys,
+                  [listeningKey.field]: e.code,
+                },
+              }
+            : p
+        );
+        return { ...prev, players: nextPlayers };
+      });
+      setListeningKey(null);
+    };
+
+    window.addEventListener('keydown', handleCapture, { capture: true });
+    return () => window.removeEventListener('keydown', handleCapture, { capture: true });
+  }, [listeningKey]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -142,7 +208,7 @@ export default function App() {
     canvas.width = vw;
     canvas.height = vh;
 
-    const engine = new GameEngine(vw, vh, setHud);
+    const engine = new GameEngine(vw, vh, loadSettings(), setHud);
     engine.isTouchMode = detectMobileDevice();
     engineRef.current = engine;
 
@@ -240,7 +306,50 @@ export default function App() {
     setActiveDir({ dx: 0, dy: 0 });
   };
 
+  const handlePlayerCountChange = (count: 1 | 2 | 3 | 4) => {
+    setSettings((prev) => ({
+      ...prev,
+      playerCount: count,
+      // When co-op (>1 player) is enabled, default aiming to closest target
+      aimMode: count > 1 ? 'nearest' : prev.aimMode,
+    }));
+    if (selectedConfigPlayer >= count) {
+      setSelectedConfigPlayer(0);
+    }
+  };
+
+  const handleAimModeChange = (mode: AimMode) => {
+    setSettings((prev) => ({
+      ...prev,
+      aimMode: mode,
+    }));
+  };
+
+  const handleDurationChange = (minutes: number) => {
+    setSettings((prev) => ({
+      ...prev,
+      durationMinutes: minutes,
+    }));
+  };
+
+  const handlePlayerColorChange = (playerIndex: number, colorId: PlayerColorId) => {
+    setSettings((prev) => ({
+      ...prev,
+      players: prev.players.map((p, idx) =>
+        idx === playerIndex ? { ...p, colorId } : p
+      ),
+    }));
+  };
+
+  const handleResetDefaults = () => {
+    setListeningKey(null);
+    setSelectedConfigPlayer(0);
+    setSettings(getDefaultSettings());
+  };
+
   const isPlaying = hud.status === 'PLAYING';
+  const isCoop = hud.players.length > 1;
+  const activePlayerConfig = settings.players[selectedConfigPlayer] ?? settings.players[0];
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#05070a] touch-none select-none">
@@ -273,21 +382,58 @@ export default function App() {
         }}
         onContextMenu={(e) => e.preventDefault()}
         className={`pixel-canvas block w-full h-full touch-none ${
-          isPlaying && !isMobile ? 'cursor-none' : 'cursor-default'
+          isPlaying && !isMobile && settings.aimMode === 'mouse' && settings.playerCount === 1
+            ? 'cursor-none'
+            : 'cursor-default'
         }`}
       />
 
-      {/* Minimalist Top-Left HUD: Hearts + Campfire Level + 3-Item Pips + Carried Logs */}
+      {/* Minimalist Top-Left HUD */}
       {hud.status !== 'TITLE' && (
-        <div className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2.5">
-          <div className="flex items-center gap-1.5" aria-label={`Vida ${hud.hp} de ${hud.maxHp}`}>
-            {Array.from({ length: hud.maxHp }).map((_, i) => (
-              <PixelHeart key={i} filled={i < hud.hp} />
-            ))}
-          </div>
+        <div className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2">
+          {/* Solo 1P hearts */}
+          {!isCoop && hud.players[0] && (
+            <div className="flex items-center gap-1.5" aria-label={`Vida ${hud.players[0].hp} de ${hud.players[0].maxHp}`}>
+              {Array.from({ length: hud.players[0].maxHp }).map((_, i) => (
+                <PixelHeart key={i} filled={i < hud.players[0].hp} />
+              ))}
+            </div>
+          )}
 
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1.5" aria-label={`Luz da fogueira nível ${hud.fireLevel} de 7`}>
+          {/* Co-op compact per-player colored hearts */}
+          {isCoop && (
+            <div className="flex flex-col gap-1">
+              {hud.players.map((pl) => {
+                const theme = PLAYER_COLORS[pl.colorId] ?? PLAYER_COLORS.red;
+                return (
+                  <div
+                    key={pl.id}
+                    className={`flex items-center gap-1.5 ${pl.alive ? '' : 'opacity-45'}`}
+                  >
+                    <span
+                      className="font-pixel-display text-[9px] leading-none drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]"
+                      style={{ color: theme.uiHex }}
+                    >
+                      J{pl.id}
+                    </span>
+                    <div className="flex items-center gap-0.5">
+                      {Array.from({ length: pl.maxHp }).map((_, i) => (
+                        <PixelHeart key={i} filled={i < pl.hp} small />
+                      ))}
+                    </div>
+                    {pl.carriedItems > 0 && (
+                      <span className="font-pixel-ui text-[10px] leading-none text-[#f2d08a] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ml-1">
+                        ×{pl.carriedItems}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2.5 mt-0.5">
+            <div className="flex items-center gap-1.5" aria-label={`Luz da fogueira nível ${hud.fireLevel} de 6`}>
               <PixelFlame level={hud.fireLevel} />
               <span className="font-pixel-display text-[13px] leading-none text-[#ffcf70] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
                 {hud.fireLevel}
@@ -306,12 +452,11 @@ export default function App() {
               ))}
             </div>
 
-            {/* Carried items awaiting 20-frame campfire collision deposit */}
-            {hud.carriedItems > 0 && (
-              <div className="flex items-center gap-1 ml-1" aria-label={`${hud.carriedItems} itens coletados`}>
+            {!isCoop && hud.players[0]?.carriedItems > 0 && (
+              <div className="flex items-center gap-1 ml-1" aria-label={`${hud.players[0].carriedItems} itens coletados`}>
                 <PixelLogIcon />
                 <span className="font-pixel-ui text-[12px] leading-none text-[#f2d08a] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                  ×{hud.carriedItems}
+                  ×{hud.players[0].carriedItems}
                 </span>
               </div>
             )}
@@ -351,10 +496,9 @@ export default function App() {
         )}
       </div>
 
-      {/* Mobile Touch Controls (shown only on mobile/touch screens during active play) */}
+      {/* Mobile Touch Controls */}
       {isMobile && isPlaying && (
         <>
-          {/* Left Pixel D-Pad */}
           <div
             ref={dpadRef}
             onPointerDown={(e) => {
@@ -406,7 +550,6 @@ export default function App() {
             <div />
           </div>
 
-          {/* Right Shoot Button */}
           <button
             type="button"
             onPointerDown={(e) => {
@@ -441,35 +584,48 @@ export default function App() {
       )}
 
       {/* Title Screen Overlay */}
-      {hud.status === 'TITLE' && (
+      {hud.status === 'TITLE' && !showSettings && (
         <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center bg-black/25">
           <div className="flex flex-col items-center max-w-md">
             <h1 className="font-pixel-display text-[26px] sm:text-[36px] leading-tight text-[#ffcf70] drop-shadow-[0_4px_0_#240e04]">
               MIDNIGHT GUYS
             </h1>
             <p className="mt-4 font-pixel-ui text-[13px] sm:text-[14px] text-[#ded6c3] drop-shadow-[0_2px_0_rgba(0,0,0,0.9)]">
-              Leve lenha à fogueira até 06AM
+              Leve lenha e restos à fogueira até 06AM
             </p>
 
-            <button
-              type="button"
-              onClick={() => engineRef.current?.startNewGame()}
-              className="mt-8 px-8 py-3.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[14px] tracking-wide pixel-btn cursor-pointer whitespace-nowrap"
-            >
-              JOGAR
-            </button>
+            <div className="mt-8 flex flex-col gap-3 w-full max-w-[240px]">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.startNewGame()}
+                className="w-full px-8 py-3.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[14px] tracking-wide pixel-btn cursor-pointer whitespace-nowrap"
+              >
+                JOGAR
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSettings(true)}
+                className="w-full px-6 py-2.5 bg-[#181c26]/90 text-[#d6d0c0] hover:text-white font-pixel-ui text-[12px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+              >
+                CONFIGURAÇÕES
+              </button>
+            </div>
 
-            <p className="mt-7 font-pixel-ui text-[11px] text-[#9b9589] tracking-wide drop-shadow-[0_2px_0_rgba(0,0,0,0.9)]">
-              {isMobile ? 'D-PAD · TOQUE MIRA · ATIRAR' : 'WASD · MOUSE · CLIQUE · ESC PAUSA'}
+            <p className="mt-6 font-pixel-ui text-[11px] text-[#9b9589] tracking-wide drop-shadow-[0_2px_0_rgba(0,0,0,0.9)]">
+              {settings.playerCount > 1
+                ? `CO-OP ${settings.playerCount}P · ${settings.durationMinutes} MIN`
+                : isMobile
+                  ? `D-PAD · ATIRAR · ${settings.durationMinutes} MIN`
+                  : `${settings.aimMode === 'mouse' ? 'MOUSE' : 'ALVO PRÓXIMO'} · ${settings.durationMinutes} MIN · ESC PAUSA`}
             </p>
           </div>
         </div>
       )}
 
       {/* Pause Overlay */}
-      {hud.status === 'PAUSED' && (
+      {hud.status === 'PAUSED' && !showSettings && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/60 px-6">
-          <div className="bg-[#181c26] px-8 py-7 pixel-box flex flex-col items-center text-center min-w-[260px]">
+          <div className="bg-[#181c26] px-8 py-7 pixel-box flex flex-col items-center text-center min-w-[270px]">
             <h2 className="font-pixel-display text-[18px] text-[#f5efe0]">PAUSADO</h2>
             <div className="mt-6 flex flex-col gap-3 w-full">
               <button
@@ -481,12 +637,229 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setShowSettings(true)}
+                className="w-full px-6 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-ui text-[12px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+              >
+                CONFIGURAÇÕES
+              </button>
+              <button
+                type="button"
                 onClick={() => engineRef.current?.startNewGame()}
                 className="w-full px-6 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-ui text-[12px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
               >
                 REINICIAR
               </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.returnToTitle()}
+                className="w-full px-6 py-2 bg-[#141720] text-[#9fa6b8] hover:text-white font-pixel-ui text-[11px] border-2 border-[#2a3040] cursor-pointer whitespace-nowrap"
+              >
+                MENU INICIAL
+              </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Settings Screen Modal */}
+      {showSettings && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/75 px-4 py-4 overflow-y-auto">
+          <div className="bg-[#181c26] px-5 sm:px-7 py-5 pixel-box w-full max-w-[540px] flex flex-col gap-4">
+            <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-3">
+              <h2 className="font-pixel-display text-[14px] sm:text-[16px] text-[#ffcf70]">
+                CONFIGURAÇÕES
+              </h2>
+              <button
+                type="button"
+                onClick={handleResetDefaults}
+                className="font-pixel-ui text-[11px] text-[#9fa6b8] hover:text-white cursor-pointer whitespace-nowrap"
+              >
+                PADRÃO
+              </button>
+            </div>
+
+            {/* Co-op Player Count */}
+            <div className="flex flex-col gap-1.5">
+              <span className="font-pixel-ui text-[11px] text-[#b8b2a2]">
+                JOGADORES (CO-OP)
+              </span>
+              <div className="grid grid-cols-4 gap-2">
+                {([1, 2, 3, 4] as const).map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    onClick={() => handlePlayerCountChange(count)}
+                    className={`py-2 font-pixel-display text-[11px] border-2 cursor-pointer whitespace-nowrap ${
+                      settings.playerCount === count
+                        ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                        : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                    }`}
+                  >
+                    {count === 1 ? '1 JOG' : `${count} JOG`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Aim Mode */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-pixel-ui text-[11px] text-[#b8b2a2]">MIRA</span>
+                {settings.playerCount > 1 && (
+                  <span className="font-pixel-ui text-[10px] text-[#ffcf70]">
+                    Co-op usa alvo próximo
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={settings.playerCount > 1}
+                  onClick={() => handleAimModeChange('mouse')}
+                  className={`py-2 font-pixel-ui text-[12px] border-2 whitespace-nowrap ${
+                    settings.playerCount > 1
+                      ? 'bg-[#10131a] border-[#242938] text-[#555c70] cursor-not-allowed'
+                      : settings.aimMode === 'mouse'
+                        ? 'bg-[#d9531e] border-[#ffaa5e] text-white cursor-pointer'
+                        : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white cursor-pointer'
+                  }`}
+                >
+                  MOUSE
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAimModeChange('nearest')}
+                  className={`py-2 font-pixel-ui text-[12px] border-2 cursor-pointer whitespace-nowrap ${
+                    settings.aimMode === 'nearest' || settings.playerCount > 1
+                      ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                      : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                  }`}
+                >
+                  ALVO PRÓXIMO
+                </button>
+              </div>
+            </div>
+
+            {/* Match Duration */}
+            <div className="flex flex-col gap-1.5">
+              <span className="font-pixel-ui text-[11px] text-[#b8b2a2]">
+                DURAÇÃO DA PARTIDA
+              </span>
+              <div className="grid grid-cols-5 gap-1.5">
+                {DURATION_OPTIONS.map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => handleDurationChange(mins)}
+                    className={`py-2 font-pixel-ui text-[11px] border-2 cursor-pointer whitespace-nowrap ${
+                      settings.durationMinutes === mins
+                        ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                        : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                    }`}
+                  >
+                    {mins}m
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Per-Player Color & Keybind Mapping */}
+            <div className="flex flex-col gap-2 border-t-2 border-[#2a3040] pt-3">
+              <div className="flex items-center gap-1.5">
+                {Array.from({ length: settings.playerCount }).map((_, idx) => {
+                  const cfg = settings.players[idx];
+                  const theme = PLAYER_COLORS[cfg.colorId] ?? PLAYER_COLORS.red;
+                  return (
+                    <button
+                      key={cfg.id}
+                      type="button"
+                      onClick={() => {
+                        setListeningKey(null);
+                        setSelectedConfigPlayer(idx);
+                      }}
+                      className={`flex-1 py-1.5 px-2 font-pixel-display text-[10px] border-2 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                        selectedConfigPlayer === idx
+                          ? 'bg-[#262c3d] border-[#ffcf70] text-white'
+                          : 'bg-[#12151e] border-[#2e3447] text-[#9fa6b8] hover:text-white'
+                      }`}
+                    >
+                      <span
+                        className="inline-block w-2.5 h-2.5 border border-black"
+                        style={{ backgroundColor: theme.uiHex }}
+                      />
+                      J{cfg.id}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Color Picker for Selected Player */}
+              <div className="flex items-center justify-between gap-2 mt-1">
+                <span className="font-pixel-ui text-[11px] text-[#b8b2a2]">COR</span>
+                <div className="flex items-center gap-2">
+                  {PLAYER_COLOR_LIST.map((theme) => {
+                    const selected = activePlayerConfig.colorId === theme.id;
+                    return (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        aria-label={`Cor ${theme.label}`}
+                        onClick={() => handlePlayerColorChange(selectedConfigPlayer, theme.id)}
+                        className={`w-6 h-6 border-2 cursor-pointer ${
+                          selected ? 'border-white scale-110' : 'border-[#12151e] opacity-80 hover:opacity-100'
+                        }`}
+                        style={{ backgroundColor: theme.uiHex }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Keybind Mapper for Selected Player */}
+              <div className="grid grid-cols-5 gap-1.5 mt-1">
+                {KEY_ACTION_LABELS.map(({ field, label }) => {
+                  const isListening =
+                    listeningKey?.playerIndex === selectedConfigPlayer &&
+                    listeningKey?.field === field;
+                  const code = activePlayerConfig.keys[field];
+                  return (
+                    <button
+                      key={field}
+                      type="button"
+                      onClick={() =>
+                        setListeningKey({ playerIndex: selectedConfigPlayer, field })
+                      }
+                      className={`py-2 px-1 flex flex-col items-center gap-1 border-2 cursor-pointer ${
+                        isListening
+                          ? 'bg-[#d9531e] border-[#ffd480] text-white'
+                          : 'bg-[#12151e] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
+                      }`}
+                    >
+                      <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">{label}</span>
+                      <span className="font-pixel-display text-[9px] leading-none truncate max-w-full">
+                        {isListening ? '...' : formatKeyCode(code)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {listeningKey && (
+                <p className="font-pixel-ui text-[10px] text-[#ffcf70] text-center">
+                  Pressione qualquer tecla (ESC cancela)
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setListeningKey(null);
+                setShowSettings(false);
+              }}
+              className="mt-1 w-full py-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
+            >
+              PRONTO
+            </button>
           </div>
         </div>
       )}
@@ -497,18 +870,27 @@ export default function App() {
           <div className="bg-[#181c26] px-8 py-7 pixel-box flex flex-col items-center text-center min-w-[290px]">
             <h2 className="font-pixel-display text-[20px] text-[#ffd466]">06:00 AM</h2>
             <p className="mt-3 font-pixel-ui text-[13px] text-[#ded6c3]">
-              Você sobreviveu à noite
+              {isCoop ? 'O grupo sobreviveu à noite' : 'Você sobreviveu à noite'}
             </p>
             <div className="mt-4 font-pixel-ui text-[12px] text-[#9fa6b8]">
               {hud.kills} zumbis · {hud.itemsCollected} itens
             </div>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.startNewGame()}
-              className="mt-6 px-7 py-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
-            >
-              JOGAR NOVAMENTE
-            </button>
+            <div className="mt-6 flex flex-col gap-2.5 w-full">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.startNewGame()}
+                className="px-7 py-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
+              >
+                JOGAR NOVAMENTE
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.returnToTitle()}
+                className="px-6 py-2 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-ui text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+              >
+                MENU INICIAL
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -524,13 +906,22 @@ export default function App() {
             <div className="mt-4 font-pixel-ui text-[12px] text-[#9fa6b8]">
               {hud.kills} zumbis · {hud.itemsCollected} itens
             </div>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.startNewGame()}
-              className="mt-6 px-7 py-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
-            >
-              JOGAR NOVAMENTE
-            </button>
+            <div className="mt-6 flex flex-col gap-2.5 w-full">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.startNewGame()}
+                className="px-7 py-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
+              >
+                JOGAR NOVAMENTE
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.returnToTitle()}
+                className="px-6 py-2 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-ui text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+              >
+                MENU INICIAL
+              </button>
+            </div>
           </div>
         </div>
       )}
