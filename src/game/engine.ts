@@ -1,5 +1,10 @@
 import { soundEngine } from './audio';
-import { getDefaultSettings, PLAYER_COLORS } from './settings';
+import {
+  getDefaultSettings,
+  MODIFIER_BY_ID,
+  PLAYER_COLORS,
+  ZOMBIE_SCORE_VALUES,
+} from './settings';
 import {
   buildGroundCanvas,
   drawBullet,
@@ -11,11 +16,17 @@ import {
   drawObstacle,
   drawParticle,
   drawPlayer,
+  drawScoutZombieSense,
   drawWoodpile,
   drawZombie,
   PixelLightRenderer,
 } from './sprites';
+import { appendRecentRun, loadMetaProgression, recordMetaProgression } from './storage';
 import {
+  AchievementId,
+  ArenaPreset,
+  ArenaPresetLayout,
+  AshesBreakdown,
   Bullet,
   DropItem,
   DropKind,
@@ -27,10 +38,14 @@ import {
   GameStatus,
   HudSnapshot,
   LightPulse,
+  MatchAward,
+  ModifierId,
   NightPhaseId,
   Obstacle,
   Particle,
   Player,
+  PlayerMatchSummary,
+  TalentId,
   Zombie,
 } from './types';
 
@@ -53,7 +68,8 @@ const MAX_BRANCHES = 3;
 
 const TREE_CHOP_DURATION = 2.5;
 const CHOP_HIT_INTERVAL = 0.5;
-const TRUNK_SPEED_PENALTY = 0.7; // -30% speed
+const TRUNK_SPEED_PENALTY = 0.7; // -30% speed with 1 trunk
+const TWO_TRUNK_SPEED_PENALTY = 0.45; // slow walk with 2 trunks (Lenhador)
 
 const EMBER_PULSE_RADIUS = 120;
 const EMBER_BURN_DURATION = 3.0;
@@ -67,6 +83,9 @@ const DARK_UNLIT_PLAYER_RADIUS = 14;
 const AUTO_TORCH_DELAY = 0.7;
 const REKINDLE_TORCH_DURATION = 5.0;
 const REVIVE_DURATION = 5.0;
+const SQUIRE_REVIVE_DURATION = 1.5;
+const SACRIFICE_HOLD_DURATION = 1.5;
+const MELEE_STUN_DURATION = 1.0;
 const DARKNESS_DEFEAT_LIMIT = 90.0;
 const CAMPFIRE_GUARD_RADIUS = 56;
 
@@ -75,6 +94,8 @@ const MAX_GROUND_BRANCHES = 5;
 const RARE_EMBER_SPAWN_INTERVAL = 52.0;
 const TORCH_SPAWN_INTERVAL = 42.0;
 const AUTO_AIM_MAX_RANGE = 240;
+
+const ALL_TALENTS: TalentId[] = ['lumberjack', 'igniter', 'scout', 'squire'];
 
 export interface NightMilestone {
   startHourIndex: number; // 0=21h, 2=23h, 4=01h, 6=03h, 8=05h
@@ -134,6 +155,9 @@ export class GameEngine {
 
   private settings: GameSettings;
   private status: GameStatus = 'TITLE';
+  private activePlayerCount: 1 | 2 | 3 | 4 = 1;
+  private activeModifiers: ModifierId[] = [];
+  private activeMatchMode: 'solo' | 'coop' | 'custom' = 'solo';
   private players: Player[] = [];
   private zombies: Zombie[] = [];
   private bullets: Bullet[] = [];
@@ -155,13 +179,26 @@ export class GameEngine {
   private woodpileFuel = 0;
   private blueFlameTimer = 0;
   private extinguishedTimer = 0;
+  private totalExtinguishedSeconds = 0;
   private darknessDefeatTimer = 0;
   private autoTorchTriggered = false;
   private gameOverReason: 'fallen' | 'darkness' | null = null;
 
   private itemsCollected = 0;
   private kills = 0;
+  private totalShotsFired = 0;
+  private totalTreesChopped = 0;
+  private totalSacrifices = 0;
+  private totalFuelDelivered = 0;
+  private fedAboveSmall = false;
+  private lastFireOutBlamePlayerId: number | null = null;
+  private totalAshes = loadMetaProgression().totalAshes;
+  private lastMatchSummary: HudSnapshot['lastMatchSummary'] = null;
+
   private mapSeed = Math.floor(Math.random() * 1000000) + 1;
+  private activePresetId: string | null = null;
+  private activeArenaName: string | null = null;
+  private runRecorded = false;
 
   private spawnTimer = 1.6;
   private branchSpawnTimer = 9.0;
@@ -176,6 +213,7 @@ export class GameEngine {
   private wavePostSpawnWait = 0;
   private nextEntityId = 1;
   private screenShake = 0;
+  private singleSpawnGateIndex = 0;
 
   // Level Editor / Map Layout State
   public editorCampfire = { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 };
@@ -221,6 +259,7 @@ export class GameEngine {
     this.width = ARENA_WIDTH;
     this.height = ARENA_HEIGHT;
     this.settings = initialSettings;
+    this.activePlayerCount = initialSettings.playerCount;
     this.roundDurationSeconds = Math.max(60, initialSettings.durationMinutes * 60);
     this.onHudUpdate = onHudUpdate;
     this.players = this.createInitialPlayers();
@@ -228,9 +267,22 @@ export class GameEngine {
     this.pushHud(true);
   }
 
+  private hasModifier(id: ModifierId): boolean {
+    return this.activeModifiers.includes(id);
+  }
+
+  private isFriendlyFireActive(): boolean {
+    return this.settings.friendlyFire || this.hasModifier('friendly_fire');
+  }
+
+  private isCoopSession(): boolean {
+    return this.activePlayerCount > 1;
+  }
+
   public applySettings(next: GameSettings) {
     this.settings = next;
     if (this.status === 'TITLE') {
+      this.activePlayerCount = next.playerCount;
       this.roundDurationSeconds = Math.max(60, next.durationMinutes * 60);
       this.players = this.createInitialPlayers();
     } else {
@@ -242,14 +294,53 @@ export class GameEngine {
     this.pushHud(true);
   }
 
-  public enterEditorMode() {
+  public enterEditorMode(preset?: ArenaPreset) {
     this.status = 'EDITOR';
     this.clearInputs();
-    this.loadDefaultEditorMap();
+    if (preset) {
+      this.loadPresetLayout(preset);
+    } else {
+      this.loadDefaultEditorMap();
+    }
     this.pushHud(true);
   }
 
+  public exportPresetLayout(): ArenaPresetLayout {
+    return {
+      campfire: { ...this.editorCampfire },
+      woodpile: this.editorWoodpile ? { ...this.editorWoodpile } : null,
+      playerSpawns: this.editorPlayerSpawns.map((p) => ({ ...p })),
+      zombieSpawns: this.editorZombieSpawns.map((z) => ({ ...z })),
+      gnawers: this.editorGnawers.map((g) => ({ ...g })),
+      obstacles: this.editorObstacles.map((o) => ({ ...o })),
+      items: this.editorItems.map((it) => ({ ...it })),
+      mapSeed: this.mapSeed,
+    };
+  }
+
+  public loadPresetLayout(preset: ArenaPreset) {
+    const l = preset.layout;
+    this.mapSeed = l.mapSeed || 1;
+    this.activePresetId = preset.id;
+    this.activeArenaName = preset.name;
+    this.editorCampfire = { ...l.campfire };
+    this.editorWoodpile = l.woodpile ? { ...l.woodpile } : null;
+    this.editorPlayerSpawns = l.playerSpawns.length > 0 ? l.playerSpawns.map((p) => ({ ...p })) : [{ id: 1, x: this.width / 2, y: this.height / 2 + 30 }];
+    this.editorZombieSpawns = (l.zombieSpawns || []).map((z) => ({ ...z }));
+    this.editorGnawers = (l.gnawers || []).map((g) => ({ ...g }));
+    this.editorObstacles = (l.obstacles || []).map((o) => ({ ...o }));
+    this.editorItems = (l.items || []).map((it) => ({ ...it }));
+    this.buildArenaFromEditor();
+  }
+
+  public startPresetMatch(preset: ArenaPreset) {
+    this.loadPresetLayout(preset);
+    this.startCustomGame(preset.id, preset.name);
+  }
+
   public generateProceduralEditorMap() {
+    this.activePresetId = null;
+    this.activeArenaName = 'Mapa Procedural';
     this.mapSeed = Math.floor(Math.random() * 1000000) + 1;
     const cx = this.width / 2;
     const cy = this.height / 2;
@@ -388,6 +479,8 @@ export class GameEngine {
   }
 
   public clearEditorMap() {
+    this.activePresetId = null;
+    this.activeArenaName = 'Arena Personalizada';
     const cx = this.width / 2;
     const cy = this.height / 2;
     this.editorCampfire = { x: cx, y: cy };
@@ -583,21 +676,77 @@ export class GameEngine {
     this.groundCanvas = buildGroundCanvas(this.width, this.height, this.obstacles, this.mapSeed);
   }
 
-  public startCustomGame() {
+  public startCustomGame(
+    presetId: string | null = this.activePresetId,
+    arenaName: string | null = this.activeArenaName
+  ) {
+    const count = this.settings.playerCount;
+    const modifiers = count > 1 ? [...this.settings.selectedModifiers].slice(0, 3) : [];
+    this.activeMatchMode = 'custom';
+    this.startMatchInternal(presetId, arenaName ?? 'Arena Personalizada', count, modifiers);
+  }
+
+  public startSoloGame() {
+    this.generateProceduralEditorMap();
+    this.activeMatchMode = 'solo';
+    this.startMatchInternal(null, 'Mapa Procedural (Solo)', 1, []);
+  }
+
+  public startCoopGame(playerCount?: 2 | 3 | 4) {
+    const chosen = playerCount ?? (this.settings.playerCount > 1 ? (this.settings.playerCount as 2 | 3 | 4) : 2);
+    const modifiers = [...this.settings.selectedModifiers].slice(0, 3);
+    this.generateProceduralEditorMap();
+    this.activeMatchMode = 'coop';
+    this.startMatchInternal(null, `Mapa Procedural (${chosen}P Co-op)`, chosen, modifiers);
+  }
+
+  public restartCurrentMode() {
+    if (this.activeMatchMode === 'solo') {
+      this.startSoloGame();
+    } else if (this.activeMatchMode === 'coop') {
+      this.startCoopGame(this.activePlayerCount >= 2 ? (this.activePlayerCount as 2 | 3 | 4) : 2);
+    } else {
+      this.startCustomGame(this.activePresetId, this.activeArenaName);
+    }
+  }
+
+  private startMatchInternal(
+    presetId: string | null,
+    arenaName: string,
+    playerCount: 1 | 2 | 3 | 4,
+    modifiers: ModifierId[]
+  ) {
     soundEngine.unlock();
-    this.roundDurationSeconds = Math.max(60, this.settings.durationMinutes * 60);
+    this.activePresetId = presetId;
+    this.activeArenaName = arenaName;
+    this.activePlayerCount = playerCount;
+    this.activeModifiers = modifiers;
+    this.runRecorded = false;
+    this.lastMatchSummary = null;
+
+    // Long night modifier: 90s per game hour (810s total for 9 hours)
+    this.roundDurationSeconds = this.hasModifier('long_night')
+      ? 9 * 90
+      : Math.max(60, this.settings.durationMinutes * 60);
     this.status = 'PLAYING';
     this.gameOverReason = null;
 
-    const count = this.settings.playerCount;
+    const useTalents = this.settings.talentsEnabled && playerCount > 1;
     const list: Player[] = [];
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < playerCount; i++) {
       const cfg = this.settings.players[i] ?? getDefaultSettings().players[i];
       const spawn = this.editorPlayerSpawns[i] ?? this.editorPlayerSpawns[0] ?? { x: this.width / 2, y: this.height / 2 };
-      list.push(this.createPlayerInstance(i + 1, cfg.colorId, spawn.x + i * 8, spawn.y));
+      const resolvedTalent: TalentId | null = !useTalents
+        ? null
+        : cfg.talent === 'random'
+          ? ALL_TALENTS[Math.floor(Math.random() * ALL_TALENTS.length)]
+          : cfg.talent;
+      list.push(this.createPlayerInstance(i + 1, cfg.colorId, spawn.x + i * 8, spawn.y, resolvedTalent));
     }
     this.players = list;
     this.prevActionDown.clear();
+
+    const zombieSpeedMult = this.hasModifier('fast_zombies') ? 1.25 : 1.0;
 
     // Only spawn gnawers if manually placed in Build Mode
     this.zombies = this.editorGnawers.map((g) => ({
@@ -608,7 +757,7 @@ export class GameEngine {
       vx: 0,
       vy: 0,
       hp: 2,
-      speed: 38,
+      speed: 38 * zombieSpeedMult,
       walkPhase: Math.random() * Math.PI * 2,
       hitFlash: 0,
       knockX: 0,
@@ -622,6 +771,7 @@ export class GameEngine {
       repelOriginY: 0,
       stolenFuel: 0,
       emergeTimer: 0,
+      lastHitByPlayerId: null,
     }));
 
     this.bullets = [];
@@ -629,14 +779,17 @@ export class GameEngine {
     this.floatingTexts = [];
     this.lightPulses = [];
 
-    this.items = this.editorItems.map((it) => ({
-      id: this.nextEntityId++,
-      x: it.x,
-      y: it.y,
-      kind: it.kind,
-      bobPhase: Math.random() * Math.PI * 2,
-      life: 55,
-    }));
+    const noTorches = this.hasModifier('no_torches');
+    this.items = this.editorItems
+      .filter((it) => !(noTorches && it.kind === 'torch'))
+      .map((it) => ({
+        id: this.nextEntityId++,
+        x: it.x,
+        y: it.y,
+        kind: it.kind,
+        bobPhase: Math.random() * Math.PI * 2,
+        life: 55,
+      }));
 
     this.roundElapsed = 0;
     this.dawnFactor = 0;
@@ -644,11 +797,19 @@ export class GameEngine {
     this.woodpileFuel = this.editorWoodpile ? 16 : 0;
     this.blueFlameTimer = 0;
     this.extinguishedTimer = 0;
+    this.totalExtinguishedSeconds = 0;
     this.darknessDefeatTimer = 0;
     this.autoTorchTriggered = false;
 
     this.itemsCollected = 0;
     this.kills = 0;
+    this.totalShotsFired = 0;
+    this.totalTreesChopped = 0;
+    this.totalSacrifices = 0;
+    this.totalFuelDelivered = 0;
+    this.fedAboveSmall = false;
+    this.lastFireOutBlamePlayerId = null;
+
     this.completedHordes = 0;
     this.waveBreakTimer = 0;
     this.currentWaveHordeIndex = 0;
@@ -665,25 +826,40 @@ export class GameEngine {
     this.virtualMoveY = 0;
     this.virtualActionDown = false;
     this.activeZombieSpawnIndex = 0;
+    this.singleSpawnGateIndex = Math.floor(
+      Math.random() * Math.max(1, this.editorZombieSpawns.length || 4)
+    );
 
     this.buildArenaFromEditor();
     this.pushHud(true);
   }
 
-  private createPlayerInstance(id: number, colorId: Player['colorId'], x: number, y: number): Player {
+  private createPlayerInstance(
+    id: number,
+    colorId: Player['colorId'],
+    x: number,
+    y: number,
+    activeTalent: TalentId | null = null
+  ): Player {
+    const maxHp = activeTalent === 'squire' ? 6 : 5;
     return {
       id,
       colorId,
+      activeTalent,
       x,
       y,
       vx: 0,
       vy: 0,
-      hp: 5,
-      maxHp: 5,
+      knockVx: 0,
+      knockVy: 0,
+      stunTimer: 0,
+      hp: maxHp,
+      maxHp,
       alive: true,
       downed: false,
       eliminated: false,
       reviveProgress: 0,
+      sacrificeProgress: 0,
       carryingPlayerId: null,
       carriedByPlayerId: null,
       aimAngle: -Math.PI / 2,
@@ -694,42 +870,62 @@ export class GameEngine {
       walkPhase: 0,
       recoilOffset: 0,
       carriedBranches: 0,
-      carryingTrunk: false,
+      carriedTrunks: 0,
       pocketEmbers: 0,
-      pocketTorches: 1,
+      pocketTorches: this.hasModifier('no_torches') ? 0 : 1,
       torchActive: false,
       torchTimer: 0,
       torchAttackCooldown: 0,
       torchSwingTimer: 0,
       rekindleProgress: 0,
       axeSwingTimer: 0,
+      meleeHitCooldown: 0,
       chopTickTimer: 0,
       feedFrames: 0,
       woodpileCooldown: 0,
+      lastFriendlyHitByPlayerId: null,
+      score: 0,
+      kills: 0,
+      fuelDelivered: 0,
+      treesChopped: 0,
+      revives: 0,
+      rekindles: 0,
+      downedCount: 0,
+      friendlyFireKills: 0,
+      friendlyFireDamage: 0,
+      sacrificedTeammates: 0,
+      idleNearFireSeconds: 0,
     };
   }
 
   private createInitialPlayers(): Player[] {
     const cx = this.width / 2;
     const cy = this.height / 2;
-    const count = this.settings.playerCount;
+    const count = this.activePlayerCount;
     const list: Player[] = [];
     for (let i = 0; i < count; i++) {
       const cfg = this.settings.players[i] ?? getDefaultSettings().players[i];
+      const talent: TalentId | null =
+        !this.settings.talentsEnabled || count <= 1
+          ? null
+          : cfg.talent === 'random'
+            ? null
+            : cfg.talent;
       list.push(
-        this.createPlayerInstance(i + 1, cfg.colorId, cx + (i === 0 ? 0 : i === 1 ? -24 : 24), cy + 30)
+        this.createPlayerInstance(i + 1, cfg.colorId, cx + (i === 0 ? 0 : i === 1 ? -24 : 24), cy + 30, talent)
       );
     }
     return list;
   }
 
   public startNewGame() {
-    this.generateProceduralEditorMap();
-    this.startCustomGame();
+    this.startSoloGame();
   }
 
   public returnToTitle() {
     this.status = 'TITLE';
+    this.activeModifiers = [];
+    this.activePlayerCount = this.settings.playerCount;
     this.zombies = [];
     this.bullets = [];
     this.items = [];
@@ -783,7 +979,20 @@ export class GameEngine {
     }
   }
 
+  public triggerMobileDropItem() {
+    const p1 = this.players[0];
+    if (p1 && p1.alive && p1.stunTimer <= 0 && this.status === 'PLAYING') {
+      this.dropOrPassItem(p1);
+    }
+  }
+
+  private getPlayerTorchDuration(p: Player): number {
+    return p.activeTalent === 'igniter' ? TORCH_DURATION * 1.3 : TORCH_DURATION;
+  }
+
   private togglePlayerTorch(p: Player) {
+    if (this.hasModifier('no_torches')) return;
+
     if (p.torchActive) {
       p.torchActive = false;
       p.rekindleProgress = 0;
@@ -797,7 +1006,7 @@ export class GameEngine {
       this.pushHud(true);
     } else if (p.pocketTorches > 0) {
       p.pocketTorches -= 1;
-      p.torchTimer = TORCH_DURATION;
+      p.torchTimer = this.getPlayerTorchDuration(p);
       p.torchActive = true;
       soundEngine.playPickup(2);
       this.pushHud(true);
@@ -819,13 +1028,16 @@ export class GameEngine {
         for (let i = 0; i < this.players.length; i++) {
           const p = this.players[i];
           const cfg = this.settings.players[i];
-          if (!p.alive || !cfg) continue;
+          if (!p.alive || p.stunTimer > 0 || !cfg) continue;
 
           if (cfg.keys.useEmber === code && p.pocketEmbers > 0) {
             this.activatePocketEmber(p);
           }
           if (cfg.keys.useTorch === code) {
             this.togglePlayerTorch(p);
+          }
+          if (cfg.keys.dropItem === code) {
+            this.dropOrPassItem(p);
           }
         }
       }
@@ -876,14 +1088,17 @@ export class GameEngine {
       players: this.players.map((p) => ({
         id: p.id,
         colorId: p.colorId,
+        activeTalent: p.activeTalent,
         hp: p.hp,
         maxHp: p.maxHp,
         alive: p.alive,
         downed: p.downed,
         eliminated: p.eliminated,
+        stunned: p.stunTimer > 0,
+        score: p.score,
         carryingPlayerId: p.carryingPlayerId,
         carriedBranches: p.carriedBranches,
-        carryingTrunk: p.carryingTrunk,
+        carriedTrunks: p.carriedTrunks,
         pocketEmbers: p.pocketEmbers,
         pocketTorches: p.pocketTorches,
         torchActive: p.torchActive,
@@ -902,9 +1117,15 @@ export class GameEngine {
       nightPhase: getNightPhase(hourIdx),
       completedHordes: this.completedHordes,
       waveBreakActive: this.waveBreakTimer > 0,
+      talentsEnabled: this.settings.talentsEnabled && this.activePlayerCount > 1,
+      friendlyFire: this.isFriendlyFireActive(),
+      activeModifiers: [...this.activeModifiers],
+      activeArenaName: this.activeArenaName,
       kills: this.kills,
       itemsCollected: this.itemsCollected,
       muted: soundEngine.muted,
+      totalAshes: this.totalAshes,
+      lastMatchSummary: this.lastMatchSummary,
     });
   }
 
@@ -952,12 +1173,28 @@ export class GameEngine {
     // Continuous Campfire Fuel Consumption (scales faster as night progresses: 1.0x -> 1.75x)
     const progress = Math.max(0, Math.min(1, this.roundElapsed / this.roundDurationSeconds));
     const prevStage = getFireStage(this.fireFuel).id;
+    const prevFuel = this.fireFuel;
     const timeBurnMod = 1 + progress * 0.75;
-    const playerMod = 1 + (this.settings.playerCount - 1) * 0.25;
+    const playerMod = 1 + (this.activePlayerCount - 1) * 0.25;
     const consumptionRate = BASE_FUEL_CONSUMPTION * timeBurnMod * playerMod;
 
     if (this.fireFuel > 0) {
       this.fireFuel = Math.max(0, this.fireFuel - consumptionRate * clampedDt);
+      if (prevFuel > 0 && this.fireFuel <= 0) {
+        // Track who was closest to the campfire when it went out ("Pavio curto")
+        let closestId: number | null = null;
+        let closestD2 = Infinity;
+        for (const pl of this.players) {
+          if (!pl.alive) continue;
+          const d2 = (pl.x - this.editorCampfire.x) ** 2 + (pl.y - this.editorCampfire.y) ** 2;
+          if (d2 < closestD2) {
+            closestD2 = d2;
+            closestId = pl.id;
+          }
+        }
+        this.lastFireOutBlamePlayerId = closestId;
+      }
+
       const nextStage = getFireStage(this.fireFuel);
       if (nextStage.id !== prevStage) {
         soundEngine.playFireDecay();
@@ -969,14 +1206,15 @@ export class GameEngine {
     } else {
       // Campfire is extinguished: real darkness, 0.7s auto-torch raise, 90s defeat countdown if abandoned
       this.extinguishedTimer += clampedDt;
+      this.totalExtinguishedSeconds += clampedDt;
 
-      if (!this.autoTorchTriggered && this.extinguishedTimer >= AUTO_TORCH_DELAY) {
+      if (!this.hasModifier('no_torches') && !this.autoTorchTriggered && this.extinguishedTimer >= AUTO_TORCH_DELAY) {
         this.autoTorchTriggered = true;
         for (const p of this.players) {
           if (p.alive && !p.torchActive && (p.torchTimer > 0 || p.pocketTorches > 0)) {
             if (p.torchTimer <= 0) {
               p.pocketTorches -= 1;
-              p.torchTimer = TORCH_DURATION;
+              p.torchTimer = this.getPlayerTorchDuration(p);
             }
             p.torchActive = true;
           }
@@ -1020,9 +1258,191 @@ export class GameEngine {
     this.pushHud(false);
   }
 
+  private computeMatchAwards(): MatchAward[] {
+    if (this.players.length <= 1) return [];
+    const awards: MatchAward[] = [];
+
+    const mvp = [...this.players].sort((a, b) => b.score - a.score)[0];
+    if (mvp) {
+      awards.push({
+        id: 'mvp',
+        label: 'MVP',
+        playerId: mvp.id,
+        detail: `${mvp.score} pts`,
+      });
+    }
+
+    const lumberjack = [...this.players]
+      .filter((p) => p.fuelDelivered > 0)
+      .sort((a, b) => b.fuelDelivered - a.fuelDelivered)[0];
+    if (lumberjack) {
+      awards.push({
+        id: 'lumberjack_year',
+        label: 'Lenhador do ano',
+        playerId: lumberjack.id,
+        detail: `${Math.round(lumberjack.fuelDelivered)} comb.`,
+      });
+    }
+
+    const reaper = [...this.players].filter((p) => p.kills > 0).sort((a, b) => b.kills - a.kills)[0];
+    if (reaper) {
+      awards.push({
+        id: 'reaper',
+        label: 'Ceifador',
+        playerId: reaper.id,
+        detail: `${reaper.kills} zumbis`,
+      });
+    }
+
+    const angel = [...this.players].filter((p) => p.revives > 0).sort((a, b) => b.revives - a.revives)[0];
+    if (angel) {
+      awards.push({
+        id: 'guardian_angel',
+        label: 'Anjo da guarda',
+        playerId: angel.id,
+        detail: `${angel.revives} revives`,
+      });
+    }
+
+    if (this.lastFireOutBlamePlayerId !== null) {
+      awards.push({
+        id: 'short_fuse',
+        label: 'Pavio curto',
+        playerId: this.lastFireOutBlamePlayerId,
+        detail: 'Perto quando apagou',
+      });
+    }
+
+    const traitor = [...this.players]
+      .filter((p) => p.sacrificedTeammates > 0 || p.friendlyFireKills > 0 || p.friendlyFireDamage > 0)
+      .sort(
+        (a, b) =>
+          b.sacrificedTeammates * 100 +
+          b.friendlyFireKills * 50 +
+          b.friendlyFireDamage * 10 -
+          (a.sacrificedTeammates * 100 + a.friendlyFireKills * 50 + a.friendlyFireDamage * 10)
+      )[0];
+    if (traitor) {
+      awards.push({
+        id: 'traitor',
+        label: 'Traidor',
+        playerId: traitor.id,
+        detail:
+          traitor.sacrificedTeammates > 0
+            ? `${traitor.sacrificedTeammates} sacrifício(s)`
+            : `${traitor.friendlyFireDamage} dano aliado`,
+      });
+    }
+
+    const coward = [...this.players]
+      .filter((p) => p.idleNearFireSeconds >= 12)
+      .sort((a, b) => b.idleNearFireSeconds - a.idleNearFireSeconds)[0];
+    if (coward) {
+      awards.push({
+        id: 'coward',
+        label: 'Covarde',
+        playerId: coward.id,
+        detail: `${Math.round(coward.idleNearFireSeconds)}s parado no fogo`,
+      });
+    }
+
+    const himAgain = [...this.players]
+      .filter((p) => p.downedCount > 0)
+      .sort((a, b) => b.downedCount - a.downedCount)[0];
+    if (himAgain) {
+      awards.push({
+        id: 'him_again',
+        label: 'Ele de novo?',
+        playerId: himAgain.id,
+        detail: `${himAgain.downedCount} queda(s)`,
+      });
+    }
+
+    return awards;
+  }
+
+  private finalizeMatchResults(victory: boolean): number {
+    const secondsPerHour = this.roundDurationSeconds / 9;
+    const hoursSurvived = victory ? 9 : Math.floor(this.roundElapsed / secondsPerHour);
+    const hoursAshes = hoursSurvived * 10;
+    const victoryAshes = victory ? 50 : 0;
+    const combinedScore = this.players.reduce((sum, p) => sum + Math.max(0, p.score), 0);
+    const scoreAshes = Math.floor(combinedScore / 20);
+    const bonusPct = this.activeModifiers.reduce((sum, id) => sum + (MODIFIER_BY_ID[id]?.ashesBonus ?? 0), 0);
+    const modifierMultiplier = Number((1 + bonusPct).toFixed(2));
+    const totalEarned = Math.floor((hoursAshes + victoryAshes + scoreAshes) * modifierMultiplier);
+
+    const ashes: AshesBreakdown = {
+      hoursSurvived,
+      hoursAshes,
+      victoryAshes,
+      scoreAshes,
+      modifierMultiplier,
+      totalEarned,
+    };
+
+    const candidateAchievements: AchievementId[] = [];
+    if (victory && !this.fedAboveSmall) candidateAchievements.push('pyromaniac');
+    if (victory && this.totalExtinguishedSeconds > secondsPerHour * 2) candidateAchievements.push('in_the_dark');
+    if (victory && this.totalSacrifices > 0) candidateAchievements.push('necessary_sacrifice');
+    if (victory && this.totalShotsFired === 0 && !this.hasModifier('melee_only')) {
+      candidateAchievements.push('arrow_collector');
+    }
+    if (this.totalFuelDelivered >= 100) candidateAchievements.push('solidarity_wood');
+    if (victory && this.totalTreesChopped === 0) candidateAchievements.push('no_axe');
+
+    const { meta, newlyUnlocked } = recordMetaProgression(totalEarned, candidateAchievements);
+    this.totalAshes = meta.totalAshes;
+
+    const playerSummaries: PlayerMatchSummary[] = this.players.map((p) => ({
+      id: p.id,
+      colorId: p.colorId,
+      activeTalent: p.activeTalent,
+      score: p.score,
+      kills: p.kills,
+      fuelDelivered: Math.round(p.fuelDelivered),
+      revives: p.revives,
+      rekindles: p.rekindles,
+      downedCount: p.downedCount,
+      friendlyFireKills: p.friendlyFireKills,
+      sacrificedTeammates: p.sacrificedTeammates,
+    }));
+
+    this.lastMatchSummary = {
+      players: playerSummaries,
+      awards: this.computeMatchAwards(),
+      ashes,
+      newlyUnlocked,
+    };
+
+    return totalEarned;
+  }
+
+  private recordFinishedRun(outcome: 'victory' | 'defeat', reason: 'fallen' | 'darkness' | null) {
+    if (this.runRecorded) return;
+    this.runRecorded = true;
+    const ashesEarned = this.finalizeMatchResults(outcome === 'victory');
+    appendRecentRun({
+      outcome,
+      gameOverReason: reason,
+      clockText: this.formatClockText(),
+      arenaName: this.activeArenaName ?? 'Mapa Procedural',
+      presetId: this.activePresetId,
+      playerCount: this.activePlayerCount,
+      durationMinutes: Math.round(this.roundDurationSeconds / 60),
+      kills: this.kills,
+      itemsCollected: this.itemsCollected,
+      completedHordes: this.completedHordes,
+      modifiers: [...this.activeModifiers],
+      ashesEarned,
+      talents: this.players.map((p) => ({ playerId: p.id, talent: p.activeTalent })),
+    });
+  }
+
   private triggerGameOver(reason: 'fallen' | 'darkness') {
     this.status = 'GAME_OVER';
     this.gameOverReason = reason;
+    this.recordFinishedRun('defeat', reason);
     this.keys.clear();
     this.mouseDown = false;
     this.rightMouseDown = false;
@@ -1032,6 +1452,7 @@ export class GameEngine {
 
   private completeRound() {
     this.status = 'ROUND_CLEAR';
+    this.recordFinishedRun('victory', null);
     soundEngine.playDawn();
     for (const z of this.zombies) {
       for (let i = 0; i < 8; i++) {
@@ -1106,9 +1527,11 @@ export class GameEngine {
   }
 
   private updatePlayers(dt: number) {
-    const isCoop = this.settings.playerCount > 1;
+    const isCoop = this.isCoopSession();
     const baseSpeed = 88;
     const margin = 18;
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
 
     for (let i = 0; i < this.players.length; i++) {
       const p = this.players[i];
@@ -1117,7 +1540,7 @@ export class GameEngine {
       const cfg = this.settings.players[i];
       if (!cfg) continue;
 
-      // Active portable torch burn timer (45s duration)
+      // Active portable torch burn timer
       if (p.torchActive) {
         p.torchTimer = Math.max(0, p.torchTimer - dt);
         if (p.torchTimer <= 0) {
@@ -1126,14 +1549,33 @@ export class GameEngine {
         }
       }
 
-      if (p.torchAttackCooldown > 0) {
-        p.torchAttackCooldown = Math.max(0, p.torchAttackCooldown - dt);
+      if (p.torchAttackCooldown > 0) p.torchAttackCooldown = Math.max(0, p.torchAttackCooldown - dt);
+      if (p.torchSwingTimer > 0) p.torchSwingTimer = Math.max(0, p.torchSwingTimer - dt);
+      if (p.meleeHitCooldown > 0) p.meleeHitCooldown = Math.max(0, p.meleeHitCooldown - dt);
+      if (p.woodpileCooldown > 0) p.woodpileCooldown = Math.max(0, p.woodpileCooldown - dt);
+      if (p.reloadTimer > 0) {
+        p.reloadTimer = Math.max(0, p.reloadTimer - dt);
+        if (p.reloadTimer === 0) soundEngine.playReloadReady();
       }
-      if (p.torchSwingTimer > 0) {
-        p.torchSwingTimer = Math.max(0, p.torchSwingTimer - dt);
-      }
-      if (p.woodpileCooldown > 0) {
-        p.woodpileCooldown = Math.max(0, p.woodpileCooldown - dt);
+      if (p.recoilOffset > 0) p.recoilOffset = Math.max(0, p.recoilOffset - dt * 16);
+      if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+      if (p.axeSwingTimer > 0) p.axeSwingTimer = Math.max(0, p.axeSwingTimer - dt);
+
+      // Decay melee knockback velocity
+      p.knockVx *= Math.pow(0.01, dt);
+      p.knockVy *= Math.pow(0.01, dt);
+
+      // Stunned (tontura 1.0s): cannot move, aim, shoot, or act
+      if (p.stunTimer > 0) {
+        p.stunTimer = Math.max(0, p.stunTimer - dt);
+        p.vx = 0;
+        p.vy = 0;
+        p.x = Math.max(margin, Math.min(this.width - margin, p.x + p.knockVx * dt));
+        p.y = Math.max(margin + 4, Math.min(this.height - margin, p.y + p.knockVy * dt));
+        this.resolveSolidCollisions(p, 5);
+        p.sacrificeProgress = 0;
+        p.rekindleProgress = 0;
+        continue;
       }
 
       let ix = i === 0 ? this.virtualMoveX : 0;
@@ -1157,18 +1599,33 @@ export class GameEngine {
         iy /= inputMag;
       }
 
-      const isCarryingHeavy = p.carryingTrunk || p.carryingPlayerId !== null;
-      const speed = isCarryingHeavy ? baseSpeed * TRUNK_SPEED_PENALTY : baseSpeed;
+      const scoutBonus = p.activeTalent === 'scout' ? 1.1 : 1.0;
+      const isCarryingHeavy = p.carriedTrunks > 0 || p.carryingPlayerId !== null;
+      const carryFactor =
+        p.carriedTrunks >= 2
+          ? TWO_TRUNK_SPEED_PENALTY
+          : isCarryingHeavy
+            ? TRUNK_SPEED_PENALTY
+            : 1.0;
+      const speed = baseSpeed * scoutBonus * carryFactor;
       p.vx = ix * speed;
       p.vy = iy * speed;
 
       if (Math.abs(ix) > 0.05 || Math.abs(iy) > 0.05) {
-        p.walkPhase += dt * (isCarryingHeavy ? 10 : 14);
+        p.walkPhase += dt * (p.carriedTrunks >= 2 ? 7 : isCarryingHeavy ? 10 : 14);
         p.lastMoveAngle = Math.atan2(iy, ix);
+      } else if (
+        Math.hypot(p.x - cx, p.y - cy) <= 44 &&
+        p.carriedBranches === 0 &&
+        p.carriedTrunks === 0 &&
+        p.axeSwingTimer <= 0 &&
+        p.torchSwingTimer <= 0
+      ) {
+        p.idleNearFireSeconds += dt;
       }
 
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      p.x += (p.vx + p.knockVx) * dt;
+      p.y += (p.vy + p.knockVy) * dt;
 
       p.x = Math.max(margin, Math.min(this.width - margin, p.x));
       p.y = Math.max(margin + 4, Math.min(this.height - margin, p.y));
@@ -1198,25 +1655,6 @@ export class GameEngine {
         }
       }
 
-      if (p.reloadTimer > 0) {
-        p.reloadTimer = Math.max(0, p.reloadTimer - dt);
-        if (p.reloadTimer === 0) {
-          soundEngine.playReloadReady();
-        }
-      }
-
-      if (p.recoilOffset > 0) {
-        p.recoilOffset = Math.max(0, p.recoilOffset - dt * 16);
-      }
-
-      if (p.invulnTimer > 0) {
-        p.invulnTimer = Math.max(0, p.invulnTimer - dt);
-      }
-
-      if (p.axeSwingTimer > 0) {
-        p.axeSwingTimer = Math.max(0, p.axeSwingTimer - dt);
-      }
-
       // Action button:
       // - Mouse mode (1P, non-touch): Right Mouse Button (or keybind)
       // - Fixed/Nearest aim mode or Co-op: keybind near Shoot (action)
@@ -1229,10 +1667,53 @@ export class GameEngine {
       const actionJustPressed = wantAction && !wasAction;
       this.prevActionDown.set(p.id, wantAction);
 
-      // Handle carrying / picking up / dropping downed teammate
+      const distFire = Math.hypot(p.x - cx, p.y - cy);
+
+      // 1) Sacrifice downed teammate near the campfire by holding interact for 1.5s
+      const carriedDowned =
+        p.carryingPlayerId !== null
+          ? this.players.find((pl) => pl.id === p.carryingPlayerId && pl.downed && !pl.eliminated) ?? null
+          : null;
+      const nearbyDowned = !carriedDowned ? this.findNearestDownedTeammate(p) : null;
+      const sacrificeTarget = carriedDowned ?? nearbyDowned;
+      const nearFireForSacrifice =
+        sacrificeTarget !== null &&
+        (distFire <= 34 || Math.hypot(sacrificeTarget.x - cx, sacrificeTarget.y - cy) <= 34);
+
+      if (wantAction && sacrificeTarget && nearFireForSacrifice) {
+        p.sacrificeProgress += dt;
+        sacrificeTarget.sacrificeProgress = p.sacrificeProgress;
+        if (Math.random() < dt * 9) {
+          this.particles.push({
+            x: cx + (Math.random() - 0.5) * 8,
+            y: cy - 3,
+            z: 2,
+            vx: (Math.random() - 0.5) * 24,
+            vy: (Math.random() - 0.5) * 18,
+            vz: 20 + Math.random() * 14,
+            color: '#47c8ff',
+            size: 1,
+            life: 0.3,
+            maxLife: 0.3,
+            kind: 'spark',
+          });
+        }
+        if (p.sacrificeProgress >= SACRIFICE_HOLD_DURATION) {
+          p.sacrificeProgress = 0;
+          sacrificeTarget.sacrificeProgress = 0;
+          this.sacrificePlayerToFire(p, sacrificeTarget);
+        }
+        continue;
+      } else {
+        p.sacrificeProgress = 0;
+        if (sacrificeTarget) {
+          sacrificeTarget.sacrificeProgress = 0;
+        }
+      }
+
+      // 2) Pick up / drop downed teammate when away from campfire sacrifice zone
       if (actionJustPressed) {
         if (p.carryingPlayerId !== null) {
-          // Put carried teammate down gently
           const carried = this.players.find((pl) => pl.id === p.carryingPlayerId);
           if (carried) {
             carried.carriedByPlayerId = null;
@@ -1241,20 +1722,16 @@ export class GameEngine {
           }
           p.carryingPlayerId = null;
           continue;
-        } else if (!p.carryingTrunk) {
-          const downedTarget = this.findNearestDownedTeammate(p);
-          if (downedTarget) {
-            p.carryingPlayerId = downedTarget.id;
-            downedTarget.carriedByPlayerId = p.id;
-            downedTarget.reviveProgress = 0;
-            soundEngine.playPickup(1);
-            continue;
-          }
+        } else if (p.carriedTrunks === 0 && nearbyDowned && !nearFireForSacrifice) {
+          p.carryingPlayerId = nearbyDowned.id;
+          nearbyDowned.carriedByPlayerId = p.id;
+          nearbyDowned.reviveProgress = 0;
+          soundEngine.playPickup(1);
+          continue;
         }
       }
 
-      // Rekindle extinguished campfire with active torch (hold action 5s)
-      const distFire = Math.hypot(p.x - this.editorCampfire.x, p.y - this.editorCampfire.y);
+      // 3) Rekindle extinguished campfire with active torch (hold action 5s)
       if (
         wantAction &&
         !isCarryingHeavy &&
@@ -1266,8 +1743,8 @@ export class GameEngine {
         p.rekindleProgress += dt;
         if (Math.random() < dt * 8) {
           this.particles.push({
-            x: this.editorCampfire.x + (Math.random() - 0.5) * 6,
-            y: this.editorCampfire.y - 2,
+            x: cx + (Math.random() - 0.5) * 6,
+            y: cy - 2,
             z: 2,
             vx: (Math.random() - 0.5) * 20,
             vy: (Math.random() - 0.5) * 14,
@@ -1281,7 +1758,7 @@ export class GameEngine {
         }
         if (p.rekindleProgress >= REKINDLE_TORCH_DURATION) {
           p.rekindleProgress = 0;
-          this.addFuelToCampfire(REKINDLE_TORCH_FUEL, this.editorCampfire.x, this.editorCampfire.y);
+          this.addFuelToCampfire(this.applyFuelTalent(p, REKINDLE_TORCH_FUEL), cx, cy, p.id);
           this.extinguishedTimer = 0;
           this.darknessDefeatTimer = 0;
           this.autoTorchTriggered = false;
@@ -1291,7 +1768,7 @@ export class GameEngine {
         p.rekindleProgress = 0;
       }
 
-      // Axe chopping or weak torch melee swing
+      // 4) Axe chopping, Torch melee, or Axe melee knock (1s stun on teammates, 0 dmg unless friendlyFire)
       if (wantAction && !isCarryingHeavy) {
         const pine = this.findNearestChoppablePine(p.x, p.y);
         const nearbyEnemy =
@@ -1303,12 +1780,15 @@ export class GameEngine {
           p.aimAngle = Math.atan2(pine.y - p.y, pine.x - p.x);
           p.axeSwingTimer = 0.18;
           p.chopTickTimer -= dt;
+          const chopInterval = p.activeTalent === 'lumberjack' ? CHOP_HIT_INTERVAL * 0.6 : CHOP_HIT_INTERVAL;
           if (p.chopTickTimer <= 0) {
-            p.chopTickTimer = CHOP_HIT_INTERVAL;
-            this.chopPineHit(pine);
+            p.chopTickTimer = chopInterval;
+            this.chopPineHit(pine, p);
           }
         } else if (p.torchActive && p.torchTimer > 0 && p.torchAttackCooldown <= 0) {
           this.swingTorchAttack(p);
+        } else if (actionJustPressed && p.meleeHitCooldown <= 0) {
+          this.swingAxeMelee(p);
         } else {
           p.chopTickTimer = 0.08;
         }
@@ -1316,13 +1796,14 @@ export class GameEngine {
         p.chopTickTimer = 0.08;
       }
 
-      // Shooting (blocked when carrying heavy trunk or downed player)
+      // 5) Shooting (blocked when carrying heavy trunk, downed player, or Só corpo a corpo modifier)
       const wantShoot =
         this.keys.has(cfg.keys.shoot) ||
         (i === 0 && this.mouseDown && (!isCoop || this.isTouchMode));
 
       if (
         wantShoot &&
+        !this.hasModifier('melee_only') &&
         !isCarryingHeavy &&
         p.axeSwingTimer <= 0 &&
         p.torchSwingTimer <= 0 &&
@@ -1331,6 +1812,57 @@ export class GameEngine {
         this.fireWeapon(p);
       }
     }
+  }
+
+  private applyMeleeHitToTeammates(attacker: Player, applyTorchBurn = false) {
+    const range2 = 24 * 24;
+    for (const other of this.players) {
+      if (other.id === attacker.id || !other.alive || other.downed || other.eliminated) continue;
+      const dx = other.x - attacker.x;
+      const dy = other.y - attacker.y;
+      if (dx * dx + dy * dy <= range2) {
+        const dist = Math.hypot(dx, dy) || 1;
+        other.knockVx = (dx / dist) * 145;
+        other.knockVy = (dy / dist) * 145;
+        other.stunTimer = MELEE_STUN_DURATION;
+        other.feedFrames = 0;
+        other.rekindleProgress = 0;
+        other.sacrificeProgress = 0;
+        this.spawnHitSparks(other.x, other.y - 8, applyTorchBurn ? '#ff9c33' : '#ffe675');
+        soundEngine.playChop();
+
+        if (this.isFriendlyFireActive()) {
+          this.damagePlayerByAmount(other, 1, attacker.x, attacker.y, attacker.id);
+        } else {
+          this.pushHud(true);
+        }
+      }
+    }
+  }
+
+  private swingAxeMelee(p: Player) {
+    p.meleeHitCooldown = 0.45;
+    p.axeSwingTimer = 0.22;
+    soundEngine.playChop();
+
+    const range2 = 24 * 24;
+    for (const z of this.zombies) {
+      if (z.hp <= 0 || z.emergeTimer > 0) continue;
+      const dx = z.x - p.x;
+      const dy = z.y - p.y;
+      if (dx * dx + dy * dy <= range2) {
+        z.hp -= 1;
+        z.lastHitByPlayerId = p.id;
+        z.hitFlash = 0.1;
+        const dist = Math.hypot(dx, dy) || 1;
+        z.knockX = (dx / dist) * 115;
+        z.knockY = (dy / dist) * 115;
+        soundEngine.playZombieHit();
+        this.spawnHitSparks(z.x, z.y - 6, '#cfd7e6');
+      }
+    }
+
+    this.applyMeleeHitToTeammates(p, false);
   }
 
   private swingTorchAttack(p: Player) {
@@ -1345,6 +1877,7 @@ export class GameEngine {
       const dy = z.y - p.y;
       if (dx * dx + dy * dy <= range2) {
         z.hp -= 1;
+        z.lastHitByPlayerId = p.id;
         z.hitFlash = 0.1;
         z.burnTimer = 3.0;
         z.burnTickTimer = 1.0;
@@ -1356,6 +1889,8 @@ export class GameEngine {
         this.spawnHitSparks(z.x, z.y - 6, '#ff9c33');
       }
     }
+
+    this.applyMeleeHitToTeammates(p, true);
   }
 
   private updateDownedAndRevive(dt: number) {
@@ -1367,31 +1902,36 @@ export class GameEngine {
       const helper = this.players.find(
         (p) =>
           p.alive &&
+          p.stunTimer <= 0 &&
           p.id !== downed.id &&
           p.carryingPlayerId === null &&
           Math.hypot(p.x - downed.x, p.y - downed.y) <= 22
       );
 
       if (helper) {
-        downed.reviveProgress += dt;
-        if (downed.reviveProgress >= REVIVE_DURATION) {
+        const reviveTime = helper.activeTalent === 'squire' ? SQUIRE_REVIVE_DURATION : REVIVE_DURATION;
+        downed.reviveProgress += dt / reviveTime;
+        if (downed.reviveProgress >= 1.0) {
           downed.downed = false;
           downed.alive = true;
-          downed.hp = 3;
+          downed.hp = Math.min(downed.maxHp, 3);
           downed.invulnTimer = 2.0;
           downed.reviveProgress = 0;
+          downed.sacrificeProgress = 0;
+          helper.revives += 1;
+          helper.score += 50;
           soundEngine.playRevive();
           const theme = PLAYER_COLORS[downed.colorId];
           this.spawnFloatingText(downed.x, downed.y - 16, `J${downed.id} REVIVIDO`, theme?.uiHex ?? '#78e08f');
           this.pushHud(true);
         }
       } else {
-        downed.reviveProgress = Math.max(0, downed.reviveProgress - dt * 0.5);
+        downed.reviveProgress = Math.max(0, downed.reviveProgress - dt * 0.15);
       }
     }
   }
 
-  private chopPineHit(pine: Obstacle) {
+  private chopPineHit(pine: Obstacle, chopper: Player) {
     soundEngine.playChop();
     pine.shakeTimer = 0.22;
     pine.chopProgress = (pine.chopProgress ?? 0) + CHOP_HIT_INTERVAL;
@@ -1417,6 +1957,8 @@ export class GameEngine {
       pine.radius = 5;
       pine.chopProgress = 0;
       pine.shakeTimer = 0;
+      this.totalTreesChopped += 1;
+      chopper.treesChopped += 1;
       this.groundCanvas = buildGroundCanvas(this.width, this.height, this.obstacles, this.mapSeed);
 
       this.items.push({
@@ -1430,25 +1972,29 @@ export class GameEngine {
     }
   }
 
+  private applyFuelTalent(p: Player, baseFuel: number): number {
+    return p.activeTalent === 'igniter' ? baseFuel * 1.15 : baseFuel;
+  }
+
   private activatePocketEmber(p: Player) {
     if (p.pocketEmbers <= 0) return;
     p.pocketEmbers -= 1;
 
     const distFire = Math.hypot(p.x - this.editorCampfire.x, p.y - this.editorCampfire.y);
     if (distFire <= 32) {
-      const amount = this.fireFuel <= 0 ? REKINDLE_EMBER_FUEL : EMBER_FUEL;
-      this.addFuelToCampfire(amount, this.editorCampfire.x, this.editorCampfire.y);
+      const baseAmount = this.fireFuel <= 0 ? REKINDLE_EMBER_FUEL : EMBER_FUEL;
+      this.addFuelToCampfire(this.applyFuelTalent(p, baseAmount), this.editorCampfire.x, this.editorCampfire.y, p.id);
       this.extinguishedTimer = 0;
       this.darknessDefeatTimer = 0;
       this.autoTorchTriggered = false;
-      this.triggerEmberExplosion(this.editorCampfire.x, this.editorCampfire.y, 1);
+      this.triggerEmberExplosion(this.editorCampfire.x, this.editorCampfire.y, 1, p.id);
     } else {
-      this.triggerEmberExplosion(p.x, p.y, 1);
+      this.triggerEmberExplosion(p.x, p.y, 1, p.id);
     }
     this.pushHud(true);
   }
 
-  private triggerEmberExplosion(ox: number, oy: number, multiplier: 1 | 2) {
+  private triggerEmberExplosion(ox: number, oy: number, multiplier: 1 | 2, actorPlayerId: number | null = null) {
     soundEngine.playEmberPulse();
     this.screenShake = Math.max(this.screenShake, multiplier === 2 ? 9.0 : 5.0);
 
@@ -1490,6 +2036,7 @@ export class GameEngine {
       const dx = z.x - ox;
       const dy = z.y - oy;
       if (dx * dx + dy * dy <= r2) {
+        if (actorPlayerId !== null) z.lastHitByPlayerId = actorPlayerId;
         if (multiplier === 2) {
           z.hp -= 2; // x2 burst damage
           z.hitFlash = 0.1;
@@ -1511,21 +2058,28 @@ export class GameEngine {
     const cx = this.editorCampfire.x;
     const cy = this.editorCampfire.y;
 
-    carrier.carryingPlayerId = null;
+    if (carrier.carryingPlayerId === downed.id) {
+      carrier.carryingPlayerId = null;
+    }
     downed.carriedByPlayerId = null;
     downed.downed = false;
     downed.alive = false;
     downed.eliminated = true;
+    downed.reviveProgress = 0;
+    downed.sacrificeProgress = 0;
     downed.x = cx;
     downed.y = cy;
 
+    carrier.sacrificedTeammates += 1;
+    this.totalSacrifices += 1;
+
     this.blueFlameTimer = BLUE_FLAME_DURATION;
-    this.addFuelToCampfire(SACRIFICE_FUEL, cx, cy);
+    this.addFuelToCampfire(this.applyFuelTalent(carrier, SACRIFICE_FUEL), cx, cy, carrier.id);
     this.extinguishedTimer = 0;
     this.darknessDefeatTimer = 0;
     this.autoTorchTriggered = false;
 
-    this.triggerEmberExplosion(cx, cy, 2);
+    this.triggerEmberExplosion(cx, cy, 2, carrier.id);
     this.spawnFloatingText(cx, cy - 22, `SACRIFÍCIO J${downed.id}!`, '#47c8ff');
     this.pushHud(true);
   }
@@ -1534,6 +2088,7 @@ export class GameEngine {
     soundEngine.unlock();
     soundEngine.playShot();
 
+    this.totalShotsFired += 1;
     p.reloadTimer = p.reloadDuration;
     p.recoilOffset = 3.2;
     this.screenShake = Math.max(this.screenShake, 2.0);
@@ -1545,6 +2100,7 @@ export class GameEngine {
     const bulletSpeed = 380;
 
     this.bullets.push({
+      ownerPlayerId: p.id,
       x: mx,
       y: my,
       prevX: mx,
@@ -1575,6 +2131,7 @@ export class GameEngine {
 
   private updateBullets(dt: number) {
     const alive: Bullet[] = [];
+    const ffActive = this.isFriendlyFireActive();
 
     for (const b of this.bullets) {
       b.prevX = b.x;
@@ -1600,6 +2157,21 @@ export class GameEngine {
       }
       if (hitSolid) continue;
 
+      if (ffActive) {
+        let hitTeammate = false;
+        for (const pl of this.players) {
+          if (pl.id === b.ownerPlayerId || !pl.alive || pl.invulnTimer > 0) continue;
+          const dx = b.x - pl.x;
+          const dy = b.y - (pl.y - 6);
+          if (dx * dx + dy * dy <= 7.5 * 7.5) {
+            hitTeammate = true;
+            this.damagePlayerByAmount(pl, 1, b.prevX, b.prevY, b.ownerPlayerId);
+            break;
+          }
+        }
+        if (hitTeammate) continue;
+      }
+
       let hitZombie: Zombie | null = null;
       for (const z of this.zombies) {
         if (z.emergeTimer > 0) continue;
@@ -1613,6 +2185,7 @@ export class GameEngine {
 
       if (hitZombie) {
         hitZombie.hp -= 1;
+        hitZombie.lastHitByPlayerId = b.ownerPlayerId;
         hitZombie.hitFlash = 0.09;
         const mag = Math.hypot(b.vx, b.vy) || 1;
         hitZombie.knockX = (b.vx / mag) * 85;
@@ -1629,11 +2202,12 @@ export class GameEngine {
   }
 
   private startHordeForMilestone(milestone: NightMilestone, progress: number) {
-    const coopScale = 1 + (this.settings.playerCount - 1) * 0.35;
+    const coopScale = 1 + (this.activePlayerCount - 1) * 0.35;
+    const singleSpawnMult = this.hasModifier('single_spawn') ? 1.45 : 1.0;
     const baseSize = 3 + Math.floor(progress * 8);
     this.currentHordeRemainingToSpawn = Math.min(
       milestone.maxConcurrent,
-      Math.max(3, Math.round(baseSize * coopScale))
+      Math.max(3, Math.round(baseSize * coopScale * singleSpawnMult))
     );
     this.spawnTimer = 0.08;
   }
@@ -1746,10 +2320,29 @@ export class GameEngine {
         sy = Math.max(24, Math.min(this.height - 24, anchor.y));
       }
     } else if (this.editorZombieSpawns.length > 0) {
-      const node = this.editorZombieSpawns[this.activeZombieSpawnIndex % this.editorZombieSpawns.length];
-      this.activeZombieSpawnIndex++;
-      sx = node.x + (Math.random() - 0.5) * 12;
-      sy = node.y + (Math.random() - 0.5) * 12;
+      const idx = this.hasModifier('single_spawn')
+        ? this.singleSpawnGateIndex % this.editorZombieSpawns.length
+        : this.activeZombieSpawnIndex++ % this.editorZombieSpawns.length;
+      const node = this.editorZombieSpawns[idx];
+      sx = node.x + (Math.random() - 0.5) * (this.hasModifier('single_spawn') ? 16 : 12);
+      sy = node.y + (Math.random() - 0.5) * (this.hasModifier('single_spawn') ? 16 : 12);
+    } else if (this.hasModifier('single_spawn')) {
+      const c = this.singleSpawnGateIndex % 4;
+      const pad = 10;
+      const jitter = Math.random() * 26;
+      if (c === 0) {
+        sx = -pad;
+        sy = 24 + jitter;
+      } else if (c === 1) {
+        sx = this.width + pad;
+        sy = 24 + jitter;
+      } else if (c === 2) {
+        sx = -pad;
+        sy = this.height - 24 - jitter;
+      } else {
+        sx = this.width + pad;
+        sy = this.height - 24 - jitter;
+      }
     } else {
       const cornerRoll = Math.random();
       const pad = 10;
@@ -1787,7 +2380,7 @@ export class GameEngine {
       }
     }
 
-    const baseSpeed = 22 + nightProgress * 12 + Math.random() * 3;
+    const baseSpeed = (22 + nightProgress * 12 + Math.random() * 3) * (this.hasModifier('fast_zombies') ? 1.25 : 1.0);
     this.zombies.push({
       id: this.nextEntityId++,
       kind: 'normal',
@@ -1810,6 +2403,7 @@ export class GameEngine {
       repelOriginY: 0,
       stolenFuel: 0,
       emergeTimer: emergeFromGround ? 0.55 : 0,
+      lastHitByPlayerId: null,
     });
   }
 
@@ -1988,6 +2582,14 @@ export class GameEngine {
 
   private handleZombieDeath(z: Zombie) {
     this.kills += 1;
+    if (z.lastHitByPlayerId !== null) {
+      const killer = this.players.find((pl) => pl.id === z.lastHitByPlayerId);
+      if (killer) {
+        killer.kills += 1;
+        killer.score += ZOMBIE_SCORE_VALUES[z.kind] ?? 10;
+      }
+    }
+
     for (let i = 0; i < 9; i++) {
       this.particles.push({
         x: z.x + (Math.random() - 0.5) * 4,
@@ -2029,7 +2631,7 @@ export class GameEngine {
         bobPhase: Math.random() * Math.PI * 2,
         life: 40,
       });
-    } else if (roll < 0.14) {
+    } else if (roll < 0.14 && !this.hasModifier('no_torches')) {
       this.items.push({
         id: this.nextEntityId++,
         x: ix,
@@ -2050,17 +2652,31 @@ export class GameEngine {
     }
   }
 
-  private damagePlayer(p: Player, attacker: Zombie) {
-    p.hp = Math.max(0, p.hp - 1);
+  private damagePlayerByAmount(
+    p: Player,
+    amount: number,
+    srcX: number,
+    srcY: number,
+    attackerPlayerId: number | null = null
+  ) {
+    p.hp = Math.max(0, p.hp - amount);
     p.invulnTimer = 1.1;
     this.screenShake = 4.5;
     soundEngine.playPlayerHurt();
 
-    const dx = attacker.x - p.x;
-    const dy = attacker.y - p.y;
+    if (attackerPlayerId !== null && attackerPlayerId !== p.id) {
+      p.lastFriendlyHitByPlayerId = attackerPlayerId;
+      const attacker = this.players.find((pl) => pl.id === attackerPlayerId);
+      if (attacker) {
+        attacker.friendlyFireDamage += amount;
+      }
+    }
+
+    const dx = p.x - srcX;
+    const dy = p.y - srcY;
     const dist = Math.hypot(dx, dy) || 1;
-    attacker.knockX = (dx / dist) * 110;
-    attacker.knockY = (dy / dist) * 110;
+    p.knockVx = (dx / dist) * 90;
+    p.knockVy = (dy / dist) * 90;
 
     for (let i = 0; i < 8; i++) {
       this.particles.push({
@@ -2079,7 +2695,17 @@ export class GameEngine {
     }
 
     if (p.hp <= 0) {
-      // Drop carried downed player if carrier goes down
+      p.downedCount += 1;
+      p.score -= 20;
+
+      if (attackerPlayerId !== null && attackerPlayerId !== p.id) {
+        const attacker = this.players.find((pl) => pl.id === attackerPlayerId);
+        if (attacker) {
+          attacker.friendlyFireKills += 1;
+          attacker.score -= 50;
+        }
+      }
+
       if (p.carryingPlayerId !== null) {
         const carried = this.players.find((pl) => pl.id === p.carryingPlayerId);
         if (carried) {
@@ -2093,6 +2719,7 @@ export class GameEngine {
       p.alive = false;
       p.feedFrames = 0;
       p.rekindleProgress = 0;
+      p.sacrificeProgress = 0;
       p.torchActive = false;
 
       if (this.players.length > 1) {
@@ -2114,6 +2741,113 @@ export class GameEngine {
     this.pushHud(true);
   }
 
+  private damagePlayer(p: Player, attacker: Zombie) {
+    const dx = attacker.x - p.x;
+    const dy = attacker.y - p.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    attacker.knockX = (dx / dist) * 110;
+    attacker.knockY = (dy / dist) * 110;
+    this.damagePlayerByAmount(p, 1, attacker.x, attacker.y, null);
+  }
+
+  private getMaxTrunks(p: Player): number {
+    return p.activeTalent === 'lumberjack' ? 2 : 1;
+  }
+
+  private canPlayerCarryKind(p: Player, kind: DropKind): boolean {
+    if (!p.alive) return false;
+    if (kind === 'branch' || kind === 'drop') return p.carriedBranches < MAX_BRANCHES;
+    if (kind === 'trunk') return p.carriedTrunks < this.getMaxTrunks(p) && p.carryingPlayerId === null;
+    if (kind === 'torch') return p.pocketTorches < 2;
+    return true;
+  }
+
+  private giveKindToPlayer(p: Player, kind: DropKind) {
+    if (kind === 'trunk') {
+      p.carriedTrunks += 1;
+      soundEngine.playPickup(2);
+    } else if (kind === 'ember') {
+      p.pocketEmbers += 1;
+      soundEngine.playFireLevelUp();
+    } else if (kind === 'torch') {
+      p.pocketTorches += 1;
+      soundEngine.playPickup(1);
+    } else {
+      p.carriedBranches = Math.min(MAX_BRANCHES, p.carriedBranches + 1);
+      soundEngine.playPickup(p.carriedBranches - 1);
+    }
+  }
+
+  private dropOrPassItem(p: Player) {
+    let dropKind: DropKind | null = null;
+    if (p.carriedTrunks > 0) {
+      p.carriedTrunks -= 1;
+      dropKind = 'trunk';
+    } else if (p.carriedBranches > 0) {
+      p.carriedBranches -= 1;
+      dropKind = 'branch';
+    } else if (p.pocketEmbers > 0) {
+      p.pocketEmbers -= 1;
+      dropKind = 'ember';
+    } else if (p.pocketTorches > 0) {
+      p.pocketTorches -= 1;
+      dropKind = 'torch';
+    }
+    if (!dropKind) return;
+
+    // Auto-deliver to nearby alive teammate if within 34px and has inventory space
+    let receiver: Player | null = null;
+    let bestD2 = 34 * 34;
+    for (const other of this.players) {
+      if (other.id === p.id || !this.canPlayerCarryKind(other, dropKind)) continue;
+      const dx = other.x - p.x;
+      const dy = other.y - p.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        receiver = other;
+      }
+    }
+
+    if (receiver) {
+      this.giveKindToPlayer(receiver, dropKind);
+      for (let i = 0; i < 6; i++) {
+        const t = i / 5;
+        this.particles.push({
+          x: p.x + (receiver.x - p.x) * t,
+          y: p.y - 6 + (receiver.y - p.y) * t,
+          z: 4,
+          vx: (Math.random() - 0.5) * 16,
+          vy: (Math.random() - 0.5) * 16,
+          vz: 18,
+          color: '#ffd269',
+          size: 1,
+          life: 0.3,
+          maxLife: 0.3,
+          kind: 'spark',
+        });
+      }
+      this.pushHud(true);
+      return;
+    }
+
+    // Drop on the ground with brief self-pickup grace period (0.85s)
+    const dx = Math.cos(p.aimAngle) * 12;
+    const dy = Math.sin(p.aimAngle) * 12;
+    this.items.push({
+      id: this.nextEntityId++,
+      x: Math.max(22, Math.min(this.width - 22, p.x + dx)),
+      y: Math.max(24, Math.min(this.height - 22, p.y + dy)),
+      kind: dropKind,
+      bobPhase: Math.random() * Math.PI * 2,
+      life: 45,
+      ignorePlayerId: p.id,
+      ignoreTimer: 0.85,
+    });
+    soundEngine.playPickup(0);
+    this.pushHud(true);
+  }
+
   private updateItems(dt: number) {
     this.branchSpawnTimer -= dt;
     const groundBranches = this.items.filter((i) => i.kind === 'branch').length;
@@ -2131,12 +2865,14 @@ export class GameEngine {
       }
     }
 
-    this.torchSpawnTimer -= dt;
-    if (this.torchSpawnTimer <= 0) {
-      this.torchSpawnTimer = TORCH_SPAWN_INTERVAL;
-      const hasTorchOnGround = this.items.some((i) => i.kind === 'torch');
-      if (!hasTorchOnGround) {
-        this.spawnRandomItem('torch');
+    if (!this.hasModifier('no_torches')) {
+      this.torchSpawnTimer -= dt;
+      if (this.torchSpawnTimer <= 0) {
+        this.torchSpawnTimer = TORCH_SPAWN_INTERVAL;
+        const hasTorchOnGround = this.items.some((i) => i.kind === 'torch');
+        if (!hasTorchOnGround) {
+          this.spawnRandomItem('torch');
+        }
       }
     }
 
@@ -2146,18 +2882,16 @@ export class GameEngine {
       item.life -= dt;
       if (item.life <= 0) continue;
 
+      if (item.ignoreTimer && item.ignoreTimer > 0) {
+        item.ignoreTimer = Math.max(0, item.ignoreTimer - dt);
+        if (item.ignoreTimer === 0) item.ignorePlayerId = undefined;
+      }
+
       let collector: Player | null = null;
       for (const p of this.players) {
         if (!p.alive) continue;
-        if ((item.kind === 'branch' || item.kind === 'drop') && p.carriedBranches >= MAX_BRANCHES) {
-          continue;
-        }
-        if (item.kind === 'trunk' && (p.carryingTrunk || p.carryingPlayerId !== null)) {
-          continue;
-        }
-        if (item.kind === 'torch' && p.pocketTorches >= 2) {
-          continue;
-        }
+        if (item.ignorePlayerId === p.id && item.ignoreTimer && item.ignoreTimer > 0) continue;
+        if (!this.canPlayerCarryKind(p, item.kind)) continue;
 
         const dx = p.x - item.x;
         const dy = p.y - item.y;
@@ -2209,20 +2943,7 @@ export class GameEngine {
 
   private collectItem(p: Player, item: DropItem) {
     this.itemsCollected += 1;
-
-    if (item.kind === 'trunk') {
-      p.carryingTrunk = true;
-      soundEngine.playPickup(2);
-    } else if (item.kind === 'ember') {
-      p.pocketEmbers += 1;
-      soundEngine.playFireLevelUp();
-    } else if (item.kind === 'torch') {
-      p.pocketTorches += 1;
-      soundEngine.playPickup(1);
-    } else {
-      p.carriedBranches = Math.min(MAX_BRANCHES, p.carriedBranches + 1);
-      soundEngine.playPickup(p.carriedBranches - 1);
-    }
+    this.giveKindToPlayer(p, item.kind);
 
     for (let i = 0; i < 6; i++) {
       this.particles.push({
@@ -2258,28 +2979,16 @@ export class GameEngine {
         continue;
       }
 
-      // Check throwing carried downed teammate into the campfire
-      if (p.carryingPlayerId !== null) {
-        const distFire = Math.hypot(p.x - cx, p.y - cy);
-        if (distFire <= 26) {
-          const downed = this.players.find((pl) => pl.id === p.carryingPlayerId);
-          if (downed && downed.downed && !downed.eliminated) {
-            this.sacrificePlayerToFire(p, downed);
-            continue;
-          }
-        }
-      }
-
-      // Optional Woodpile interaction (only if placed in Build Mode)
+      // Optional Woodpile interaction (only if placed in Build Mode or default procedural side pile)
       if (this.editorWoodpile) {
         const wx = this.editorWoodpile.x;
         const wy = this.editorWoodpile.y;
         const nearWoodpile = Math.hypot(p.x - wx, p.y - wy) <= 20;
         if (nearWoodpile && p.woodpileCooldown <= 0) {
-          if (p.carryingTrunk || p.carriedBranches > 0) {
+          if (p.carriedTrunks > 0 || p.carriedBranches > 0) {
             if (this.woodpileFuel < WOODPILE_MAX) {
-              if (p.carryingTrunk) {
-                p.carryingTrunk = false;
+              if (p.carriedTrunks > 0) {
+                p.carriedTrunks -= 1;
                 this.woodpileFuel = Math.min(WOODPILE_MAX, this.woodpileFuel + TRUNK_FUEL);
               } else if (p.carriedBranches > 0) {
                 p.carriedBranches -= 1;
@@ -2315,34 +3024,51 @@ export class GameEngine {
         continue;
       }
 
-      if (!p.carryingTrunk && p.carriedBranches <= 0) {
+      if (p.carriedTrunks <= 0 && p.carriedBranches <= 0) {
         p.feedFrames = 0;
         continue;
       }
 
       p.feedFrames += dt * 60;
-      while (p.feedFrames >= FEED_FRAMES_PER_ITEM && (p.carryingTrunk || p.carriedBranches > 0)) {
+      while (p.feedFrames >= FEED_FRAMES_PER_ITEM && (p.carriedTrunks > 0 || p.carriedBranches > 0)) {
         p.feedFrames -= FEED_FRAMES_PER_ITEM;
-        if (p.carryingTrunk) {
-          p.carryingTrunk = false;
-          this.addFuelToCampfire(TRUNK_FUEL, cx, cy);
+        if (p.carriedTrunks > 0) {
+          p.carriedTrunks -= 1;
+          this.addFuelToCampfire(this.applyFuelTalent(p, TRUNK_FUEL), cx, cy, p.id);
         } else if (p.carriedBranches > 0) {
           p.carriedBranches -= 1;
-          this.addFuelToCampfire(BRANCH_FUEL, cx, cy);
+          this.addFuelToCampfire(this.applyFuelTalent(p, BRANCH_FUEL), cx, cy, p.id);
         }
       }
 
-      if (!p.carryingTrunk && p.carriedBranches <= 0) {
+      if (p.carriedTrunks <= 0 && p.carriedBranches <= 0) {
         p.feedFrames = 0;
       }
     }
   }
 
-  private addFuelToCampfire(amount: number, cx: number, cy: number) {
+  private addFuelToCampfire(amount: number, cx: number, cy: number, actorPlayerId: number | null = null) {
     const prevStage = getFireStage(this.fireFuel);
     const prevFuel = this.fireFuel;
+    const wasExtinguished = prevFuel <= 0;
     this.fireFuel = Math.min(MAX_FIRE_FUEL, prevFuel + amount);
     const nextStage = getFireStage(this.fireFuel);
+
+    if (actorPlayerId !== null) {
+      const actor = this.players.find((pl) => pl.id === actorPlayerId);
+      this.totalFuelDelivered += amount;
+      if (actor) {
+        actor.fuelDelivered += amount;
+        actor.score += Math.round(amount * 2);
+        if (wasExtinguished && this.fireFuel > 0) {
+          actor.rekindles += 1;
+          actor.score += 150;
+        }
+      }
+      if (this.fireFuel > 40) {
+        this.fedAboveSmall = true;
+      }
+    }
 
     if (nextStage.id !== prevStage.id && this.fireFuel > prevFuel) {
       soundEngine.playFireLevelUp();
@@ -2502,7 +3228,10 @@ export class GameEngine {
       const pulse = 0.28 + Math.sin(this.time * 4) * 0.08;
       ctx.strokeStyle = `rgba(170, 58, 72, ${pulse})`;
       ctx.lineWidth = 1.5;
-      for (const zs of this.editorZombieSpawns) {
+      const portals = this.hasModifier('single_spawn')
+        ? [this.editorZombieSpawns[this.singleSpawnGateIndex % this.editorZombieSpawns.length]]
+        : this.editorZombieSpawns;
+      for (const zs of portals) {
         ctx.beginPath();
         ctx.arc(Math.round(zs.x), Math.round(zs.y), 8, 0, Math.PI * 2);
         ctx.stroke();
@@ -2528,7 +3257,7 @@ export class GameEngine {
     // 3. Y-sorted 2.5D voxel entities
     const cx = this.editorCampfire.x;
     const cy = this.editorCampfire.y;
-    const isCoop = this.settings.playerCount > 1;
+    const isCoop = this.isCoopSession();
     const isBlueFlame = this.blueFlameTimer > 0 && this.status !== 'EDITOR' && this.status !== 'TITLE';
 
     type DrawEntry = { y: number; draw: () => void };
@@ -2619,6 +3348,7 @@ export class GameEngine {
                 repelOriginY: 0,
                 stolenFuel: 0,
                 emergeTimer: 0,
+                lastHitByPlayerId: null,
               },
               this.time
             );
@@ -2662,6 +3392,9 @@ export class GameEngine {
     drawLightPulses(ctx, this.lightPulses);
 
     // 5. Illumination mask
+    const lightRadiusScale =
+      this.status !== 'EDITOR' && this.status !== 'TITLE' && this.hasModifier('deep_darkness') ? 0.6 : 1.0;
+
     const lightPlayers =
       this.status === 'EDITOR'
         ? [
@@ -2673,20 +3406,25 @@ export class GameEngine {
           ]
         : this.players
             .filter((p) => p.alive)
-            .map((p) => ({
-              x: p.x,
-              y: p.y,
-              radius:
+            .map((p) => {
+              const baseR =
                 p.torchActive && p.torchTimer > 0
                   ? TORCH_LIGHT_RADIUS
                   : this.fireFuel <= 0
                     ? DARK_UNLIT_PLAYER_RADIUS
-                    : LIT_FIRE_PLAYER_RADIUS,
-            }));
+                    : LIT_FIRE_PLAYER_RADIUS;
+              return {
+                x: p.x,
+                y: p.y,
+                radius: Math.max(8, Math.round(baseR * lightRadiusScale)),
+              };
+            });
 
     const activeFuel =
       this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.fireFuel;
     const activeStage = getFireStage(activeFuel);
+    const effectiveFireRadius =
+      activeFuel <= 0 ? activeStage.radius : Math.round(activeStage.radius * lightRadiusScale);
 
     this.lightRenderer.render(
       ctx,
@@ -2695,13 +3433,29 @@ export class GameEngine {
       cx,
       cy,
       lightPlayers,
-      activeStage.radius,
+      effectiveFireRadius,
       activeFuel,
       this.lightPulses,
       this.time,
       this.dawnFactor,
       isBlueFlame
     );
+
+    // Scout talent ("Batedor"): sees zombies +20px farther in the dark
+    if (this.status === 'PLAYING') {
+      const scoutLights = this.players
+        .filter((p) => p.alive && p.activeTalent === 'scout')
+        .map((p) => {
+          const baseVis =
+            p.torchActive && p.torchTimer > 0
+              ? TORCH_LIGHT_RADIUS
+              : this.fireFuel <= 0
+                ? DARK_UNLIT_PLAYER_RADIUS
+                : LIT_FIRE_PLAYER_RADIUS;
+          return { x: p.x, y: p.y, senseRadius: Math.round(baseVis * lightRadiusScale) + 20 };
+        });
+      drawScoutZombieSense(ctx, this.zombies, scoutLights);
+    }
 
     if (this.status === 'EDITOR') {
       ctx.save();
@@ -2729,7 +3483,7 @@ export class GameEngine {
         if (this.fireFuel <= 0 && p.rekindleProgress > 0) {
           activeFeedProgress = Math.max(activeFeedProgress, p.rekindleProgress / REKINDLE_TORCH_DURATION);
           activeHasItems = true;
-        } else if ((p.carryingTrunk || p.carriedBranches > 0) && p.feedFrames > activeFeedProgress * FEED_FRAMES_PER_ITEM) {
+        } else if ((p.carriedTrunks > 0 || p.carriedBranches > 0) && p.feedFrames > activeFeedProgress * FEED_FRAMES_PER_ITEM) {
           activeFeedProgress = p.feedFrames / FEED_FRAMES_PER_ITEM;
           activeHasItems = true;
         }
@@ -2753,10 +3507,11 @@ export class GameEngine {
       this.status === 'PLAYING' &&
       !this.isTouchMode &&
       this.settings.aimMode === 'mouse' &&
-      this.settings.playerCount === 1
+      this.activePlayerCount === 1 &&
+      !this.hasModifier('melee_only')
     ) {
       const p1 = this.players[0];
-      if (p1 && p1.alive && !p1.carryingTrunk) {
+      if (p1 && p1.alive && p1.carriedTrunks === 0) {
         drawCrosshair(ctx, this.mouseX, this.mouseY, p1.reloadTimer, p1.reloadDuration);
       }
     }

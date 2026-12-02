@@ -418,8 +418,18 @@ export function drawPlayer(
     ctx.fillStyle = pulse ? '#ff5544' : '#ffaa55';
     ctx.fillText('SOS', x, y - 8);
 
-    if (player.reviveProgress > 0) {
-      const pct = Math.min(1, player.reviveProgress / 5.0);
+    if (player.sacrificeProgress > 0) {
+      const pct = Math.min(1, player.sacrificeProgress / 1.5);
+      const bx = x - 8;
+      const by = y + 4;
+      ctx.fillStyle = '#090b10';
+      ctx.fillRect(bx - 1, by - 1, 18, 4);
+      ctx.fillStyle = '#252a38';
+      ctx.fillRect(bx, by, 16, 2);
+      ctx.fillStyle = '#47c8ff';
+      ctx.fillRect(bx, by, Math.max(1, Math.round(16 * pct)), 2);
+    } else if (player.reviveProgress > 0) {
+      const pct = Math.min(1, player.reviveProgress);
       const bx = x - 8;
       const by = y + 4;
       ctx.fillStyle = '#090b10';
@@ -492,15 +502,31 @@ export function drawPlayer(
     ctx.fillRect(x + 1 + lookX, y - 11 - bodyBob, 1, 2);
   }
 
-  // Visual indicator: carrying downed player, carrying heavy trunk, swinging torch/axe, or holding rifle
+  // Visual indicator: carrying downed player, carrying heavy trunk(s), swinging torch/axe, or holding rifle
   if (carriedPlayerColorId) {
     const cTheme = PLAYER_COLORS[carriedPlayerColorId] ?? PLAYER_COLORS.blue;
     drawVoxel(ctx, x - 6, y - 17 - bodyBob, 12, 4, 3, cTheme.top, cTheme.front);
     drawVoxel(ctx, x - 7, y - 18 - bodyBob, 4, 3, 2, '#f0c497', '#bd8b61');
-  } else if (player.carryingTrunk) {
+    if (player.sacrificeProgress > 0) {
+      const pct = Math.min(1, player.sacrificeProgress / 1.5);
+      const bx = x - 8;
+      const by = y - 24 - bodyBob;
+      ctx.fillStyle = '#090b10';
+      ctx.fillRect(bx - 1, by - 1, 18, 4);
+      ctx.fillStyle = '#252a38';
+      ctx.fillRect(bx, by, 16, 2);
+      ctx.fillStyle = '#47c8ff';
+      ctx.fillRect(bx, by, Math.max(1, Math.round(16 * pct)), 2);
+    }
+  } else if (player.carriedTrunks > 0) {
     drawVoxel(ctx, x - 6, y - 17 - bodyBob, 12, 4, 4, '#874c26', '#4a2610', '#ab683a');
     ctx.fillStyle = '#e8bd82';
     ctx.fillRect(x + 4, y - 20 - bodyBob, 2, 3);
+    if (player.carriedTrunks >= 2) {
+      drawVoxel(ctx, x - 6, y - 22 - bodyBob, 12, 4, 4, '#99582e', '#572d14', '#bd7646');
+      ctx.fillStyle = '#f2c991';
+      ctx.fillRect(x + 4, y - 25 - bodyBob, 2, 3);
+    }
   } else if (player.torchSwingTimer > 0) {
     drawActiveTorch(ctx, x, y - 7 - bodyBob, player.aimAngle, time, player.torchSwingTimer);
   } else if (player.axeSwingTimer > 0) {
@@ -510,7 +536,7 @@ export function drawPlayer(
   }
 
   // Active raised portable torch held in off-hand when not swinging it
-  if (player.torchActive && player.torchSwingTimer <= 0 && !carriedPlayerColorId && !player.carryingTrunk) {
+  if (player.torchActive && player.torchSwingTimer <= 0 && !carriedPlayerColorId && player.carriedTrunks === 0) {
     const tx = x + (Math.cos(player.aimAngle) >= 0 ? -5 : 4);
     const ty = y - 10 - bodyBob;
     ctx.fillStyle = '#703d1d';
@@ -525,18 +551,33 @@ export function drawPlayer(
     ctx.fillRect(x + 4, y - 7 - bodyBob, 2, 2);
   }
 
+  // Stunned dizzy pixel stars above head (1s melee knock)
+  if (player.stunTimer > 0) {
+    const s1x = Math.round(x + Math.cos(time * 12) * 5);
+    const s2x = Math.round(x - Math.cos(time * 12) * 5);
+    const sy = y - (player.carriedTrunks >= 2 ? 27 : 18) - bodyBob;
+    ctx.fillStyle = '#fff275';
+    ctx.fillRect(s1x, sy, 2, 2);
+    ctx.fillStyle = '#ffaa33';
+    ctx.fillRect(s2x, sy - 1, 2, 2);
+  }
+
   // Subtle player ID tag in Co-op mode
   if (isCoop) {
+    const tagY =
+      y -
+      (player.carriedTrunks >= 2 ? 28 : player.carriedTrunks === 1 || carriedPlayerColorId ? 23 : 19) -
+      bodyBob;
     ctx.font = 'bold 5px "Press Start 2P", monospace';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#090b10';
-    ctx.fillText(`J${player.id}`, x + 1, y - (player.carryingTrunk || carriedPlayerColorId ? 23 : 19) - bodyBob);
+    ctx.fillText(`J${player.id}`, x + 1, tagY + 1);
     ctx.fillStyle = theme.uiHex;
-    ctx.fillText(`J${player.id}`, x, y - (player.carryingTrunk || carriedPlayerColorId ? 24 : 20) - bodyBob);
+    ctx.fillText(`J${player.id}`, x, tagY);
   }
 
   // Reload bar
-  if (!player.carryingTrunk && !carriedPlayerColorId && player.reloadTimer > 0) {
+  if (player.carriedTrunks === 0 && !carriedPlayerColorId && player.reloadTimer > 0) {
     const pct = 1 - Math.min(1, player.reloadTimer / player.reloadDuration);
     const barW = 12;
     const bx = x - 6;
@@ -955,4 +996,38 @@ export function drawCrosshair(
     ctx.fillStyle = '#ffaa44';
     ctx.fillRect(x - 4, y + 6, Math.round(9 * pct), 2);
   }
+}
+
+/**
+ * Draws faint zombie silhouettes & glowing eyes in darkness for the Scout (+20px vision talent).
+ */
+export function drawScoutZombieSense(
+  ctx: CanvasRenderingContext2D,
+  zombies: Zombie[],
+  scoutLights: Array<{ x: number; y: number; senseRadius: number }>
+) {
+  if (scoutLights.length === 0 || zombies.length === 0) return;
+  ctx.save();
+  for (const z of zombies) {
+    if (z.hp <= 0 || z.emergeTimer > 0) continue;
+    let sensed = false;
+    for (const s of scoutLights) {
+      const dx = z.x - s.x;
+      const dy = z.y - s.y;
+      if (dx * dx + dy * dy <= s.senseRadius * s.senseRadius) {
+        sensed = true;
+        break;
+      }
+    }
+    if (!sensed) continue;
+    const x = Math.round(z.x);
+    const y = Math.round(z.y);
+    // Faint dark silhouette outline + keen glowing eyes in the dark
+    ctx.fillStyle = 'rgba(135, 184, 116, 0.25)';
+    ctx.fillRect(x - 4, y - 12, 8, 10);
+    ctx.fillStyle = '#d9ff8c';
+    ctx.fillRect(x - 2, y - 11, 1, 1);
+    ctx.fillRect(x + 1, y - 11, 1, 1);
+  }
+  ctx.restore();
 }

@@ -23,8 +23,9 @@ Edite qualquer valor numérico abaixo para rebalancear a mecânica do jogo insta
   - **Raio de Luz**: `30 px` (`~14 px` de visão mínima natural no breu sem tocha)
   - **Ataque com Tocha**: `1` de dano + ignição por `3.0 segundos` (`1` de dano/s)
   - **Atraso ao Apagar a Fogueira**: Tochas no bolso são erguidas automaticamente `0.7s` após a fogueira apagar
-- **Controle de Ação (Machado / Tocha / Carregar Caído / Reacender)**: Botão direito do mouse (modo mira livre) ou tecla configurável próxima ao tiro (`C` no J1)
+- **Controle de Ação (Machado / Tocha / Corpo a Corpo / Carregar Caído / Reacender / Sacrificar)**: Botão direito do mouse (modo mira livre) ou tecla configurável próxima ao tiro (`C` no J1)
 - **Botão da Tocha Portátil**: Tecla configurável (`E` no J1) ou botão de toque no celular
+- **Botão de Soltar / Passar Item**: Tecla configurável (`X` no J1) ou botão `SOLTAR` no celular
 
 ## 3. Fogueira, Combustível, Escuridão e Estágios de Luz (0 a 100)
 - **Combustível Máximo da Fogueira**: `100`
@@ -48,7 +49,7 @@ Edite qualquer valor numérico abaixo para rebalancear a mecânica do jogo insta
 ## 4. Tipos de Combustível e Pilha de Lenha
 - **Galho** (`branch`): `+8` de combustível. Rápido de coletar do chão. Carrega até `3` por vez.
 - **Restos de Zumbi** (`drop`): `+8` de combustível (ocupa espaço de galho rápido, até `3`).
-- **Tronco** (`trunk`): `+30` de combustível. Obtido cortando árvores com machado (`2.5s`) ou em bordas expostas do mapa. Carrega `1` por vez, impede atirar e reduz a velocidade em `30%`.
+- **Tronco** (`trunk`): `+30` de combustível. Obtido cortando árvores com machado (`2.5s`, ou `1.5s` com Lenhador) ou em bordas expostas do mapa. Carrega `1` por vez (`2` com Lenhador, caminhando devagar), impede atirar e reduz a velocidade em `30%`.
 - **Brasa Rara** (`ember`): `+15` de combustível (`25` se usada para reacender fogueira apagada) e **Explosão de Luz**:
   - Raio do pulso: `120 px`
   - Dano contínuo de fogo nos zumbis: `3.0 segundos` (`1` de dano por segundo)
@@ -56,13 +57,22 @@ Edite qualquer valor numérico abaixo para rebalancear a mecânica do jogo insta
   - Pode ser guardada no bolso para uso de emergência (tecla `Q`).
 - **Pilha de Lenha**: Fica ao lado da fogueira (também editável no Modo Build). Capacidade de reserva de `60` unidades.
 
-## 5. Co-op: Queda, Reviver e Sacrifício na Fogueira
+## 5. Interações entre Jogadores, Queda, Reviver, Sacrifício e Talentos
+- **Derrubar / Tontura com Corpo a Corpo**: Golpear com machado ou tocha perto de um aliado (`24 px`) aplica empurrão e **tontura de `1.0 segundo`**:
+  - **Fogo Amigo Desligado (padrão)**: `0` de dano, apenas empurrão e `1.0s` de tontura.
+  - **Fogo Amigo Ligado (configurável)**: `1` de dano + `1.0s` de tontura.
+- **Passar Item**: Pressionar `Soltar` (`X` no J1) perto de um colega (`<= 34 px`) entrega o item automaticamente ao inventário dele; se não houver ninguém elegível por perto, o item cai no chão (com `0.85s` de proteção contra recoleta do próprio jogador).
 - **Estado Caído (`0 HP` no Co-op)**: O jogador cai no chão em vez de morrer imediatamente (enquanto houver pelo menos 1 aliado vivo).
-- **Reviver Aliado**: Ficar ao lado do jogador caído por `5.0 segundos` (restaura `3 HP`).
-- **Carregar e Jogar na Fogueira**: Apertar o botão de ação ao lado do caído para carregá-lo até a fogueira e arremessá-lo no fogo:
+- **Reviver Aliado**: Ficar ao lado do jogador caído por `5.0 segundos` (`1.5s` com Escudeiro) restaura até `3 HP`.
+- **Carregar e Sacrificar na Fogueira**: Apertar ação ao lado do caído longe do fogo o carrega nas costas; **segurar interagir por `1.5 segundos` sobre um colega caído perto da fogueira** (ou carregando-o junto ao fogo) o joga na fogueira:
   - Elimina o jogador sacrificado da partida.
   - Ativa o efeito da **Brasa Rara em 2x**: raio de `240 px`, dano dobrado (`2` de dano imediato + `2` de dano por segundo durante `3.0s`) e repulsão nos zumbis.
   - Adiciona `+30` de combustível e deixa a **chama azul por 15 segundos**.
+- **Talentos Passivos Leves (Opcional nas Configurações; escolha ou sorteio no Lobby)**:
+  - **Lenhador**: Corta árvores `40%` mais rápido (`1.5s`) e carrega até `2` troncos (com 2 troncos, anda devagar a `45%` da velocidade sem poder correr/atirar).
+  - **Acendedor**: Cada combustível dá `+15%` de fogo e a tocha dura `+30%` (`58.5s`).
+  - **Batedor**: `+10%` de velocidade (`96.8 px/s`) e enxerga silhuetas/olhos de zumbis `+20 px` mais longe no escuro.
+  - **Escudeiro**: Revive aliados em `1.5s` e inicia com `+1` coração de vida máxima (`6 HP`).
 - **Vitória (06:00)**: Basta ao menos 1 jogador vivo (ou revivido) às `06:00` — o amanhecer queima os zumbis restantes, mesmo com fogueira apagada e aliados caídos.
 - **Derrota**: Todos os jogadores caídos sem revive possível ou todos eliminados (ou limite de 90s na escuridão abandonada).
 
@@ -92,3 +102,52 @@ Edite qualquer valor numérico abaixo para rebalancear a mecânica do jogo insta
 
 ## 8. Duração da Partida
 - **Opções de Duração Padrão (Minutos)**: `3`, `6`, `9` (padrão: `60s` reais por hora), `12`, `15`
+
+## 9. Modos de Jogo e Modificadores de Partida (Co-op)
+- **Solo**: `1` jogador diretamente na tela inicial (sem modificadores nem talentos).
+- **Co-op Local (modo principal)**: `2` a `4` jogadores, todo o ritmo é balanceado em torno dele, com acesso a Talentos passivos e até **3 Modificadores combináveis**.
+- **Modificadores Combináveis (máximo 3 por partida, cada um soma bônus de Cinzas)**:
+  - **Noite longa** (`+20%` Cinzas): `90s` reais por hora de jogo (`810s` no total).
+  - **Zumbis rápidos** (`+20%` Cinzas): `+25%` de velocidade para todos os zumbis.
+  - **Fogo amigo** (`+25%` Cinzas): ataques diretos (tiros e golpes corpo a corpo) causam dano em aliados.
+  - **Só corpo a corpo** (`+35%` Cinzas): sem arco/espingarda/tiros; apenas combate corpo a corpo (machado e tocha).
+  - **Escuridão profunda** (`+25%` Cinzas): todos os raios de luz reduzidos em `40%` (`0.6x`).
+  - **Spawn único** (`+20%` Cinzas): apenas `1` ponto de spawn ativo com hordas `45%` maiores (`1.45x`).
+  - **Sem tochas** (`+40%` Cinzas): tochas portáteis não existem na partida; reacender a fogueira só é possível com Brasa rara.
+
+## 10. Pontuação Individual e Premiações (Co-op)
+- **Pontos por Zumbi Morto**:
+  - Comum (`normal`): `10`
+  - Corredor (`runner`): `15`
+  - Cuspidor (`spitter`) / Roedor (`gnawer`): `20`
+  - Rastreador (`tracker`) / Mariposa (`moth`): `25`
+  - Apagador (`extinguisher`): `30`
+  - Brutamontes (`brute`): `60`
+  - Alfa (`alpha`): `300`
+- **Outras Ações de Pontuação**:
+  - **Combustível entregue na fogueira**: `+2` pontos por unidade
+  - **Reviver colega**: `+50` pontos
+  - **Resgatar fogueira (reacender do apagamento)**: `+150` pontos
+  - **Derrubado**: `-20` pontos
+  - **Fogo amigo letal**: `-50` pontos
+- **Premiações da Tela Final**:
+  - **MVP**: maior pontuação da partida
+  - **Lenhador do ano**: mais combustível entregue na fogueira
+  - **Ceifador**: mais zumbis eliminados
+  - **Anjo da guarda**: mais colegas revividos
+  - **Pavio curto**: quem estava mais próximo quando a fogueira apagou
+  - **Traidor**: quem mais sacrificou colegas ou causou fogo amigo
+  - **Covarde**: mais tempo parado perto da fogueira sem coletar/trabalhar
+  - **Ele de novo?**: mais vezes derrubado
+
+## 11. Cinzas (Moeda de Meta-progressão Horizontal)
+- **Fórmula por Partida**: `floor((10 * horasSobrevividas + (vitoria ? 50 : 0) + floor(pontuacao / 20)) * multiplicadorModificadores)`
+- **Uso**: Acumuladas localmente para futuros desbloqueios horizontais (cosméticos, armas alternativas, biomas, modificadores e inícios alternativos), sem upgrades numéricos permanentes de poder.
+
+## 12. Conquistas
+- **Pirômano**: Sobreviver ao amanhecer sem nunca alimentar a fogueira acima do estágio pequeno (`<= 40`).
+- **No escuro**: Vencer com a fogueira apagada por mais de `2` horas de jogo.
+- **Sacrifício necessário**: Vencer uma partida após sacrificar um colega na fogueira.
+- **Colecionador de flechas**: Terminar vitorioso mantendo os `6` disparos iniciais (`0` tiros dados, sem usar o modificador Só corpo a corpo).
+- **Madeira solidária**: Entregar `100` unidades de combustível numa partida.
+- **Sem machado**: Vencer sem cortar nenhuma árvore.

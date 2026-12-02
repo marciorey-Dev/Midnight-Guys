@@ -4,6 +4,83 @@ export type AimMode = 'mouse' | 'nearest';
 
 export type NightPhaseId = 'dusk' | 'midnight' | 'dawn_hours';
 
+export type TalentId = 'lumberjack' | 'igniter' | 'scout' | 'squire';
+export type TalentChoice = 'random' | TalentId;
+
+export type ModifierId =
+  | 'long_night'
+  | 'fast_zombies'
+  | 'friendly_fire'
+  | 'melee_only'
+  | 'deep_darkness'
+  | 'single_spawn'
+  | 'no_torches';
+
+export interface ModifierMeta {
+  id: ModifierId;
+  label: string;
+  desc: string;
+  ashesBonus: number; // e.g. 0.20 = +20%
+}
+
+export type AchievementId =
+  | 'pyromaniac'
+  | 'in_the_dark'
+  | 'necessary_sacrifice'
+  | 'arrow_collector'
+  | 'solidarity_wood'
+  | 'no_axe';
+
+export interface AchievementDef {
+  id: AchievementId;
+  label: string;
+  desc: string;
+  icon: string;
+}
+
+export interface MetaProgression {
+  totalAshes: number;
+  unlockedAchievements: Partial<Record<AchievementId, number>>; // unlocked timestamp
+}
+
+export interface MatchAward {
+  id:
+    | 'mvp'
+    | 'lumberjack_year'
+    | 'reaper'
+    | 'guardian_angel'
+    | 'short_fuse'
+    | 'traitor'
+    | 'coward'
+    | 'him_again';
+  label: string;
+  playerId: number;
+  detail: string;
+}
+
+export interface PlayerMatchSummary {
+  id: number;
+  colorId: PlayerColorId;
+  activeTalent: TalentId | null;
+  score: number;
+  kills: number;
+  fuelDelivered: number;
+  revives: number;
+  rekindles: number;
+  downedCount: number;
+  friendlyFireKills: number;
+  sacrificedTeammates: number;
+}
+
+export interface AshesBreakdown {
+  hoursSurvived: number;
+  hoursAshes: number;
+  victoryAshes: number;
+  scoreAshes: number;
+  modifierMultiplier: number;
+  totalEarned: number;
+}
+
 export type EditorTool =
   | 'select'
   | 'campfire'
@@ -36,13 +113,41 @@ export interface CustomEntity {
   y: number;
 }
 
-export interface CustomMapLayout {
+export interface ArenaPresetLayout {
   campfire: { x: number; y: number };
   woodpile: { x: number; y: number } | null;
-  playerStarts: Array<{ id: number; x: number; y: number }>;
+  playerSpawns: Array<{ id: number; x: number; y: number }>;
   zombieSpawns: Array<{ x: number; y: number }>;
+  gnawers: Array<{ x: number; y: number }>;
   obstacles: Obstacle[];
   items: Array<{ kind: DropKind; x: number; y: number }>;
+  mapSeed: number;
+}
+
+export interface ArenaPreset {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  layout: ArenaPresetLayout;
+}
+
+export interface RecentRunRecord {
+  id: string;
+  timestamp: number;
+  outcome: 'victory' | 'defeat';
+  gameOverReason: 'fallen' | 'darkness' | null;
+  clockText: string;
+  arenaName: string;
+  presetId: string | null;
+  playerCount: number;
+  durationMinutes: number;
+  kills: number;
+  itemsCollected: number;
+  completedHordes: number;
+  modifiers?: ModifierId[];
+  ashesEarned?: number;
+  talents: Array<{ playerId: number; talent: TalentId | null }>;
 }
 
 export type PlayerColorId = 'red' | 'blue' | 'green' | 'gold' | 'purple' | 'cyan';
@@ -68,11 +173,13 @@ export interface PlayerKeybinds {
   action: string;
   useEmber: string;
   useTorch: string;
+  dropItem: string;
 }
 
 export interface PlayerConfig {
   id: number; // 1..4
   colorId: PlayerColorId;
+  talent: TalentChoice;
   keys: PlayerKeybinds;
 }
 
@@ -80,22 +187,30 @@ export interface GameSettings {
   playerCount: 1 | 2 | 3 | 4;
   aimMode: AimMode;
   durationMinutes: number;
+  friendlyFire: boolean;
+  talentsEnabled: boolean;
+  selectedModifiers: ModifierId[]; // up to 3 in Co-op
   players: PlayerConfig[];
 }
 
 export interface Player {
   id: number;
   colorId: PlayerColorId;
+  activeTalent: TalentId | null;
   x: number;
   y: number;
   vx: number;
   vy: number;
+  knockVx: number;
+  knockVy: number;
+  stunTimer: number; // 0..1.0s tontura por golpe corpo a corpo aliado
   hp: number;
   maxHp: number;
   alive: boolean;
   downed: boolean;
   eliminated: boolean;
-  reviveProgress: number; // 0..5.0s
+  reviveProgress: number; // 0..1 normalized
+  sacrificeProgress: number; // 0..1.5s segurando interagir perto da fogueira
   carryingPlayerId: number | null;
   carriedByPlayerId: number | null;
   aimAngle: number;
@@ -106,18 +221,32 @@ export interface Player {
   walkPhase: number;
   recoilOffset: number;
   carriedBranches: number; // 0..3 (galhos ou restos)
-  carryingTrunk: boolean; // 0 or 1 tronco (+30, impede atacar, -30% vel)
+  carriedTrunks: number; // 0..1 (ou 0..2 com Lenhador)
   pocketEmbers: number; // brasas raras guardadas no bolso
   pocketTorches: number; // tochas portáteis fechadas no bolso
   torchActive: boolean; // tocha ligada manualmente ou após 0.7s de escuridão
-  torchTimer: number; // 0..45.0s restantes da tocha atual
+  torchTimer: number; // 0..45.0s (+30% com Acendedor)
   torchAttackCooldown: number;
   torchSwingTimer: number;
   rekindleProgress: number; // 0..5.0s para reacender fogueira com tocha
   axeSwingTimer: number;
+  meleeHitCooldown: number;
   chopTickTimer: number;
   feedFrames: number;
   woodpileCooldown: number;
+  lastFriendlyHitByPlayerId: number | null;
+  // Individual Co-op stats & awards tracking
+  score: number;
+  kills: number;
+  fuelDelivered: number;
+  treesChopped: number;
+  revives: number;
+  rekindles: number;
+  downedCount: number;
+  friendlyFireKills: number;
+  friendlyFireDamage: number;
+  sacrificedTeammates: number;
+  idleNearFireSeconds: number;
 }
 
 // Reserved zombie archetypes for future expansion + current active types
@@ -129,7 +258,8 @@ export type EnemyKind =
   | 'brute'
   | 'tracker'
   | 'extinguisher'
-  | 'moth';
+  | 'moth'
+  | 'alpha';
 
 export interface Zombie {
   id: number;
@@ -153,9 +283,11 @@ export interface Zombie {
   repelOriginY: number;
   stolenFuel: number;
   emergeTimer: number; // >0 when emerging from ground in total darkness
+  lastHitByPlayerId: number | null;
 }
 
 export interface Bullet {
+  ownerPlayerId: number;
   x: number;
   y: number;
   prevX: number;
@@ -174,6 +306,8 @@ export interface DropItem {
   kind: DropKind;
   bobPhase: number;
   life: number;
+  ignorePlayerId?: number;
+  ignoreTimer?: number;
 }
 
 export interface LightPulse {
@@ -210,7 +344,7 @@ export interface Obstacle {
   radius: number;
   kind: ObstacleKind;
   variant: number;
-  chopProgress?: number; // 0..2.5s
+  chopProgress?: number; // 0..2.5s (1.5s com Lenhador)
   shakeTimer?: number;
 }
 
@@ -226,14 +360,17 @@ export interface FloatingText {
 export interface HudPlayerState {
   id: number;
   colorId: PlayerColorId;
+  activeTalent: TalentId | null;
   hp: number;
   maxHp: number;
   alive: boolean;
   downed: boolean;
   eliminated: boolean;
+  stunned: boolean;
+  score: number;
   carryingPlayerId: number | null;
   carriedBranches: number;
-  carryingTrunk: boolean;
+  carriedTrunks: number;
   pocketEmbers: number;
   pocketTorches: number;
   torchActive: boolean;
@@ -255,7 +392,18 @@ export interface HudSnapshot {
   nightPhase: NightPhaseId;
   completedHordes: number;
   waveBreakActive: boolean;
+  talentsEnabled: boolean;
+  friendlyFire: boolean;
+  activeModifiers: ModifierId[];
+  activeArenaName: string | null;
   kills: number;
   itemsCollected: number;
   muted: boolean;
+  totalAshes: number;
+  lastMatchSummary: {
+    players: PlayerMatchSummary[];
+    awards: MatchAward[];
+    ashes: AshesBreakdown;
+    newlyUnlocked: AchievementId[];
+  } | null;
 }
