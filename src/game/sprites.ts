@@ -1,5 +1,5 @@
 import { PLAYER_COLORS } from './settings';
-import { Bullet, DropItem, Obstacle, Particle, Player, Zombie } from './types';
+import { Bullet, DropItem, LightPulse, Obstacle, Particle, Player, Zombie } from './types';
 
 // Ordered 4x4 Bayer dithering matrix normalized 0..15
 const BAYER_4X4 = [
@@ -75,19 +75,16 @@ export function buildGroundCanvas(
       let color = '#172318';
 
       if (dist < 28 + (n - 0.5) * 6) {
-        // Ash & packed dirt near campfire
         if (dist < 14) {
           color = n > 0.5 ? '#2b211c' : '#241b17';
         } else {
           color = n > 0.65 ? '#3d2c21' : n > 0.3 ? '#34251c' : '#2b1e17';
         }
       } else if (dist < 62 + (n - 0.5) * 14) {
-        // Campsite dirt-moss transition ring
         if (n > 0.72) color = '#2c291d';
         else if (n > 0.4) color = '#202d1d';
         else color = '#1b2719';
       } else {
-        // Deep forest moss floor
         if (n > 0.86) color = '#213320';
         else if (n > 0.55) color = '#182619';
         else if (n > 0.2) color = '#142016';
@@ -97,7 +94,6 @@ export function buildGroundCanvas(
       ctx.fillStyle = color;
       ctx.fillRect(x, y, 2, 2);
 
-      // Tiny pixel grass blades / pebbles / pine needles
       if (dist > 34 && n > 0.945) {
         ctx.fillStyle = '#2d4728';
         ctx.fillRect(x, y - 1, 1, 2);
@@ -121,16 +117,20 @@ export function buildGroundCanvas(
 }
 
 export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
-  const x = Math.round(obs.x);
+  const shakeX =
+    obs.shakeTimer && obs.shakeTimer > 0
+      ? Math.round(Math.sin(obs.shakeTimer * 62) * 2.2)
+      : 0;
+  const x = Math.round(obs.x) + shakeX;
   const y = Math.round(obs.y);
 
   if (obs.kind === 'pine') {
     // Ground shadow
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.fillRect(x - 8, y - 2, 16, 6);
+    ctx.fillRect(Math.round(obs.x) - 8, y - 2, 16, 6);
 
-    // Trunk voxel
-    drawVoxel(ctx, x - 2, y - 2, 4, 3, 5, '#5c3a24', '#3d2415');
+    // Trunk voxel (anchored slightly less shaken than crown)
+    drawVoxel(ctx, Math.round(obs.x) - 2 + Math.round(shakeX * 0.4), y - 2, 4, 3, 5, '#5c3a24', '#3d2415');
 
     // Tier 1 (bottom foliage)
     drawVoxel(ctx, x - 8, y - 7, 16, 7, 4, '#1f4226', '#122918', '#295732');
@@ -140,6 +140,19 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
     drawVoxel(ctx, x - 4, y - 16, 8, 4, 3, '#326639', '#1e4225', '#427d48');
     // Tip voxel
     drawVoxel(ctx, x - 2, y - 19, 4, 2, 2, '#437c48', '#29522e');
+
+    // Chopping progress bar above pine when actively chopped
+    if (obs.chopProgress && obs.chopProgress > 0) {
+      const pct = Math.min(1, obs.chopProgress / 2.5);
+      const bx = Math.round(obs.x) - 7;
+      const by = y - 24;
+      ctx.fillStyle = '#090b10';
+      ctx.fillRect(bx - 1, by - 1, 16, 4);
+      ctx.fillStyle = '#252a38';
+      ctx.fillRect(bx, by, 14, 2);
+      ctx.fillStyle = '#e0a94f';
+      ctx.fillRect(bx, by, Math.max(1, Math.round(14 * pct)), 2);
+    }
   } else if (obs.kind === 'rock') {
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
     ctx.fillRect(x - 7, y - 2, 14, 5);
@@ -149,6 +162,17 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
     } else {
       drawVoxel(ctx, x - 5, y - 4, 10, 6, 3, '#636a75', '#3e434d', '#7f8896');
       drawVoxel(ctx, x - 2, y - 6, 6, 3, 3, '#777f8c', '#4e5561');
+    }
+  } else if (obs.kind === 'bush') {
+    // Woodland Bush
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.fillRect(x - 6, y - 1, 12, 4);
+    drawVoxel(ctx, x - 6, y - 4, 12, 6, 3, '#285c2d', '#16361a', '#387a3e');
+    drawVoxel(ctx, x - 4, y - 6, 8, 4, 3, '#34733a', '#1d4522', '#47944e');
+    if (obs.variant % 2 === 0) {
+      ctx.fillStyle = '#c94c4c';
+      ctx.fillRect(x - 2, y - 7, 1, 1);
+      ctx.fillRect(x + 2, y - 5, 1, 1);
     }
   } else {
     // Stump
@@ -160,19 +184,52 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
   }
 }
 
+export function drawWoodpile(
+  ctx: CanvasRenderingContext2D,
+  wx: number,
+  wy: number,
+  woodpileFuel: number
+) {
+  const x = Math.round(wx);
+  const y = Math.round(wy);
+
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  ctx.fillRect(x - 10, y - 1, 20, 6);
+
+  drawVoxel(ctx, x - 9, y - 2, 18, 5, 2, '#5c3c24', '#382213', '#754d2f');
+
+  const logCount = Math.min(6, Math.ceil(woodpileFuel / 10));
+  if (logCount >= 1) drawVoxel(ctx, x - 7, y - 4, 6, 3, 2, '#8a532c', '#4d2b14', '#e0b379');
+  if (logCount >= 2) drawVoxel(ctx, x - 1, y - 4, 6, 3, 2, '#7d4925', '#472711', '#d9aa70');
+  if (logCount >= 3) drawVoxel(ctx, x + 2, y - 4, 6, 3, 2, '#91582f', '#522f17', '#e6ba7e');
+  if (logCount >= 4) drawVoxel(ctx, x - 5, y - 6, 6, 3, 2, '#9c5d32', '#542f16', '#ebbf86');
+  if (logCount >= 5) drawVoxel(ctx, x + 1, y - 6, 6, 3, 2, '#854e28', '#4a2913', '#deb076');
+  if (logCount >= 6) drawVoxel(ctx, x - 2, y - 8, 6, 3, 2, '#a86739', '#5c3419', '#f0c790');
+}
+
 export function drawCampfire(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  fireLevel: number,
-  time: number
+  fireFuel: number,
+  time: number,
+  blueFlame = false
 ) {
   const x = Math.round(cx);
   const y = Math.round(cy);
 
-  // Warm ground glow ring directly under stones
-  ctx.fillStyle = fireLevel >= 4 ? 'rgba(255, 118, 24, 0.2)' : 'rgba(220, 80, 15, 0.12)';
-  ctx.fillRect(x - 14, y - 8, 28, 16);
+  const isOut = fireFuel <= 0;
+  const intensity = isOut ? 0 : Math.max(1, Math.min(6, Math.ceil((fireFuel / 100) * 6)));
+
+  // Warm (or blue) ground glow ring directly under stones
+  if (!isOut) {
+    if (blueFlame) {
+      ctx.fillStyle = 'rgba(48, 178, 255, 0.28)';
+    } else {
+      ctx.fillStyle = intensity >= 4 ? 'rgba(255, 118, 24, 0.22)' : 'rgba(220, 80, 15, 0.13)';
+    }
+    ctx.fillRect(x - 14, y - 8, 28, 16);
+  }
 
   // Stone ring (8 voxel stones)
   const stoneOffsets = [
@@ -190,47 +247,57 @@ export function drawCampfire(
   }
 
   // Charcoal ember bed
-  ctx.fillStyle = fireLevel > 1 ? '#5c1a0e' : '#36130c';
+  ctx.fillStyle = isOut ? '#1f1918' : blueFlame ? '#0e365c' : fireFuel > 15 ? '#5c1a0e' : '#36130c';
   ctx.fillRect(x - 5, y - 3, 10, 6);
-  ctx.fillStyle = fireLevel > 2 ? '#e04e16' : '#85240c';
+  ctx.fillStyle = isOut ? '#33201b' : blueFlame ? '#1e88e5' : fireFuel > 40 ? '#e04e16' : '#85240c';
   ctx.fillRect(x - 3, y - 2, 6, 4);
 
   // Crossed voxel logs
-  drawVoxel(ctx, x - 6, y - 2, 12, 3, 2, '#693d22', '#3d2212');
-  drawVoxel(ctx, x - 2, y - 4, 4, 8, 2, '#7a4929', '#4a2915');
+  drawVoxel(ctx, x - 6, y - 2, 12, 3, 2, isOut ? '#3b281c' : '#693d22', '#2b190e');
+  drawVoxel(ctx, x - 2, y - 4, 4, 8, 2, isOut ? '#422c1e' : '#7a4929', '#301b0e');
 
-  // Animated voxel flames scaled by fireLevel (1..7)
+  if (isOut) {
+    // Faint dim ember pixel so player can always spot the extinguished pit
+    ctx.fillStyle = '#732914';
+    ctx.fillRect(x - 1, y - 2, 2, 1);
+    return;
+  }
+
+  // Animated voxel flames scaled by fuel (1..100)
   const flicker = Math.sin(time * 13) * 0.5 + Math.cos(time * 21) * 0.5;
-  const flameH = 3 + fireLevel * 1.45 + flicker * (0.6 + fireLevel * 0.15);
-  const flameW = Math.min(9, 3 + Math.floor(fireLevel * 0.85));
+  const flameH = 2.5 + intensity * 1.45 + flicker * (0.5 + intensity * 0.14) + (blueFlame ? 2 : 0);
+  const flameW = Math.min(9, 2 + Math.floor(intensity * 0.95) + (blueFlame ? 1 : 0));
 
-  // Outer red-orange flame block
-  const f1 = Math.max(3, Math.round(flameH));
+  const f1 = Math.max(2, Math.round(flameH));
   const halfW = Math.floor(flameW / 2);
-  ctx.fillStyle = '#d93d14';
+  ctx.fillStyle = blueFlame ? '#1a6dff' : '#d93d14';
   ctx.fillRect(x - halfW, y - f1, flameW, f1);
 
-  // Mid amber flame
-  const f2 = Math.max(2, Math.round(flameH * 0.72));
+  const f2 = Math.max(1, Math.round(flameH * 0.72));
   const sway = Math.round(Math.sin(time * 16));
-  ctx.fillStyle = '#ff9119';
+  ctx.fillStyle = blueFlame ? '#47c8ff' : '#ff9119';
   ctx.fillRect(x - Math.max(1, halfW - 1) + sway, y - f2, Math.max(2, flameW - 2), f2);
 
-  // Inner hot yellow core
-  if (fireLevel >= 2) {
+  if (fireFuel > 15 || blueFlame) {
     const f3 = Math.max(2, Math.round(flameH * 0.42));
-    ctx.fillStyle = '#fff099';
+    ctx.fillStyle = blueFlame ? '#dcf8ff' : '#fff099';
     ctx.fillRect(x - 1, y - f3, 2, f3);
   }
 
   // Rising pixel sparks from campfire
-  if (fireLevel >= 2) {
-    const sparkCount = Math.min(4, Math.ceil(fireLevel / 2));
+  if (fireFuel > 15 || blueFlame) {
+    const sparkCount = Math.min(5, Math.ceil(intensity / 1.5));
     for (let i = 0; i < sparkCount; i++) {
-      const cycle = ((time * 1.6 + i * 0.37) % 1);
-      const sx = x + Math.round(Math.sin(time * 5 + i * 2.1) * (2 + fireLevel * 0.4));
-      const sy = y - Math.round(4 + cycle * (8 + fireLevel * 2));
-      ctx.fillStyle = cycle < 0.5 ? '#ffe373' : '#ff7b24';
+      const cycle = (time * 1.6 + i * 0.37) % 1;
+      const sx = x + Math.round(Math.sin(time * 5 + i * 2.1) * (2 + intensity * 0.4));
+      const sy = y - Math.round(4 + cycle * (8 + intensity * 2));
+      ctx.fillStyle = blueFlame
+        ? cycle < 0.5
+          ? '#c7f5ff'
+          : '#38b6ff'
+        : cycle < 0.5
+          ? '#ffe373'
+          : '#ff7b24';
       ctx.fillRect(sx, sy, 1, 1);
     }
   }
@@ -241,21 +308,19 @@ export function drawCampfireFeedBar(
   cx: number,
   cy: number,
   progress: number,
-  carriedItems: number
+  active: boolean
 ) {
-  if (carriedItems <= 0 || progress <= 0) return;
+  if (!active || progress <= 0) return;
   const x = Math.round(cx);
   const y = Math.round(cy - 20);
   const barW = 20;
   const bx = x - Math.floor(barW / 2);
 
-  // Crisp pixel frame
   ctx.fillStyle = '#090b10';
   ctx.fillRect(bx - 1, y - 1, barW + 2, 5);
   ctx.fillStyle = '#252a38';
   ctx.fillRect(bx, y, barW, 3);
 
-  // Warm amber fill
   const fillW = Math.max(1, Math.min(barW, Math.round(barW * progress)));
   ctx.fillStyle = '#ffaa33';
   ctx.fillRect(bx, y, fillW, 3);
@@ -272,14 +337,43 @@ export function drawDropItem(ctx: CanvasRenderingContext2D, item: DropItem, time
   ctx.fillStyle = 'rgba(0,0,0,0.4)';
   ctx.fillRect(x - 4, y + 1, 8, 3);
 
-  if (item.kind === 'log') {
-    // Voxel firewood log
-    drawVoxel(ctx, x - 4, y - 2 + bob, 8, 4, 3, '#8c532b', '#522e16', '#ad6d3e');
-    // Light wood cut end
-    ctx.fillStyle = '#e0b379';
-    ctx.fillRect(x + 2, y - 4 + bob, 2, 3);
+  if (item.kind === 'branch') {
+    // Galho (thin forked branch)
+    drawVoxel(ctx, x - 4, y - 1 + bob, 8, 2, 2, '#965c32', '#522f17', '#b57445');
+    ctx.fillStyle = '#754421';
+    ctx.fillRect(x - 1, y - 3 + bob, 2, 2);
+  } else if (item.kind === 'trunk') {
+    // Tronco pesado (+30)
+    drawVoxel(ctx, x - 5, y - 3 + bob, 10, 5, 4, '#7d4623', '#472510', '#a36034');
+    ctx.fillStyle = '#e6ba7e';
+    ctx.fillRect(x + 3, y - 6 + bob, 2, 4);
+  } else if (item.kind === 'ember') {
+    // Brasa Rara (glowing bright orange/white core)
+    const pulse = Math.sin(time * 9 + item.bobPhase) > 0;
+    ctx.fillStyle = 'rgba(255, 130, 30, 0.32)';
+    ctx.fillRect(x - 5, y - 5 + bob, 10, 8);
+    drawVoxel(
+      ctx,
+      x - 3,
+      y - 2 + bob,
+      6,
+      4,
+      3,
+      pulse ? '#ff9d2e' : '#ff6f19',
+      '#8f260b',
+      '#fff5b0'
+    );
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x - 1, y - 4 + bob, 2, 2);
+  } else if (item.kind === 'torch') {
+    // Portable torch item
+    drawVoxel(ctx, x - 1, y - 3 + bob, 2, 5, 2, '#854e28', '#4a2913');
+    ctx.fillStyle = '#ff8822';
+    ctx.fillRect(x - 2, y - 6 + bob, 4, 3);
+    ctx.fillStyle = '#ffe875';
+    ctx.fillRect(x - 1, y - 5 + bob, 2, 2);
   } else {
-    // Zombie remains: pale bone + moss-green necrotic chunk + dark crimson core
+    // Zombie remains
     drawVoxel(ctx, x - 4, y - 2 + bob, 7, 4, 2, '#5c854e', '#324a2b', '#7dad6c');
     drawVoxel(ctx, x - 2, y - 4 + bob, 4, 3, 2, '#cfc8b0', '#8f8875', '#ebe4ce');
     ctx.fillStyle = '#8a2631';
@@ -291,21 +385,60 @@ export function drawPlayer(
   ctx: CanvasRenderingContext2D,
   player: Player,
   time: number,
-  isCoop = false
+  isCoop = false,
+  carriedPlayerColorId?: Player['colorId']
 ) {
   const x = Math.round(player.x);
   const y = Math.round(player.y);
   const theme = PLAYER_COLORS[player.colorId] ?? PLAYER_COLORS.red;
 
+  if (player.eliminated) {
+    // Ash / bone marker where sacrificed or dead player fell
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(x - 4, y - 1, 8, 3);
+    ctx.fillStyle = '#6c707a';
+    ctx.fillRect(x - 2, y - 2, 4, 2);
+    return;
+  }
+
+  if (player.downed) {
+    if (player.carriedByPlayerId !== null) {
+      // Drawn slung on carrier's shoulders instead
+      return;
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(x - 6, y - 2, 12, 4);
+    drawVoxel(ctx, x - 5, y - 3, 10, 4, 2, theme.top, theme.front);
+    drawVoxel(ctx, x - 6, y - 4, 4, 3, 2, '#f0c497', '#bd8b61');
+
+    // Pulsing SOS indicator & revive bar
+    const pulse = Math.sin(time * 8) > 0;
+    ctx.font = 'bold 5px "Press Start 2P", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = pulse ? '#ff5544' : '#ffaa55';
+    ctx.fillText('SOS', x, y - 8);
+
+    if (player.reviveProgress > 0) {
+      const pct = Math.min(1, player.reviveProgress / 5.0);
+      const bx = x - 8;
+      const by = y + 4;
+      ctx.fillStyle = '#090b10';
+      ctx.fillRect(bx - 1, by - 1, 18, 4);
+      ctx.fillStyle = '#252a38';
+      ctx.fillRect(bx, by, 16, 2);
+      ctx.fillStyle = '#52e07c';
+      ctx.fillRect(bx, by, Math.max(1, Math.round(16 * pct)), 2);
+    }
+    return;
+  }
+
   if (!player.alive) {
-    // Fallen camper backpack/hat marker on ground
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(x - 5, y - 2, 10, 4);
     drawVoxel(ctx, x - 3, y - 3, 6, 4, 2, theme.front, '#1a1d24');
     return;
   }
 
-  // Blink during invulnerability
   if (player.invulnTimer > 0 && Math.floor(time * 20) % 2 === 0) {
     return;
   }
@@ -325,20 +458,20 @@ export function drawPlayer(
   ctx.fillRect(x - 3, y - 3 + leftLegY, 2, 3);
   ctx.fillRect(x + 1, y - 3 + rightLegY, 2, 3);
 
-  // Torso (camper colored parka with dark front depth)
+  // Torso
   drawVoxel(ctx, x - 4, y - 7 - bodyBob, 8, 5, 5, theme.top, theme.front, theme.highlight);
 
-  // Backpack hint on back depending on aim direction
+  // Backpack
   const facingUp = Math.sin(player.aimAngle) < -0.2;
   if (!facingUp) {
     ctx.fillStyle = '#5c4932';
     ctx.fillRect(x - 3, y - 10 - bodyBob, 6, 2);
   }
 
-  // Head (voxel skin + hair/hat)
+  // Head
   drawVoxel(ctx, x - 3, y - 12 - bodyBob, 6, 5, 4, '#f0c497', '#bd8b61');
 
-  // Ranger/Camper colored wool beanie / cap
+  // Camper cap
   drawVoxel(
     ctx,
     x - 4,
@@ -351,7 +484,7 @@ export function drawPlayer(
     theme.hatHighlight
   );
 
-  // Eyes looking slightly toward aim
+  // Eyes
   const lookX = Math.round(Math.cos(player.aimAngle) * 1.2);
   if (!facingUp) {
     ctx.fillStyle = '#1b1d24';
@@ -359,21 +492,51 @@ export function drawPlayer(
     ctx.fillRect(x + 1 + lookX, y - 11 - bodyBob, 1, 2);
   }
 
-  // Rotating Voxel Rifle around player center
-  drawWeapon(ctx, x, y - 7 - bodyBob, player.aimAngle, player.recoilOffset, player.reloadTimer > 0);
+  // Visual indicator: carrying downed player, carrying heavy trunk, swinging torch/axe, or holding rifle
+  if (carriedPlayerColorId) {
+    const cTheme = PLAYER_COLORS[carriedPlayerColorId] ?? PLAYER_COLORS.blue;
+    drawVoxel(ctx, x - 6, y - 17 - bodyBob, 12, 4, 3, cTheme.top, cTheme.front);
+    drawVoxel(ctx, x - 7, y - 18 - bodyBob, 4, 3, 2, '#f0c497', '#bd8b61');
+  } else if (player.carryingTrunk) {
+    drawVoxel(ctx, x - 6, y - 17 - bodyBob, 12, 4, 4, '#874c26', '#4a2610', '#ab683a');
+    ctx.fillStyle = '#e8bd82';
+    ctx.fillRect(x + 4, y - 20 - bodyBob, 2, 3);
+  } else if (player.torchSwingTimer > 0) {
+    drawActiveTorch(ctx, x, y - 7 - bodyBob, player.aimAngle, time, player.torchSwingTimer);
+  } else if (player.axeSwingTimer > 0) {
+    drawAxe(ctx, x, y - 7 - bodyBob, player.aimAngle, player.axeSwingTimer);
+  } else {
+    drawWeapon(ctx, x, y - 7 - bodyBob, player.aimAngle, player.recoilOffset, player.reloadTimer > 0);
+  }
+
+  // Active raised portable torch held in off-hand when not swinging it
+  if (player.torchActive && player.torchSwingTimer <= 0 && !carriedPlayerColorId && !player.carryingTrunk) {
+    const tx = x + (Math.cos(player.aimAngle) >= 0 ? -5 : 4);
+    const ty = y - 10 - bodyBob;
+    ctx.fillStyle = '#703d1d';
+    ctx.fillRect(tx, ty + 2, 2, 4);
+    const fl = Math.sin(time * 20 + player.id) > 0 ? 1 : 0;
+    ctx.fillStyle = '#ff771c';
+    ctx.fillRect(tx - 1, ty - 1 - fl, 4, 3 + fl);
+    ctx.fillStyle = '#fff18c';
+    ctx.fillRect(tx, ty - fl, 2, 2);
+  } else if (!player.torchActive && player.pocketEmbers > 0) {
+    ctx.fillStyle = '#ff9c33';
+    ctx.fillRect(x + 4, y - 7 - bodyBob, 2, 2);
+  }
 
   // Subtle player ID tag in Co-op mode
   if (isCoop) {
     ctx.font = 'bold 5px "Press Start 2P", monospace';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#090b10';
-    ctx.fillText(`J${player.id}`, x + 1, y - 19 - bodyBob);
+    ctx.fillText(`J${player.id}`, x + 1, y - (player.carryingTrunk || carriedPlayerColorId ? 23 : 19) - bodyBob);
     ctx.fillStyle = theme.uiHex;
-    ctx.fillText(`J${player.id}`, x, y - 20 - bodyBob);
+    ctx.fillText(`J${player.id}`, x, y - (player.carryingTrunk || carriedPlayerColorId ? 24 : 20) - bodyBob);
   }
 
-  // Minimal diegetic 1s reload progress bar directly under camper when reloading
-  if (player.reloadTimer > 0) {
+  // Reload bar
+  if (!player.carryingTrunk && !carriedPlayerColorId && player.reloadTimer > 0) {
     const pct = 1 - Math.min(1, player.reloadTimer / player.reloadDuration);
     const barW = 12;
     const bx = x - 6;
@@ -385,6 +548,54 @@ export function drawPlayer(
     ctx.fillStyle = '#ffb84d';
     ctx.fillRect(bx, by, Math.round(barW * pct), 2);
   }
+}
+
+function drawActiveTorch(
+  ctx: CanvasRenderingContext2D,
+  px: number,
+  py: number,
+  angle: number,
+  time: number,
+  swingTimer: number
+) {
+  ctx.save();
+  ctx.translate(px, py);
+  const swingOffset = Math.sin(swingTimer * 22) * 0.9;
+  ctx.rotate(angle + swingOffset);
+
+  ctx.fillStyle = '#8a5129';
+  ctx.fillRect(2, -1, 8, 2);
+  const fl = Math.sin(time * 24) > 0 ? 1 : 0;
+  ctx.fillStyle = '#ff771c';
+  ctx.fillRect(9, -3 - fl, 4, 5);
+  ctx.fillStyle = '#fff59c';
+  ctx.fillRect(10, -2, 2, 3);
+
+  ctx.restore();
+}
+
+function drawAxe(
+  ctx: CanvasRenderingContext2D,
+  px: number,
+  py: number,
+  angle: number,
+  swingTimer: number
+) {
+  ctx.save();
+  ctx.translate(px, py);
+  const swingOffset = Math.sin(swingTimer * 18) * 0.85;
+  ctx.rotate(angle + swingOffset);
+
+  // Wooden axe handle
+  ctx.fillStyle = '#8a5129';
+  ctx.fillRect(2, -1, 8, 2);
+  // Steel axe blade
+  ctx.fillStyle = '#c9d4e3';
+  ctx.fillRect(8, -4, 3, 5);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(10, -4, 1, 4);
+
+  ctx.restore();
 }
 
 function drawWeapon(
@@ -400,13 +611,10 @@ function drawWeapon(
   ctx.rotate(angle);
 
   const rx = Math.round(-recoilOffset);
-  // Wooden stock
   ctx.fillStyle = '#7a4522';
   ctx.fillRect(rx + 2, -1, 4, 2);
-  // Metal receiver + barrel (darkens slightly while reloading)
   ctx.fillStyle = isReloading ? '#586070' : '#9aa4b5';
   ctx.fillRect(rx + 5, -1, 7, 2);
-  // Top highlight on barrel
   ctx.fillStyle = isReloading ? '#737c8f' : '#cfd7e6';
   ctx.fillRect(rx + 5, -1, 6, 1);
 
@@ -417,7 +625,56 @@ export function drawZombie(ctx: CanvasRenderingContext2D, z: Zombie, time: numbe
   const x = Math.round(z.x);
   const y = Math.round(z.y);
 
-  // Shadow
+  // Emerging from ground in total darkness
+  if (z.emergeTimer > 0) {
+    const progress = 1 - Math.min(1, z.emergeTimer / 0.55);
+    const emergeH = Math.max(2, Math.round(progress * 11));
+    ctx.fillStyle = '#332419';
+    ctx.fillRect(x - 6, y - 2, 12, 4);
+    ctx.fillStyle = '#4d3726';
+    ctx.fillRect(x - 4, y - 3, 8, 2);
+    ctx.fillStyle = '#6d995c';
+    ctx.fillRect(x - 3, y - emergeH, 6, Math.min(4, emergeH));
+    if (emergeH > 4) {
+      ctx.fillStyle = '#3a4a42';
+      ctx.fillRect(x - 4, y - emergeH + 4, 8, emergeH - 4);
+    }
+    return;
+  }
+
+  if (z.kind === 'gnawer') {
+    // Roedor de Lenha (hunched woodland wood-thief)
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fillRect(x - 5, y - 1, 10, 3);
+
+    if (z.hitFlash > 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x - 4, y - 9, 8, 8);
+      return;
+    }
+
+    const scurry = Math.round(Math.abs(Math.sin(z.walkPhase * 1.4)) * 1);
+    const dir = Math.sign(z.vx) || 1;
+    ctx.fillStyle = '#8c6958';
+    ctx.fillRect(x - dir * 5, y - 3 - scurry, 3, 1);
+    drawVoxel(ctx, x - 4, y - 5 - scurry, 8, 5, 4, '#6e4e37', '#422c1d', '#8c6649');
+    drawVoxel(ctx, x + dir * 2 - 2, y - 6 - scurry, 4, 3, 3, '#825d42', '#523826');
+    ctx.fillStyle = '#fff5d6';
+    ctx.fillRect(x + dir * 4, y - 4 - scurry, 1, 2);
+    ctx.fillStyle = '#ffaa22';
+    ctx.fillRect(x + dir * 2, y - 7 - scurry, 1, 1);
+
+    if (z.stolenFuel > 0) {
+      drawVoxel(ctx, x - 3, y - 10 - scurry, 6, 3, 3, '#9c5d32', '#542f16', '#e0b379');
+    }
+
+    if (z.burnTimer > 0) {
+      drawBurnOverlay(ctx, x, y - 5, time);
+    }
+    return;
+  }
+
+  // Standard Voxel Zombie
   ctx.fillStyle = 'rgba(0,0,0,0.42)';
   ctx.fillRect(x - 5, y - 1, 10, 4);
 
@@ -427,37 +684,42 @@ export function drawZombie(ctx: CanvasRenderingContext2D, z: Zombie, time: numbe
   const rightLegY = shamble < -0.25 ? -1 : 0;
 
   if (z.hitFlash > 0) {
-    // Crisp white damage silhouette
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(x - 4, y - 14 - bob, 8, 13);
     return;
   }
 
-  // Legs
   ctx.fillStyle = '#1f2622';
   ctx.fillRect(x - 3, y - 3 + leftLegY, 2, 3);
   ctx.fillRect(x + 1, y - 3 + rightLegY, 2, 3);
 
-  // Tattered torso
   const coatTop = z.variant % 2 === 0 ? '#3a4a42' : '#404536';
   const coatFront = '#222b26';
   drawVoxel(ctx, x - 4, y - 7 - bob, 8, 5, 5, coatTop, coatFront, '#52665c');
 
-  // Outstretched zombie arms pointing slightly toward velocity
   const dirX = Math.abs(z.vx) > 0.1 || Math.abs(z.vy) > 0.1 ? Math.sign(z.vx) : 0;
   ctx.fillStyle = '#5e8251';
   ctx.fillRect(x - 5 + dirX * 2, y - 9 - bob, 2, 3);
   ctx.fillRect(x + 3 + dirX * 2, y - 9 - bob, 2, 3);
 
-  // Voxel zombie head
   drawVoxel(ctx, x - 3, y - 12 - bob, 6, 5, 4, '#6d995c', '#45663a', '#87b874');
 
-  // Faint eerie pale eyes
-  ctx.fillStyle = '#d9ff8c';
+  ctx.fillStyle = z.repelTimer > 0 ? '#ff6644' : '#d9ff8c';
   ctx.fillRect(x - 2, y - 11 - bob, 1, 1);
   ctx.fillRect(x + 1, y - 11 - bob, 1, 1);
 
-  void time;
+  if (z.burnTimer > 0) {
+    drawBurnOverlay(ctx, x, y - 7 - bob, time);
+  }
+}
+
+function drawBurnOverlay(ctx: CanvasRenderingContext2D, x: number, y: number, time: number) {
+  const f = Math.round(Math.sin(time * 24 + x) * 2);
+  ctx.fillStyle = '#ff6a1a';
+  ctx.fillRect(x - 3, y - 4 + f, 2, 3);
+  ctx.fillRect(x + 1, y - 6 - f, 2, 3);
+  ctx.fillStyle = '#ffe875';
+  ctx.fillRect(x - 1, y - 5, 2, 2);
 }
 
 export function drawBullet(ctx: CanvasRenderingContext2D, b: Bullet) {
@@ -466,7 +728,6 @@ export function drawBullet(ctx: CanvasRenderingContext2D, b: Bullet) {
   const px = Math.round(b.prevX);
   const py = Math.round(b.prevY);
 
-  // Tracer tail
   ctx.strokeStyle = '#ff9c33';
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -474,7 +735,6 @@ export function drawBullet(ctx: CanvasRenderingContext2D, b: Bullet) {
   ctx.lineTo(x, y);
   ctx.stroke();
 
-  // Bright voxel slug
   ctx.fillStyle = '#fff9c4';
   ctx.fillRect(x - 1, y - 1, 2, 2);
 }
@@ -487,9 +747,31 @@ export function drawParticle(ctx: CanvasRenderingContext2D, p: Particle) {
   ctx.globalAlpha = 1;
 }
 
+export function drawLightPulses(ctx: CanvasRenderingContext2D, pulses: LightPulse[]) {
+  if (pulses.length === 0) return;
+  ctx.save();
+  for (const p of pulses) {
+    const alpha = Math.max(0, p.life / p.maxLife);
+    ctx.strokeStyle = p.blue
+      ? `rgba(110, 220, 255, ${alpha * 0.9})`
+      : `rgba(255, 224, 128, ${alpha * 0.85})`;
+    ctx.lineWidth = p.blue ? 3 : 2;
+    ctx.beginPath();
+    ctx.arc(Math.round(p.x), Math.round(p.y), Math.round(p.radius), 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = p.blue
+      ? `rgba(48, 165, 255, ${alpha * 0.22})`
+      : `rgba(255, 165, 60, ${alpha * 0.16})`;
+    ctx.beginPath();
+    ctx.arc(Math.round(p.x), Math.round(p.y), Math.round(p.radius), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 /**
- * Renders the 7-tier Bayer-dithered pixel-art darkness & campfire illumination mask.
- * Computed at half-resolution (2x2 virtual pixel blocks) for authentic pixel-art dithering and 60fps speed.
+ * Renders the Bayer-dithered pixel-art darkness & dynamic campfire illumination mask.
  */
 export class PixelLightRenderer {
   private lightCanvas: HTMLCanvasElement;
@@ -510,10 +792,13 @@ export class PixelLightRenderer {
     height: number,
     cx: number,
     cy: number,
-    playerPositions: Array<{ x: number; y: number }>,
-    fireLevel: number,
+    playerLights: Array<{ x: number; y: number; radius: number }>,
+    fireRadiusPx: number,
+    fireFuel: number,
+    pulses: LightPulse[],
     time: number,
-    dawnFactor: number
+    dawnFactor: number,
+    blueFlame = false
   ) {
     const lw = Math.ceil(width / 2);
     const lh = Math.ceil(height / 2);
@@ -530,36 +815,40 @@ export class PixelLightRenderer {
     const buf = this.buf32!;
     const imgData = this.imgData!;
 
-    // 6 distinct campfire light radii (in virtual pixels)
-    // Level 1: minimum campfire + player area only
-    // Level 6: new maximum visibility covering most of the arena
-    const levelRadii = [40, 68, 98, 130, 166, 206];
-    const clampedLevel = Math.max(1, Math.min(6, Math.round(fireLevel)));
-    const flicker = Math.sin(time * 9.5) * 1.8 + Math.cos(time * 15.2) * 1.1;
-    const fireRadius = (levelRadii[clampedLevel - 1] + flicker) * 0.5; // half-res units
-    const playerRadius = (24 + clampedLevel * 1.5) * 0.5; // half-res units
+    const isOut = fireFuel <= 0;
+    const flicker = isOut ? 0 : Math.sin(time * 9.5) * 2.0 + Math.cos(time * 15.2) * 1.2;
+    const fireRadius = Math.max(8, fireRadiusPx + flicker) * 0.5; // half-res units
 
     const fireR2 = fireRadius * fireRadius;
     const invFireR2 = 1 / Math.max(1, fireR2);
-    const playerR2 = playerRadius * playerRadius;
-    const invPlayerR2 = 1 / Math.max(1, playerR2);
 
     const hcx = cx * 0.5;
     const hcy = cy * 0.5;
-    const halfPlayers = playerPositions.map((p) => ({
+    const halfPlayers = playerLights.map((p) => ({
       x: p.x * 0.5,
       y: (p.y - 5) * 0.5,
+      r2: (p.radius * 0.5) * (p.radius * 0.5),
+      invR2: 1 / Math.max(1, (p.radius * 0.5) * (p.radius * 0.5)),
     }));
 
-    // Max darkness alpha decreases smoothly only when 06AM dawn breaks
-    const darknessScale = 1 - dawnFactor * 0.88;
+    const halfPulses = pulses.map((pu) => {
+      const hr = Math.max(4, pu.radius * 0.5);
+      return {
+        x: pu.x * 0.5,
+        y: pu.y * 0.5,
+        r2: hr * hr,
+        invR2: 1 / Math.max(1, hr * hr),
+        strength: Math.min(1, (pu.life / pu.maxLife) * 1.6),
+      };
+    });
 
-    // Precomputed ABGR little-endian colors for 5 stepped pixel lighting bands
+    // Real pitch darkness when extinguished (alpha ~254 outside faint campfire & torch radii)
+    const darknessScale = 1 - dawnFactor * 0.88;
     const a0 = 0;
-    const a1 = Math.round(42 * darknessScale);
-    const a2 = Math.round(115 * darknessScale);
-    const a3 = Math.round(192 * darknessScale);
-    const a4 = Math.round(247 * darknessScale);
+    const a1 = Math.round((isOut ? 85 : 42) * darknessScale);
+    const a2 = Math.round((isOut ? 172 : 115) * darknessScale);
+    const a3 = Math.round((isOut ? 232 : 192) * darknessScale);
+    const a4 = Math.round((isOut ? 254 : 247) * darknessScale);
 
     const c0 = (a0 << 24) | 0x0b0604;
     const c1 = (a1 << 24) | 0x0d0908;
@@ -579,19 +868,28 @@ export class PixelLightRenderer {
         const fNorm = dF2 * invFireR2;
         let light = fNorm < 1 ? 1 - Math.sqrt(fNorm) : 0;
 
-        // Personal small visibility aura for each living player
         for (let pi = 0; pi < halfPlayers.length; pi++) {
           const hp = halfPlayers[pi];
           const dxP = x - hp.x;
           const dyP = (y - hp.y) * 1.12;
           const dP2 = dxP * dxP + dyP * dyP;
-          if (dP2 < playerR2) {
-            const pLight = (1 - Math.sqrt(dP2 * invPlayerR2)) * 0.72;
+          if (dP2 < hp.r2) {
+            const pLight = (1 - Math.sqrt(dP2 * hp.invR2)) * 0.88;
             if (pLight > light) light = pLight;
           }
         }
 
-        // Quantize light with Bayer 4x4 dithering into 5 crisp pixel bands
+        for (let ui = 0; ui < halfPulses.length; ui++) {
+          const hu = halfPulses[ui];
+          const dxU = x - hu.x;
+          const dyU = (y - hu.y) * 1.12;
+          const dU2 = dxU * dxU + dyU * dyU;
+          if (dU2 < hu.r2) {
+            const uLight = (1 - Math.sqrt(dU2 * hu.invR2)) * hu.strength;
+            if (uLight > light) light = uLight;
+          }
+        }
+
         const threshold = (bayerRow[x & 3] + 0.5) / 16;
         const dithered = light * 4 + (threshold - 0.5) * 0.45;
 
@@ -615,12 +913,14 @@ export class PixelLightRenderer {
     mainCtx.imageSmoothingEnabled = false;
     mainCtx.drawImage(this.lightCanvas, 0, 0, width, height);
 
-    // Subtle warm amber tint ring around active fire
-    if (clampedLevel >= 2) {
+    if (fireFuel > 15 || blueFlame) {
       mainCtx.globalCompositeOperation = 'lighter';
-      const warmAlpha = 0.04 + clampedLevel * 0.012;
-      mainCtx.fillStyle = `rgba(255, 130, 35, ${warmAlpha})`;
-      const r = 14 + clampedLevel * 6;
+      const intensity = Math.ceil((fireFuel / 100) * 6);
+      const warmAlpha = 0.03 + intensity * 0.012;
+      mainCtx.fillStyle = blueFlame
+        ? `rgba(48, 178, 255, ${warmAlpha + 0.04})`
+        : `rgba(255, 130, 35, ${warmAlpha})`;
+      const r = 14 + intensity * 6;
       mainCtx.fillRect(Math.round(cx - r), Math.round(cy - r * 0.75), r * 2, Math.round(r * 1.5));
     }
     mainCtx.restore();
@@ -640,18 +940,15 @@ export function drawCrosshair(
   const isReloading = reloadTimer > 0;
   ctx.fillStyle = isReloading ? '#ffaa44' : '#f7f3e3';
 
-  // 4-pixel crisp crosshair ticks
   ctx.fillRect(x - 4, y, 2, 1);
   ctx.fillRect(x + 3, y, 2, 1);
   ctx.fillRect(x, y - 4, 1, 2);
   ctx.fillRect(x, y + 3, 1, 2);
 
-  // Center pixel dot when ready to fire
   if (!isReloading) {
     ctx.fillStyle = '#ff5733';
     ctx.fillRect(x, y, 1, 1);
   } else {
-    // Tiny pixel arc/bar under crosshair showing remaining reload
     const pct = 1 - Math.min(1, reloadTimer / reloadDuration);
     ctx.fillStyle = '#14171f';
     ctx.fillRect(x - 4, y + 6, 9, 2);

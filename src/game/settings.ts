@@ -73,7 +73,7 @@ export const PLAYER_COLOR_LIST: PlayerColorTheme[] = Object.values(PLAYER_COLORS
 
 export const DURATION_OPTIONS = [3, 6, 9, 12, 15];
 
-const STORAGE_KEY = 'midnight_guys_settings_v1';
+const STORAGE_KEY = 'midnight_guys_settings_v4';
 
 export function getDefaultSettings(): GameSettings {
   return {
@@ -90,6 +90,9 @@ export function getDefaultSettings(): GameSettings {
           left: 'KeyA',
           right: 'KeyD',
           shoot: 'Space',
+          action: 'KeyC',
+          useEmber: 'KeyQ',
+          useTorch: 'KeyE',
         },
       },
       {
@@ -101,6 +104,9 @@ export function getDefaultSettings(): GameSettings {
           left: 'ArrowLeft',
           right: 'ArrowRight',
           shoot: 'Enter',
+          action: 'ShiftRight',
+          useEmber: 'Slash',
+          useTorch: 'Period',
         },
       },
       {
@@ -112,6 +118,9 @@ export function getDefaultSettings(): GameSettings {
           left: 'KeyJ',
           right: 'KeyL',
           shoot: 'KeyO',
+          action: 'KeyU',
+          useEmber: 'KeyP',
+          useTorch: 'KeyM',
         },
       },
       {
@@ -123,6 +132,9 @@ export function getDefaultSettings(): GameSettings {
           left: 'KeyF',
           right: 'KeyH',
           shoot: 'KeyR',
+          action: 'KeyY',
+          useEmber: 'KeyV',
+          useTorch: 'KeyB',
         },
       },
     ],
@@ -133,7 +145,7 @@ export function loadSettings(): GameSettings {
   const defaults = getDefaultSettings();
   if (typeof window === 'undefined') return defaults;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(STORAGE_KEY) || window.localStorage.getItem('midnight_guys_settings_v3');
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<GameSettings>;
     const playerCount =
@@ -163,6 +175,9 @@ export function loadSettings(): GameSettings {
           left: saved.keys?.left || def.keys.left,
           right: saved.keys?.right || def.keys.right,
           shoot: saved.keys?.shoot || def.keys.shoot,
+          action: saved.keys?.action || def.keys.action,
+          useEmber: saved.keys?.useEmber || def.keys.useEmber,
+          useTorch: saved.keys?.useTorch || def.keys.useTorch,
         },
       };
     });
@@ -199,6 +214,8 @@ export function formatKeyCode(code: string): string {
     ControlRight: 'R-CTRL',
     AltLeft: 'L-ALT',
     AltRight: 'R-ALT',
+    Slash: '/',
+    Period: '.',
     Tab: 'TAB',
     Backspace: 'BACK',
   };

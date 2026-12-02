@@ -10,3 +10,4 @@ release/
 android/
 *.apk
 *.exe
+bun.lock

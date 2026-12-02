@@ -7,30 +7,118 @@ import {
   drawCampfireFeedBar,
   drawCrosshair,
   drawDropItem,
+  drawLightPulses,
   drawObstacle,
   drawParticle,
   drawPlayer,
+  drawWoodpile,
   drawZombie,
   PixelLightRenderer,
 } from './sprites';
 import {
   Bullet,
   DropItem,
+  DropKind,
+  EditorTool,
+  EnemyKind,
+  FireStageId,
   FloatingText,
   GameSettings,
   GameStatus,
   HudSnapshot,
+  LightPulse,
+  NightPhaseId,
   Obstacle,
   Particle,
   Player,
   Zombie,
 } from './types';
 
-const FIRE_DECAY_INTERVAL = 18.0; // Extended time between campfire levels
-const MAX_FIRE_LEVEL = 6; // Maximum campfire light level
-const LOG_SPAWN_INTERVAL = 17.5; // Scarcer natural firewood spawns
-const MAX_GROUND_LOGS = 3;
-const FEED_FRAMES_PER_ITEM = 20; // 20 frames colliding with campfire per item
+// Core values synced with GAME_BALANCE.md
+export const ARENA_WIDTH = 480;
+export const ARENA_HEIGHT = 270;
+
+const MAX_FIRE_FUEL = 100;
+const BASE_FUEL_CONSUMPTION = 1.0; // 1.0 unit/s at 21:00, scales up to 1.75x at 06:00
+const FEED_FRAMES_PER_ITEM = 20;
+
+const WOODPILE_MAX = 60;
+const BRANCH_FUEL = 8;
+const TRUNK_FUEL = 30;
+const EMBER_FUEL = 15;
+const REKINDLE_EMBER_FUEL = 25;
+const REKINDLE_TORCH_FUEL = 15;
+const SACRIFICE_FUEL = 30;
+const MAX_BRANCHES = 3;
+
+const TREE_CHOP_DURATION = 2.5;
+const CHOP_HIT_INTERVAL = 0.5;
+const TRUNK_SPEED_PENALTY = 0.7; // -30% speed
+
+const EMBER_PULSE_RADIUS = 120;
+const EMBER_BURN_DURATION = 3.0;
+const EMBER_REPEL_DURATION = 4.0;
+const BLUE_FLAME_DURATION = 15.0;
+
+const TORCH_DURATION = 45.0;
+const TORCH_LIGHT_RADIUS = 30;
+const LIT_FIRE_PLAYER_RADIUS = 22;
+const DARK_UNLIT_PLAYER_RADIUS = 14;
+const AUTO_TORCH_DELAY = 0.7;
+const REKINDLE_TORCH_DURATION = 5.0;
+const REVIVE_DURATION = 5.0;
+const DARKNESS_DEFEAT_LIMIT = 90.0;
+const CAMPFIRE_GUARD_RADIUS = 56;
+
+const BRANCH_SPAWN_INTERVAL = 14.0;
+const MAX_GROUND_BRANCHES = 5;
+const RARE_EMBER_SPAWN_INTERVAL = 52.0;
+const TORCH_SPAWN_INTERVAL = 42.0;
+const AUTO_AIM_MAX_RANGE = 240;
+
+export interface NightMilestone {
+  startHourIndex: number; // 0=21h, 2=23h, 4=01h, 6=03h, 8=05h
+  label: string;
+  maxConcurrent: number;
+  // Reserved enemy pool for future zombie archetypes
+  reservedPool: EnemyKind[];
+}
+
+export const NIGHT_MILESTONES: NightMilestone[] = [
+  { startHourIndex: 0, label: '21h', maxConcurrent: 12, reservedPool: ['normal'] },
+  { startHourIndex: 2, label: '23h', maxConcurrent: 18, reservedPool: ['normal', 'runner'] },
+  { startHourIndex: 4, label: '01h', maxConcurrent: 26, reservedPool: ['normal', 'runner', 'spitter', 'gnawer'] },
+  { startHourIndex: 6, label: '03h', maxConcurrent: 36, reservedPool: ['normal', 'runner', 'spitter', 'gnawer', 'brute', 'tracker'] },
+  { startHourIndex: 8, label: '05h', maxConcurrent: 50, reservedPool: ['normal', 'runner', 'spitter', 'gnawer', 'brute', 'tracker', 'extinguisher', 'moth'] },
+];
+
+export function getNightMilestone(hourIndex: number): NightMilestone {
+  let active = NIGHT_MILESTONES[0];
+  for (const m of NIGHT_MILESTONES) {
+    if (hourIndex >= m.startHourIndex) active = m;
+  }
+  return active;
+}
+
+export function getNightPhase(hourIndex: number): NightPhaseId {
+  if (hourIndex < 2) return 'dusk'; // 21h - 23h
+  if (hourIndex < 6) return 'midnight'; // 23h - 03h
+  return 'dawn_hours'; // 03h - 06h
+}
+
+export function getFireStage(fuel: number): {
+  id: FireStageId;
+  label: string;
+  radius: number;
+} {
+  if (fuel <= 0) return { id: 'extinguished', label: 'APAGADA', radius: 18 };
+  if (fuel <= 15) return { id: 'ember', label: 'BRASA', radius: 40 };
+  if (fuel <= 40) return { id: 'small', label: 'FOGO PEQUENO', radius: 98 };
+  if (fuel <= 50) return { id: 'light', label: 'FOGO LIGEIRO', radius: 130 };
+  if (fuel <= 70) return { id: 'medium', label: 'FOGO MÉDIO', radius: 168 };
+  if (fuel <= 80) return { id: 'sustainable', label: 'SUSTENTÁVEL', radius: 175 };
+  return { id: 'large', label: 'FOGO GRANDE', radius: 350 };
+}
 
 function createSeededRng(seed: number) {
   let state = seed >>> 0 || 1;
@@ -41,8 +129,8 @@ function createSeededRng(seed: number) {
 }
 
 export class GameEngine {
-  public width = 480;
-  public height = 270;
+  public width = ARENA_WIDTH;
+  public height = ARENA_HEIGHT;
 
   private settings: GameSettings;
   private status: GameStatus = 'TITLE';
@@ -53,6 +141,7 @@ export class GameEngine {
   private particles: Particle[] = [];
   private obstacles: Obstacle[] = [];
   private floatingTexts: FloatingText[] = [];
+  private lightPulses: LightPulse[] = [];
 
   private groundCanvas: HTMLCanvasElement | null = null;
   private lightRenderer = new PixelLightRenderer();
@@ -61,26 +150,62 @@ export class GameEngine {
   private roundElapsed = 0;
   private roundDurationSeconds = 540;
   private dawnFactor = 0;
-  private fireLevel = MAX_FIRE_LEVEL; // 1..6
-  private fireDecayTimer = FIRE_DECAY_INTERVAL;
-  private itemProgress = 0; // 0..2 deposited into fire -> at 3, +1 fireLevel
+
+  private fireFuel = MAX_FIRE_FUEL;
+  private woodpileFuel = 0;
+  private blueFlameTimer = 0;
+  private extinguishedTimer = 0;
+  private darknessDefeatTimer = 0;
+  private autoTorchTriggered = false;
+  private gameOverReason: 'fallen' | 'darkness' | null = null;
+
   private itemsCollected = 0;
   private kills = 0;
   private mapSeed = Math.floor(Math.random() * 1000000) + 1;
 
   private spawnTimer = 1.6;
-  private logSpawnTimer = 10.0;
+  private branchSpawnTimer = 9.0;
+  private rareEmberTimer = 38.0;
+  private torchSpawnTimer = 28.0;
+  private completedHordes = 0;
+  private waveBreakTimer = 0;
+  private currentWaveHordeIndex = 0;
+  private currentWaveTotalHordes = 3;
+  private currentHordeRemainingToSpawn = 0;
+  private hordeGapTimer = 1.4;
+  private wavePostSpawnWait = 0;
   private nextEntityId = 1;
   private screenShake = 0;
 
+  // Level Editor / Map Layout State
+  public editorCampfire = { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 };
+  public editorWoodpile: { x: number; y: number } | null = null;
+  public editorPlayerSpawns: Array<{ id: number; x: number; y: number }> = [
+    { id: 1, x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 + 30 },
+  ];
+  public editorZombieSpawns: Array<{ x: number; y: number }> = [];
+  public editorGnawers: Array<{ x: number; y: number }> = [];
+  public editorObstacles: Obstacle[] = [];
+  public editorItems: Array<{ kind: DropKind; x: number; y: number }> = [];
+  private activeZombieSpawnIndex = 0;
+
+  // Dragging state for editor
+  private draggedEntity: {
+    type: 'campfire' | 'woodpile' | 'player' | 'zombieSpawn' | 'gnawer' | 'obstacle' | 'item';
+    index: number;
+  } | null = null;
+
   // Input state
   private keys = new Set<string>();
+  private prevActionDown = new Map<number, boolean>();
   private virtualMoveX = 0;
   private virtualMoveY = 0;
+  private virtualActionDown = false;
   public isTouchMode = false;
-  public mouseX = 240;
-  public mouseY = 135;
+  public mouseX = ARENA_WIDTH / 2;
+  public mouseY = ARENA_HEIGHT / 2;
   public mouseDown = false;
+  public rightMouseDown = false;
 
   private onHudUpdate: (hud: HudSnapshot) => void;
   private lastHudPush = 0;
@@ -91,24 +216,24 @@ export class GameEngine {
     initialSettings: GameSettings,
     onHudUpdate: (hud: HudSnapshot) => void
   ) {
-    this.width = width;
-    this.height = height;
+    void width;
+    void height;
+    this.width = ARENA_WIDTH;
+    this.height = ARENA_HEIGHT;
     this.settings = initialSettings;
     this.roundDurationSeconds = Math.max(60, initialSettings.durationMinutes * 60);
     this.onHudUpdate = onHudUpdate;
     this.players = this.createInitialPlayers();
-    this.buildArena();
+    this.loadDefaultEditorMap();
     this.pushHud(true);
   }
 
   public applySettings(next: GameSettings) {
     this.settings = next;
-    // Update live colors & duration if on Title/Paused
     if (this.status === 'TITLE') {
       this.roundDurationSeconds = Math.max(60, next.durationMinutes * 60);
       this.players = this.createInitialPlayers();
     } else {
-      // Update colors on active players
       this.players.forEach((p, idx) => {
         const cfg = next.players[idx];
         if (cfg) p.colorId = cfg.colorId;
@@ -117,83 +242,26 @@ export class GameEngine {
     this.pushHud(true);
   }
 
-  private createInitialPlayers(): Player[] {
-    const cx = this.width / 2;
-    const cy = this.height / 2;
-    const count = this.settings.playerCount;
-
-    const offsets: Array<{ dx: number; dy: number }> =
-      count === 1
-        ? [{ dx: 0, dy: 26 }]
-        : count === 2
-          ? [
-              { dx: -24, dy: 22 },
-              { dx: 24, dy: 22 },
-            ]
-          : [
-              { dx: -24, dy: 22 },
-              { dx: 24, dy: 22 },
-              { dx: -24, dy: -22 },
-              { dx: 24, dy: -22 },
-            ];
-
-    const list: Player[] = [];
-    for (let i = 0; i < count; i++) {
-      const cfg = this.settings.players[i] ?? getDefaultSettings().players[i];
-      const off = offsets[i] ?? { dx: 0, dy: 26 };
-      list.push({
-        id: i + 1,
-        colorId: cfg.colorId,
-        x: cx + off.dx,
-        y: cy + off.dy,
-        vx: 0,
-        vy: 0,
-        hp: 5,
-        maxHp: 5,
-        alive: true,
-        aimAngle: -Math.PI / 2,
-        lastMoveAngle: -Math.PI / 2,
-        reloadTimer: 0,
-        reloadDuration: 1.0,
-        invulnTimer: 0,
-        walkPhase: 0,
-        recoilOffset: 0,
-        carriedItems: 0,
-        feedFrames: 0,
-      });
-    }
-    return list;
+  public enterEditorMode() {
+    this.status = 'EDITOR';
+    this.clearInputs();
+    this.loadDefaultEditorMap();
+    this.pushHud(true);
   }
 
-  public resize(width: number, height: number) {
-    if (width === this.width && height === this.height) return;
-    const prevW = this.width;
-    const prevH = this.height;
-    this.width = width;
-    this.height = height;
-
-    for (const p of this.players) {
-      const dx = p.x - prevW / 2;
-      const dy = p.y - prevH / 2;
-      p.x = Math.max(24, Math.min(width - 24, width / 2 + dx));
-      p.y = Math.max(24, Math.min(height - 24, height / 2 + dy));
-    }
-
-    this.buildArena();
-  }
-
-  private buildArena() {
+  public generateProceduralEditorMap() {
+    this.mapSeed = Math.floor(Math.random() * 1000000) + 1;
     const cx = this.width / 2;
     const cy = this.height / 2;
     const rng = createSeededRng(this.mapSeed);
     const obs: Obstacle[] = [];
 
-    // Perimeter pine tree framing (leaving corner & edge entry gaps for zombies)
-    const borderMargin = 14;
-    const stepX = 36;
-    const stepY = 36;
+    const borderMargin = 16;
+    const stepX = 32;
+    const stepY = 32;
 
-    for (let x = 32; x < this.width - 32; x += stepX) {
+    // Outer ring of trees around arena perimeter (good wood sits far & exposed)
+    for (let x = 28; x <= this.width - 28; x += stepX) {
       if (Math.abs(x - cx) > 34) {
         obs.push({
           x: x + Math.round((rng() - 0.5) * 6),
@@ -204,7 +272,7 @@ export class GameEngine {
         });
         obs.push({
           x: x + Math.round((rng() - 0.5) * 6),
-          y: this.height - borderMargin + 4 + Math.round((rng() - 0.5) * 3),
+          y: this.height - borderMargin + Math.round((rng() - 0.5) * 3),
           radius: 9,
           kind: 'pine',
           variant: Math.floor(rng() * 100),
@@ -212,7 +280,7 @@ export class GameEngine {
       }
     }
 
-    for (let y = 46; y < this.height - 46; y += stepY) {
+    for (let y = 40; y <= this.height - 40; y += stepY) {
       if (Math.abs(y - cy) > 32) {
         obs.push({
           x: borderMargin + Math.round((rng() - 0.5) * 3),
@@ -231,30 +299,31 @@ export class GameEngine {
       }
     }
 
-    // Procedural interior placement using the same obstacles (pines, rocks, stumps)
+    // Procedural rocks, stumps, bushes & outer pines
     const interiorSpecs: Array<{ kind: Obstacle['kind']; r: number }> = [
       { kind: 'pine', r: 8 },
       { kind: 'pine', r: 8 },
       { kind: 'pine', r: 8 },
-      { kind: 'pine', r: 8 },
+      { kind: 'rock', r: 7 },
       { kind: 'rock', r: 7 },
       { kind: 'rock', r: 7 },
       { kind: 'stump', r: 5 },
       { kind: 'stump', r: 5 },
+      { kind: 'bush', r: 6 },
+      { kind: 'bush', r: 6 },
+      { kind: 'bush', r: 6 },
     ];
 
-    const edgePad = 38;
-
+    const edgePad = 36;
     interiorSpecs.forEach((spec, idx) => {
       for (let attempt = 0; attempt < 40; attempt++) {
         const px = edgePad + rng() * Math.max(20, this.width - edgePad * 2);
         const py = edgePad + rng() * Math.max(20, this.height - edgePad * 2);
 
-        // Keep central campfire clearing & player spawn ring open
-        if (Math.hypot(px - cx, py - cy) < 52 + spec.r) continue;
+        if (Math.hypot(px - cx, py - cy) < 58 + spec.r) continue;
 
         const tooClose = obs.some((other) => {
-          const minGap = other.radius + spec.r + 26;
+          const minGap = other.radius + spec.r + 18;
           return Math.hypot(px - other.x, py - other.y) < minGap;
         });
         if (tooClose) continue;
@@ -270,38 +339,393 @@ export class GameEngine {
       }
     });
 
-    this.obstacles = obs;
+    this.editorCampfire = { x: cx, y: cy };
+    this.editorWoodpile = { x: cx + 26, y: cy + 4 };
+    this.editorPlayerSpawns = [
+      { id: 1, x: cx, y: cy + 32 },
+      { id: 2, x: cx - 28, y: cy + 32 },
+      { id: 3, x: cx + 28, y: cy + 32 },
+      { id: 4, x: cx, y: cy + 56 },
+    ];
+    this.editorZombieSpawns = [
+      { x: 32, y: 32 },
+      { x: this.width - 32, y: 32 },
+      { x: 32, y: this.height - 32 },
+      { x: this.width - 32, y: this.height - 32 },
+    ];
+    this.editorGnawers = [];
+    this.editorObstacles = obs;
+
+    // Procedurally scatter branches, rare ember, and exposed outer trunks near tree ring
+    const proceduralItems: Array<{ kind: DropKind; x: number; y: number }> = [];
+    const desiredItems: Array<{ kind: DropKind; minR: number; maxR: number }> = [
+      { kind: 'branch', minR: 48, maxR: 92 },
+      { kind: 'branch', minR: 54, maxR: 105 },
+      { kind: 'trunk', minR: 105, maxR: 155 }, // far & exposed
+      { kind: 'trunk', minR: 110, maxR: 165 }, // far & exposed
+      { kind: 'ember', minR: 75, maxR: 120 },
+    ];
+    for (const spec of desiredItems) {
+      for (let attempt = 0; attempt < 25; attempt++) {
+        const ang = rng() * Math.PI * 2;
+        const dist = spec.minR + rng() * (spec.maxR - spec.minR);
+        const ix = Math.max(28, Math.min(this.width - 28, Math.round(cx + Math.cos(ang) * dist)));
+        const iy = Math.max(28, Math.min(this.height - 28, Math.round(cy + Math.sin(ang) * dist)));
+        const blocked = obs.some((o) => Math.hypot(ix - o.x, iy - o.y) < o.radius + 8);
+        if (!blocked) {
+          proceduralItems.push({ kind: spec.kind, x: ix, y: iy });
+          break;
+        }
+      }
+    }
+    this.editorItems = proceduralItems;
+
+    this.buildArenaFromEditor();
+  }
+
+  public loadDefaultEditorMap() {
+    this.generateProceduralEditorMap();
+  }
+
+  public clearEditorMap() {
+    const cx = this.width / 2;
+    const cy = this.height / 2;
+    this.editorCampfire = { x: cx, y: cy };
+    this.editorWoodpile = null;
+    this.editorPlayerSpawns = [{ id: 1, x: cx, y: cy + 30 }];
+    this.editorZombieSpawns = [];
+    this.editorGnawers = [];
+    this.editorObstacles = [];
+    this.editorItems = [];
+    this.buildArenaFromEditor();
+  }
+
+  public addEditorEntity(tool: EditorTool, x: number, y: number) {
+    if (tool === 'campfire') {
+      this.editorCampfire = { x, y };
+    } else if (tool === 'woodpile') {
+      this.editorWoodpile = { x, y };
+    } else if (tool === 'player') {
+      const nextId = this.editorPlayerSpawns.length + 1;
+      if (nextId <= 4) {
+        this.editorPlayerSpawns.push({ id: nextId, x, y });
+      }
+    } else if (tool === 'zombie_spawn') {
+      this.editorZombieSpawns.push({ x, y });
+    } else if (tool === 'gnawer') {
+      this.editorGnawers.push({ x, y });
+    } else if (tool === 'pine') {
+      this.editorObstacles.push({ x, y, radius: 9, kind: 'pine', variant: Math.floor(Math.random() * 50) });
+    } else if (tool === 'rock') {
+      this.editorObstacles.push({ x, y, radius: 7, kind: 'rock', variant: Math.floor(Math.random() * 50) });
+    } else if (tool === 'stump') {
+      this.editorObstacles.push({ x, y, radius: 5, kind: 'stump', variant: Math.floor(Math.random() * 50) });
+    } else if (tool === 'bush') {
+      this.editorObstacles.push({ x, y, radius: 6, kind: 'bush', variant: Math.floor(Math.random() * 50) });
+    } else if (tool === 'branch') {
+      this.editorItems.push({ kind: 'branch', x, y });
+    } else if (tool === 'trunk') {
+      this.editorItems.push({ kind: 'trunk', x, y });
+    } else if (tool === 'ember') {
+      this.editorItems.push({ kind: 'ember', x, y });
+    } else if (tool === 'torch') {
+      this.editorItems.push({ kind: 'torch', x, y });
+    }
+    this.buildArenaFromEditor();
+  }
+
+  public removeEditorEntityAt(x: number, y: number) {
+    if (this.editorWoodpile && Math.hypot(this.editorWoodpile.x - x, this.editorWoodpile.y - y) < 20) {
+      this.editorWoodpile = null;
+      return;
+    }
+    const itemIdx = this.editorItems.findIndex((it) => Math.hypot(it.x - x, it.y - y) < 18);
+    if (itemIdx >= 0) {
+      this.editorItems.splice(itemIdx, 1);
+      this.buildArenaFromEditor();
+      return;
+    }
+    const obsIdx = this.editorObstacles.findIndex((o) => Math.hypot(o.x - x, o.y - y) < o.radius + 8);
+    if (obsIdx >= 0) {
+      this.editorObstacles.splice(obsIdx, 1);
+      this.buildArenaFromEditor();
+      return;
+    }
+    const gnawerIdx = this.editorGnawers.findIndex((g) => Math.hypot(g.x - x, g.y - y) < 18);
+    if (gnawerIdx >= 0) {
+      this.editorGnawers.splice(gnawerIdx, 1);
+      return;
+    }
+    const zSpawnIdx = this.editorZombieSpawns.findIndex((s) => Math.hypot(s.x - x, s.y - y) < 18);
+    if (zSpawnIdx >= 0) {
+      this.editorZombieSpawns.splice(zSpawnIdx, 1);
+      return;
+    }
+    if (this.editorPlayerSpawns.length > 1) {
+      const pSpawnIdx = this.editorPlayerSpawns.findIndex((s) => Math.hypot(s.x - x, s.y - y) < 18);
+      if (pSpawnIdx >= 0) {
+        this.editorPlayerSpawns.splice(pSpawnIdx, 1);
+        this.editorPlayerSpawns.forEach((p, idx) => (p.id = idx + 1));
+      }
+    }
+  }
+
+  public tryPickEditorEntity(x: number, y: number): boolean {
+    if (Math.hypot(this.editorCampfire.x - x, this.editorCampfire.y - y) < 22) {
+      this.draggedEntity = { type: 'campfire', index: 0 };
+      return true;
+    }
+    if (this.editorWoodpile && Math.hypot(this.editorWoodpile.x - x, this.editorWoodpile.y - y) < 20) {
+      this.draggedEntity = { type: 'woodpile', index: 0 };
+      return true;
+    }
+    for (let i = 0; i < this.editorPlayerSpawns.length; i++) {
+      const ps = this.editorPlayerSpawns[i];
+      if (Math.hypot(ps.x - x, ps.y - y) < 18) {
+        this.draggedEntity = { type: 'player', index: i };
+        return true;
+      }
+    }
+    for (let i = 0; i < this.editorGnawers.length; i++) {
+      const g = this.editorGnawers[i];
+      if (Math.hypot(g.x - x, g.y - y) < 18) {
+        this.draggedEntity = { type: 'gnawer', index: i };
+        return true;
+      }
+    }
+    for (let i = 0; i < this.editorZombieSpawns.length; i++) {
+      const zs = this.editorZombieSpawns[i];
+      if (Math.hypot(zs.x - x, zs.y - y) < 18) {
+        this.draggedEntity = { type: 'zombieSpawn', index: i };
+        return true;
+      }
+    }
+    for (let i = 0; i < this.editorObstacles.length; i++) {
+      const o = this.editorObstacles[i];
+      if (Math.hypot(o.x - x, o.y - y) < o.radius + 6) {
+        this.draggedEntity = { type: 'obstacle', index: i };
+        return true;
+      }
+    }
+    for (let i = 0; i < this.editorItems.length; i++) {
+      const it = this.editorItems[i];
+      if (Math.hypot(it.x - x, it.y - y) < 16) {
+        this.draggedEntity = { type: 'item', index: i };
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public dragEditorEntity(x: number, y: number) {
+    if (!this.draggedEntity) return;
+    const nx = Math.max(20, Math.min(this.width - 20, x));
+    const ny = Math.max(20, Math.min(this.height - 20, y));
+
+    if (this.draggedEntity.type === 'campfire') {
+      this.editorCampfire = { x: nx, y: ny };
+    } else if (this.draggedEntity.type === 'woodpile' && this.editorWoodpile) {
+      this.editorWoodpile = { x: nx, y: ny };
+    } else if (this.draggedEntity.type === 'player') {
+      const ps = this.editorPlayerSpawns[this.draggedEntity.index];
+      if (ps) {
+        ps.x = nx;
+        ps.y = ny;
+      }
+    } else if (this.draggedEntity.type === 'gnawer') {
+      const g = this.editorGnawers[this.draggedEntity.index];
+      if (g) {
+        g.x = nx;
+        g.y = ny;
+      }
+    } else if (this.draggedEntity.type === 'zombieSpawn') {
+      const zs = this.editorZombieSpawns[this.draggedEntity.index];
+      if (zs) {
+        zs.x = nx;
+        zs.y = ny;
+      }
+    } else if (this.draggedEntity.type === 'obstacle') {
+      const o = this.editorObstacles[this.draggedEntity.index];
+      if (o) {
+        o.x = nx;
+        o.y = ny;
+        this.buildArenaFromEditor();
+      }
+    } else if (this.draggedEntity.type === 'item') {
+      const it = this.editorItems[this.draggedEntity.index];
+      if (it) {
+        it.x = nx;
+        it.y = ny;
+      }
+    }
+  }
+
+  public releaseEditorEntity() {
+    this.draggedEntity = null;
+  }
+
+  public canStartCustomGame(): { valid: boolean; error?: string } {
+    if (!this.editorCampfire) {
+      return { valid: false, error: 'O nível precisa ter pelo menos 1 fogueira!' };
+    }
+    if (this.editorPlayerSpawns.length === 0) {
+      return { valid: false, error: 'O nível precisa ter pelo menos 1 posição de jogador!' };
+    }
+    return { valid: true };
+  }
+
+  private buildArenaFromEditor() {
+    this.obstacles = this.editorObstacles.map((o) => ({
+      ...o,
+      chopProgress: 0,
+      shakeTimer: 0,
+    }));
     this.groundCanvas = buildGroundCanvas(this.width, this.height, this.obstacles, this.mapSeed);
   }
 
-  public startNewGame() {
+  public startCustomGame() {
     soundEngine.unlock();
-    this.mapSeed = Math.floor(Math.random() * 1000000) + 1;
-    this.buildArena();
     this.roundDurationSeconds = Math.max(60, this.settings.durationMinutes * 60);
     this.status = 'PLAYING';
-    this.players = this.createInitialPlayers();
-    this.zombies = [];
+    this.gameOverReason = null;
+
+    const count = this.settings.playerCount;
+    const list: Player[] = [];
+    for (let i = 0; i < count; i++) {
+      const cfg = this.settings.players[i] ?? getDefaultSettings().players[i];
+      const spawn = this.editorPlayerSpawns[i] ?? this.editorPlayerSpawns[0] ?? { x: this.width / 2, y: this.height / 2 };
+      list.push(this.createPlayerInstance(i + 1, cfg.colorId, spawn.x + i * 8, spawn.y));
+    }
+    this.players = list;
+    this.prevActionDown.clear();
+
+    // Only spawn gnawers if manually placed in Build Mode
+    this.zombies = this.editorGnawers.map((g) => ({
+      id: this.nextEntityId++,
+      kind: 'gnawer',
+      x: g.x,
+      y: g.y,
+      vx: 0,
+      vy: 0,
+      hp: 2,
+      speed: 38,
+      walkPhase: Math.random() * Math.PI * 2,
+      hitFlash: 0,
+      knockX: 0,
+      knockY: 0,
+      variant: 0,
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnDamage: 1,
+      repelTimer: 0,
+      repelOriginX: 0,
+      repelOriginY: 0,
+      stolenFuel: 0,
+      emergeTimer: 0,
+    }));
+
     this.bullets = [];
-    this.items = [];
     this.particles = [];
     this.floatingTexts = [];
+    this.lightPulses = [];
+
+    this.items = this.editorItems.map((it) => ({
+      id: this.nextEntityId++,
+      x: it.x,
+      y: it.y,
+      kind: it.kind,
+      bobPhase: Math.random() * Math.PI * 2,
+      life: 55,
+    }));
+
     this.roundElapsed = 0;
     this.dawnFactor = 0;
-    this.fireLevel = MAX_FIRE_LEVEL;
-    this.fireDecayTimer = FIRE_DECAY_INTERVAL;
-    this.itemProgress = 0;
+    this.fireFuel = MAX_FIRE_FUEL;
+    this.woodpileFuel = this.editorWoodpile ? 16 : 0;
+    this.blueFlameTimer = 0;
+    this.extinguishedTimer = 0;
+    this.darknessDefeatTimer = 0;
+    this.autoTorchTriggered = false;
+
     this.itemsCollected = 0;
     this.kills = 0;
-    this.spawnTimer = 1.4;
-    this.logSpawnTimer = 11.0;
+    this.completedHordes = 0;
+    this.waveBreakTimer = 0;
+    this.currentWaveHordeIndex = 0;
+    this.currentWaveTotalHordes = 3;
+    this.currentHordeRemainingToSpawn = 0;
+    this.hordeGapTimer = 1.4;
+    this.wavePostSpawnWait = 0;
+    this.spawnTimer = 0.2;
+    this.branchSpawnTimer = 8.0;
+    this.rareEmberTimer = 36.0;
+    this.torchSpawnTimer = 26.0;
     this.screenShake = 0;
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
+    this.virtualActionDown = false;
+    this.activeZombieSpawnIndex = 0;
 
-    // Seed 1 initial scarce firewood log near the outer clearing
-    this.spawnRandomLog();
+    this.buildArenaFromEditor();
     this.pushHud(true);
+  }
+
+  private createPlayerInstance(id: number, colorId: Player['colorId'], x: number, y: number): Player {
+    return {
+      id,
+      colorId,
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      hp: 5,
+      maxHp: 5,
+      alive: true,
+      downed: false,
+      eliminated: false,
+      reviveProgress: 0,
+      carryingPlayerId: null,
+      carriedByPlayerId: null,
+      aimAngle: -Math.PI / 2,
+      lastMoveAngle: -Math.PI / 2,
+      reloadTimer: 0,
+      reloadDuration: 1.0,
+      invulnTimer: 0,
+      walkPhase: 0,
+      recoilOffset: 0,
+      carriedBranches: 0,
+      carryingTrunk: false,
+      pocketEmbers: 0,
+      pocketTorches: 1,
+      torchActive: false,
+      torchTimer: 0,
+      torchAttackCooldown: 0,
+      torchSwingTimer: 0,
+      rekindleProgress: 0,
+      axeSwingTimer: 0,
+      chopTickTimer: 0,
+      feedFrames: 0,
+      woodpileCooldown: 0,
+    };
+  }
+
+  private createInitialPlayers(): Player[] {
+    const cx = this.width / 2;
+    const cy = this.height / 2;
+    const count = this.settings.playerCount;
+    const list: Player[] = [];
+    for (let i = 0; i < count; i++) {
+      const cfg = this.settings.players[i] ?? getDefaultSettings().players[i];
+      list.push(
+        this.createPlayerInstance(i + 1, cfg.colorId, cx + (i === 0 ? 0 : i === 1 ? -24 : 24), cy + 30)
+      );
+    }
+    return list;
+  }
+
+  public startNewGame() {
+    this.generateProceduralEditorMap();
+    this.startCustomGame();
   }
 
   public returnToTitle() {
@@ -310,8 +734,13 @@ export class GameEngine {
     this.bullets = [];
     this.items = [];
     this.floatingTexts = [];
+    this.lightPulses = [];
     this.dawnFactor = 0;
-    this.fireLevel = MAX_FIRE_LEVEL;
+    this.fireFuel = MAX_FIRE_FUEL;
+    this.blueFlameTimer = 0;
+    this.extinguishedTimer = 0;
+    this.darknessDefeatTimer = 0;
+    this.gameOverReason = null;
     this.players = this.createInitialPlayers();
     this.clearInputs();
     this.pushHud(true);
@@ -322,6 +751,8 @@ export class GameEngine {
       this.status = 'PAUSED';
       this.keys.clear();
       this.mouseDown = false;
+      this.rightMouseDown = false;
+      this.virtualActionDown = false;
       this.pushHud(true);
     } else if (this.status === 'PAUSED') {
       this.status = 'PLAYING';
@@ -334,14 +765,71 @@ export class GameEngine {
     this.pushHud(true);
   }
 
+  public setVirtualAction(down: boolean) {
+    this.virtualActionDown = down;
+  }
+
+  public triggerMobileEmber() {
+    const p1 = this.players[0];
+    if (p1 && p1.alive && p1.pocketEmbers > 0 && this.status === 'PLAYING') {
+      this.activatePocketEmber(p1);
+    }
+  }
+
+  public triggerMobileTorch() {
+    const p1 = this.players[0];
+    if (p1 && p1.alive && this.status === 'PLAYING') {
+      this.togglePlayerTorch(p1);
+    }
+  }
+
+  private togglePlayerTorch(p: Player) {
+    if (p.torchActive) {
+      p.torchActive = false;
+      p.rekindleProgress = 0;
+      this.pushHud(true);
+      return;
+    }
+
+    if (p.torchTimer > 0) {
+      p.torchActive = true;
+      soundEngine.playPickup(1);
+      this.pushHud(true);
+    } else if (p.pocketTorches > 0) {
+      p.pocketTorches -= 1;
+      p.torchTimer = TORCH_DURATION;
+      p.torchActive = true;
+      soundEngine.playPickup(2);
+      this.pushHud(true);
+    }
+  }
+
   public setKey(code: string, down: boolean) {
     if (down) {
       if (code === 'Escape') {
         if (this.status === 'PLAYING' || this.status === 'PAUSED') {
           this.togglePause();
+        } else if (this.status === 'EDITOR') {
+          this.returnToTitle();
         }
         return;
       }
+
+      if (!this.keys.has(code) && this.status === 'PLAYING') {
+        for (let i = 0; i < this.players.length; i++) {
+          const p = this.players[i];
+          const cfg = this.settings.players[i];
+          if (!p.alive || !cfg) continue;
+
+          if (cfg.keys.useEmber === code && p.pocketEmbers > 0) {
+            this.activatePocketEmber(p);
+          }
+          if (cfg.keys.useTorch === code) {
+            this.togglePlayerTorch(p);
+          }
+        }
+      }
+
       this.keys.add(code);
     } else {
       this.keys.delete(code);
@@ -350,9 +838,12 @@ export class GameEngine {
 
   public clearInputs() {
     this.keys.clear();
+    this.prevActionDown.clear();
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
+    this.virtualActionDown = false;
     this.mouseDown = false;
+    this.rightMouseDown = false;
   }
 
   public setVirtualMove(dx: number, dy: number) {
@@ -364,22 +855,22 @@ export class GameEngine {
     return this.status;
   }
 
-  public formatClockText(): string {
+  private getCurrentHourIndex(): number {
     const progress = Math.max(0, Math.min(1, this.roundElapsed / this.roundDurationSeconds));
-    const totalMinutes = Math.floor((progress * 360) / 10) * 10;
-    const hourOffset = Math.floor(totalMinutes / 60);
-    const mins = totalMinutes % 60;
+    return Math.min(9, Math.floor(progress * 9));
+  }
 
-    if (hourOffset === 0) {
-      return `12:${mins.toString().padStart(2, '0')} PM`;
-    }
-    const hour = hourOffset;
-    return `${hour.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')} AM`;
+  public formatClockText(): string {
+    const hourOffset = this.getCurrentHourIndex();
+    const hour24 = (21 + hourOffset) % 24;
+    return `${hour24.toString().padStart(2, '0')}:00`;
   }
 
   private pushHud(force = false) {
     if (!force && this.time - this.lastHudPush < 0.08) return;
     this.lastHudPush = this.time;
+    const stage = getFireStage(this.fireFuel);
+    const hourIdx = this.getCurrentHourIndex();
     this.onHudUpdate({
       status: this.status,
       players: this.players.map((p) => ({
@@ -388,11 +879,29 @@ export class GameEngine {
         hp: p.hp,
         maxHp: p.maxHp,
         alive: p.alive,
-        carriedItems: p.carriedItems,
+        downed: p.downed,
+        eliminated: p.eliminated,
+        carryingPlayerId: p.carryingPlayerId,
+        carriedBranches: p.carriedBranches,
+        carryingTrunk: p.carryingTrunk,
+        pocketEmbers: p.pocketEmbers,
+        pocketTorches: p.pocketTorches,
+        torchActive: p.torchActive,
+        torchSeconds: Math.ceil(p.torchTimer),
       })),
-      fireLevel: this.fireLevel,
-      itemProgress: this.itemProgress,
+      fireFuel: Math.ceil(this.fireFuel),
+      fireStageId: stage.id,
+      fireStageLabel: stage.label,
+      blueFlameSeconds: Math.ceil(this.blueFlameTimer),
+      darknessSecondsLeft:
+        this.fireFuel <= 0 ? Math.max(0, Math.ceil(DARKNESS_DEFEAT_LIMIT - this.darknessDefeatTimer)) : null,
+      hasWoodpile: this.editorWoodpile !== null,
+      woodpileFuel: Math.round(this.woodpileFuel),
+      gameOverReason: this.gameOverReason,
       clockText: this.formatClockText(),
+      nightPhase: getNightPhase(hourIdx),
+      completedHordes: this.completedHordes,
+      waveBreakActive: this.waveBreakTimer > 0,
       kills: this.kills,
       itemsCollected: this.itemsCollected,
       muted: soundEngine.muted,
@@ -407,7 +916,7 @@ export class GameEngine {
       this.screenShake = Math.max(0, this.screenShake - clampedDt * 18);
     }
 
-    if (this.status === 'TITLE') {
+    if (this.status === 'TITLE' || this.status === 'EDITOR') {
       this.updateParticles(clampedDt);
       return;
     }
@@ -416,6 +925,7 @@ export class GameEngine {
       this.dawnFactor = Math.min(1, this.dawnFactor + clampedDt * 0.85);
       this.updateParticles(clampedDt);
       this.updateFloatingTexts(clampedDt);
+      this.updateLightPulses(clampedDt);
       return;
     }
 
@@ -423,45 +933,101 @@ export class GameEngine {
       return;
     }
 
-    // 1. Round clock progression (12PM -> 06AM)
     this.roundElapsed += clampedDt;
     if (this.roundElapsed >= this.roundDurationSeconds) {
       this.roundElapsed = this.roundDurationSeconds;
-      this.completeRound();
+      const anyAliveAtDawn = this.players.some((p) => p.alive);
+      if (anyAliveAtDawn) {
+        this.completeRound();
+      } else {
+        this.triggerGameOver('fallen');
+      }
       return;
     }
 
-    // 2. Campfire decay (6 down to 1)
-    if (this.fireLevel > 1) {
-      this.fireDecayTimer -= clampedDt;
-      if (this.fireDecayTimer <= 0) {
-        this.fireLevel = Math.max(1, this.fireLevel - 1);
-        this.fireDecayTimer = FIRE_DECAY_INTERVAL;
+    if (this.blueFlameTimer > 0) {
+      this.blueFlameTimer = Math.max(0, this.blueFlameTimer - clampedDt);
+    }
+
+    // Continuous Campfire Fuel Consumption (scales faster as night progresses: 1.0x -> 1.75x)
+    const progress = Math.max(0, Math.min(1, this.roundElapsed / this.roundDurationSeconds));
+    const prevStage = getFireStage(this.fireFuel).id;
+    const timeBurnMod = 1 + progress * 0.75;
+    const playerMod = 1 + (this.settings.playerCount - 1) * 0.25;
+    const consumptionRate = BASE_FUEL_CONSUMPTION * timeBurnMod * playerMod;
+
+    if (this.fireFuel > 0) {
+      this.fireFuel = Math.max(0, this.fireFuel - consumptionRate * clampedDt);
+      const nextStage = getFireStage(this.fireFuel);
+      if (nextStage.id !== prevStage) {
         soundEngine.playFireDecay();
-        this.spawnFloatingText(this.width / 2, this.height / 2 - 14, `LUZ ${this.fireLevel}`, '#ff7847');
         this.pushHud(true);
+      }
+      this.extinguishedTimer = 0;
+      this.darknessDefeatTimer = 0;
+      this.autoTorchTriggered = false;
+    } else {
+      // Campfire is extinguished: real darkness, 0.7s auto-torch raise, 90s defeat countdown if abandoned
+      this.extinguishedTimer += clampedDt;
+
+      if (!this.autoTorchTriggered && this.extinguishedTimer >= AUTO_TORCH_DELAY) {
+        this.autoTorchTriggered = true;
+        for (const p of this.players) {
+          if (p.alive && !p.torchActive && (p.torchTimer > 0 || p.pocketTorches > 0)) {
+            if (p.torchTimer <= 0) {
+              p.pocketTorches -= 1;
+              p.torchTimer = TORCH_DURATION;
+            }
+            p.torchActive = true;
+          }
+        }
+        this.pushHud(true);
+      }
+
+      const cx = this.editorCampfire.x;
+      const cy = this.editorCampfire.y;
+      const anyoneNearCampfire = this.players.some(
+        (p) => p.alive && Math.hypot(p.x - cx, p.y - cy) <= CAMPFIRE_GUARD_RADIUS
+      );
+
+      if (!anyoneNearCampfire) {
+        this.darknessDefeatTimer += clampedDt;
+        if (this.darknessDefeatTimer >= DARKNESS_DEFEAT_LIMIT) {
+          this.triggerGameOver('darkness');
+          return;
+        }
       }
     }
 
-    // 3. Players movement, aiming, shooting & campfire deposit
+    // Update obstacle shake animations
+    for (const obs of this.obstacles) {
+      if (obs.shakeTimer && obs.shakeTimer > 0) {
+        obs.shakeTimer = Math.max(0, obs.shakeTimer - clampedDt);
+      }
+    }
+
     this.updatePlayers(clampedDt);
-    this.updateCampfireFeed(clampedDt);
-
-    // 4. Bullets
+    this.updateDownedAndRevive(clampedDt);
+    this.updateCampfireAndWoodpile(clampedDt);
     this.updateBullets(clampedDt);
-
-    // 5. Zombie wave spawner & AI
     this.updateSpawner(clampedDt);
     this.updateZombies(clampedDt);
-
-    // 6. Ground firewood spawner & item pickup
     this.updateItems(clampedDt);
-
-    // 7. Particles & floating feedback
+    this.updateLightPulses(clampedDt);
     this.updateParticles(clampedDt);
     this.updateFloatingTexts(clampedDt);
 
     this.pushHud(false);
+  }
+
+  private triggerGameOver(reason: 'fallen' | 'darkness') {
+    this.status = 'GAME_OVER';
+    this.gameOverReason = reason;
+    this.keys.clear();
+    this.mouseDown = false;
+    this.rightMouseDown = false;
+    this.virtualActionDown = false;
+    this.pushHud(true);
   }
 
   private completeRound() {
@@ -489,15 +1055,15 @@ export class GameEngine {
     this.pushHud(true);
   }
 
-  private findNearestZombie(px: number, py: number): Zombie | null {
+  private findNearestZombieInRange(px: number, py: number, maxRange: number): Zombie | null {
     let best: Zombie | null = null;
-    let bestD2 = Infinity;
+    let bestD2 = maxRange * maxRange;
     for (const z of this.zombies) {
-      if (z.hp <= 0) continue;
+      if (z.hp <= 0 || z.emergeTimer > 0) continue;
       const dx = z.x - px;
       const dy = z.y - py;
       const d2 = dx * dx + dy * dy;
-      if (d2 < bestD2) {
+      if (d2 <= bestD2) {
         bestD2 = d2;
         best = z;
       }
@@ -505,9 +1071,43 @@ export class GameEngine {
     return best;
   }
 
+  private findNearestChoppablePine(px: number, py: number): Obstacle | null {
+    let best: Obstacle | null = null;
+    let bestD2 = 25 * 25;
+    for (const obs of this.obstacles) {
+      if (obs.kind !== 'pine') continue;
+      const dx = obs.x - px;
+      const dy = obs.y - py;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        best = obs;
+      }
+    }
+    return best;
+  }
+
+  private findNearestDownedTeammate(carrier: Player): Player | null {
+    let best: Player | null = null;
+    let bestD2 = 22 * 22;
+    for (const other of this.players) {
+      if (other.id === carrier.id || !other.downed || other.eliminated || other.carriedByPlayerId !== null) {
+        continue;
+      }
+      const dx = other.x - carrier.x;
+      const dy = other.y - carrier.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        best = other;
+      }
+    }
+    return best;
+  }
+
   private updatePlayers(dt: number) {
     const isCoop = this.settings.playerCount > 1;
-    const speed = 88;
+    const baseSpeed = 88;
     const margin = 18;
 
     for (let i = 0; i < this.players.length; i++) {
@@ -517,6 +1117,25 @@ export class GameEngine {
       const cfg = this.settings.players[i];
       if (!cfg) continue;
 
+      // Active portable torch burn timer (45s duration)
+      if (p.torchActive) {
+        p.torchTimer = Math.max(0, p.torchTimer - dt);
+        if (p.torchTimer <= 0) {
+          p.torchActive = false;
+          p.rekindleProgress = 0;
+        }
+      }
+
+      if (p.torchAttackCooldown > 0) {
+        p.torchAttackCooldown = Math.max(0, p.torchAttackCooldown - dt);
+      }
+      if (p.torchSwingTimer > 0) {
+        p.torchSwingTimer = Math.max(0, p.torchSwingTimer - dt);
+      }
+      if (p.woodpileCooldown > 0) {
+        p.woodpileCooldown = Math.max(0, p.woodpileCooldown - dt);
+      }
+
       let ix = i === 0 ? this.virtualMoveX : 0;
       let iy = i === 0 ? this.virtualMoveY : 0;
 
@@ -525,7 +1144,6 @@ export class GameEngine {
       if (this.keys.has(cfg.keys.left)) ix -= 1;
       if (this.keys.has(cfg.keys.right)) ix += 1;
 
-      // In 1P solo mode, allow Arrow keys as fallback if P1 uses default WASD
       if (!isCoop && i === 0) {
         if (this.keys.has('ArrowUp')) iy -= 1;
         if (this.keys.has('ArrowDown')) iy += 1;
@@ -539,11 +1157,13 @@ export class GameEngine {
         iy /= inputMag;
       }
 
+      const isCarryingHeavy = p.carryingTrunk || p.carryingPlayerId !== null;
+      const speed = isCarryingHeavy ? baseSpeed * TRUNK_SPEED_PENALTY : baseSpeed;
       p.vx = ix * speed;
       p.vy = iy * speed;
 
       if (Math.abs(ix) > 0.05 || Math.abs(iy) > 0.05) {
-        p.walkPhase += dt * 14;
+        p.walkPhase += dt * (isCarryingHeavy ? 10 : 14);
         p.lastMoveAngle = Math.atan2(iy, ix);
       }
 
@@ -555,12 +1175,22 @@ export class GameEngine {
 
       this.resolveSolidCollisions(p, 5);
 
-      // Aiming: mouse mode (1P only or explicitly set) vs nearest target
+      // Update carried downed teammate position
+      if (p.carryingPlayerId !== null) {
+        const carried = this.players.find((pl) => pl.id === p.carryingPlayerId);
+        if (carried && carried.downed && !carried.eliminated) {
+          carried.x = p.x;
+          carried.y = p.y;
+        } else {
+          p.carryingPlayerId = null;
+        }
+      }
+
       const useMouseAim = this.settings.aimMode === 'mouse' && i === 0 && !isCoop;
       if (useMouseAim) {
         p.aimAngle = Math.atan2(this.mouseY - (p.y - 7), this.mouseX - p.x);
       } else {
-        const nearest = this.findNearestZombie(p.x, p.y - 6);
+        const nearest = this.findNearestZombieInRange(p.x, p.y - 6, AUTO_AIM_MAX_RANGE);
         if (nearest) {
           p.aimAngle = Math.atan2(nearest.y - 6 - (p.y - 7), nearest.x - p.x);
         } else {
@@ -568,7 +1198,6 @@ export class GameEngine {
         }
       }
 
-      // Reload timer (1.0s after each shot)
       if (p.reloadTimer > 0) {
         p.reloadTimer = Math.max(0, p.reloadTimer - dt);
         if (p.reloadTimer === 0) {
@@ -584,15 +1213,321 @@ export class GameEngine {
         p.invulnTimer = Math.max(0, p.invulnTimer - dt);
       }
 
-      // Shooting: mapped shoot key OR mouse button for P1 in solo/touch mode
+      if (p.axeSwingTimer > 0) {
+        p.axeSwingTimer = Math.max(0, p.axeSwingTimer - dt);
+      }
+
+      // Action button:
+      // - Mouse mode (1P, non-touch): Right Mouse Button (or keybind)
+      // - Fixed/Nearest aim mode or Co-op: keybind near Shoot (action)
+      // - Touch mode: virtualActionDown button
+      const wantAction =
+        useMouseAim && !this.isTouchMode
+          ? this.rightMouseDown || this.keys.has(cfg.keys.action)
+          : this.keys.has(cfg.keys.action) || (i === 0 && this.virtualActionDown);
+      const wasAction = this.prevActionDown.get(p.id) ?? false;
+      const actionJustPressed = wantAction && !wasAction;
+      this.prevActionDown.set(p.id, wantAction);
+
+      // Handle carrying / picking up / dropping downed teammate
+      if (actionJustPressed) {
+        if (p.carryingPlayerId !== null) {
+          // Put carried teammate down gently
+          const carried = this.players.find((pl) => pl.id === p.carryingPlayerId);
+          if (carried) {
+            carried.carriedByPlayerId = null;
+            carried.x = p.x;
+            carried.y = p.y + 8;
+          }
+          p.carryingPlayerId = null;
+          continue;
+        } else if (!p.carryingTrunk) {
+          const downedTarget = this.findNearestDownedTeammate(p);
+          if (downedTarget) {
+            p.carryingPlayerId = downedTarget.id;
+            downedTarget.carriedByPlayerId = p.id;
+            downedTarget.reviveProgress = 0;
+            soundEngine.playPickup(1);
+            continue;
+          }
+        }
+      }
+
+      // Rekindle extinguished campfire with active torch (hold action 5s)
+      const distFire = Math.hypot(p.x - this.editorCampfire.x, p.y - this.editorCampfire.y);
+      if (
+        wantAction &&
+        !isCarryingHeavy &&
+        this.fireFuel <= 0 &&
+        p.torchActive &&
+        p.torchTimer > 0 &&
+        distFire <= 26
+      ) {
+        p.rekindleProgress += dt;
+        if (Math.random() < dt * 8) {
+          this.particles.push({
+            x: this.editorCampfire.x + (Math.random() - 0.5) * 6,
+            y: this.editorCampfire.y - 2,
+            z: 2,
+            vx: (Math.random() - 0.5) * 20,
+            vy: (Math.random() - 0.5) * 14,
+            vz: 18 + Math.random() * 14,
+            color: '#ffaa33',
+            size: 1,
+            life: 0.3,
+            maxLife: 0.3,
+            kind: 'spark',
+          });
+        }
+        if (p.rekindleProgress >= REKINDLE_TORCH_DURATION) {
+          p.rekindleProgress = 0;
+          this.addFuelToCampfire(REKINDLE_TORCH_FUEL, this.editorCampfire.x, this.editorCampfire.y);
+          this.extinguishedTimer = 0;
+          this.darknessDefeatTimer = 0;
+          this.autoTorchTriggered = false;
+        }
+        continue;
+      } else {
+        p.rekindleProgress = 0;
+      }
+
+      // Axe chopping or weak torch melee swing
+      if (wantAction && !isCarryingHeavy) {
+        const pine = this.findNearestChoppablePine(p.x, p.y);
+        const nearbyEnemy =
+          p.torchActive && p.torchTimer > 0 ? this.findNearestZombieInRange(p.x, p.y - 4, 24) : null;
+
+        if (nearbyEnemy && p.torchAttackCooldown <= 0) {
+          this.swingTorchAttack(p);
+        } else if (pine) {
+          p.aimAngle = Math.atan2(pine.y - p.y, pine.x - p.x);
+          p.axeSwingTimer = 0.18;
+          p.chopTickTimer -= dt;
+          if (p.chopTickTimer <= 0) {
+            p.chopTickTimer = CHOP_HIT_INTERVAL;
+            this.chopPineHit(pine);
+          }
+        } else if (p.torchActive && p.torchTimer > 0 && p.torchAttackCooldown <= 0) {
+          this.swingTorchAttack(p);
+        } else {
+          p.chopTickTimer = 0.08;
+        }
+      } else {
+        p.chopTickTimer = 0.08;
+      }
+
+      // Shooting (blocked when carrying heavy trunk or downed player)
       const wantShoot =
         this.keys.has(cfg.keys.shoot) ||
         (i === 0 && this.mouseDown && (!isCoop || this.isTouchMode));
 
-      if (wantShoot && p.reloadTimer <= 0) {
+      if (
+        wantShoot &&
+        !isCarryingHeavy &&
+        p.axeSwingTimer <= 0 &&
+        p.torchSwingTimer <= 0 &&
+        p.reloadTimer <= 0
+      ) {
         this.fireWeapon(p);
       }
     }
+  }
+
+  private swingTorchAttack(p: Player) {
+    p.torchAttackCooldown = 0.48;
+    p.torchSwingTimer = 0.22;
+    soundEngine.playChop();
+
+    const range2 = 26 * 26;
+    for (const z of this.zombies) {
+      if (z.hp <= 0 || z.emergeTimer > 0) continue;
+      const dx = z.x - p.x;
+      const dy = z.y - p.y;
+      if (dx * dx + dy * dy <= range2) {
+        z.hp -= 1;
+        z.hitFlash = 0.1;
+        z.burnTimer = 3.0;
+        z.burnTickTimer = 1.0;
+        z.burnDamage = 1;
+        const dist = Math.hypot(dx, dy) || 1;
+        z.knockX = (dx / dist) * 105;
+        z.knockY = (dy / dist) * 105;
+        soundEngine.playZombieHit();
+        this.spawnHitSparks(z.x, z.y - 6, '#ff9c33');
+      }
+    }
+  }
+
+  private updateDownedAndRevive(dt: number) {
+    for (const downed of this.players) {
+      if (!downed.downed || downed.eliminated || downed.carriedByPlayerId !== null) {
+        continue;
+      }
+
+      const helper = this.players.find(
+        (p) =>
+          p.alive &&
+          p.id !== downed.id &&
+          p.carryingPlayerId === null &&
+          Math.hypot(p.x - downed.x, p.y - downed.y) <= 22
+      );
+
+      if (helper) {
+        downed.reviveProgress += dt;
+        if (downed.reviveProgress >= REVIVE_DURATION) {
+          downed.downed = false;
+          downed.alive = true;
+          downed.hp = 3;
+          downed.invulnTimer = 2.0;
+          downed.reviveProgress = 0;
+          soundEngine.playRevive();
+          const theme = PLAYER_COLORS[downed.colorId];
+          this.spawnFloatingText(downed.x, downed.y - 16, `J${downed.id} REVIVIDO`, theme?.uiHex ?? '#78e08f');
+          this.pushHud(true);
+        }
+      } else {
+        downed.reviveProgress = Math.max(0, downed.reviveProgress - dt * 0.5);
+      }
+    }
+  }
+
+  private chopPineHit(pine: Obstacle) {
+    soundEngine.playChop();
+    pine.shakeTimer = 0.22;
+    pine.chopProgress = (pine.chopProgress ?? 0) + CHOP_HIT_INTERVAL;
+
+    for (let i = 0; i < 6; i++) {
+      this.particles.push({
+        x: pine.x + (Math.random() - 0.5) * 6,
+        y: pine.y - 5,
+        z: 3 + Math.random() * 4,
+        vx: (Math.random() - 0.5) * 60,
+        vy: (Math.random() - 0.5) * 40,
+        vz: 20 + Math.random() * 22,
+        color: i % 2 === 0 ? '#a86b3a' : '#4a7a42',
+        size: 2,
+        life: 0.32,
+        maxLife: 0.32,
+        kind: 'wood',
+      });
+    }
+
+    if (pine.chopProgress >= TREE_CHOP_DURATION) {
+      pine.kind = 'stump';
+      pine.radius = 5;
+      pine.chopProgress = 0;
+      pine.shakeTimer = 0;
+      this.groundCanvas = buildGroundCanvas(this.width, this.height, this.obstacles, this.mapSeed);
+
+      this.items.push({
+        id: this.nextEntityId++,
+        x: Math.max(24, Math.min(this.width - 24, pine.x + (Math.random() - 0.5) * 8)),
+        y: Math.max(24, Math.min(this.height - 24, pine.y + 8)),
+        kind: 'trunk',
+        bobPhase: Math.random() * Math.PI * 2,
+        life: 60,
+      });
+    }
+  }
+
+  private activatePocketEmber(p: Player) {
+    if (p.pocketEmbers <= 0) return;
+    p.pocketEmbers -= 1;
+
+    const distFire = Math.hypot(p.x - this.editorCampfire.x, p.y - this.editorCampfire.y);
+    if (distFire <= 32) {
+      const amount = this.fireFuel <= 0 ? REKINDLE_EMBER_FUEL : EMBER_FUEL;
+      this.addFuelToCampfire(amount, this.editorCampfire.x, this.editorCampfire.y);
+      this.extinguishedTimer = 0;
+      this.darknessDefeatTimer = 0;
+      this.autoTorchTriggered = false;
+      this.triggerEmberExplosion(this.editorCampfire.x, this.editorCampfire.y, 1);
+    } else {
+      this.triggerEmberExplosion(p.x, p.y, 1);
+    }
+    this.pushHud(true);
+  }
+
+  private triggerEmberExplosion(ox: number, oy: number, multiplier: 1 | 2) {
+    soundEngine.playEmberPulse();
+    this.screenShake = Math.max(this.screenShake, multiplier === 2 ? 9.0 : 5.0);
+
+    const pulseRadius = EMBER_PULSE_RADIUS * multiplier;
+    const isBlue = multiplier === 2;
+
+    this.lightPulses.push({
+      x: ox,
+      y: oy,
+      radius: 14,
+      maxRadius: pulseRadius,
+      life: isBlue ? 1.05 : 0.75,
+      maxLife: isBlue ? 1.05 : 0.75,
+      blue: isBlue,
+    });
+
+    const count = isBlue ? 46 : 28;
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.2;
+      const spd = (45 + Math.random() * 95) * (isBlue ? 1.45 : 1);
+      this.particles.push({
+        x: ox,
+        y: oy - 4,
+        z: 3,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
+        vz: 18 + Math.random() * 25,
+        color: isBlue ? (i % 2 === 0 ? '#c4f5ff' : '#38b6ff') : i % 2 === 0 ? '#fff08a' : '#ff7b24',
+        size: 2,
+        life: 0.55 + Math.random() * 0.25,
+        maxLife: 0.8,
+        kind: 'ember',
+      });
+    }
+
+    const r2 = pulseRadius * pulseRadius;
+    for (const z of this.zombies) {
+      if (z.emergeTimer > 0) continue;
+      const dx = z.x - ox;
+      const dy = z.y - oy;
+      if (dx * dx + dy * dy <= r2) {
+        if (multiplier === 2) {
+          z.hp -= 2; // x2 burst damage
+          z.hitFlash = 0.1;
+        }
+        z.burnTimer = EMBER_BURN_DURATION;
+        z.burnTickTimer = 0.2;
+        z.burnDamage = multiplier; // 2 dmg/s on sacrifice vs 1 dmg/s normal
+        z.repelTimer = EMBER_REPEL_DURATION * multiplier;
+        z.repelOriginX = ox;
+        z.repelOriginY = oy;
+        const dist = Math.hypot(dx, dy) || 1;
+        z.knockX = (dx / dist) * 125 * multiplier;
+        z.knockY = (dy / dist) * 125 * multiplier;
+      }
+    }
+  }
+
+  private sacrificePlayerToFire(carrier: Player, downed: Player) {
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
+
+    carrier.carryingPlayerId = null;
+    downed.carriedByPlayerId = null;
+    downed.downed = false;
+    downed.alive = false;
+    downed.eliminated = true;
+    downed.x = cx;
+    downed.y = cy;
+
+    this.blueFlameTimer = BLUE_FLAME_DURATION;
+    this.addFuelToCampfire(SACRIFICE_FUEL, cx, cy);
+    this.extinguishedTimer = 0;
+    this.darknessDefeatTimer = 0;
+    this.autoTorchTriggered = false;
+
+    this.triggerEmberExplosion(cx, cy, 2);
+    this.spawnFloatingText(cx, cy - 22, `SACRIFÍCIO J${downed.id}!`, '#47c8ff');
+    this.pushHud(true);
   }
 
   private fireWeapon(p: Player) {
@@ -616,7 +1551,7 @@ export class GameEngine {
       prevY: my,
       vx: Math.cos(p.aimAngle) * bulletSpeed,
       vy: Math.sin(p.aimAngle) * bulletSpeed,
-      life: 1.35,
+      life: AUTO_AIM_MAX_RANGE / bulletSpeed,
     });
 
     for (let i = 0; i < 6; i++) {
@@ -667,6 +1602,7 @@ export class GameEngine {
 
       let hitZombie: Zombie | null = null;
       for (const z of this.zombies) {
+        if (z.emergeTimer > 0) continue;
         const dx = b.x - z.x;
         const dy = b.y - (z.y - 6);
         if (dx * dx + dy * dy <= 9.5 * 9.5) {
@@ -682,7 +1618,7 @@ export class GameEngine {
         hitZombie.knockX = (b.vx / mag) * 85;
         hitZombie.knockY = (b.vy / mag) * 85;
         soundEngine.playZombieHit();
-        this.spawnHitSparks(hitZombie.x, hitZombie.y - 6, '#76b058');
+        this.spawnHitSparks(hitZombie.x, hitZombie.y - 6, hitZombie.kind === 'gnawer' ? '#d9a45b' : '#76b058');
         continue;
       }
 
@@ -692,67 +1628,169 @@ export class GameEngine {
     this.bullets = alive;
   }
 
+  private startHordeForMilestone(milestone: NightMilestone, progress: number) {
+    const coopScale = 1 + (this.settings.playerCount - 1) * 0.35;
+    const baseSize = 3 + Math.floor(progress * 8);
+    this.currentHordeRemainingToSpawn = Math.min(
+      milestone.maxConcurrent,
+      Math.max(3, Math.round(baseSize * coopScale))
+    );
+    this.spawnTimer = 0.08;
+  }
+
   private updateSpawner(dt: number) {
-    this.spawnTimer -= dt;
-    if (this.spawnTimer > 0) return;
-
     const progress = Math.max(0, Math.min(1, this.roundElapsed / this.roundDurationSeconds));
-    const playerCount = this.settings.playerCount;
-    const coopScale = 1 + (playerCount - 1) * 0.42;
+    const hourIndex = Math.min(8, Math.floor(progress * 9));
+    const milestone = getNightMilestone(hourIndex);
+    const phase = getNightPhase(hourIndex);
 
-    const baseInterval = (3.4 - progress * 2.15) / coopScale;
-    this.spawnTimer = Math.max(0.55, baseInterval + (Math.random() - 0.5) * 0.28);
+    // Pause between waves (8 to 15 seconds) so players can breathe & gather wood
+    if (this.waveBreakTimer > 0) {
+      this.waveBreakTimer = Math.max(0, this.waveBreakTimer - dt);
+      if (this.waveBreakTimer === 0) {
+        // Begin new wave
+        this.currentWaveTotalHordes =
+          phase === 'dusk' ? 3 : phase === 'midnight' ? (Math.random() < 0.5 ? 3 : 4) : 4;
+        this.currentWaveHordeIndex = 1;
+        this.wavePostSpawnWait = 0;
+        this.startHordeForMilestone(milestone, progress);
+        this.pushHud(true);
+      }
+      return;
+    }
 
-    const maxZombies = 14 + (playerCount - 1) * 6;
-    const count =
-      this.zombies.length < maxZombies && progress > 0.45 && Math.random() < progress * 0.3 ? 2 : 1;
-    for (let i = 0; i < count; i++) {
-      this.spawnZombieFromCorner(progress);
+    // Initial warm-up or short gap between hordes inside a wave
+    if (this.hordeGapTimer > 0) {
+      this.hordeGapTimer = Math.max(0, this.hordeGapTimer - dt);
+      if (this.hordeGapTimer === 0) {
+        if (this.currentWaveHordeIndex === 0) {
+          this.currentWaveTotalHordes = phase === 'dusk' ? 3 : 4;
+          this.currentWaveHordeIndex = 1;
+        } else {
+          this.currentWaveHordeIndex += 1;
+        }
+        this.wavePostSpawnWait = 0;
+        this.startHordeForMilestone(milestone, progress);
+      }
+      return;
+    }
+
+    // Spawn zombies in the current active horde
+    if (this.currentHordeRemainingToSpawn > 0) {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0) {
+        const fastRate = phase === 'dawn_hours' ? 0.38 : phase === 'midnight' ? 0.55 : 0.85;
+        this.spawnTimer = fastRate + Math.random() * 0.35;
+
+        if (this.zombies.length < milestone.maxConcurrent) {
+          const burst =
+            phase === 'dawn_hours' && this.currentHordeRemainingToSpawn > 1 && this.zombies.length + 1 < milestone.maxConcurrent
+              ? 2
+              : 1;
+          for (let i = 0; i < burst; i++) {
+            if (this.currentHordeRemainingToSpawn > 0 && this.zombies.length < milestone.maxConcurrent) {
+              this.spawnZombie(progress);
+              this.currentHordeRemainingToSpawn -= 1;
+            }
+          }
+        }
+      }
+      return;
+    }
+
+    // Current horde finished spawning
+    if (this.currentWaveHordeIndex < this.currentWaveTotalHordes) {
+      this.completedHordes += 1;
+      this.hordeGapTimer = phase === 'dusk' ? 3.8 : phase === 'midnight' ? 2.8 : 1.9;
+      return;
+    }
+
+    // Final horde of the wave finished spawning: wait for clear or max 8s, then enter 8..15s wave break
+    this.wavePostSpawnWait += dt;
+    if (this.zombies.length === 0 || this.wavePostSpawnWait >= 8.0) {
+      this.completedHordes += 1;
+      this.waveBreakTimer = 8.0 + Math.random() * 7.0; // 8 to 15 seconds
+      this.pushHud(true);
     }
   }
 
-  private spawnZombieFromCorner(nightProgress: number) {
-    const cornerRoll = Math.random();
-    const pad = 10;
+  private spawnZombie(nightProgress: number) {
     let sx = 0;
     let sy = 0;
+    let emergeFromGround = false;
 
-    if (cornerRoll < 0.7) {
-      const c = Math.floor(Math.random() * 4);
-      const jitter = Math.random() * 48;
-      if (c === 0) {
-        sx = Math.random() < 0.5 ? -pad : jitter;
-        sy = sx < 0 ? jitter : -pad;
-      } else if (c === 1) {
-        sx = Math.random() < 0.5 ? this.width + pad : this.width - jitter;
-        sy = sx > this.width ? jitter : -pad;
-      } else if (c === 2) {
-        sx = Math.random() < 0.5 ? -pad : jitter;
-        sy = sx < 0 ? this.height - jitter : this.height + pad;
-      } else {
-        sx = Math.random() < 0.5 ? this.width + pad : this.width - jitter;
-        sy = sx > this.width ? this.height - jitter : this.height + pad;
+    if (this.fireFuel <= 0) {
+      // Campfire out: ignore visible spawn gates; emerge randomly from the ground near players
+      emergeFromGround = true;
+      const living = this.players.filter((p) => p.alive);
+      const anchor = living[Math.floor(Math.random() * Math.max(1, living.length))] ?? {
+        x: this.editorCampfire.x,
+        y: this.editorCampfire.y,
+      };
+      let found = false;
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = 48 + Math.random() * 58;
+        const cx = Math.max(24, Math.min(this.width - 24, anchor.x + Math.cos(ang) * dist));
+        const cy = Math.max(24, Math.min(this.height - 24, anchor.y + Math.sin(ang) * dist));
+        const blocked = this.obstacles.some((o) => Math.hypot(cx - o.x, cy - o.y) < o.radius + 7);
+        if (!blocked) {
+          sx = cx;
+          sy = cy;
+          found = true;
+          break;
+        }
       }
+      if (!found) {
+        sx = Math.max(24, Math.min(this.width - 24, anchor.x + 56));
+        sy = Math.max(24, Math.min(this.height - 24, anchor.y));
+      }
+    } else if (this.editorZombieSpawns.length > 0) {
+      const node = this.editorZombieSpawns[this.activeZombieSpawnIndex % this.editorZombieSpawns.length];
+      this.activeZombieSpawnIndex++;
+      sx = node.x + (Math.random() - 0.5) * 12;
+      sy = node.y + (Math.random() - 0.5) * 12;
     } else {
-      const side = Math.floor(Math.random() * 4);
-      if (side === 0) {
-        sx = this.width / 2 + (Math.random() - 0.5) * 44;
-        sy = -pad;
-      } else if (side === 1) {
-        sx = this.width / 2 + (Math.random() - 0.5) * 44;
-        sy = this.height + pad;
-      } else if (side === 2) {
-        sx = -pad;
-        sy = this.height / 2 + (Math.random() - 0.5) * 44;
+      const cornerRoll = Math.random();
+      const pad = 10;
+      if (cornerRoll < 0.7) {
+        const c = Math.floor(Math.random() * 4);
+        const jitter = Math.random() * 48;
+        if (c === 0) {
+          sx = Math.random() < 0.5 ? -pad : jitter;
+          sy = sx < 0 ? jitter : -pad;
+        } else if (c === 1) {
+          sx = Math.random() < 0.5 ? this.width + pad : this.width - jitter;
+          sy = sx > this.width ? jitter : -pad;
+        } else if (c === 2) {
+          sx = Math.random() < 0.5 ? -pad : jitter;
+          sy = sx < 0 ? this.height - jitter : this.height + pad;
+        } else {
+          sx = Math.random() < 0.5 ? this.width + pad : this.width - jitter;
+          sy = sx > this.width ? this.height - jitter : this.height + pad;
+        }
       } else {
-        sx = this.width + pad;
-        sy = this.height / 2 + (Math.random() - 0.5) * 44;
+        const side = Math.floor(Math.random() * 4);
+        if (side === 0) {
+          sx = this.width / 2 + (Math.random() - 0.5) * 44;
+          sy = -pad;
+        } else if (side === 1) {
+          sx = this.width / 2 + (Math.random() - 0.5) * 44;
+          sy = this.height + pad;
+        } else if (side === 2) {
+          sx = -pad;
+          sy = this.height / 2 + (Math.random() - 0.5) * 44;
+        } else {
+          sx = this.width + pad;
+          sy = this.height / 2 + (Math.random() - 0.5) * 44;
+        }
       }
     }
 
-    const baseSpeed = 23 + nightProgress * 12 + Math.random() * 3;
+    const baseSpeed = 22 + nightProgress * 12 + Math.random() * 3;
     this.zombies.push({
       id: this.nextEntityId++,
+      kind: 'normal',
       x: sx,
       y: sy,
       vx: 0,
@@ -764,6 +1802,14 @@ export class GameEngine {
       knockX: 0,
       knockY: 0,
       variant: Math.floor(Math.random() * 4),
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnDamage: 1,
+      repelTimer: 0,
+      repelOriginX: 0,
+      repelOriginY: 0,
+      stolenFuel: 0,
+      emergeTimer: emergeFromGround ? 0.55 : 0,
     });
   }
 
@@ -791,24 +1837,116 @@ export class GameEngine {
         z.hitFlash = Math.max(0, z.hitFlash - dt);
       }
 
+      if (z.emergeTimer > 0) {
+        z.emergeTimer = Math.max(0, z.emergeTimer - dt);
+        if (Math.random() < dt * 10) {
+          this.particles.push({
+            x: z.x + (Math.random() - 0.5) * 8,
+            y: z.y,
+            z: 1,
+            vx: (Math.random() - 0.5) * 24,
+            vy: (Math.random() - 0.5) * 18,
+            vz: 14 + Math.random() * 14,
+            color: '#4f3a28',
+            size: 1,
+            life: 0.3,
+            maxLife: 0.3,
+            kind: 'wood',
+          });
+        }
+        survivors.push(z);
+        continue;
+      }
+
+      if (z.burnTimer > 0) {
+        z.burnTimer = Math.max(0, z.burnTimer - dt);
+        z.burnTickTimer -= dt;
+        if (z.burnTickTimer <= 0) {
+          z.burnTickTimer = 1.0;
+          z.hp -= z.burnDamage || 1;
+          z.hitFlash = 0.08;
+          this.spawnHitSparks(z.x, z.y - 6, '#ff8c29');
+        }
+      }
+
       if (z.hp <= 0 && z.hitFlash <= 0) {
         this.handleZombieDeath(z);
         continue;
       }
 
-      const target = this.findNearestLivingPlayer(z.x, z.y);
-      if (target) {
-        const dx = target.x - z.x;
-        const dy = target.y - z.y;
-        const dist = Math.hypot(dx, dy) || 1;
-        z.vx = (dx / dist) * z.speed;
-        z.vy = (dy / dist) * z.speed;
+      if (z.repelTimer > 0) {
+        z.repelTimer = Math.max(0, z.repelTimer - dt);
+        const rdx = z.x - z.repelOriginX;
+        const rdy = z.y - z.repelOriginY;
+        const rdist = Math.hypot(rdx, rdy) || 1;
+        z.vx = (rdx / rdist) * z.speed * 1.45;
+        z.vy = (rdy / rdist) * z.speed * 1.45;
+      } else if (z.kind === 'gnawer') {
+        // Manually placed gnawer in Build Mode: targets optional woodpile, ground fuel item, or player
+        if (z.stolenFuel > 0) {
+          const edgeX = z.x < this.width / 2 ? -22 : this.width + 22;
+          const edgeY = z.y < this.height / 2 ? -22 : this.height + 22;
+          const dx = edgeX - z.x;
+          const dy = edgeY - z.y;
+          const d = Math.hypot(dx, dy) || 1;
+          z.vx = (dx / d) * z.speed * 1.15;
+          z.vy = (dy / d) * z.speed * 1.15;
+          if (z.x < -14 || z.x > this.width + 14 || z.y < -14 || z.y > this.height + 14) {
+            continue;
+          }
+        } else if (this.editorWoodpile && this.woodpileFuel >= BRANCH_FUEL) {
+          const dx = this.editorWoodpile.x - z.x;
+          const dy = this.editorWoodpile.y - z.y;
+          const d = Math.hypot(dx, dy) || 1;
+          if (d <= 15) {
+            const take = Math.min(this.woodpileFuel, BRANCH_FUEL);
+            this.woodpileFuel -= take;
+            z.stolenFuel = take;
+            this.pushHud(true);
+          } else {
+            z.vx = (dx / d) * z.speed;
+            z.vy = (dy / d) * z.speed;
+          }
+        } else {
+          const fuelIdx = this.items.findIndex((it) => it.kind === 'branch' || it.kind === 'trunk');
+          if (fuelIdx >= 0) {
+            const targetItem = this.items[fuelIdx];
+            const dx = targetItem.x - z.x;
+            const dy = targetItem.y - z.y;
+            const d = Math.hypot(dx, dy) || 1;
+            if (d <= 12) {
+              this.items.splice(fuelIdx, 1);
+              z.stolenFuel = targetItem.kind === 'trunk' ? TRUNK_FUEL : BRANCH_FUEL;
+            } else {
+              z.vx = (dx / d) * z.speed;
+              z.vy = (dy / d) * z.speed;
+            }
+          } else {
+            const target = this.findNearestLivingPlayer(z.x, z.y);
+            if (target) {
+              const dx = target.x - z.x;
+              const dy = target.y - z.y;
+              const d = Math.hypot(dx, dy) || 1;
+              z.vx = (dx / d) * z.speed;
+              z.vy = (dy / d) * z.speed;
+            }
+          }
+        }
       } else {
-        z.vx = 0;
-        z.vy = 0;
+        const target = this.findNearestLivingPlayer(z.x, z.y);
+        if (target) {
+          const dx = target.x - z.x;
+          const dy = target.y - z.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          z.vx = (dx / dist) * z.speed;
+          z.vy = (dy / dist) * z.speed;
+        } else {
+          z.vx = 0;
+          z.vy = 0;
+        }
       }
 
-      z.walkPhase += dt * 7.5;
+      z.walkPhase += dt * (z.kind === 'gnawer' ? 12 : 7.5);
       z.x += (z.vx + z.knockX) * dt;
       z.y += (z.vy + z.knockY) * dt;
 
@@ -816,6 +1954,7 @@ export class GameEngine {
       z.knockY *= Math.pow(0.01, dt);
 
       for (const other of survivors) {
+        if (other.emergeTimer > 0) continue;
         const sdx = z.x - other.x;
         const sdy = z.y - other.y;
         const sd2 = sdx * sdx + sdy * sdy;
@@ -829,14 +1968,15 @@ export class GameEngine {
 
       this.resolveSolidCollisions(z, 5);
 
-      // Attack any living player on contact
-      for (const p of this.players) {
-        if (!p.alive || p.invulnTimer > 0 || z.hp <= 0) continue;
-        const pdx = p.x - z.x;
-        const pdy = p.y - z.y;
-        if (pdx * pdx + pdy * pdy < 10.5 * 10.5) {
-          this.damagePlayer(p, z);
-          break;
+      if (z.repelTimer <= 0 && (z.kind === 'normal' || z.stolenFuel === 0)) {
+        for (const p of this.players) {
+          if (!p.alive || p.invulnTimer > 0 || z.hp <= 0) continue;
+          const pdx = p.x - z.x;
+          const pdy = p.y - z.y;
+          if (pdx * pdx + pdy * pdy < 10.5 * 10.5) {
+            this.damagePlayer(p, z);
+            break;
+          }
         }
       }
 
@@ -856,7 +1996,7 @@ export class GameEngine {
         vx: (Math.random() - 0.5) * 70,
         vy: (Math.random() - 0.5) * 55,
         vz: 18 + Math.random() * 30,
-        color: i % 3 === 0 ? '#87b874' : '#3a4a42',
+        color: z.kind === 'gnawer' ? '#b88754' : i % 3 === 0 ? '#87b874' : '#3a4a42',
         size: i % 2 === 0 ? 2 : 1,
         life: 0.45 + Math.random() * 0.25,
         maxLife: 0.7,
@@ -864,15 +2004,48 @@ export class GameEngine {
       });
     }
 
-    // Scarcer zombie remains drop (38% chance) that can be burned in the campfire
-    if (Math.random() < 0.38) {
+    const ix = Math.max(22, Math.min(this.width - 22, z.x));
+    const iy = Math.max(24, Math.min(this.height - 22, z.y));
+
+    if (z.kind === 'gnawer' && z.stolenFuel > 0) {
       this.items.push({
         id: this.nextEntityId++,
-        x: Math.max(22, Math.min(this.width - 22, z.x)),
-        y: Math.max(24, Math.min(this.height - 22, z.y)),
+        x: ix,
+        y: iy,
+        kind: z.stolenFuel >= TRUNK_FUEL ? 'trunk' : 'branch',
+        bobPhase: Math.random() * Math.PI * 2,
+        life: 45,
+      });
+      return;
+    }
+
+    const roll = Math.random();
+    if (roll < 0.08) {
+      this.items.push({
+        id: this.nextEntityId++,
+        x: ix,
+        y: iy,
+        kind: 'ember',
+        bobPhase: Math.random() * Math.PI * 2,
+        life: 40,
+      });
+    } else if (roll < 0.14) {
+      this.items.push({
+        id: this.nextEntityId++,
+        x: ix,
+        y: iy,
+        kind: 'torch',
+        bobPhase: Math.random() * Math.PI * 2,
+        life: 40,
+      });
+    } else if (roll < 0.44) {
+      this.items.push({
+        id: this.nextEntityId++,
+        x: ix,
+        y: iy,
         kind: 'drop',
         bobPhase: Math.random() * Math.PI * 2,
-        life: 22,
+        life: 30,
       });
     }
   }
@@ -906,27 +2079,65 @@ export class GameEngine {
     }
 
     if (p.hp <= 0) {
+      // Drop carried downed player if carrier goes down
+      if (p.carryingPlayerId !== null) {
+        const carried = this.players.find((pl) => pl.id === p.carryingPlayerId);
+        if (carried) {
+          carried.carriedByPlayerId = null;
+          carried.x = p.x;
+          carried.y = p.y + 8;
+        }
+        p.carryingPlayerId = null;
+      }
+
       p.alive = false;
       p.feedFrames = 0;
-      const anyAlive = this.players.some((pl) => pl.alive);
-      if (!anyAlive) {
-        this.status = 'GAME_OVER';
-        this.keys.clear();
-        this.mouseDown = false;
-      } else if (this.settings.playerCount > 1) {
-        const theme = PLAYER_COLORS[p.colorId];
-        this.spawnFloatingText(p.x, p.y - 16, `J${p.id} CAIU`, theme?.uiHex ?? '#ff6b6b');
+      p.rekindleProgress = 0;
+      p.torchActive = false;
+
+      if (this.players.length > 1) {
+        p.downed = true;
+        const anyAlive = this.players.some((pl) => pl.alive);
+        if (!anyAlive) {
+          this.triggerGameOver('fallen');
+          return;
+        } else {
+          const theme = PLAYER_COLORS[p.colorId];
+          this.spawnFloatingText(p.x, p.y - 16, `J${p.id} CAIU`, theme?.uiHex ?? '#ff6b6b');
+        }
+      } else {
+        p.eliminated = true;
+        this.triggerGameOver('fallen');
+        return;
       }
     }
     this.pushHud(true);
   }
 
   private updateItems(dt: number) {
-    this.logSpawnTimer -= dt;
-    const groundLogs = this.items.filter((i) => i.kind === 'log').length;
-    if (this.logSpawnTimer <= 0 && groundLogs < MAX_GROUND_LOGS) {
-      this.logSpawnTimer = LOG_SPAWN_INTERVAL;
-      this.spawnRandomLog();
+    this.branchSpawnTimer -= dt;
+    const groundBranches = this.items.filter((i) => i.kind === 'branch').length;
+    if (this.branchSpawnTimer <= 0 && groundBranches < MAX_GROUND_BRANCHES) {
+      this.branchSpawnTimer = BRANCH_SPAWN_INTERVAL;
+      this.spawnRandomItem('branch');
+    }
+
+    this.rareEmberTimer -= dt;
+    if (this.rareEmberTimer <= 0) {
+      this.rareEmberTimer = RARE_EMBER_SPAWN_INTERVAL;
+      const hasEmberOnGround = this.items.some((i) => i.kind === 'ember');
+      if (!hasEmberOnGround) {
+        this.spawnRandomItem('ember');
+      }
+    }
+
+    this.torchSpawnTimer -= dt;
+    if (this.torchSpawnTimer <= 0) {
+      this.torchSpawnTimer = TORCH_SPAWN_INTERVAL;
+      const hasTorchOnGround = this.items.some((i) => i.kind === 'torch');
+      if (!hasTorchOnGround) {
+        this.spawnRandomItem('torch');
+      }
     }
 
     const remaining: DropItem[] = [];
@@ -938,6 +2149,16 @@ export class GameEngine {
       let collector: Player | null = null;
       for (const p of this.players) {
         if (!p.alive) continue;
+        if ((item.kind === 'branch' || item.kind === 'drop') && p.carriedBranches >= MAX_BRANCHES) {
+          continue;
+        }
+        if (item.kind === 'trunk' && (p.carryingTrunk || p.carryingPlayerId !== null)) {
+          continue;
+        }
+        if (item.kind === 'torch' && p.pocketTorches >= 2) {
+          continue;
+        }
+
         const dx = p.x - item.x;
         const dy = p.y - item.y;
         if (dx * dx + dy * dy <= 14 * 14) {
@@ -956,13 +2177,13 @@ export class GameEngine {
     this.items = remaining;
   }
 
-  private spawnRandomLog() {
-    const cx = this.width / 2;
-    const cy = this.height / 2;
+  private spawnRandomItem(kind: DropKind) {
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
 
-    for (let attempt = 0; attempt < 12; attempt++) {
+    for (let attempt = 0; attempt < 14; attempt++) {
       const angle = Math.random() * Math.PI * 2;
-      const dist = 48 + Math.random() * Math.min(this.width * 0.34, this.height * 0.36);
+      const dist = 46 + Math.random() * Math.min(this.width * 0.36, this.height * 0.36);
       const lx = Math.max(28, Math.min(this.width - 28, cx + Math.cos(angle) * dist));
       const ly = Math.max(28, Math.min(this.height - 28, cy + Math.sin(angle) * dist));
 
@@ -977,9 +2198,9 @@ export class GameEngine {
           id: this.nextEntityId++,
           x: lx,
           y: ly,
-          kind: 'log',
+          kind,
           bobPhase: Math.random() * Math.PI * 2,
-          life: 40,
+          life: kind === 'ember' || kind === 'torch' ? 50 : 45,
         });
         return;
       }
@@ -988,10 +2209,21 @@ export class GameEngine {
 
   private collectItem(p: Player, item: DropItem) {
     this.itemsCollected += 1;
-    p.carriedItems += 1;
-    soundEngine.playPickup(p.carriedItems - 1);
 
-    const isRemains = item.kind === 'drop';
+    if (item.kind === 'trunk') {
+      p.carryingTrunk = true;
+      soundEngine.playPickup(2);
+    } else if (item.kind === 'ember') {
+      p.pocketEmbers += 1;
+      soundEngine.playFireLevelUp();
+    } else if (item.kind === 'torch') {
+      p.pocketTorches += 1;
+      soundEngine.playPickup(1);
+    } else {
+      p.carriedBranches = Math.min(MAX_BRANCHES, p.carriedBranches + 1);
+      soundEngine.playPickup(p.carriedBranches - 1);
+    }
+
     for (let i = 0; i < 6; i++) {
       this.particles.push({
         x: item.x,
@@ -1000,7 +2232,12 @@ export class GameEngine {
         vx: (Math.random() - 0.5) * 40,
         vy: (Math.random() - 0.5) * 30,
         vz: 24 + Math.random() * 20,
-        color: isRemains ? '#96cc78' : '#ffd269',
+        color:
+          item.kind === 'ember' || item.kind === 'torch'
+            ? '#ff9d2e'
+            : item.kind === 'drop'
+              ? '#96cc78'
+              : '#ffd269',
         size: 1,
         life: 0.35,
         maxLife: 0.35,
@@ -1008,108 +2245,133 @@ export class GameEngine {
       });
     }
 
-    this.spawnFloatingText(
-      item.x,
-      item.y - 10,
-      isRemains ? `+1 RESTO` : `+1 LENHA`,
-      isRemains ? '#a8d48a' : '#f2d08a'
-    );
     this.pushHud(true);
   }
 
-  private updateCampfireFeed(dt: number) {
-    const cx = this.width / 2;
-    const cy = this.height / 2;
+  private updateCampfireAndWoodpile(dt: number) {
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
 
     for (const p of this.players) {
-      if (!p.alive || p.carriedItems <= 0) {
+      if (!p.alive) {
         p.feedFrames = 0;
         continue;
       }
 
-      const dx = p.x - cx;
-      const dy = p.y - cy;
-      const isCollidingCampfire = dx * dx + dy * dy <= 21.5 * 21.5;
+      // Check throwing carried downed teammate into the campfire
+      if (p.carryingPlayerId !== null) {
+        const distFire = Math.hypot(p.x - cx, p.y - cy);
+        if (distFire <= 26) {
+          const downed = this.players.find((pl) => pl.id === p.carryingPlayerId);
+          if (downed && downed.downed && !downed.eliminated) {
+            this.sacrificePlayerToFire(p, downed);
+            continue;
+          }
+        }
+      }
+
+      // Optional Woodpile interaction (only if placed in Build Mode)
+      if (this.editorWoodpile) {
+        const wx = this.editorWoodpile.x;
+        const wy = this.editorWoodpile.y;
+        const nearWoodpile = Math.hypot(p.x - wx, p.y - wy) <= 20;
+        if (nearWoodpile && p.woodpileCooldown <= 0) {
+          if (p.carryingTrunk || p.carriedBranches > 0) {
+            if (this.woodpileFuel < WOODPILE_MAX) {
+              if (p.carryingTrunk) {
+                p.carryingTrunk = false;
+                this.woodpileFuel = Math.min(WOODPILE_MAX, this.woodpileFuel + TRUNK_FUEL);
+              } else if (p.carriedBranches > 0) {
+                p.carriedBranches -= 1;
+                this.woodpileFuel = Math.min(WOODPILE_MAX, this.woodpileFuel + BRANCH_FUEL);
+              }
+              p.woodpileCooldown = 0.45;
+              soundEngine.playPickup(1);
+              this.pushHud(true);
+            }
+          } else if (this.woodpileFuel > 0 && p.carriedBranches < MAX_BRANCHES) {
+            const take = Math.min(BRANCH_FUEL, this.woodpileFuel);
+            this.woodpileFuel -= take;
+            p.carriedBranches = Math.min(MAX_BRANCHES, p.carriedBranches + 1);
+            p.woodpileCooldown = 0.5;
+            soundEngine.playPickup(0);
+            this.pushHud(true);
+          }
+        }
+      }
+
+      const dxC = p.x - cx;
+      const dyC = p.y - cy;
+      const isCollidingCampfire = dxC * dxC + dyC * dyC <= 22.5 * 22.5;
 
       if (!isCollidingCampfire) {
         p.feedFrames = 0;
         continue;
       }
 
-      p.feedFrames += dt * 60;
-      while (p.feedFrames >= FEED_FRAMES_PER_ITEM && p.carriedItems > 0) {
-        p.feedFrames -= FEED_FRAMES_PER_ITEM;
-        p.carriedItems -= 1;
-        this.depositOneItemToFire();
+      // Auto-rekindle with rare ember when extinguished (+25 fuel)
+      if (this.fireFuel <= 0 && p.pocketEmbers > 0) {
+        this.activatePocketEmber(p);
+        continue;
       }
 
-      if (p.carriedItems <= 0) {
+      if (!p.carryingTrunk && p.carriedBranches <= 0) {
+        p.feedFrames = 0;
+        continue;
+      }
+
+      p.feedFrames += dt * 60;
+      while (p.feedFrames >= FEED_FRAMES_PER_ITEM && (p.carryingTrunk || p.carriedBranches > 0)) {
+        p.feedFrames -= FEED_FRAMES_PER_ITEM;
+        if (p.carryingTrunk) {
+          p.carryingTrunk = false;
+          this.addFuelToCampfire(TRUNK_FUEL, cx, cy);
+        } else if (p.carriedBranches > 0) {
+          p.carriedBranches -= 1;
+          this.addFuelToCampfire(BRANCH_FUEL, cx, cy);
+        }
+      }
+
+      if (!p.carryingTrunk && p.carriedBranches <= 0) {
         p.feedFrames = 0;
       }
     }
   }
 
-  private depositOneItemToFire() {
-    this.itemProgress += 1;
-    const cx = this.width / 2;
-    const cy = this.height / 2;
+  private addFuelToCampfire(amount: number, cx: number, cy: number) {
+    const prevStage = getFireStage(this.fireFuel);
+    const prevFuel = this.fireFuel;
+    this.fireFuel = Math.min(MAX_FIRE_FUEL, prevFuel + amount);
+    const nextStage = getFireStage(this.fireFuel);
 
-    if (this.itemProgress >= 3) {
-      this.itemProgress = 0;
-      const prevLevel = this.fireLevel;
-      this.fireLevel = Math.min(MAX_FIRE_LEVEL, this.fireLevel + 1);
-      this.fireDecayTimer = FIRE_DECAY_INTERVAL;
-
+    if (nextStage.id !== prevStage.id && this.fireFuel > prevFuel) {
       soundEngine.playFireLevelUp();
-
-      for (let i = 0; i < 14; i++) {
-        this.particles.push({
-          x: cx + (Math.random() - 0.5) * 8,
-          y: cy - 3,
-          z: 3,
-          vx: (Math.random() - 0.5) * 45,
-          vy: (Math.random() - 0.5) * 28,
-          vz: 30 + Math.random() * 35,
-          color: i % 2 === 0 ? '#fff08a' : '#ff8c29',
-          size: 2,
-          life: 0.5,
-          maxLife: 0.5,
-          kind: 'ember',
-        });
-      }
-
-      this.spawnFloatingText(
-        cx,
-        cy - 24,
-        this.fireLevel > prevLevel ? `FOGO +1` : `MAX`,
-        '#ffd452'
-      );
     } else {
-      soundEngine.playPickup(this.itemProgress - 1);
-      for (let i = 0; i < 6; i++) {
-        this.particles.push({
-          x: cx + (Math.random() - 0.5) * 6,
-          y: cy - 3,
-          z: 3,
-          vx: (Math.random() - 0.5) * 32,
-          vy: (Math.random() - 0.5) * 20,
-          vz: 22 + Math.random() * 20,
-          color: '#ffaa33',
-          size: 1,
-          life: 0.35,
-          maxLife: 0.35,
-          kind: 'ember',
-        });
-      }
-      this.spawnFloatingText(cx, cy - 24, `${this.itemProgress}/3`, '#ffcf70');
+      soundEngine.playPickup(2);
+    }
+
+    for (let i = 0; i < 10; i++) {
+      this.particles.push({
+        x: cx + (Math.random() - 0.5) * 8,
+        y: cy - 3,
+        z: 3,
+        vx: (Math.random() - 0.5) * 42,
+        vy: (Math.random() - 0.5) * 26,
+        vz: 26 + Math.random() * 30,
+        color: this.blueFlameTimer > 0 ? (i % 2 === 0 ? '#c4f5ff' : '#38b6ff') : i % 2 === 0 ? '#fff08a' : '#ff8c29',
+        size: 2,
+        life: 0.45,
+        maxLife: 0.45,
+        kind: 'ember',
+      });
     }
 
     this.pushHud(true);
   }
 
   private resolveSolidCollisions(entity: { x: number; y: number }, radius: number) {
-    const cx = this.width / 2;
-    const cy = this.height / 2;
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
     const fireR = 11.5;
     let dx = entity.x - cx;
     let dy = entity.y - cy;
@@ -1119,6 +2381,21 @@ export class GameEngine {
       const d = Math.sqrt(d2);
       entity.x = cx + (dx / d) * minFire;
       entity.y = cy + (dy / d) * minFire;
+    }
+
+    if (this.editorWoodpile) {
+      const wx = this.editorWoodpile.x;
+      const wy = this.editorWoodpile.y;
+      const woodR = 9;
+      dx = entity.x - wx;
+      dy = entity.y - wy;
+      d2 = dx * dx + dy * dy;
+      const minW = woodR + radius;
+      if (d2 < minW * minW && d2 > 0.001) {
+        const d = Math.sqrt(d2);
+        entity.x = wx + (dx / d) * minW;
+        entity.y = wy + (dy / d) * minW;
+      }
     }
 
     for (const obs of this.obstacles) {
@@ -1158,9 +2435,21 @@ export class GameEngine {
       y,
       text,
       color,
-      life: 0.85,
-      maxLife: 0.85,
+      life: 1.0,
+      maxLife: 1.0,
     });
+  }
+
+  private updateLightPulses(dt: number) {
+    const active: LightPulse[] = [];
+    for (const pu of this.lightPulses) {
+      pu.life -= dt;
+      if (pu.life <= 0) continue;
+      const t = 1 - pu.life / pu.maxLife;
+      pu.radius = 12 + (pu.maxRadius - 12) * Math.min(1, t * 2.2);
+      active.push(pu);
+    }
+    this.lightPulses = active;
   }
 
   private updateParticles(dt: number) {
@@ -1207,23 +2496,66 @@ export class GameEngine {
       ctx.drawImage(this.groundCanvas, 0, 0);
     }
 
+    // Subtle visible zombie spawn portals ONLY when fire is lit (hidden in real darkness)
+    if (this.status === 'PLAYING' && this.fireFuel > 0 && this.editorZombieSpawns.length > 0) {
+      ctx.save();
+      const pulse = 0.28 + Math.sin(this.time * 4) * 0.08;
+      ctx.strokeStyle = `rgba(170, 58, 72, ${pulse})`;
+      ctx.lineWidth = 1.5;
+      for (const zs of this.editorZombieSpawns) {
+        ctx.beginPath();
+        ctx.arc(Math.round(zs.x), Math.round(zs.y), 8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // 2. Items on ground
     for (const item of this.items) {
       drawDropItem(ctx, item, this.time);
     }
 
+    if (this.status === 'EDITOR') {
+      for (const it of this.editorItems) {
+        drawDropItem(
+          ctx,
+          { id: 999, x: it.x, y: it.y, kind: it.kind, bobPhase: 0, life: 99 },
+          this.time
+        );
+      }
+    }
+
     // 3. Y-sorted 2.5D voxel entities
-    const cx = this.width / 2;
-    const cy = this.height / 2;
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
     const isCoop = this.settings.playerCount > 1;
+    const isBlueFlame = this.blueFlameTimer > 0 && this.status !== 'EDITOR' && this.status !== 'TITLE';
 
     type DrawEntry = { y: number; draw: () => void };
     const drawList: DrawEntry[] = [];
 
     drawList.push({
       y: cy,
-      draw: () => drawCampfire(ctx, cx, cy, this.fireLevel, this.time),
+      draw: () =>
+        drawCampfire(
+          ctx,
+          cx,
+          cy,
+          this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.fireFuel,
+          this.time,
+          isBlueFlame
+        ),
     });
+
+    if (this.editorWoodpile) {
+      const wx = this.editorWoodpile.x;
+      const wy = this.editorWoodpile.y;
+      drawList.push({
+        y: wy,
+        draw: () =>
+          drawWoodpile(ctx, wx, wy, this.status === 'EDITOR' ? 36 : this.woodpileFuel),
+      });
+    }
 
     for (const obs of this.obstacles) {
       drawList.push({
@@ -1232,11 +2564,78 @@ export class GameEngine {
       });
     }
 
-    if (this.status !== 'TITLE') {
+    if (this.status === 'EDITOR') {
+      for (const ps of this.editorPlayerSpawns) {
+        drawList.push({
+          y: ps.y,
+          draw: () => {
+            ctx.fillStyle = '#ffaa33';
+            ctx.fillRect(Math.round(ps.x) - 5, Math.round(ps.y) - 5, 10, 10);
+            ctx.font = 'bold 6px "Press Start 2P", monospace';
+            ctx.fillStyle = '#fff';
+            ctx.textAlign = 'center';
+            ctx.fillText(`P${ps.id}`, Math.round(ps.x), Math.round(ps.y) - 7);
+          },
+        });
+      }
+      for (const zs of this.editorZombieSpawns) {
+        drawList.push({
+          y: zs.y,
+          draw: () => {
+            ctx.fillStyle = '#e05248';
+            ctx.fillRect(Math.round(zs.x) - 6, Math.round(zs.y) - 6, 12, 12);
+            ctx.font = 'bold 6px "Press Start 2P", monospace';
+            ctx.fillStyle = '#fff';
+            ctx.textAlign = 'center';
+            ctx.fillText('Z', Math.round(zs.x), Math.round(zs.y) - 8);
+          },
+        });
+      }
+      for (const g of this.editorGnawers) {
+        drawList.push({
+          y: g.y,
+          draw: () => {
+            drawZombie(
+              ctx,
+              {
+                id: 0,
+                kind: 'gnawer',
+                x: g.x,
+                y: g.y,
+                vx: 1,
+                vy: 0,
+                hp: 2,
+                speed: 38,
+                walkPhase: 0,
+                hitFlash: 0,
+                knockX: 0,
+                knockY: 0,
+                variant: 0,
+                burnTimer: 0,
+                burnTickTimer: 0,
+                burnDamage: 1,
+                repelTimer: 0,
+                repelOriginX: 0,
+                repelOriginY: 0,
+                stolenFuel: 0,
+                emergeTimer: 0,
+              },
+              this.time
+            );
+          },
+        });
+      }
+    }
+
+    if (this.status !== 'TITLE' && this.status !== 'EDITOR') {
       for (const p of this.players) {
+        const carried =
+          p.carryingPlayerId !== null
+            ? this.players.find((pl) => pl.id === p.carryingPlayerId)?.colorId
+            : undefined;
         drawList.push({
           y: p.y,
-          draw: () => drawPlayer(ctx, p, this.time, isCoop),
+          draw: () => drawPlayer(ctx, p, this.time, isCoop, carried),
         });
       }
     }
@@ -1253,18 +2652,41 @@ export class GameEngine {
       entry.draw();
     }
 
-    // 4. Bullets & voxel particles
+    // 4. Bullets, pulses & voxel particles
     for (const b of this.bullets) {
       drawBullet(ctx, b);
     }
     for (const p of this.particles) {
       drawParticle(ctx, p);
     }
+    drawLightPulses(ctx, this.lightPulses);
 
-    // 5. 6-tier Bayer-dithered pixel illumination & darkness mask
-    const lightPlayers = this.players
-      .filter((p) => p.alive)
-      .map((p) => ({ x: p.x, y: p.y }));
+    // 5. Illumination mask
+    const lightPlayers =
+      this.status === 'EDITOR'
+        ? [
+            { x: cx, y: cy, radius: 60 },
+            ...(this.editorWoodpile ? [{ x: this.editorWoodpile.x, y: this.editorWoodpile.y, radius: 34 }] : []),
+            ...this.editorPlayerSpawns.map((p) => ({ x: p.x, y: p.y, radius: 36 })),
+            ...this.editorZombieSpawns.map((z) => ({ x: z.x, y: z.y, radius: 30 })),
+            ...this.editorGnawers.map((g) => ({ x: g.x, y: g.y, radius: 26 })),
+          ]
+        : this.players
+            .filter((p) => p.alive)
+            .map((p) => ({
+              x: p.x,
+              y: p.y,
+              radius:
+                p.torchActive && p.torchTimer > 0
+                  ? TORCH_LIGHT_RADIUS
+                  : this.fireFuel <= 0
+                    ? DARK_UNLIT_PLAYER_RADIUS
+                    : LIT_FIRE_PLAYER_RADIUS,
+            }));
+
+    const activeFuel =
+      this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.fireFuel;
+    const activeStage = getFireStage(activeFuel);
 
     this.lightRenderer.render(
       ctx,
@@ -1273,25 +2695,49 @@ export class GameEngine {
       cx,
       cy,
       lightPlayers,
-      this.fireLevel,
+      activeStage.radius,
+      activeFuel,
+      this.lightPulses,
       this.time,
-      this.dawnFactor
+      this.dawnFactor,
+      isBlueFlame
     );
 
-    // 6. Campfire 20-frame deposit progress bar + floating pixel world feedback
-    if (this.status === 'PLAYING') {
-      let activeFeedProgress = 0;
-      let activeCarried = 0;
-      for (const p of this.players) {
-        if (p.alive && p.carriedItems > 0 && p.feedFrames > activeFeedProgress * FEED_FRAMES_PER_ITEM) {
-          activeFeedProgress = p.feedFrames / FEED_FRAMES_PER_ITEM;
-          activeCarried = p.carriedItems;
-        }
+    if (this.status === 'EDITOR') {
+      ctx.save();
+      ctx.strokeStyle = '#ffcf70';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 16, 0, Math.PI * 2);
+      ctx.stroke();
+
+      for (const it of this.editorItems) {
+        ctx.fillStyle = 'rgba(255, 209, 112, 0.45)';
+        ctx.beginPath();
+        ctx.arc(it.x, it.y, 10, 0, Math.PI * 2);
+        ctx.fill();
       }
-      drawCampfireFeedBar(ctx, cx, cy, activeFeedProgress, activeCarried);
+      ctx.restore();
     }
 
-    ctx.font = 'bold 7px "Press Start 2P", monospace';
+    // 6. Campfire deposit or torch-rekindle progress bar
+    if (this.status === 'PLAYING') {
+      let activeFeedProgress = 0;
+      let activeHasItems = false;
+      for (const p of this.players) {
+        if (!p.alive) continue;
+        if (this.fireFuel <= 0 && p.rekindleProgress > 0) {
+          activeFeedProgress = Math.max(activeFeedProgress, p.rekindleProgress / REKINDLE_TORCH_DURATION);
+          activeHasItems = true;
+        } else if ((p.carryingTrunk || p.carriedBranches > 0) && p.feedFrames > activeFeedProgress * FEED_FRAMES_PER_ITEM) {
+          activeFeedProgress = p.feedFrames / FEED_FRAMES_PER_ITEM;
+          activeHasItems = true;
+        }
+      }
+      drawCampfireFeedBar(ctx, cx, cy, activeFeedProgress, activeHasItems);
+    }
+
+    ctx.font = 'bold 6px "Press Start 2P", monospace';
     ctx.textAlign = 'center';
     for (const ft of this.floatingTexts) {
       const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
@@ -1303,7 +2749,6 @@ export class GameEngine {
       ctx.globalAlpha = 1;
     }
 
-    // 7. Custom pixel crosshair only when mouse aiming is active in 1P desktop play
     if (
       this.status === 'PLAYING' &&
       !this.isTouchMode &&
@@ -1311,7 +2756,7 @@ export class GameEngine {
       this.settings.playerCount === 1
     ) {
       const p1 = this.players[0];
-      if (p1 && p1.alive) {
+      if (p1 && p1.alive && !p1.carryingTrunk) {
         drawCrosshair(ctx, this.mouseX, this.mouseY, p1.reloadTimer, p1.reloadDuration);
       }
     }
