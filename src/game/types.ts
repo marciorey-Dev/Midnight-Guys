@@ -59,7 +59,8 @@ export type FireStageId =
 
 export interface ArenaPresetLayout {
   campfire: { x: number; y: number };
-  woodpile: { x: number; y: number } | null;
+  woodpiles: Array<{ x: number; y: number }>;
+  woodpile?: { x: number; y: number } | null;
   playerSpawns: Array<{ id: number; x: number; y: number }>;
   zombieSpawns: Array<{ x: number; y: number }>;
   gnawers: Array<{ x: number; y: number }>;
@@ -117,10 +118,13 @@ export interface GameSettings {
   muted: boolean;
   screenShake: boolean;
   showFps: boolean;
+  showFullHud: boolean;
   pixelOutline: boolean; // prepared option
   vsync: boolean; // prepared option
   vibration: boolean; // prepared option
   playerKeys: PlayerKeybinds[]; // P1..P4 keybinds
+  playerInputTypes: Array<'keyboard' | 'gamepad'>; // P1..P4 input device type
+  gamepadIndices: number[]; // P1..P4 connected gamepad index
 }
 
 export interface MatchSetupConfig {
@@ -131,6 +135,13 @@ export interface MatchSetupConfig {
   friendlyFire: boolean;
   durationMinutes: number;
   seedText: string;
+  zombieDrops: boolean;
+  itemGeneration: boolean;
+  spawnEmbers: boolean;
+  spawnZombieRemnants: boolean;
+  spawnBranches: boolean;
+  spawnTrunks: boolean;
+  spawnTreeDrops: boolean;
 }
 
 export interface PersistedGameData {

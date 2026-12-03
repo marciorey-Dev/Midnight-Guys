@@ -407,14 +407,14 @@ export function drawCampfire(
   const isOut = fireFuel <= 0;
   const intensity = isOut ? 0 : Math.max(1, Math.min(6, Math.ceil((fireFuel / 100) * 6)));
 
-  // Warm (or blue) ground glow ring directly under stones
+  // Warm (or blue) circular ground glow ring directly under stones
   if (!isOut) {
-    if (blueFlame) {
-      ctx.fillStyle = 'rgba(48, 178, 255, 0.28)';
-    } else {
-      ctx.fillStyle = intensity >= 4 ? 'rgba(255, 118, 24, 0.24)' : 'rgba(220, 80, 15, 0.14)';
-    }
-    ctx.fillRect(x - 26, y - 15, 52, 30);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, 24, 0, Math.PI * 2);
+    ctx.fillStyle = blueFlame ? 'rgba(48, 178, 255, 0.28)' : intensity >= 4 ? 'rgba(255, 118, 24, 0.24)' : 'rgba(220, 80, 15, 0.14)';
+    ctx.fill();
+    ctx.restore();
   }
 
   // Stone ring (12 faceted voxel stones around ~36x24 pit)
@@ -594,14 +594,15 @@ export function drawDropItem(ctx: CanvasRenderingContext2D, item: DropItem, time
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(x - 1, y - 12 + bob, 2, 2);
   } else {
-    // Zombie remains (skull + mossy bone/flesh)
-    drawVoxel(ctx, x - 7, y - 3 + bob, 13, 7, 4, '#5c854e', '#324a2b', '#7dad6c');
-    drawVoxel(ctx, x - 4, y - 7 + bob, 8, 6, 4, '#cfc8b0', '#8f8875', '#ebe4ce');
-    ctx.fillStyle = '#24221d';
-    ctx.fillRect(x - 2, y - 8 + bob, 2, 2);
-    ctx.fillRect(x + 1, y - 8 + bob, 2, 2);
-    ctx.fillStyle = '#8a2631';
-    ctx.fillRect(x + 3, y - 5 + bob, 4, 3);
+    // Shattered bones (skull, thorax, arms, legs sliding on ground)
+    drawVoxel(ctx, x - 8, y - 3 + bob, 16, 6, 3, '#cfc8b0', '#8f8875', '#ebe4ce');
+    drawVoxel(ctx, x - 4, y - 7 + bob, 6, 5, 4, '#ded6c3', '#9e9682'); // skull
+    ctx.fillStyle = '#1c1a17';
+    ctx.fillRect(x - 3, y - 6 + bob, 2, 2);
+    // Bone splinters / limbs
+    ctx.fillStyle = '#b5ad9e';
+    ctx.fillRect(x + 2, y - 3 + bob, 5, 2);
+    ctx.fillRect(x - 6, y, 4, 2);
   }
 }
 
@@ -1302,7 +1303,9 @@ export class PixelLightRenderer {
         ? `rgba(48, 178, 255, ${warmAlpha + 0.04})`
         : `rgba(255, 130, 35, ${warmAlpha})`;
       const r = 28 + intensity * 12;
-      mainCtx.fillRect(Math.round(cx - r), Math.round(cy - r * 0.75), r * 2, Math.round(r * 1.5));
+      mainCtx.beginPath();
+      mainCtx.arc(Math.round(cx), Math.round(cy), r, 0, Math.PI * 2);
+      mainCtx.fill();
     }
     mainCtx.restore();
   }

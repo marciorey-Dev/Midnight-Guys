@@ -377,6 +377,7 @@ export class GameEngine {
   public exportPresetLayout(): ArenaPresetLayout {
     return {
       campfire: { ...this.editorCampfire },
+      woodpiles: this.editorWoodpile ? [this.editorWoodpile] : [],
       woodpile: this.editorWoodpile ? { ...this.editorWoodpile } : null,
       playerSpawns: this.editorPlayerSpawns.map((p) => ({ ...p })),
       zombieSpawns: this.editorZombieSpawns.map((z) => ({ ...z })),

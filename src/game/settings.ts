@@ -112,11 +112,11 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       down: 'KeyS',
       left: 'KeyA',
       right: 'KeyD',
-      shoot: 'Space',
-      action: 'KeyC',
-      useEmber: 'KeyQ',
-      useTorch: 'KeyE',
-      dropItem: 'KeyX',
+      shoot: 'KeyJ',
+      action: 'KeyK',
+      useEmber: 'KeyL',
+      useTorch: 'KeyI',
+      dropItem: 'KeyU',
     },
     {
       up: 'ArrowUp',
@@ -130,6 +130,17 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       dropItem: 'Comma',
     },
     {
+      up: 'KeyT',
+      down: 'KeyG',
+      left: 'KeyF',
+      right: 'KeyH',
+      shoot: 'KeyY',
+      action: 'KeyH',
+      useEmber: 'KeyV',
+      useTorch: 'KeyB',
+      dropItem: 'KeyZ',
+    },
+    {
       up: 'KeyI',
       down: 'KeyK',
       left: 'KeyJ',
@@ -139,17 +150,6 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       useEmber: 'KeyP',
       useTorch: 'KeyM',
       dropItem: 'KeyN',
-    },
-    {
-      up: 'KeyT',
-      down: 'KeyG',
-      left: 'KeyF',
-      right: 'KeyH',
-      shoot: 'KeyR',
-      action: 'KeyY',
-      useEmber: 'KeyV',
-      useTorch: 'KeyB',
-      dropItem: 'KeyZ',
     },
   ];
 }
@@ -163,10 +163,13 @@ export function getDefaultSettings(): GameSettings {
     muted: false,
     screenShake: true,
     showFps: false,
+    showFullHud: false,
     pixelOutline: false,
     vsync: true,
     vibration: true,
     playerKeys: getDefaultPlayerKeybinds(),
+    playerInputTypes: ['keyboard', 'keyboard', 'keyboard', 'keyboard'],
+    gamepadIndices: [0, 1, 2, 3],
   };
 }
 
@@ -179,6 +182,13 @@ export function getDefaultMatchSetup(): MatchSetupConfig {
     friendlyFire: false,
     durationMinutes: 9,
     seedText: generateRandomSeed(),
+    zombieDrops: true,
+    itemGeneration: true,
+    spawnEmbers: true,
+    spawnZombieRemnants: true,
+    spawnBranches: true,
+    spawnTrunks: true,
+    spawnTreeDrops: true,
   };
 }
 
@@ -231,10 +241,13 @@ export function loadSettings(): GameSettings {
       muted: typeof parsed.muted === 'boolean' ? parsed.muted : defaults.muted,
       screenShake: typeof parsed.screenShake === 'boolean' ? parsed.screenShake : defaults.screenShake,
       showFps: typeof parsed.showFps === 'boolean' ? parsed.showFps : defaults.showFps,
+      showFullHud: typeof parsed.showFullHud === 'boolean' ? parsed.showFullHud : defaults.showFullHud,
       pixelOutline: typeof parsed.pixelOutline === 'boolean' ? parsed.pixelOutline : defaults.pixelOutline,
       vsync: typeof parsed.vsync === 'boolean' ? parsed.vsync : defaults.vsync,
       vibration: typeof parsed.vibration === 'boolean' ? parsed.vibration : defaults.vibration,
       playerKeys,
+      playerInputTypes: Array.isArray(parsed.playerInputTypes) ? parsed.playerInputTypes : defaults.playerInputTypes,
+      gamepadIndices: Array.isArray(parsed.gamepadIndices) ? parsed.gamepadIndices : defaults.gamepadIndices,
     };
   } catch {
     return defaults;
@@ -301,6 +314,13 @@ export function loadMatchSetup(): MatchSetupConfig {
         typeof parsed.seedText === 'string' && parsed.seedText.trim().length > 0
           ? parsed.seedText.trim()
           : generateRandomSeed(),
+      zombieDrops: typeof parsed.zombieDrops === 'boolean' ? parsed.zombieDrops : defaults.zombieDrops,
+      itemGeneration: typeof parsed.itemGeneration === 'boolean' ? parsed.itemGeneration : defaults.itemGeneration,
+      spawnEmbers: typeof parsed.spawnEmbers === 'boolean' ? parsed.spawnEmbers : defaults.spawnEmbers,
+      spawnZombieRemnants: typeof parsed.spawnZombieRemnants === 'boolean' ? parsed.spawnZombieRemnants : defaults.spawnZombieRemnants,
+      spawnBranches: typeof parsed.spawnBranches === 'boolean' ? parsed.spawnBranches : defaults.spawnBranches,
+      spawnTrunks: typeof parsed.spawnTrunks === 'boolean' ? parsed.spawnTrunks : defaults.spawnTrunks,
+      spawnTreeDrops: typeof parsed.spawnTreeDrops === 'boolean' ? parsed.spawnTreeDrops : defaults.spawnTreeDrops,
     };
   } catch {
     return defaults;

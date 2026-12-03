@@ -230,6 +230,20 @@ export default function App() {
     setSeedCopied(false);
   }, [hud.status, hud.showGameOverOverlay, hud.activeSeed]);
 
+  useEffect(() => {
+    const preventReload = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', preventReload, { capture: true });
+    return () => window.removeEventListener('keydown', preventReload, { capture: true });
+  }, []);
+
+  useEffect(() => {
+    soundEngine.setTitleMusicActive(hud.status === 'TITLE');
+  }, [hud.status]);
+
   // Capture keybind rebinding
   useEffect(() => {
     if (!listeningKey) return;
@@ -837,19 +851,6 @@ export default function App() {
                   <PixelDiceIcon size={14} />
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const chosen = editorSeedInput.trim() || generateRandomSeed();
-                  setEditorSeedInput(chosen);
-                  setEditingPresetId(null);
-                  engineRef.current?.generateProceduralEditorMap(chosen);
-                }}
-                className="py-2 px-2 bg-[#18261e] border-2 border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[10px] cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
-              >
-                <PixelDiceIcon size={13} />
-                <span>GERAR PROCEDURAL</span>
-              </button>
             </div>
 
             <div className="mt-auto pt-2 border-t border-[#262c3d] font-pixel-ui text-[8px] text-[#6d7487] leading-relaxed">
@@ -1379,14 +1380,14 @@ export default function App() {
           </>
         )}
 
-        {/* Title Screen Overlay (Clean: No subtitle, No key hints, No Ashes/Achievements) */}
+        {/* Title Screen Overlay */}
         {hud.status === 'TITLE' && !showSettings && !setupModalMode && !showSavedArenas && (
           <div
             data-nav-scope="active"
             className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center bg-black/25 z-25 overflow-y-auto py-4"
           >
             <div className="flex flex-col items-center max-w-lg w-full">
-              <h1 className="font-pixel-display text-[26px] sm:text-[38px] leading-tight text-[#ffcf70] drop-shadow-[0_4px_0_#240e04]">
+              <h1 className="font-pixel-display text-[28px] sm:text-[42px] leading-tight text-[#ffcf70] drop-shadow-[0_4px_0_#240e04] animate-float">
                 MIDNIGHT GUYS
               </h1>
 
@@ -1426,7 +1427,30 @@ export default function App() {
                 >
                   CONFIGURAÇÕES
                 </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const tauri = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> } }).__TAURI_INTERNALS__;
+                      if (tauri?.invoke) {
+                        await tauri.invoke('plugin:window|close');
+                        return;
+                      }
+                    } catch {}
+                    try {
+                      window.close();
+                    } catch {}
+                  }}
+                  className="ui-focusable w-full px-6 py-2.5 bg-[#381914] text-[#ffaa55] hover:bg-[#4a221a] font-pixel-ui text-[12px] border-2 border-[#8f3410] cursor-pointer whitespace-nowrap"
+                >
+                  SAIR
+                </button>
               </div>
+            </div>
+
+            {/* Bottom-left creator credit & version */}
+            <div className="absolute bottom-4 left-4 text-left font-pixel-ui text-[10px] text-[#707c96] pointer-events-none">
+              V1.0.0 &bull; Márcio Rey &copy; 2026
             </div>
           </div>
         )}
