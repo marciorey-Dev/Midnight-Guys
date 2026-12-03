@@ -122,6 +122,7 @@ export interface ArenaPresetLayout {
   obstacles: Obstacle[];
   items: Array<{ kind: DropKind; x: number; y: number }>;
   mapSeed: number;
+  arenaWidth?: number;
 }
 
 export interface ArenaPreset {

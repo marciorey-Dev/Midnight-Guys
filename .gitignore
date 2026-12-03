@@ -11,3 +11,5 @@ android/
 *.apk
 *.exe
 bun.lock
+src-tauri/target/
+src-tauri/gen/

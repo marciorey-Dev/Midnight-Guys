@@ -49,9 +49,9 @@ import {
   Zombie,
 } from './types';
 
-// Core values synced with GAME_BALANCE.md
-export const ARENA_WIDTH = 480;
-export const ARENA_HEIGHT = 270;
+// Core values synced with GAME_BALANCE.md (2x scale for 960x540 & 32x32 pixel+voxel sprites)
+export const ARENA_WIDTH = 960;
+export const ARENA_HEIGHT = 540;
 
 const MAX_FIRE_FUEL = 100;
 const BASE_FUEL_CONSUMPTION = 1.0; // 1.0 unit/s at 21:00, scales up to 1.75x at 06:00
@@ -71,15 +71,15 @@ const CHOP_HIT_INTERVAL = 0.5;
 const TRUNK_SPEED_PENALTY = 0.7; // -30% speed with 1 trunk
 const TWO_TRUNK_SPEED_PENALTY = 0.45; // slow walk with 2 trunks (Lenhador)
 
-const EMBER_PULSE_RADIUS = 120;
+const EMBER_PULSE_RADIUS = 240;
 const EMBER_BURN_DURATION = 3.0;
 const EMBER_REPEL_DURATION = 4.0;
 const BLUE_FLAME_DURATION = 15.0;
 
 const TORCH_DURATION = 45.0;
-const TORCH_LIGHT_RADIUS = 30;
-const LIT_FIRE_PLAYER_RADIUS = 22;
-const DARK_UNLIT_PLAYER_RADIUS = 14;
+const TORCH_LIGHT_RADIUS = 60;
+const LIT_FIRE_PLAYER_RADIUS = 44;
+const DARK_UNLIT_PLAYER_RADIUS = 28;
 const AUTO_TORCH_DELAY = 0.7;
 const REKINDLE_TORCH_DURATION = 5.0;
 const REVIVE_DURATION = 5.0;
@@ -87,13 +87,13 @@ const SQUIRE_REVIVE_DURATION = 1.5;
 const SACRIFICE_HOLD_DURATION = 1.5;
 const MELEE_STUN_DURATION = 1.0;
 const DARKNESS_DEFEAT_LIMIT = 90.0;
-const CAMPFIRE_GUARD_RADIUS = 56;
+const CAMPFIRE_GUARD_RADIUS = 112;
 
 const BRANCH_SPAWN_INTERVAL = 14.0;
 const MAX_GROUND_BRANCHES = 5;
 const RARE_EMBER_SPAWN_INTERVAL = 52.0;
 const TORCH_SPAWN_INTERVAL = 42.0;
-const AUTO_AIM_MAX_RANGE = 240;
+const AUTO_AIM_MAX_RANGE = 480;
 
 const ALL_TALENTS: TalentId[] = ['lumberjack', 'igniter', 'scout', 'squire'];
 
@@ -132,13 +132,13 @@ export function getFireStage(fuel: number): {
   label: string;
   radius: number;
 } {
-  if (fuel <= 0) return { id: 'extinguished', label: 'APAGADA', radius: 18 };
-  if (fuel <= 15) return { id: 'ember', label: 'BRASA', radius: 40 };
-  if (fuel <= 40) return { id: 'small', label: 'FOGO PEQUENO', radius: 98 };
-  if (fuel <= 50) return { id: 'light', label: 'FOGO LIGEIRO', radius: 130 };
-  if (fuel <= 70) return { id: 'medium', label: 'FOGO MÉDIO', radius: 168 };
-  if (fuel <= 80) return { id: 'sustainable', label: 'SUSTENTÁVEL', radius: 175 };
-  return { id: 'large', label: 'FOGO GRANDE', radius: 350 };
+  if (fuel <= 0) return { id: 'extinguished', label: 'APAGADA', radius: 36 };
+  if (fuel <= 15) return { id: 'ember', label: 'BRASA', radius: 80 };
+  if (fuel <= 40) return { id: 'small', label: 'FOGO PEQUENO', radius: 196 };
+  if (fuel <= 50) return { id: 'light', label: 'FOGO LIGEIRO', radius: 260 };
+  if (fuel <= 70) return { id: 'medium', label: 'FOGO MÉDIO', radius: 336 };
+  if (fuel <= 80) return { id: 'sustainable', label: 'SUSTENTÁVEL', radius: 350 };
+  return { id: 'large', label: 'FOGO GRANDE', radius: 700 };
 }
 
 function createSeededRng(seed: number) {
@@ -219,7 +219,7 @@ export class GameEngine {
   public editorCampfire = { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 };
   public editorWoodpile: { x: number; y: number } | null = null;
   public editorPlayerSpawns: Array<{ id: number; x: number; y: number }> = [
-    { id: 1, x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 + 30 },
+    { id: 1, x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 + 60 },
   ];
   public editorZombieSpawns: Array<{ x: number; y: number }> = [];
   public editorGnawers: Array<{ x: number; y: number }> = [];
@@ -315,21 +315,31 @@ export class GameEngine {
       obstacles: this.editorObstacles.map((o) => ({ ...o })),
       items: this.editorItems.map((it) => ({ ...it })),
       mapSeed: this.mapSeed,
+      arenaWidth: this.width,
     };
   }
 
   public loadPresetLayout(preset: ArenaPreset) {
     const l = preset.layout;
+    const scale = l.arenaWidth ? this.width / l.arenaWidth : 2;
     this.mapSeed = l.mapSeed || 1;
     this.activePresetId = preset.id;
     this.activeArenaName = preset.name;
-    this.editorCampfire = { ...l.campfire };
-    this.editorWoodpile = l.woodpile ? { ...l.woodpile } : null;
-    this.editorPlayerSpawns = l.playerSpawns.length > 0 ? l.playerSpawns.map((p) => ({ ...p })) : [{ id: 1, x: this.width / 2, y: this.height / 2 + 30 }];
-    this.editorZombieSpawns = (l.zombieSpawns || []).map((z) => ({ ...z }));
-    this.editorGnawers = (l.gnawers || []).map((g) => ({ ...g }));
-    this.editorObstacles = (l.obstacles || []).map((o) => ({ ...o }));
-    this.editorItems = (l.items || []).map((it) => ({ ...it }));
+    this.editorCampfire = { x: l.campfire.x * scale, y: l.campfire.y * scale };
+    this.editorWoodpile = l.woodpile ? { x: l.woodpile.x * scale, y: l.woodpile.y * scale } : null;
+    this.editorPlayerSpawns =
+      l.playerSpawns.length > 0
+        ? l.playerSpawns.map((p) => ({ id: p.id, x: p.x * scale, y: p.y * scale }))
+        : [{ id: 1, x: this.width / 2, y: this.height / 2 + 60 }];
+    this.editorZombieSpawns = (l.zombieSpawns || []).map((z) => ({ x: z.x * scale, y: z.y * scale }));
+    this.editorGnawers = (l.gnawers || []).map((g) => ({ x: g.x * scale, y: g.y * scale }));
+    this.editorObstacles = (l.obstacles || []).map((o) => ({
+      ...o,
+      x: o.x * scale,
+      y: o.y * scale,
+      radius: o.radius * scale,
+    }));
+    this.editorItems = (l.items || []).map((it) => ({ ...it, x: it.x * scale, y: it.y * scale }));
     this.buildArenaFromEditor();
   }
 
@@ -347,43 +357,43 @@ export class GameEngine {
     const rng = createSeededRng(this.mapSeed);
     const obs: Obstacle[] = [];
 
-    const borderMargin = 16;
-    const stepX = 32;
-    const stepY = 32;
+    const borderMargin = 32;
+    const stepX = 64;
+    const stepY = 64;
 
     // Outer ring of trees around arena perimeter (good wood sits far & exposed)
-    for (let x = 28; x <= this.width - 28; x += stepX) {
-      if (Math.abs(x - cx) > 34) {
+    for (let x = 56; x <= this.width - 56; x += stepX) {
+      if (Math.abs(x - cx) > 68) {
         obs.push({
-          x: x + Math.round((rng() - 0.5) * 6),
-          y: borderMargin + Math.round((rng() - 0.5) * 3),
-          radius: 9,
+          x: x + Math.round((rng() - 0.5) * 12),
+          y: borderMargin + Math.round((rng() - 0.5) * 6),
+          radius: 18,
           kind: 'pine',
           variant: Math.floor(rng() * 100),
         });
         obs.push({
-          x: x + Math.round((rng() - 0.5) * 6),
-          y: this.height - borderMargin + Math.round((rng() - 0.5) * 3),
-          radius: 9,
+          x: x + Math.round((rng() - 0.5) * 12),
+          y: this.height - borderMargin + Math.round((rng() - 0.5) * 6),
+          radius: 18,
           kind: 'pine',
           variant: Math.floor(rng() * 100),
         });
       }
     }
 
-    for (let y = 40; y <= this.height - 40; y += stepY) {
-      if (Math.abs(y - cy) > 32) {
+    for (let y = 80; y <= this.height - 80; y += stepY) {
+      if (Math.abs(y - cy) > 64) {
         obs.push({
-          x: borderMargin + Math.round((rng() - 0.5) * 3),
-          y: y + Math.round((rng() - 0.5) * 5),
-          radius: 9,
+          x: borderMargin + Math.round((rng() - 0.5) * 6),
+          y: y + Math.round((rng() - 0.5) * 10),
+          radius: 18,
           kind: 'pine',
           variant: Math.floor(rng() * 100),
         });
         obs.push({
-          x: this.width - borderMargin + Math.round((rng() - 0.5) * 3),
-          y: y + Math.round((rng() - 0.5) * 5),
-          radius: 9,
+          x: this.width - borderMargin + Math.round((rng() - 0.5) * 6),
+          y: y + Math.round((rng() - 0.5) * 10),
+          radius: 18,
           kind: 'pine',
           variant: Math.floor(rng() * 100),
         });
@@ -392,29 +402,29 @@ export class GameEngine {
 
     // Procedural rocks, stumps, bushes & outer pines
     const interiorSpecs: Array<{ kind: Obstacle['kind']; r: number }> = [
-      { kind: 'pine', r: 8 },
-      { kind: 'pine', r: 8 },
-      { kind: 'pine', r: 8 },
-      { kind: 'rock', r: 7 },
-      { kind: 'rock', r: 7 },
-      { kind: 'rock', r: 7 },
-      { kind: 'stump', r: 5 },
-      { kind: 'stump', r: 5 },
-      { kind: 'bush', r: 6 },
-      { kind: 'bush', r: 6 },
-      { kind: 'bush', r: 6 },
+      { kind: 'pine', r: 16 },
+      { kind: 'pine', r: 16 },
+      { kind: 'pine', r: 16 },
+      { kind: 'rock', r: 14 },
+      { kind: 'rock', r: 14 },
+      { kind: 'rock', r: 14 },
+      { kind: 'stump', r: 10 },
+      { kind: 'stump', r: 10 },
+      { kind: 'bush', r: 12 },
+      { kind: 'bush', r: 12 },
+      { kind: 'bush', r: 12 },
     ];
 
-    const edgePad = 36;
+    const edgePad = 72;
     interiorSpecs.forEach((spec, idx) => {
       for (let attempt = 0; attempt < 40; attempt++) {
-        const px = edgePad + rng() * Math.max(20, this.width - edgePad * 2);
-        const py = edgePad + rng() * Math.max(20, this.height - edgePad * 2);
+        const px = edgePad + rng() * Math.max(40, this.width - edgePad * 2);
+        const py = edgePad + rng() * Math.max(40, this.height - edgePad * 2);
 
-        if (Math.hypot(px - cx, py - cy) < 58 + spec.r) continue;
+        if (Math.hypot(px - cx, py - cy) < 116 + spec.r) continue;
 
         const tooClose = obs.some((other) => {
-          const minGap = other.radius + spec.r + 18;
+          const minGap = other.radius + spec.r + 36;
           return Math.hypot(px - other.x, py - other.y) < minGap;
         });
         if (tooClose) continue;
@@ -431,18 +441,18 @@ export class GameEngine {
     });
 
     this.editorCampfire = { x: cx, y: cy };
-    this.editorWoodpile = { x: cx + 26, y: cy + 4 };
+    this.editorWoodpile = { x: cx + 52, y: cy + 8 };
     this.editorPlayerSpawns = [
-      { id: 1, x: cx, y: cy + 32 },
-      { id: 2, x: cx - 28, y: cy + 32 },
-      { id: 3, x: cx + 28, y: cy + 32 },
-      { id: 4, x: cx, y: cy + 56 },
+      { id: 1, x: cx, y: cy + 64 },
+      { id: 2, x: cx - 56, y: cy + 64 },
+      { id: 3, x: cx + 56, y: cy + 64 },
+      { id: 4, x: cx, y: cy + 112 },
     ];
     this.editorZombieSpawns = [
-      { x: 32, y: 32 },
-      { x: this.width - 32, y: 32 },
-      { x: 32, y: this.height - 32 },
-      { x: this.width - 32, y: this.height - 32 },
+      { x: 64, y: 64 },
+      { x: this.width - 64, y: 64 },
+      { x: 64, y: this.height - 64 },
+      { x: this.width - 64, y: this.height - 64 },
     ];
     this.editorGnawers = [];
     this.editorObstacles = obs;
@@ -450,19 +460,19 @@ export class GameEngine {
     // Procedurally scatter branches, rare ember, and exposed outer trunks near tree ring
     const proceduralItems: Array<{ kind: DropKind; x: number; y: number }> = [];
     const desiredItems: Array<{ kind: DropKind; minR: number; maxR: number }> = [
-      { kind: 'branch', minR: 48, maxR: 92 },
-      { kind: 'branch', minR: 54, maxR: 105 },
-      { kind: 'trunk', minR: 105, maxR: 155 }, // far & exposed
-      { kind: 'trunk', minR: 110, maxR: 165 }, // far & exposed
-      { kind: 'ember', minR: 75, maxR: 120 },
+      { kind: 'branch', minR: 96, maxR: 184 },
+      { kind: 'branch', minR: 108, maxR: 210 },
+      { kind: 'trunk', minR: 210, maxR: 310 }, // far & exposed
+      { kind: 'trunk', minR: 220, maxR: 330 }, // far & exposed
+      { kind: 'ember', minR: 150, maxR: 240 },
     ];
     for (const spec of desiredItems) {
       for (let attempt = 0; attempt < 25; attempt++) {
         const ang = rng() * Math.PI * 2;
         const dist = spec.minR + rng() * (spec.maxR - spec.minR);
-        const ix = Math.max(28, Math.min(this.width - 28, Math.round(cx + Math.cos(ang) * dist)));
-        const iy = Math.max(28, Math.min(this.height - 28, Math.round(cy + Math.sin(ang) * dist)));
-        const blocked = obs.some((o) => Math.hypot(ix - o.x, iy - o.y) < o.radius + 8);
+        const ix = Math.max(56, Math.min(this.width - 56, Math.round(cx + Math.cos(ang) * dist)));
+        const iy = Math.max(56, Math.min(this.height - 56, Math.round(cy + Math.sin(ang) * dist)));
+        const blocked = obs.some((o) => Math.hypot(ix - o.x, iy - o.y) < o.radius + 16);
         if (!blocked) {
           proceduralItems.push({ kind: spec.kind, x: ix, y: iy });
           break;
@@ -485,7 +495,7 @@ export class GameEngine {
     const cy = this.height / 2;
     this.editorCampfire = { x: cx, y: cy };
     this.editorWoodpile = null;
-    this.editorPlayerSpawns = [{ id: 1, x: cx, y: cy + 30 }];
+    this.editorPlayerSpawns = [{ id: 1, x: cx, y: cy + 60 }];
     this.editorZombieSpawns = [];
     this.editorGnawers = [];
     this.editorObstacles = [];
@@ -508,13 +518,13 @@ export class GameEngine {
     } else if (tool === 'gnawer') {
       this.editorGnawers.push({ x, y });
     } else if (tool === 'pine') {
-      this.editorObstacles.push({ x, y, radius: 9, kind: 'pine', variant: Math.floor(Math.random() * 50) });
+      this.editorObstacles.push({ x, y, radius: 18, kind: 'pine', variant: Math.floor(Math.random() * 50) });
     } else if (tool === 'rock') {
-      this.editorObstacles.push({ x, y, radius: 7, kind: 'rock', variant: Math.floor(Math.random() * 50) });
+      this.editorObstacles.push({ x, y, radius: 14, kind: 'rock', variant: Math.floor(Math.random() * 50) });
     } else if (tool === 'stump') {
-      this.editorObstacles.push({ x, y, radius: 5, kind: 'stump', variant: Math.floor(Math.random() * 50) });
+      this.editorObstacles.push({ x, y, radius: 10, kind: 'stump', variant: Math.floor(Math.random() * 50) });
     } else if (tool === 'bush') {
-      this.editorObstacles.push({ x, y, radius: 6, kind: 'bush', variant: Math.floor(Math.random() * 50) });
+      this.editorObstacles.push({ x, y, radius: 12, kind: 'bush', variant: Math.floor(Math.random() * 50) });
     } else if (tool === 'branch') {
       this.editorItems.push({ kind: 'branch', x, y });
     } else if (tool === 'trunk') {
@@ -528,34 +538,34 @@ export class GameEngine {
   }
 
   public removeEditorEntityAt(x: number, y: number) {
-    if (this.editorWoodpile && Math.hypot(this.editorWoodpile.x - x, this.editorWoodpile.y - y) < 20) {
+    if (this.editorWoodpile && Math.hypot(this.editorWoodpile.x - x, this.editorWoodpile.y - y) < 40) {
       this.editorWoodpile = null;
       return;
     }
-    const itemIdx = this.editorItems.findIndex((it) => Math.hypot(it.x - x, it.y - y) < 18);
+    const itemIdx = this.editorItems.findIndex((it) => Math.hypot(it.x - x, it.y - y) < 36);
     if (itemIdx >= 0) {
       this.editorItems.splice(itemIdx, 1);
       this.buildArenaFromEditor();
       return;
     }
-    const obsIdx = this.editorObstacles.findIndex((o) => Math.hypot(o.x - x, o.y - y) < o.radius + 8);
+    const obsIdx = this.editorObstacles.findIndex((o) => Math.hypot(o.x - x, o.y - y) < o.radius + 16);
     if (obsIdx >= 0) {
       this.editorObstacles.splice(obsIdx, 1);
       this.buildArenaFromEditor();
       return;
     }
-    const gnawerIdx = this.editorGnawers.findIndex((g) => Math.hypot(g.x - x, g.y - y) < 18);
+    const gnawerIdx = this.editorGnawers.findIndex((g) => Math.hypot(g.x - x, g.y - y) < 36);
     if (gnawerIdx >= 0) {
       this.editorGnawers.splice(gnawerIdx, 1);
       return;
     }
-    const zSpawnIdx = this.editorZombieSpawns.findIndex((s) => Math.hypot(s.x - x, s.y - y) < 18);
+    const zSpawnIdx = this.editorZombieSpawns.findIndex((s) => Math.hypot(s.x - x, s.y - y) < 36);
     if (zSpawnIdx >= 0) {
       this.editorZombieSpawns.splice(zSpawnIdx, 1);
       return;
     }
     if (this.editorPlayerSpawns.length > 1) {
-      const pSpawnIdx = this.editorPlayerSpawns.findIndex((s) => Math.hypot(s.x - x, s.y - y) < 18);
+      const pSpawnIdx = this.editorPlayerSpawns.findIndex((s) => Math.hypot(s.x - x, s.y - y) < 36);
       if (pSpawnIdx >= 0) {
         this.editorPlayerSpawns.splice(pSpawnIdx, 1);
         this.editorPlayerSpawns.forEach((p, idx) => (p.id = idx + 1));
@@ -564,45 +574,45 @@ export class GameEngine {
   }
 
   public tryPickEditorEntity(x: number, y: number): boolean {
-    if (Math.hypot(this.editorCampfire.x - x, this.editorCampfire.y - y) < 22) {
+    if (Math.hypot(this.editorCampfire.x - x, this.editorCampfire.y - y) < 44) {
       this.draggedEntity = { type: 'campfire', index: 0 };
       return true;
     }
-    if (this.editorWoodpile && Math.hypot(this.editorWoodpile.x - x, this.editorWoodpile.y - y) < 20) {
+    if (this.editorWoodpile && Math.hypot(this.editorWoodpile.x - x, this.editorWoodpile.y - y) < 40) {
       this.draggedEntity = { type: 'woodpile', index: 0 };
       return true;
     }
     for (let i = 0; i < this.editorPlayerSpawns.length; i++) {
       const ps = this.editorPlayerSpawns[i];
-      if (Math.hypot(ps.x - x, ps.y - y) < 18) {
+      if (Math.hypot(ps.x - x, ps.y - y) < 36) {
         this.draggedEntity = { type: 'player', index: i };
         return true;
       }
     }
     for (let i = 0; i < this.editorGnawers.length; i++) {
       const g = this.editorGnawers[i];
-      if (Math.hypot(g.x - x, g.y - y) < 18) {
+      if (Math.hypot(g.x - x, g.y - y) < 36) {
         this.draggedEntity = { type: 'gnawer', index: i };
         return true;
       }
     }
     for (let i = 0; i < this.editorZombieSpawns.length; i++) {
       const zs = this.editorZombieSpawns[i];
-      if (Math.hypot(zs.x - x, zs.y - y) < 18) {
+      if (Math.hypot(zs.x - x, zs.y - y) < 36) {
         this.draggedEntity = { type: 'zombieSpawn', index: i };
         return true;
       }
     }
     for (let i = 0; i < this.editorObstacles.length; i++) {
       const o = this.editorObstacles[i];
-      if (Math.hypot(o.x - x, o.y - y) < o.radius + 6) {
+      if (Math.hypot(o.x - x, o.y - y) < o.radius + 12) {
         this.draggedEntity = { type: 'obstacle', index: i };
         return true;
       }
     }
     for (let i = 0; i < this.editorItems.length; i++) {
       const it = this.editorItems[i];
-      if (Math.hypot(it.x - x, it.y - y) < 16) {
+      if (Math.hypot(it.x - x, it.y - y) < 32) {
         this.draggedEntity = { type: 'item', index: i };
         return true;
       }
@@ -612,8 +622,8 @@ export class GameEngine {
 
   public dragEditorEntity(x: number, y: number) {
     if (!this.draggedEntity) return;
-    const nx = Math.max(20, Math.min(this.width - 20, x));
-    const ny = Math.max(20, Math.min(this.height - 20, y));
+    const nx = Math.max(40, Math.min(this.width - 40, x));
+    const ny = Math.max(40, Math.min(this.height - 40, y));
 
     if (this.draggedEntity.type === 'campfire') {
       this.editorCampfire = { x: nx, y: ny };
@@ -741,7 +751,7 @@ export class GameEngine {
         : cfg.talent === 'random'
           ? ALL_TALENTS[Math.floor(Math.random() * ALL_TALENTS.length)]
           : cfg.talent;
-      list.push(this.createPlayerInstance(i + 1, cfg.colorId, spawn.x + i * 8, spawn.y, resolvedTalent));
+      list.push(this.createPlayerInstance(i + 1, cfg.colorId, spawn.x + i * 16, spawn.y, resolvedTalent));
     }
     this.players = list;
     this.prevActionDown.clear();
@@ -757,7 +767,7 @@ export class GameEngine {
       vx: 0,
       vy: 0,
       hp: 2,
-      speed: 38 * zombieSpeedMult,
+      speed: 76 * zombieSpeedMult,
       walkPhase: Math.random() * Math.PI * 2,
       hitFlash: 0,
       knockX: 0,
@@ -912,7 +922,7 @@ export class GameEngine {
             ? null
             : cfg.talent;
       list.push(
-        this.createPlayerInstance(i + 1, cfg.colorId, cx + (i === 0 ? 0 : i === 1 ? -24 : 24), cy + 30, talent)
+        this.createPlayerInstance(i + 1, cfg.colorId, cx + (i === 0 ? 0 : i === 1 ? -48 : 48), cy + 60, talent)
       );
     }
     return list;
@@ -1134,7 +1144,7 @@ export class GameEngine {
     this.time += clampedDt;
 
     if (this.screenShake > 0) {
-      this.screenShake = Math.max(0, this.screenShake - clampedDt * 18);
+      this.screenShake = Math.max(0, this.screenShake - clampedDt * 36);
     }
 
     if (this.status === 'TITLE' || this.status === 'EDITOR') {
@@ -1457,14 +1467,14 @@ export class GameEngine {
     for (const z of this.zombies) {
       for (let i = 0; i < 8; i++) {
         this.particles.push({
-          x: z.x + (Math.random() - 0.5) * 6,
-          y: z.y - 4,
-          z: 4 + Math.random() * 6,
-          vx: (Math.random() - 0.5) * 35,
-          vy: (Math.random() - 0.5) * 20,
-          vz: 18 + Math.random() * 25,
+          x: z.x + (Math.random() - 0.5) * 12,
+          y: z.y - 8,
+          z: 8 + Math.random() * 12,
+          vx: (Math.random() - 0.5) * 70,
+          vy: (Math.random() - 0.5) * 40,
+          vz: 36 + Math.random() * 50,
           color: i % 2 === 0 ? '#ffd875' : '#85a676',
-          size: 2,
+          size: 4,
           life: 0.65,
           maxLife: 0.65,
           kind: 'ember',
@@ -1494,7 +1504,7 @@ export class GameEngine {
 
   private findNearestChoppablePine(px: number, py: number): Obstacle | null {
     let best: Obstacle | null = null;
-    let bestD2 = 25 * 25;
+    let bestD2 = 50 * 50;
     for (const obs of this.obstacles) {
       if (obs.kind !== 'pine') continue;
       const dx = obs.x - px;
@@ -1510,7 +1520,7 @@ export class GameEngine {
 
   private findNearestDownedTeammate(carrier: Player): Player | null {
     let best: Player | null = null;
-    let bestD2 = 22 * 22;
+    let bestD2 = 44 * 44;
     for (const other of this.players) {
       if (other.id === carrier.id || !other.downed || other.eliminated || other.carriedByPlayerId !== null) {
         continue;
@@ -1528,8 +1538,8 @@ export class GameEngine {
 
   private updatePlayers(dt: number) {
     const isCoop = this.isCoopSession();
-    const baseSpeed = 88;
-    const margin = 18;
+    const baseSpeed = 176;
+    const margin = 36;
     const cx = this.editorCampfire.x;
     const cy = this.editorCampfire.y;
 
@@ -1557,7 +1567,7 @@ export class GameEngine {
         p.reloadTimer = Math.max(0, p.reloadTimer - dt);
         if (p.reloadTimer === 0) soundEngine.playReloadReady();
       }
-      if (p.recoilOffset > 0) p.recoilOffset = Math.max(0, p.recoilOffset - dt * 16);
+      if (p.recoilOffset > 0) p.recoilOffset = Math.max(0, p.recoilOffset - dt * 32);
       if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
       if (p.axeSwingTimer > 0) p.axeSwingTimer = Math.max(0, p.axeSwingTimer - dt);
 
@@ -1571,8 +1581,8 @@ export class GameEngine {
         p.vx = 0;
         p.vy = 0;
         p.x = Math.max(margin, Math.min(this.width - margin, p.x + p.knockVx * dt));
-        p.y = Math.max(margin + 4, Math.min(this.height - margin, p.y + p.knockVy * dt));
-        this.resolveSolidCollisions(p, 5);
+        p.y = Math.max(margin + 8, Math.min(this.height - margin, p.y + p.knockVy * dt));
+        this.resolveSolidCollisions(p, 10);
         p.sacrificeProgress = 0;
         p.rekindleProgress = 0;
         continue;
@@ -1615,7 +1625,7 @@ export class GameEngine {
         p.walkPhase += dt * (p.carriedTrunks >= 2 ? 7 : isCarryingHeavy ? 10 : 14);
         p.lastMoveAngle = Math.atan2(iy, ix);
       } else if (
-        Math.hypot(p.x - cx, p.y - cy) <= 44 &&
+        Math.hypot(p.x - cx, p.y - cy) <= 88 &&
         p.carriedBranches === 0 &&
         p.carriedTrunks === 0 &&
         p.axeSwingTimer <= 0 &&
@@ -1628,9 +1638,9 @@ export class GameEngine {
       p.y += (p.vy + p.knockVy) * dt;
 
       p.x = Math.max(margin, Math.min(this.width - margin, p.x));
-      p.y = Math.max(margin + 4, Math.min(this.height - margin, p.y));
+      p.y = Math.max(margin + 8, Math.min(this.height - margin, p.y));
 
-      this.resolveSolidCollisions(p, 5);
+      this.resolveSolidCollisions(p, 10);
 
       // Update carried downed teammate position
       if (p.carryingPlayerId !== null) {
@@ -1645,11 +1655,11 @@ export class GameEngine {
 
       const useMouseAim = this.settings.aimMode === 'mouse' && i === 0 && !isCoop;
       if (useMouseAim) {
-        p.aimAngle = Math.atan2(this.mouseY - (p.y - 7), this.mouseX - p.x);
+        p.aimAngle = Math.atan2(this.mouseY - (p.y - 14), this.mouseX - p.x);
       } else {
-        const nearest = this.findNearestZombieInRange(p.x, p.y - 6, AUTO_AIM_MAX_RANGE);
+        const nearest = this.findNearestZombieInRange(p.x, p.y - 12, AUTO_AIM_MAX_RANGE);
         if (nearest) {
-          p.aimAngle = Math.atan2(nearest.y - 6 - (p.y - 7), nearest.x - p.x);
+          p.aimAngle = Math.atan2(nearest.y - 12 - (p.y - 14), nearest.x - p.x);
         } else {
           p.aimAngle = p.lastMoveAngle;
         }
@@ -1678,21 +1688,21 @@ export class GameEngine {
       const sacrificeTarget = carriedDowned ?? nearbyDowned;
       const nearFireForSacrifice =
         sacrificeTarget !== null &&
-        (distFire <= 34 || Math.hypot(sacrificeTarget.x - cx, sacrificeTarget.y - cy) <= 34);
+        (distFire <= 68 || Math.hypot(sacrificeTarget.x - cx, sacrificeTarget.y - cy) <= 68);
 
       if (wantAction && sacrificeTarget && nearFireForSacrifice) {
         p.sacrificeProgress += dt;
         sacrificeTarget.sacrificeProgress = p.sacrificeProgress;
         if (Math.random() < dt * 9) {
           this.particles.push({
-            x: cx + (Math.random() - 0.5) * 8,
-            y: cy - 3,
-            z: 2,
-            vx: (Math.random() - 0.5) * 24,
-            vy: (Math.random() - 0.5) * 18,
-            vz: 20 + Math.random() * 14,
+            x: cx + (Math.random() - 0.5) * 16,
+            y: cy - 6,
+            z: 4,
+            vx: (Math.random() - 0.5) * 48,
+            vy: (Math.random() - 0.5) * 36,
+            vz: 40 + Math.random() * 28,
             color: '#47c8ff',
-            size: 1,
+            size: 2,
             life: 0.3,
             maxLife: 0.3,
             kind: 'spark',
@@ -1718,7 +1728,7 @@ export class GameEngine {
           if (carried) {
             carried.carriedByPlayerId = null;
             carried.x = p.x;
-            carried.y = p.y + 8;
+            carried.y = p.y + 16;
           }
           p.carryingPlayerId = null;
           continue;
@@ -1738,19 +1748,19 @@ export class GameEngine {
         this.fireFuel <= 0 &&
         p.torchActive &&
         p.torchTimer > 0 &&
-        distFire <= 26
+        distFire <= 52
       ) {
         p.rekindleProgress += dt;
         if (Math.random() < dt * 8) {
           this.particles.push({
-            x: cx + (Math.random() - 0.5) * 6,
-            y: cy - 2,
-            z: 2,
-            vx: (Math.random() - 0.5) * 20,
-            vy: (Math.random() - 0.5) * 14,
-            vz: 18 + Math.random() * 14,
+            x: cx + (Math.random() - 0.5) * 12,
+            y: cy - 4,
+            z: 4,
+            vx: (Math.random() - 0.5) * 40,
+            vy: (Math.random() - 0.5) * 28,
+            vz: 36 + Math.random() * 28,
             color: '#ffaa33',
-            size: 1,
+            size: 2,
             life: 0.3,
             maxLife: 0.3,
             kind: 'spark',
@@ -1772,7 +1782,7 @@ export class GameEngine {
       if (wantAction && !isCarryingHeavy) {
         const pine = this.findNearestChoppablePine(p.x, p.y);
         const nearbyEnemy =
-          p.torchActive && p.torchTimer > 0 ? this.findNearestZombieInRange(p.x, p.y - 4, 24) : null;
+          p.torchActive && p.torchTimer > 0 ? this.findNearestZombieInRange(p.x, p.y - 8, 48) : null;
 
         if (nearbyEnemy && p.torchAttackCooldown <= 0) {
           this.swingTorchAttack(p);
@@ -1815,20 +1825,20 @@ export class GameEngine {
   }
 
   private applyMeleeHitToTeammates(attacker: Player, applyTorchBurn = false) {
-    const range2 = 24 * 24;
+    const range2 = 48 * 48;
     for (const other of this.players) {
       if (other.id === attacker.id || !other.alive || other.downed || other.eliminated) continue;
       const dx = other.x - attacker.x;
       const dy = other.y - attacker.y;
       if (dx * dx + dy * dy <= range2) {
         const dist = Math.hypot(dx, dy) || 1;
-        other.knockVx = (dx / dist) * 145;
-        other.knockVy = (dy / dist) * 145;
+        other.knockVx = (dx / dist) * 290;
+        other.knockVy = (dy / dist) * 290;
         other.stunTimer = MELEE_STUN_DURATION;
         other.feedFrames = 0;
         other.rekindleProgress = 0;
         other.sacrificeProgress = 0;
-        this.spawnHitSparks(other.x, other.y - 8, applyTorchBurn ? '#ff9c33' : '#ffe675');
+        this.spawnHitSparks(other.x, other.y - 16, applyTorchBurn ? '#ff9c33' : '#ffe675');
         soundEngine.playChop();
 
         if (this.isFriendlyFireActive()) {
@@ -1845,7 +1855,7 @@ export class GameEngine {
     p.axeSwingTimer = 0.22;
     soundEngine.playChop();
 
-    const range2 = 24 * 24;
+    const range2 = 48 * 48;
     for (const z of this.zombies) {
       if (z.hp <= 0 || z.emergeTimer > 0) continue;
       const dx = z.x - p.x;
@@ -1855,10 +1865,10 @@ export class GameEngine {
         z.lastHitByPlayerId = p.id;
         z.hitFlash = 0.1;
         const dist = Math.hypot(dx, dy) || 1;
-        z.knockX = (dx / dist) * 115;
-        z.knockY = (dy / dist) * 115;
+        z.knockX = (dx / dist) * 230;
+        z.knockY = (dy / dist) * 230;
         soundEngine.playZombieHit();
-        this.spawnHitSparks(z.x, z.y - 6, '#cfd7e6');
+        this.spawnHitSparks(z.x, z.y - 12, '#cfd7e6');
       }
     }
 
@@ -1870,7 +1880,7 @@ export class GameEngine {
     p.torchSwingTimer = 0.22;
     soundEngine.playChop();
 
-    const range2 = 26 * 26;
+    const range2 = 52 * 52;
     for (const z of this.zombies) {
       if (z.hp <= 0 || z.emergeTimer > 0) continue;
       const dx = z.x - p.x;
@@ -1883,10 +1893,10 @@ export class GameEngine {
         z.burnTickTimer = 1.0;
         z.burnDamage = 1;
         const dist = Math.hypot(dx, dy) || 1;
-        z.knockX = (dx / dist) * 105;
-        z.knockY = (dy / dist) * 105;
+        z.knockX = (dx / dist) * 210;
+        z.knockY = (dy / dist) * 210;
         soundEngine.playZombieHit();
-        this.spawnHitSparks(z.x, z.y - 6, '#ff9c33');
+        this.spawnHitSparks(z.x, z.y - 12, '#ff9c33');
       }
     }
 
@@ -1905,7 +1915,7 @@ export class GameEngine {
           p.stunTimer <= 0 &&
           p.id !== downed.id &&
           p.carryingPlayerId === null &&
-          Math.hypot(p.x - downed.x, p.y - downed.y) <= 22
+          Math.hypot(p.x - downed.x, p.y - downed.y) <= 44
       );
 
       if (helper) {
@@ -1922,7 +1932,7 @@ export class GameEngine {
           helper.score += 50;
           soundEngine.playRevive();
           const theme = PLAYER_COLORS[downed.colorId];
-          this.spawnFloatingText(downed.x, downed.y - 16, `J${downed.id} REVIVIDO`, theme?.uiHex ?? '#78e08f');
+          this.spawnFloatingText(downed.x, downed.y - 32, `J${downed.id} REVIVIDO`, theme?.uiHex ?? '#78e08f');
           this.pushHud(true);
         }
       } else {
@@ -1938,14 +1948,14 @@ export class GameEngine {
 
     for (let i = 0; i < 6; i++) {
       this.particles.push({
-        x: pine.x + (Math.random() - 0.5) * 6,
-        y: pine.y - 5,
-        z: 3 + Math.random() * 4,
-        vx: (Math.random() - 0.5) * 60,
-        vy: (Math.random() - 0.5) * 40,
-        vz: 20 + Math.random() * 22,
+        x: pine.x + (Math.random() - 0.5) * 12,
+        y: pine.y - 10,
+        z: 6 + Math.random() * 8,
+        vx: (Math.random() - 0.5) * 120,
+        vy: (Math.random() - 0.5) * 80,
+        vz: 40 + Math.random() * 44,
         color: i % 2 === 0 ? '#a86b3a' : '#4a7a42',
-        size: 2,
+        size: 3,
         life: 0.32,
         maxLife: 0.32,
         kind: 'wood',
@@ -1954,7 +1964,7 @@ export class GameEngine {
 
     if (pine.chopProgress >= TREE_CHOP_DURATION) {
       pine.kind = 'stump';
-      pine.radius = 5;
+      pine.radius = 10;
       pine.chopProgress = 0;
       pine.shakeTimer = 0;
       this.totalTreesChopped += 1;
@@ -1963,8 +1973,8 @@ export class GameEngine {
 
       this.items.push({
         id: this.nextEntityId++,
-        x: Math.max(24, Math.min(this.width - 24, pine.x + (Math.random() - 0.5) * 8)),
-        y: Math.max(24, Math.min(this.height - 24, pine.y + 8)),
+        x: Math.max(48, Math.min(this.width - 48, pine.x + (Math.random() - 0.5) * 16)),
+        y: Math.max(48, Math.min(this.height - 48, pine.y + 16)),
         kind: 'trunk',
         bobPhase: Math.random() * Math.PI * 2,
         life: 60,
@@ -1981,7 +1991,7 @@ export class GameEngine {
     p.pocketEmbers -= 1;
 
     const distFire = Math.hypot(p.x - this.editorCampfire.x, p.y - this.editorCampfire.y);
-    if (distFire <= 32) {
+    if (distFire <= 64) {
       const baseAmount = this.fireFuel <= 0 ? REKINDLE_EMBER_FUEL : EMBER_FUEL;
       this.addFuelToCampfire(this.applyFuelTalent(p, baseAmount), this.editorCampfire.x, this.editorCampfire.y, p.id);
       this.extinguishedTimer = 0;
@@ -1996,7 +2006,7 @@ export class GameEngine {
 
   private triggerEmberExplosion(ox: number, oy: number, multiplier: 1 | 2, actorPlayerId: number | null = null) {
     soundEngine.playEmberPulse();
-    this.screenShake = Math.max(this.screenShake, multiplier === 2 ? 9.0 : 5.0);
+    this.screenShake = Math.max(this.screenShake, multiplier === 2 ? 18.0 : 10.0);
 
     const pulseRadius = EMBER_PULSE_RADIUS * multiplier;
     const isBlue = multiplier === 2;
@@ -2004,7 +2014,7 @@ export class GameEngine {
     this.lightPulses.push({
       x: ox,
       y: oy,
-      radius: 14,
+      radius: 28,
       maxRadius: pulseRadius,
       life: isBlue ? 1.05 : 0.75,
       maxLife: isBlue ? 1.05 : 0.75,
@@ -2014,16 +2024,16 @@ export class GameEngine {
     const count = isBlue ? 46 : 28;
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2 + Math.random() * 0.2;
-      const spd = (45 + Math.random() * 95) * (isBlue ? 1.45 : 1);
+      const spd = (90 + Math.random() * 190) * (isBlue ? 1.45 : 1);
       this.particles.push({
         x: ox,
-        y: oy - 4,
-        z: 3,
+        y: oy - 8,
+        z: 6,
         vx: Math.cos(angle) * spd,
         vy: Math.sin(angle) * spd,
-        vz: 18 + Math.random() * 25,
+        vz: 36 + Math.random() * 50,
         color: isBlue ? (i % 2 === 0 ? '#c4f5ff' : '#38b6ff') : i % 2 === 0 ? '#fff08a' : '#ff7b24',
-        size: 2,
+        size: 3,
         life: 0.55 + Math.random() * 0.25,
         maxLife: 0.8,
         kind: 'ember',
@@ -2048,8 +2058,8 @@ export class GameEngine {
         z.repelOriginX = ox;
         z.repelOriginY = oy;
         const dist = Math.hypot(dx, dy) || 1;
-        z.knockX = (dx / dist) * 125 * multiplier;
-        z.knockY = (dy / dist) * 125 * multiplier;
+        z.knockX = (dx / dist) * 250 * multiplier;
+        z.knockY = (dy / dist) * 250 * multiplier;
       }
     }
   }
@@ -2080,7 +2090,7 @@ export class GameEngine {
     this.autoTorchTriggered = false;
 
     this.triggerEmberExplosion(cx, cy, 2, carrier.id);
-    this.spawnFloatingText(cx, cy - 22, `SACRIFÍCIO J${downed.id}!`, '#47c8ff');
+    this.spawnFloatingText(cx, cy - 44, `SACRIFÍCIO J${downed.id}!`, '#47c8ff');
     this.pushHud(true);
   }
 
@@ -2090,14 +2100,14 @@ export class GameEngine {
 
     this.totalShotsFired += 1;
     p.reloadTimer = p.reloadDuration;
-    p.recoilOffset = 3.2;
-    this.screenShake = Math.max(this.screenShake, 2.0);
+    p.recoilOffset = 6.4;
+    this.screenShake = Math.max(this.screenShake, 4.0);
 
-    const gunOriginY = p.y - 7;
-    const muzzleDist = 12;
+    const gunOriginY = p.y - 14;
+    const muzzleDist = 24;
     const mx = p.x + Math.cos(p.aimAngle) * muzzleDist;
     const my = gunOriginY + Math.sin(p.aimAngle) * muzzleDist;
-    const bulletSpeed = 380;
+    const bulletSpeed = 760;
 
     this.bullets.push({
       ownerPlayerId: p.id,
@@ -2112,16 +2122,16 @@ export class GameEngine {
 
     for (let i = 0; i < 6; i++) {
       const spread = p.aimAngle + (Math.random() - 0.5) * 0.7;
-      const spd = 30 + Math.random() * 65;
+      const spd = 60 + Math.random() * 130;
       this.particles.push({
         x: mx,
         y: my,
-        z: 1,
+        z: 2,
         vx: Math.cos(spread) * spd,
         vy: Math.sin(spread) * spd,
-        vz: Math.random() * 12,
+        vz: Math.random() * 24,
         color: i < 3 ? '#fff3a1' : '#ff8c2b',
-        size: i < 2 ? 2 : 1,
+        size: i < 2 ? 3 : 2,
         life: 0.14 + Math.random() * 0.08,
         maxLife: 0.22,
         kind: 'muzzle',
@@ -2140,13 +2150,13 @@ export class GameEngine {
       b.y += b.vy * dt;
       b.life -= dt;
 
-      if (b.life <= 0 || b.x < -10 || b.x > this.width + 10 || b.y < -10 || b.y > this.height + 10) {
+      if (b.life <= 0 || b.x < -20 || b.x > this.width + 20 || b.y < -20 || b.y > this.height + 20) {
         continue;
       }
 
       let hitSolid = false;
       for (const obs of this.obstacles) {
-        const hitR = obs.kind === 'pine' ? 4.5 : obs.radius;
+        const hitR = obs.kind === 'pine' ? 9 : obs.radius;
         const dx = b.x - obs.x;
         const dy = b.y - obs.y;
         if (dx * dx + dy * dy <= hitR * hitR) {
@@ -2162,8 +2172,8 @@ export class GameEngine {
         for (const pl of this.players) {
           if (pl.id === b.ownerPlayerId || !pl.alive || pl.invulnTimer > 0) continue;
           const dx = b.x - pl.x;
-          const dy = b.y - (pl.y - 6);
-          if (dx * dx + dy * dy <= 7.5 * 7.5) {
+          const dy = b.y - (pl.y - 12);
+          if (dx * dx + dy * dy <= 15 * 15) {
             hitTeammate = true;
             this.damagePlayerByAmount(pl, 1, b.prevX, b.prevY, b.ownerPlayerId);
             break;
@@ -2176,8 +2186,8 @@ export class GameEngine {
       for (const z of this.zombies) {
         if (z.emergeTimer > 0) continue;
         const dx = b.x - z.x;
-        const dy = b.y - (z.y - 6);
-        if (dx * dx + dy * dy <= 9.5 * 9.5) {
+        const dy = b.y - (z.y - 12);
+        if (dx * dx + dy * dy <= 19 * 19) {
           hitZombie = z;
           break;
         }
@@ -2188,10 +2198,10 @@ export class GameEngine {
         hitZombie.lastHitByPlayerId = b.ownerPlayerId;
         hitZombie.hitFlash = 0.09;
         const mag = Math.hypot(b.vx, b.vy) || 1;
-        hitZombie.knockX = (b.vx / mag) * 85;
-        hitZombie.knockY = (b.vy / mag) * 85;
+        hitZombie.knockX = (b.vx / mag) * 170;
+        hitZombie.knockY = (b.vy / mag) * 170;
         soundEngine.playZombieHit();
-        this.spawnHitSparks(hitZombie.x, hitZombie.y - 6, hitZombie.kind === 'gnawer' ? '#d9a45b' : '#76b058');
+        this.spawnHitSparks(hitZombie.x, hitZombie.y - 12, hitZombie.kind === 'gnawer' ? '#d9a45b' : '#76b058');
         continue;
       }
 
@@ -2304,10 +2314,10 @@ export class GameEngine {
       let found = false;
       for (let attempt = 0; attempt < 12; attempt++) {
         const ang = Math.random() * Math.PI * 2;
-        const dist = 48 + Math.random() * 58;
-        const cx = Math.max(24, Math.min(this.width - 24, anchor.x + Math.cos(ang) * dist));
-        const cy = Math.max(24, Math.min(this.height - 24, anchor.y + Math.sin(ang) * dist));
-        const blocked = this.obstacles.some((o) => Math.hypot(cx - o.x, cy - o.y) < o.radius + 7);
+        const dist = 96 + Math.random() * 116;
+        const cx = Math.max(48, Math.min(this.width - 48, anchor.x + Math.cos(ang) * dist));
+        const cy = Math.max(48, Math.min(this.height - 48, anchor.y + Math.sin(ang) * dist));
+        const blocked = this.obstacles.some((o) => Math.hypot(cx - o.x, cy - o.y) < o.radius + 14);
         if (!blocked) {
           sx = cx;
           sy = cy;
@@ -2316,39 +2326,39 @@ export class GameEngine {
         }
       }
       if (!found) {
-        sx = Math.max(24, Math.min(this.width - 24, anchor.x + 56));
-        sy = Math.max(24, Math.min(this.height - 24, anchor.y));
+        sx = Math.max(48, Math.min(this.width - 48, anchor.x + 112));
+        sy = Math.max(48, Math.min(this.height - 48, anchor.y));
       }
     } else if (this.editorZombieSpawns.length > 0) {
       const idx = this.hasModifier('single_spawn')
         ? this.singleSpawnGateIndex % this.editorZombieSpawns.length
         : this.activeZombieSpawnIndex++ % this.editorZombieSpawns.length;
       const node = this.editorZombieSpawns[idx];
-      sx = node.x + (Math.random() - 0.5) * (this.hasModifier('single_spawn') ? 16 : 12);
-      sy = node.y + (Math.random() - 0.5) * (this.hasModifier('single_spawn') ? 16 : 12);
+      sx = node.x + (Math.random() - 0.5) * (this.hasModifier('single_spawn') ? 32 : 24);
+      sy = node.y + (Math.random() - 0.5) * (this.hasModifier('single_spawn') ? 32 : 24);
     } else if (this.hasModifier('single_spawn')) {
       const c = this.singleSpawnGateIndex % 4;
-      const pad = 10;
-      const jitter = Math.random() * 26;
+      const pad = 20;
+      const jitter = Math.random() * 52;
       if (c === 0) {
         sx = -pad;
-        sy = 24 + jitter;
+        sy = 48 + jitter;
       } else if (c === 1) {
         sx = this.width + pad;
-        sy = 24 + jitter;
+        sy = 48 + jitter;
       } else if (c === 2) {
         sx = -pad;
-        sy = this.height - 24 - jitter;
+        sy = this.height - 48 - jitter;
       } else {
         sx = this.width + pad;
-        sy = this.height - 24 - jitter;
+        sy = this.height - 48 - jitter;
       }
     } else {
       const cornerRoll = Math.random();
-      const pad = 10;
+      const pad = 20;
       if (cornerRoll < 0.7) {
         const c = Math.floor(Math.random() * 4);
-        const jitter = Math.random() * 48;
+        const jitter = Math.random() * 96;
         if (c === 0) {
           sx = Math.random() < 0.5 ? -pad : jitter;
           sy = sx < 0 ? jitter : -pad;
@@ -2365,22 +2375,22 @@ export class GameEngine {
       } else {
         const side = Math.floor(Math.random() * 4);
         if (side === 0) {
-          sx = this.width / 2 + (Math.random() - 0.5) * 44;
+          sx = this.width / 2 + (Math.random() - 0.5) * 88;
           sy = -pad;
         } else if (side === 1) {
-          sx = this.width / 2 + (Math.random() - 0.5) * 44;
+          sx = this.width / 2 + (Math.random() - 0.5) * 88;
           sy = this.height + pad;
         } else if (side === 2) {
           sx = -pad;
-          sy = this.height / 2 + (Math.random() - 0.5) * 44;
+          sy = this.height / 2 + (Math.random() - 0.5) * 88;
         } else {
           sx = this.width + pad;
-          sy = this.height / 2 + (Math.random() - 0.5) * 44;
+          sy = this.height / 2 + (Math.random() - 0.5) * 88;
         }
       }
     }
 
-    const baseSpeed = (22 + nightProgress * 12 + Math.random() * 3) * (this.hasModifier('fast_zombies') ? 1.25 : 1.0);
+    const baseSpeed = (44 + nightProgress * 24 + Math.random() * 6) * (this.hasModifier('fast_zombies') ? 1.25 : 1.0);
     this.zombies.push({
       id: this.nextEntityId++,
       kind: 'normal',
@@ -2435,14 +2445,14 @@ export class GameEngine {
         z.emergeTimer = Math.max(0, z.emergeTimer - dt);
         if (Math.random() < dt * 10) {
           this.particles.push({
-            x: z.x + (Math.random() - 0.5) * 8,
+            x: z.x + (Math.random() - 0.5) * 16,
             y: z.y,
-            z: 1,
-            vx: (Math.random() - 0.5) * 24,
-            vy: (Math.random() - 0.5) * 18,
-            vz: 14 + Math.random() * 14,
+            z: 2,
+            vx: (Math.random() - 0.5) * 48,
+            vy: (Math.random() - 0.5) * 36,
+            vz: 28 + Math.random() * 28,
             color: '#4f3a28',
-            size: 1,
+            size: 2,
             life: 0.3,
             maxLife: 0.3,
             kind: 'wood',
@@ -2459,7 +2469,7 @@ export class GameEngine {
           z.burnTickTimer = 1.0;
           z.hp -= z.burnDamage || 1;
           z.hitFlash = 0.08;
-          this.spawnHitSparks(z.x, z.y - 6, '#ff8c29');
+          this.spawnHitSparks(z.x, z.y - 12, '#ff8c29');
         }
       }
 
@@ -2478,21 +2488,21 @@ export class GameEngine {
       } else if (z.kind === 'gnawer') {
         // Manually placed gnawer in Build Mode: targets optional woodpile, ground fuel item, or player
         if (z.stolenFuel > 0) {
-          const edgeX = z.x < this.width / 2 ? -22 : this.width + 22;
-          const edgeY = z.y < this.height / 2 ? -22 : this.height + 22;
+          const edgeX = z.x < this.width / 2 ? -44 : this.width + 44;
+          const edgeY = z.y < this.height / 2 ? -44 : this.height + 44;
           const dx = edgeX - z.x;
           const dy = edgeY - z.y;
           const d = Math.hypot(dx, dy) || 1;
           z.vx = (dx / d) * z.speed * 1.15;
           z.vy = (dy / d) * z.speed * 1.15;
-          if (z.x < -14 || z.x > this.width + 14 || z.y < -14 || z.y > this.height + 14) {
+          if (z.x < -28 || z.x > this.width + 28 || z.y < -28 || z.y > this.height + 28) {
             continue;
           }
         } else if (this.editorWoodpile && this.woodpileFuel >= BRANCH_FUEL) {
           const dx = this.editorWoodpile.x - z.x;
           const dy = this.editorWoodpile.y - z.y;
           const d = Math.hypot(dx, dy) || 1;
-          if (d <= 15) {
+          if (d <= 30) {
             const take = Math.min(this.woodpileFuel, BRANCH_FUEL);
             this.woodpileFuel -= take;
             z.stolenFuel = take;
@@ -2508,7 +2518,7 @@ export class GameEngine {
             const dx = targetItem.x - z.x;
             const dy = targetItem.y - z.y;
             const d = Math.hypot(dx, dy) || 1;
-            if (d <= 12) {
+            if (d <= 24) {
               this.items.splice(fuelIdx, 1);
               z.stolenFuel = targetItem.kind === 'trunk' ? TRUNK_FUEL : BRANCH_FUEL;
             } else {
@@ -2552,22 +2562,22 @@ export class GameEngine {
         const sdx = z.x - other.x;
         const sdy = z.y - other.y;
         const sd2 = sdx * sdx + sdy * sdy;
-        if (sd2 > 0 && sd2 < 100) {
+        if (sd2 > 0 && sd2 < 400) {
           const sd = Math.sqrt(sd2);
-          const push = (10 - sd) * 0.35;
+          const push = (20 - sd) * 0.35;
           z.x += (sdx / sd) * push;
           z.y += (sdy / sd) * push;
         }
       }
 
-      this.resolveSolidCollisions(z, 5);
+      this.resolveSolidCollisions(z, 10);
 
       if (z.repelTimer <= 0 && (z.kind === 'normal' || z.stolenFuel === 0)) {
         for (const p of this.players) {
           if (!p.alive || p.invulnTimer > 0 || z.hp <= 0) continue;
           const pdx = p.x - z.x;
           const pdy = p.y - z.y;
-          if (pdx * pdx + pdy * pdy < 10.5 * 10.5) {
+          if (pdx * pdx + pdy * pdy < 21 * 21) {
             this.damagePlayer(p, z);
             break;
           }
@@ -2592,22 +2602,22 @@ export class GameEngine {
 
     for (let i = 0; i < 9; i++) {
       this.particles.push({
-        x: z.x + (Math.random() - 0.5) * 4,
-        y: z.y - 4,
-        z: 2 + Math.random() * 6,
-        vx: (Math.random() - 0.5) * 70,
-        vy: (Math.random() - 0.5) * 55,
-        vz: 18 + Math.random() * 30,
+        x: z.x + (Math.random() - 0.5) * 8,
+        y: z.y - 8,
+        z: 4 + Math.random() * 12,
+        vx: (Math.random() - 0.5) * 140,
+        vy: (Math.random() - 0.5) * 110,
+        vz: 36 + Math.random() * 60,
         color: z.kind === 'gnawer' ? '#b88754' : i % 3 === 0 ? '#87b874' : '#3a4a42',
-        size: i % 2 === 0 ? 2 : 1,
+        size: i % 2 === 0 ? 4 : 2,
         life: 0.45 + Math.random() * 0.25,
         maxLife: 0.7,
         kind: 'blood',
       });
     }
 
-    const ix = Math.max(22, Math.min(this.width - 22, z.x));
-    const iy = Math.max(24, Math.min(this.height - 22, z.y));
+    const ix = Math.max(44, Math.min(this.width - 44, z.x));
+    const iy = Math.max(48, Math.min(this.height - 44, z.y));
 
     if (z.kind === 'gnawer' && z.stolenFuel > 0) {
       this.items.push({
@@ -2661,7 +2671,7 @@ export class GameEngine {
   ) {
     p.hp = Math.max(0, p.hp - amount);
     p.invulnTimer = 1.1;
-    this.screenShake = 4.5;
+    this.screenShake = 9.0;
     soundEngine.playPlayerHurt();
 
     if (attackerPlayerId !== null && attackerPlayerId !== p.id) {
@@ -2675,19 +2685,19 @@ export class GameEngine {
     const dx = p.x - srcX;
     const dy = p.y - srcY;
     const dist = Math.hypot(dx, dy) || 1;
-    p.knockVx = (dx / dist) * 90;
-    p.knockVy = (dy / dist) * 90;
+    p.knockVx = (dx / dist) * 180;
+    p.knockVy = (dy / dist) * 180;
 
     for (let i = 0; i < 8; i++) {
       this.particles.push({
         x: p.x,
-        y: p.y - 6,
-        z: 4,
-        vx: (Math.random() - 0.5) * 80,
-        vy: (Math.random() - 0.5) * 80,
-        vz: 20 + Math.random() * 20,
+        y: p.y - 12,
+        z: 8,
+        vx: (Math.random() - 0.5) * 160,
+        vy: (Math.random() - 0.5) * 160,
+        vz: 40 + Math.random() * 40,
         color: '#ff5247',
-        size: 2,
+        size: 3,
         life: 0.4,
         maxLife: 0.4,
         kind: 'blood',
@@ -2711,7 +2721,7 @@ export class GameEngine {
         if (carried) {
           carried.carriedByPlayerId = null;
           carried.x = p.x;
-          carried.y = p.y + 8;
+          carried.y = p.y + 16;
         }
         p.carryingPlayerId = null;
       }
@@ -2730,7 +2740,7 @@ export class GameEngine {
           return;
         } else {
           const theme = PLAYER_COLORS[p.colorId];
-          this.spawnFloatingText(p.x, p.y - 16, `J${p.id} CAIU`, theme?.uiHex ?? '#ff6b6b');
+          this.spawnFloatingText(p.x, p.y - 32, `J${p.id} CAIU`, theme?.uiHex ?? '#ff6b6b');
         }
       } else {
         p.eliminated = true;
@@ -2745,8 +2755,8 @@ export class GameEngine {
     const dx = attacker.x - p.x;
     const dy = attacker.y - p.y;
     const dist = Math.hypot(dx, dy) || 1;
-    attacker.knockX = (dx / dist) * 110;
-    attacker.knockY = (dy / dist) * 110;
+    attacker.knockX = (dx / dist) * 220;
+    attacker.knockY = (dy / dist) * 220;
     this.damagePlayerByAmount(p, 1, attacker.x, attacker.y, null);
   }
 
@@ -2795,9 +2805,9 @@ export class GameEngine {
     }
     if (!dropKind) return;
 
-    // Auto-deliver to nearby alive teammate if within 34px and has inventory space
+    // Auto-deliver to nearby alive teammate if within 68px and has inventory space
     let receiver: Player | null = null;
-    let bestD2 = 34 * 34;
+    let bestD2 = 68 * 68;
     for (const other of this.players) {
       if (other.id === p.id || !this.canPlayerCarryKind(other, dropKind)) continue;
       const dx = other.x - p.x;
@@ -2815,13 +2825,13 @@ export class GameEngine {
         const t = i / 5;
         this.particles.push({
           x: p.x + (receiver.x - p.x) * t,
-          y: p.y - 6 + (receiver.y - p.y) * t,
-          z: 4,
-          vx: (Math.random() - 0.5) * 16,
-          vy: (Math.random() - 0.5) * 16,
-          vz: 18,
+          y: p.y - 12 + (receiver.y - p.y) * t,
+          z: 8,
+          vx: (Math.random() - 0.5) * 32,
+          vy: (Math.random() - 0.5) * 32,
+          vz: 36,
           color: '#ffd269',
-          size: 1,
+          size: 2,
           life: 0.3,
           maxLife: 0.3,
           kind: 'spark',
@@ -2832,12 +2842,12 @@ export class GameEngine {
     }
 
     // Drop on the ground with brief self-pickup grace period (0.85s)
-    const dx = Math.cos(p.aimAngle) * 12;
-    const dy = Math.sin(p.aimAngle) * 12;
+    const dx = Math.cos(p.aimAngle) * 24;
+    const dy = Math.sin(p.aimAngle) * 24;
     this.items.push({
       id: this.nextEntityId++,
-      x: Math.max(22, Math.min(this.width - 22, p.x + dx)),
-      y: Math.max(24, Math.min(this.height - 22, p.y + dy)),
+      x: Math.max(44, Math.min(this.width - 44, p.x + dx)),
+      y: Math.max(48, Math.min(this.height - 44, p.y + dy)),
       kind: dropKind,
       bobPhase: Math.random() * Math.PI * 2,
       life: 45,
@@ -2895,7 +2905,7 @@ export class GameEngine {
 
         const dx = p.x - item.x;
         const dy = p.y - item.y;
-        if (dx * dx + dy * dy <= 14 * 14) {
+        if (dx * dx + dy * dy <= 28 * 28) {
           collector = p;
           break;
         }
@@ -2917,14 +2927,14 @@ export class GameEngine {
 
     for (let attempt = 0; attempt < 14; attempt++) {
       const angle = Math.random() * Math.PI * 2;
-      const dist = 46 + Math.random() * Math.min(this.width * 0.36, this.height * 0.36);
-      const lx = Math.max(28, Math.min(this.width - 28, cx + Math.cos(angle) * dist));
-      const ly = Math.max(28, Math.min(this.height - 28, cy + Math.sin(angle) * dist));
+      const dist = 92 + Math.random() * Math.min(this.width * 0.36, this.height * 0.36);
+      const lx = Math.max(56, Math.min(this.width - 56, cx + Math.cos(angle) * dist));
+      const ly = Math.max(56, Math.min(this.height - 56, cy + Math.sin(angle) * dist));
 
       const blocked = this.obstacles.some((o) => {
         const dx = lx - o.x;
         const dy = ly - o.y;
-        return dx * dx + dy * dy < (o.radius + 8) * (o.radius + 8);
+        return dx * dx + dy * dy < (o.radius + 16) * (o.radius + 16);
       });
 
       if (!blocked) {
@@ -2948,18 +2958,18 @@ export class GameEngine {
     for (let i = 0; i < 6; i++) {
       this.particles.push({
         x: item.x,
-        y: item.y - 2,
-        z: 2,
-        vx: (Math.random() - 0.5) * 40,
-        vy: (Math.random() - 0.5) * 30,
-        vz: 24 + Math.random() * 20,
+        y: item.y - 4,
+        z: 4,
+        vx: (Math.random() - 0.5) * 80,
+        vy: (Math.random() - 0.5) * 60,
+        vz: 48 + Math.random() * 40,
         color:
           item.kind === 'ember' || item.kind === 'torch'
             ? '#ff9d2e'
             : item.kind === 'drop'
               ? '#96cc78'
               : '#ffd269',
-        size: 1,
+        size: 2,
         life: 0.35,
         maxLife: 0.35,
         kind: 'spark',
@@ -2983,7 +2993,7 @@ export class GameEngine {
       if (this.editorWoodpile) {
         const wx = this.editorWoodpile.x;
         const wy = this.editorWoodpile.y;
-        const nearWoodpile = Math.hypot(p.x - wx, p.y - wy) <= 20;
+        const nearWoodpile = Math.hypot(p.x - wx, p.y - wy) <= 40;
         if (nearWoodpile && p.woodpileCooldown <= 0) {
           if (p.carriedTrunks > 0 || p.carriedBranches > 0) {
             if (this.woodpileFuel < WOODPILE_MAX) {
@@ -3011,7 +3021,7 @@ export class GameEngine {
 
       const dxC = p.x - cx;
       const dyC = p.y - cy;
-      const isCollidingCampfire = dxC * dxC + dyC * dyC <= 22.5 * 22.5;
+      const isCollidingCampfire = dxC * dxC + dyC * dyC <= 45 * 45;
 
       if (!isCollidingCampfire) {
         p.feedFrames = 0;
@@ -3078,14 +3088,14 @@ export class GameEngine {
 
     for (let i = 0; i < 10; i++) {
       this.particles.push({
-        x: cx + (Math.random() - 0.5) * 8,
-        y: cy - 3,
-        z: 3,
-        vx: (Math.random() - 0.5) * 42,
-        vy: (Math.random() - 0.5) * 26,
-        vz: 26 + Math.random() * 30,
+        x: cx + (Math.random() - 0.5) * 16,
+        y: cy - 6,
+        z: 6,
+        vx: (Math.random() - 0.5) * 84,
+        vy: (Math.random() - 0.5) * 52,
+        vz: 52 + Math.random() * 60,
         color: this.blueFlameTimer > 0 ? (i % 2 === 0 ? '#c4f5ff' : '#38b6ff') : i % 2 === 0 ? '#fff08a' : '#ff8c29',
-        size: 2,
+        size: 3,
         life: 0.45,
         maxLife: 0.45,
         kind: 'ember',
@@ -3098,7 +3108,7 @@ export class GameEngine {
   private resolveSolidCollisions(entity: { x: number; y: number }, radius: number) {
     const cx = this.editorCampfire.x;
     const cy = this.editorCampfire.y;
-    const fireR = 11.5;
+    const fireR = 23;
     let dx = entity.x - cx;
     let dy = entity.y - cy;
     let d2 = dx * dx + dy * dy;
@@ -3112,7 +3122,7 @@ export class GameEngine {
     if (this.editorWoodpile) {
       const wx = this.editorWoodpile.x;
       const wy = this.editorWoodpile.y;
-      const woodR = 9;
+      const woodR = 18;
       dx = entity.x - wx;
       dy = entity.y - wy;
       d2 = dx * dx + dy * dy;
@@ -3142,12 +3152,12 @@ export class GameEngine {
       this.particles.push({
         x,
         y,
-        z: 3,
-        vx: (Math.random() - 0.5) * 60,
-        vy: (Math.random() - 0.5) * 60,
-        vz: 14 + Math.random() * 20,
+        z: 6,
+        vx: (Math.random() - 0.5) * 120,
+        vy: (Math.random() - 0.5) * 120,
+        vz: 28 + Math.random() * 40,
         color,
-        size: 1,
+        size: 2,
         life: 0.25 + Math.random() * 0.15,
         maxLife: 0.4,
         kind: 'spark',
@@ -3172,7 +3182,7 @@ export class GameEngine {
       pu.life -= dt;
       if (pu.life <= 0) continue;
       const t = 1 - pu.life / pu.maxLife;
-      pu.radius = 12 + (pu.maxRadius - 12) * Math.min(1, t * 2.2);
+      pu.radius = 24 + (pu.maxRadius - 24) * Math.min(1, t * 2.2);
       active.push(pu);
     }
     this.lightPulses = active;
@@ -3186,7 +3196,7 @@ export class GameEngine {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z = Math.max(0, p.z + p.vz * dt);
-      p.vz -= 65 * dt;
+      p.vz -= 130 * dt;
       if (p.z === 0) {
         p.vx *= 0.6;
         p.vy *= 0.6;
@@ -3201,7 +3211,7 @@ export class GameEngine {
     for (const ft of this.floatingTexts) {
       ft.life -= dt;
       if (ft.life <= 0) continue;
-      ft.y -= 12 * dt;
+      ft.y -= 24 * dt;
       alive.push(ft);
     }
     this.floatingTexts = alive;
@@ -3227,13 +3237,13 @@ export class GameEngine {
       ctx.save();
       const pulse = 0.28 + Math.sin(this.time * 4) * 0.08;
       ctx.strokeStyle = `rgba(170, 58, 72, ${pulse})`;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 2.5;
       const portals = this.hasModifier('single_spawn')
         ? [this.editorZombieSpawns[this.singleSpawnGateIndex % this.editorZombieSpawns.length]]
         : this.editorZombieSpawns;
       for (const zs of portals) {
         ctx.beginPath();
-        ctx.arc(Math.round(zs.x), Math.round(zs.y), 8, 0, Math.PI * 2);
+        ctx.arc(Math.round(zs.x), Math.round(zs.y), 16, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();
@@ -3299,11 +3309,11 @@ export class GameEngine {
           y: ps.y,
           draw: () => {
             ctx.fillStyle = '#ffaa33';
-            ctx.fillRect(Math.round(ps.x) - 5, Math.round(ps.y) - 5, 10, 10);
-            ctx.font = 'bold 6px "Press Start 2P", monospace';
+            ctx.fillRect(Math.round(ps.x) - 10, Math.round(ps.y) - 10, 20, 20);
+            ctx.font = 'bold 11px "Press Start 2P", monospace';
             ctx.fillStyle = '#fff';
             ctx.textAlign = 'center';
-            ctx.fillText(`P${ps.id}`, Math.round(ps.x), Math.round(ps.y) - 7);
+            ctx.fillText(`P${ps.id}`, Math.round(ps.x), Math.round(ps.y) - 14);
           },
         });
       }
@@ -3312,11 +3322,11 @@ export class GameEngine {
           y: zs.y,
           draw: () => {
             ctx.fillStyle = '#e05248';
-            ctx.fillRect(Math.round(zs.x) - 6, Math.round(zs.y) - 6, 12, 12);
-            ctx.font = 'bold 6px "Press Start 2P", monospace';
+            ctx.fillRect(Math.round(zs.x) - 12, Math.round(zs.y) - 12, 24, 24);
+            ctx.font = 'bold 11px "Press Start 2P", monospace';
             ctx.fillStyle = '#fff';
             ctx.textAlign = 'center';
-            ctx.fillText('Z', Math.round(zs.x), Math.round(zs.y) - 8);
+            ctx.fillText('Z', Math.round(zs.x), Math.round(zs.y) - 16);
           },
         });
       }
@@ -3334,7 +3344,7 @@ export class GameEngine {
                 vx: 1,
                 vy: 0,
                 hp: 2,
-                speed: 38,
+                speed: 76,
                 walkPhase: 0,
                 hitFlash: 0,
                 knockX: 0,
@@ -3398,11 +3408,11 @@ export class GameEngine {
     const lightPlayers =
       this.status === 'EDITOR'
         ? [
-            { x: cx, y: cy, radius: 60 },
-            ...(this.editorWoodpile ? [{ x: this.editorWoodpile.x, y: this.editorWoodpile.y, radius: 34 }] : []),
-            ...this.editorPlayerSpawns.map((p) => ({ x: p.x, y: p.y, radius: 36 })),
-            ...this.editorZombieSpawns.map((z) => ({ x: z.x, y: z.y, radius: 30 })),
-            ...this.editorGnawers.map((g) => ({ x: g.x, y: g.y, radius: 26 })),
+            { x: cx, y: cy, radius: 120 },
+            ...(this.editorWoodpile ? [{ x: this.editorWoodpile.x, y: this.editorWoodpile.y, radius: 68 }] : []),
+            ...this.editorPlayerSpawns.map((p) => ({ x: p.x, y: p.y, radius: 72 })),
+            ...this.editorZombieSpawns.map((z) => ({ x: z.x, y: z.y, radius: 60 })),
+            ...this.editorGnawers.map((g) => ({ x: g.x, y: g.y, radius: 52 })),
           ]
         : this.players
             .filter((p) => p.alive)
@@ -3416,7 +3426,7 @@ export class GameEngine {
               return {
                 x: p.x,
                 y: p.y,
-                radius: Math.max(8, Math.round(baseR * lightRadiusScale)),
+                radius: Math.max(16, Math.round(baseR * lightRadiusScale)),
               };
             });
 
@@ -3441,7 +3451,7 @@ export class GameEngine {
       isBlueFlame
     );
 
-    // Scout talent ("Batedor"): sees zombies +20px farther in the dark
+    // Scout talent ("Batedor"): sees zombies +40px farther in the dark
     if (this.status === 'PLAYING') {
       const scoutLights = this.players
         .filter((p) => p.alive && p.activeTalent === 'scout')
@@ -3452,7 +3462,7 @@ export class GameEngine {
               : this.fireFuel <= 0
                 ? DARK_UNLIT_PLAYER_RADIUS
                 : LIT_FIRE_PLAYER_RADIUS;
-          return { x: p.x, y: p.y, senseRadius: Math.round(baseVis * lightRadiusScale) + 20 };
+          return { x: p.x, y: p.y, senseRadius: Math.round(baseVis * lightRadiusScale) + 40 };
         });
       drawScoutZombieSense(ctx, this.zombies, scoutLights);
     }
@@ -3460,15 +3470,15 @@ export class GameEngine {
     if (this.status === 'EDITOR') {
       ctx.save();
       ctx.strokeStyle = '#ffcf70';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(cx, cy, 16, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 32, 0, Math.PI * 2);
       ctx.stroke();
 
       for (const it of this.editorItems) {
         ctx.fillStyle = 'rgba(255, 209, 112, 0.45)';
         ctx.beginPath();
-        ctx.arc(it.x, it.y, 10, 0, Math.PI * 2);
+        ctx.arc(it.x, it.y, 20, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -3491,13 +3501,13 @@ export class GameEngine {
       drawCampfireFeedBar(ctx, cx, cy, activeFeedProgress, activeHasItems);
     }
 
-    ctx.font = 'bold 6px "Press Start 2P", monospace';
+    ctx.font = 'bold 11px "Press Start 2P", monospace';
     ctx.textAlign = 'center';
     for (const ft of this.floatingTexts) {
       const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
       ctx.globalAlpha = alpha;
       ctx.fillStyle = '#090b10';
-      ctx.fillText(ft.text, Math.round(ft.x) + 1, Math.round(ft.y) + 1);
+      ctx.fillText(ft.text, Math.round(ft.x) + 2, Math.round(ft.y) + 2);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, Math.round(ft.x), Math.round(ft.y));
       ctx.globalAlpha = 1;

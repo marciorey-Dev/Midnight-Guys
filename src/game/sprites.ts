@@ -16,6 +16,14 @@ function hash2d(x: number, y: number, seed = 0): number {
   return ((n ^ (n >> 16)) >>> 0) / 4294967295;
 }
 
+// Convert #rrggbb hex string to 0xAABBGGRR little-endian Uint32 pixel
+function hexToAbgr(hex: string, alpha = 255): number {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return ((alpha & 0xff) << 24) | ((b & 0xff) << 16) | ((g & 0xff) << 8) | (r & 0xff);
+}
+
 /**
  * Draws a crisp 2.5D top-down voxel prism:
  * - top face at (x, y - h, w, d)
@@ -30,13 +38,18 @@ function drawVoxel(
   h: number,
   topColor: string,
   frontColor: string,
-  highlightTop?: string
+  highlightTop?: string,
+  shadowFront?: string
 ) {
   const rx = Math.round(x);
   const ry = Math.round(y);
   if (h > 0) {
     ctx.fillStyle = frontColor;
     ctx.fillRect(rx, ry + d - h, w, h);
+    if (shadowFront && h >= 2) {
+      ctx.fillStyle = shadowFront;
+      ctx.fillRect(rx, ry + d - 1, w, 1);
+    }
   }
   ctx.fillStyle = topColor;
   ctx.fillRect(rx, ry - h, w, d);
@@ -46,8 +59,126 @@ function drawVoxel(
   }
 }
 
+// Cache the base terrain canvas so chopping trees only re-bakes obstacle AO in <0.5ms
+let cachedBaseGround: {
+  width: number;
+  height: number;
+  seed: number;
+  canvas: HTMLCanvasElement;
+} | null = null;
+
+function buildBaseTerrainCanvas(width: number, height: number, seed: number): HTMLCanvasElement {
+  if (
+    cachedBaseGround &&
+    cachedBaseGround.width === width &&
+    cachedBaseGround.height === height &&
+    cachedBaseGround.seed === seed
+  ) {
+    return cachedBaseGround.canvas;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+
+  const imgData = ctx.createImageData(width, height);
+  const buf = new Uint32Array(imgData.data.buffer);
+
+  const cAshDark = hexToAbgr('#221916');
+  const cAshLight = hexToAbgr('#2c211c');
+  const cDirt1 = hexToAbgr('#2b1e17');
+  const cDirt2 = hexToAbgr('#36261c');
+  const cDirt3 = hexToAbgr('#402e22');
+  const cTransition1 = hexToAbgr('#1b2719');
+  const cTransition2 = hexToAbgr('#202e1d');
+  const cTransition3 = hexToAbgr('#2c291d');
+  const cForest1 = hexToAbgr('#101a12');
+  const cForest2 = hexToAbgr('#142016');
+  const cForest3 = hexToAbgr('#182619');
+  const cForest4 = hexToAbgr('#213320');
+  const cMoss = hexToAbgr('#263d23');
+
+  const cx = Math.floor(width / 2);
+  const cy = Math.floor(height / 2);
+
+  // Fill 2x2 pixel tiles directly in Uint32Array for crisp texture and instant generation
+  for (let y = 0; y < height; y += 2) {
+    const dy = (y - cy) * 1.15;
+    const row0 = y * width;
+    const row1 = y + 1 < height ? (y + 1) * width : row0;
+
+    for (let x = 0; x < width; x += 2) {
+      const dx = x - cx;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const n = hash2d(x >> 1, y >> 1, seed);
+      const n2 = hash2d((x >> 2) + 17, (y >> 2) + 31, seed);
+
+      let col = cForest3;
+      if (dist < 56 + (n - 0.5) * 14) {
+        if (dist < 28) {
+          col = n > 0.5 ? cAshLight : cAshDark;
+        } else {
+          col = n > 0.65 ? cDirt3 : n > 0.3 ? cDirt2 : cDirt1;
+        }
+      } else if (dist < 126 + (n - 0.5) * 28) {
+        if (n > 0.72) col = cTransition3;
+        else if (n > 0.4) col = cTransition2;
+        else col = cTransition1;
+      } else {
+        if (n2 > 0.78 && n > 0.48) col = cMoss;
+        else if (n > 0.86) col = cForest4;
+        else if (n > 0.55) col = cForest3;
+        else if (n > 0.2) col = cForest2;
+        else col = cForest1;
+      }
+
+      buf[row0 + x] = col;
+      if (x + 1 < width) buf[row0 + x + 1] = col;
+      if (y + 1 < height) {
+        buf[row1 + x] = col;
+        if (x + 1 < width) buf[row1 + x + 1] = col;
+      }
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+
+  // Add subtle pixel-art grass blades, pine needles, pebbles & fallen twigs
+  for (let y = 4; y < height - 4; y += 4) {
+    for (let x = 4; x < width - 4; x += 4) {
+      const dx = x - cx;
+      const dy = (y - cy) * 1.15;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const n = hash2d(x >> 2, y >> 2, seed + 77);
+
+      if (dist > 68 && n > 0.935) {
+        // Grass tuft
+        ctx.fillStyle = '#2d4928';
+        ctx.fillRect(x, y - 2, 2, 3);
+        ctx.fillStyle = '#3b5e34';
+        ctx.fillRect(x + 2, y - 1, 1, 2);
+      } else if (dist > 40 && dist < 165 && n < 0.028) {
+        // Pebble cluster
+        ctx.fillStyle = '#534c46';
+        ctx.fillRect(x, y, 3, 2);
+        ctx.fillStyle = '#6c645c';
+        ctx.fillRect(x, y, 2, 1);
+      } else if (dist > 95 && n > 0.49 && n < 0.505) {
+        // Dry pine needle / twig speck
+        ctx.fillStyle = '#4f3724';
+        ctx.fillRect(x, y, 4, 1);
+      }
+    }
+  }
+
+  cachedBaseGround = { width, height, seed, canvas };
+  return canvas;
+}
+
 /**
- * Pre-renders the forest campsite ground canvas for crisp 60fps drawing.
+ * Pre-renders the forest campsite ground canvas for crisp 60fps drawing (960x540).
  */
 export function buildGroundCanvas(
   width: number,
@@ -55,135 +186,165 @@ export function buildGroundCanvas(
   obstacles: Obstacle[],
   seed = 1
 ): HTMLCanvasElement {
+  const base = buildBaseTerrainCanvas(width, height, seed);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(base, 0, 0);
 
-  const cx = Math.floor(width / 2);
-  const cy = Math.floor(height / 2);
-
-  // Draw 2x2 pixel tiles for organic forest floor
-  for (let y = 0; y < height; y += 2) {
-    for (let x = 0; x < width; x += 2) {
-      const dx = x - cx;
-      const dy = (y - cy) * 1.15;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      const n = hash2d(x >> 1, y >> 1, seed);
-
-      let color = '#172318';
-
-      if (dist < 28 + (n - 0.5) * 6) {
-        if (dist < 14) {
-          color = n > 0.5 ? '#2b211c' : '#241b17';
-        } else {
-          color = n > 0.65 ? '#3d2c21' : n > 0.3 ? '#34251c' : '#2b1e17';
-        }
-      } else if (dist < 62 + (n - 0.5) * 14) {
-        if (n > 0.72) color = '#2c291d';
-        else if (n > 0.4) color = '#202d1d';
-        else color = '#1b2719';
-      } else {
-        if (n > 0.86) color = '#213320';
-        else if (n > 0.55) color = '#182619';
-        else if (n > 0.2) color = '#142016';
-        else color = '#101a12';
-      }
-
-      ctx.fillStyle = color;
-      ctx.fillRect(x, y, 2, 2);
-
-      if (dist > 34 && n > 0.945) {
-        ctx.fillStyle = '#2d4728';
-        ctx.fillRect(x, y - 1, 1, 2);
-      } else if (dist > 22 && dist < 74 && n < 0.025) {
-        ctx.fillStyle = '#4f4842';
-        ctx.fillRect(x, y, 2, 1);
-      }
-    }
-  }
-
-  // Subtle baked AO shadows under obstacles
-  ctx.fillStyle = 'rgba(4, 7, 6, 0.45)';
+  // Baked AO shadows under obstacles
   for (const obs of obstacles) {
     const ox = Math.round(obs.x);
     const oy = Math.round(obs.y);
-    const r = Math.round(obs.radius + 3);
-    ctx.fillRect(ox - r, oy - Math.floor(r * 0.4), r * 2, Math.floor(r * 0.9));
+    const r = Math.round(obs.radius + 6);
+    ctx.fillStyle = 'rgba(4, 7, 6, 0.36)';
+    ctx.fillRect(ox - r, oy - Math.floor(r * 0.42), r * 2, Math.floor(r * 0.92));
+    ctx.fillStyle = 'rgba(4, 7, 6, 0.25)';
+    ctx.fillRect(ox - r + 3, oy - Math.floor(r * 0.3), (r - 3) * 2, Math.floor(r * 0.65));
   }
 
   return canvas;
 }
 
+/**
+ * 32x32+ Voxel Obstacles (Pine, Rock, Bush, Stump)
+ */
 export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
   const shakeX =
     obs.shakeTimer && obs.shakeTimer > 0
-      ? Math.round(Math.sin(obs.shakeTimer * 62) * 2.2)
+      ? Math.round(Math.sin(obs.shakeTimer * 62) * 3.5)
       : 0;
   const x = Math.round(obs.x) + shakeX;
   const y = Math.round(obs.y);
 
   if (obs.kind === 'pine') {
-    // Ground shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.fillRect(Math.round(obs.x) - 8, y - 2, 16, 6);
+    const baseTx = Math.round(obs.x) + Math.round(shakeX * 0.35);
+    // Ground contact shadow (~32px wide)
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(Math.round(obs.x) - 16, y - 3, 32, 10);
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(Math.round(obs.x) - 13, y - 5, 26, 13);
 
-    // Trunk voxel (anchored slightly less shaken than crown)
-    drawVoxel(ctx, Math.round(obs.x) - 2 + Math.round(shakeX * 0.4), y - 2, 4, 3, 5, '#5c3a24', '#3d2415');
+    // Flared roots + textured trunk voxel
+    drawVoxel(ctx, baseTx - 6, y - 1, 12, 5, 3, '#4f311e', '#2e1b0f');
+    drawVoxel(ctx, baseTx - 4, y - 3, 8, 6, 10, '#633e26', '#3d2415', '#784c30');
+    ctx.fillStyle = '#472a18';
+    ctx.fillRect(baseTx - 1, y - 9, 2, 5);
 
-    // Tier 1 (bottom foliage)
-    drawVoxel(ctx, x - 8, y - 7, 16, 7, 4, '#1f4226', '#122918', '#295732');
-    // Tier 2 (middle foliage)
-    drawVoxel(ctx, x - 6, y - 12, 12, 6, 4, '#27522f', '#17361f', '#34693c');
-    // Tier 3 (top crown)
-    drawVoxel(ctx, x - 4, y - 16, 8, 4, 3, '#326639', '#1e4225', '#427d48');
+    // Tier 1 (bottom wide foliage ~32px wide)
+    drawVoxel(ctx, x - 16, y - 13, 32, 13, 7, '#1d4024', '#102415', '#2a5933', '#0b1a0e');
+    // Jagged bough tips
+    ctx.fillStyle = '#18361e';
+    ctx.fillRect(x - 17, y - 10, 2, 5);
+    ctx.fillRect(x + 15, y - 10, 2, 5);
+    ctx.fillStyle = '#295731';
+    ctx.fillRect(x - 12, y - 11, 4, 2);
+    ctx.fillRect(x + 8, y - 11, 4, 2);
+
+    // Tier 2 (lower-mid foliage ~26px wide)
+    drawVoxel(ctx, x - 13, y - 21, 26, 11, 7, '#244d2b', '#14301b', '#33693b', '#0f2414');
+    ctx.fillStyle = '#387341';
+    ctx.fillRect(x - 9, y - 19, 3, 2);
+    ctx.fillRect(x + 5, y - 18, 4, 2);
+
+    // Tier 3 (upper-mid foliage ~18px wide)
+    drawVoxel(ctx, x - 9, y - 29, 18, 9, 6, '#2d5e35', '#1b3d22', '#3f7c48', '#142e19');
+
+    // Tier 4 (crown ~12px wide)
+    drawVoxel(ctx, x - 6, y - 35, 12, 6, 5, '#38703f', '#214727', '#4e9156');
+
     // Tip voxel
-    drawVoxel(ctx, x - 2, y - 19, 4, 2, 2, '#437c48', '#29522e');
+    drawVoxel(ctx, x - 3, y - 39, 6, 3, 3, '#4c8c51', '#2c5731', '#65ab6a');
 
     // Chopping progress bar above pine when actively chopped
     if (obs.chopProgress && obs.chopProgress > 0) {
       const pct = Math.min(1, obs.chopProgress / 2.5);
-      const bx = Math.round(obs.x) - 7;
-      const by = y - 24;
+      const bx = Math.round(obs.x) - 14;
+      const by = y - 47;
       ctx.fillStyle = '#090b10';
-      ctx.fillRect(bx - 1, by - 1, 16, 4);
+      ctx.fillRect(bx - 2, by - 2, 32, 7);
       ctx.fillStyle = '#252a38';
-      ctx.fillRect(bx, by, 14, 2);
+      ctx.fillRect(bx, by, 28, 3);
       ctx.fillStyle = '#e0a94f';
-      ctx.fillRect(bx, by, Math.max(1, Math.round(14 * pct)), 2);
+      ctx.fillRect(bx, by, Math.max(2, Math.round(28 * pct)), 3);
+      ctx.fillStyle = '#fff0a8';
+      ctx.fillRect(bx, by, Math.max(2, Math.round(28 * pct)), 1);
     }
   } else if (obs.kind === 'rock') {
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.fillRect(x - 7, y - 2, 14, 5);
+    // 32x32 voxel boulder cluster
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(x - 14, y - 3, 28, 9);
+
     if (obs.variant % 2 === 0) {
-      drawVoxel(ctx, x - 6, y - 4, 12, 6, 4, '#6a727d', '#444a54', '#86909c');
-      drawVoxel(ctx, x - 4, y - 6, 7, 4, 3, '#7b8491', '#545b66', '#9aa4b2');
+      drawVoxel(ctx, x - 13, y - 7, 26, 12, 8, '#666e7a', '#3d434d', '#8791a0', '#2b3038');
+      drawVoxel(ctx, x - 9, y - 12, 16, 9, 6, '#7a8391', '#4d5461', '#a0aab8');
+      drawVoxel(ctx, x + 3, y - 9, 9, 6, 5, '#59606b', '#383d45', '#767f8c');
+      // Rock cracks & lichen accent
+      ctx.fillStyle = '#333840';
+      ctx.fillRect(x - 4, y - 9, 2, 4);
+      ctx.fillRect(x + 2, y - 6, 3, 2);
+      ctx.fillStyle = '#426b3f';
+      ctx.fillRect(x - 11, y - 11, 4, 2);
     } else {
-      drawVoxel(ctx, x - 5, y - 4, 10, 6, 3, '#636a75', '#3e434d', '#7f8896');
-      drawVoxel(ctx, x - 2, y - 6, 6, 3, 3, '#777f8c', '#4e5561');
+      drawVoxel(ctx, x - 12, y - 7, 24, 12, 7, '#5f6673', '#393e47', '#7f8896', '#282c33');
+      drawVoxel(ctx, x - 5, y - 12, 13, 8, 6, '#767e8c', '#4a505c', '#98a1b0');
+      drawVoxel(ctx, x - 10, y - 9, 6, 5, 4, '#6b7380', '#414752');
+      ctx.fillStyle = '#31363e';
+      ctx.fillRect(x + 1, y - 10, 2, 5);
     }
   } else if (obs.kind === 'bush') {
-    // Woodland Bush
-    ctx.fillStyle = 'rgba(0,0,0,0.32)';
-    ctx.fillRect(x - 6, y - 1, 12, 4);
-    drawVoxel(ctx, x - 6, y - 4, 12, 6, 3, '#285c2d', '#16361a', '#387a3e');
-    drawVoxel(ctx, x - 4, y - 6, 8, 4, 3, '#34733a', '#1d4522', '#47944e');
+    // 32x32 lush woodland bush
+    ctx.fillStyle = 'rgba(0,0,0,0.36)';
+    ctx.fillRect(x - 13, y - 2, 26, 8);
+
+    drawVoxel(ctx, x - 13, y - 7, 26, 11, 6, '#235428', '#133016', '#337039', '#0d210f');
+    drawVoxel(ctx, x - 10, y - 12, 20, 9, 6, '#2e6934', '#193d1e', '#418a47');
+    drawVoxel(ctx, x - 6, y - 15, 12, 6, 4, '#3a7d40', '#214a25', '#52a159');
+    // Leaf texture clusters
+    ctx.fillStyle = '#48914f';
+    ctx.fillRect(x - 8, y - 12, 3, 2);
+    ctx.fillRect(x + 5, y - 11, 3, 2);
+    ctx.fillRect(x - 2, y - 8, 3, 2);
+
     if (obs.variant % 2 === 0) {
-      ctx.fillStyle = '#c94c4c';
-      ctx.fillRect(x - 2, y - 7, 1, 1);
-      ctx.fillRect(x + 2, y - 5, 1, 1);
+      // Forest berries
+      ctx.fillStyle = '#c93e3e';
+      ctx.fillRect(x - 5, y - 14, 3, 3);
+      ctx.fillRect(x + 4, y - 10, 3, 3);
+      ctx.fillRect(x - 1, y - 7, 2, 2);
+      ctx.fillStyle = '#ff8a8a';
+      ctx.fillRect(x - 5, y - 14, 1, 1);
+      ctx.fillRect(x + 4, y - 10, 1, 1);
     }
   } else {
-    // Stump
-    ctx.fillStyle = 'rgba(0,0,0,0.32)';
-    ctx.fillRect(x - 5, y - 1, 10, 4);
-    drawVoxel(ctx, x - 4, y - 3, 8, 5, 3, '#c79963', '#523420', '#dbb27d');
-    ctx.fillStyle = '#9c6e44';
-    ctx.fillRect(x - 2, y - 5, 4, 2);
+    // 32x32 Detailed Tree Stump with growth rings & bark ridges
+    ctx.fillStyle = 'rgba(0,0,0,0.36)';
+    ctx.fillRect(x - 11, y - 2, 22, 7);
+
+    // Roots
+    drawVoxel(ctx, x - 10, y - 3, 20, 6, 3, '#5c3b24', '#382213');
+    // Trunk cylinder voxel
+    drawVoxel(ctx, x - 8, y - 6, 16, 10, 7, '#cfa06b', '#543520', '#e3b882', '#382213');
+    // Bark grooves on front
+    ctx.fillStyle = '#3d2515';
+    ctx.fillRect(x - 5, y - 2, 2, 5);
+    ctx.fillRect(x, y - 1, 2, 4);
+    ctx.fillRect(x + 4, y - 2, 2, 5);
+    // Concentric wood growth rings on top
+    ctx.fillStyle = '#b07e4d';
+    ctx.fillRect(x - 6, y - 11, 12, 6);
+    ctx.fillStyle = '#cfa06b';
+    ctx.fillRect(x - 4, y - 10, 8, 4);
+    ctx.fillStyle = '#996a3f';
+    ctx.fillRect(x - 2, y - 9, 4, 2);
   }
 }
 
+/**
+ * 32x32 Voxel Woodpile
+ */
 export function drawWoodpile(
   ctx: CanvasRenderingContext2D,
   wx: number,
@@ -193,20 +354,34 @@ export function drawWoodpile(
   const x = Math.round(wx);
   const y = Math.round(wy);
 
-  ctx.fillStyle = 'rgba(0,0,0,0.38)';
-  ctx.fillRect(x - 10, y - 1, 20, 6);
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.fillRect(x - 18, y - 2, 36, 11);
 
-  drawVoxel(ctx, x - 9, y - 2, 18, 5, 2, '#5c3c24', '#382213', '#754d2f');
+  // Wooden base pallet & side support stakes
+  drawVoxel(ctx, x - 17, y - 3, 34, 9, 4, '#5c3c24', '#382213', '#754d2f');
+  drawVoxel(ctx, x - 17, y - 11, 3, 4, 9, '#6e472b', '#3d2515', '#8c5d3b');
+  drawVoxel(ctx, x + 14, y - 11, 3, 4, 9, '#6e472b', '#3d2515', '#8c5d3b');
+
+  const drawStackedLog = (lx: number, ly: number, topC: string, frontC: string, hiC: string, endC: string) => {
+    drawVoxel(ctx, lx, ly, 11, 5, 4, topC, frontC, hiC);
+    ctx.fillStyle = endC;
+    ctx.fillRect(lx + 9, ly - 3, 2, 4);
+    ctx.fillStyle = '#b8834b';
+    ctx.fillRect(lx + 9, ly - 2, 1, 2);
+  };
 
   const logCount = Math.min(6, Math.ceil(woodpileFuel / 10));
-  if (logCount >= 1) drawVoxel(ctx, x - 7, y - 4, 6, 3, 2, '#8a532c', '#4d2b14', '#e0b379');
-  if (logCount >= 2) drawVoxel(ctx, x - 1, y - 4, 6, 3, 2, '#7d4925', '#472711', '#d9aa70');
-  if (logCount >= 3) drawVoxel(ctx, x + 2, y - 4, 6, 3, 2, '#91582f', '#522f17', '#e6ba7e');
-  if (logCount >= 4) drawVoxel(ctx, x - 5, y - 6, 6, 3, 2, '#9c5d32', '#542f16', '#ebbf86');
-  if (logCount >= 5) drawVoxel(ctx, x + 1, y - 6, 6, 3, 2, '#854e28', '#4a2913', '#deb076');
-  if (logCount >= 6) drawVoxel(ctx, x - 2, y - 8, 6, 3, 2, '#a86739', '#5c3419', '#f0c790');
+  if (logCount >= 1) drawStackedLog(x - 13, y - 7, '#8a532c', '#4d2b14', '#a8693b', '#e0b379');
+  if (logCount >= 2) drawStackedLog(x - 2, y - 7, '#7d4925', '#472711', '#995c32', '#d9aa70');
+  if (logCount >= 3) drawStackedLog(x + 4, y - 7, '#91582f', '#522f17', '#b06f40', '#e6ba7e');
+  if (logCount >= 4) drawStackedLog(x - 9, y - 11, '#9c5d32', '#542f16', '#ba7444', '#ebbf86');
+  if (logCount >= 5) drawStackedLog(x + 1, y - 11, '#854e28', '#4a2913', '#a36438', '#deb076');
+  if (logCount >= 6) drawStackedLog(x - 4, y - 15, '#a86739', '#5c3419', '#c77e4c', '#f0c790');
 }
 
+/**
+ * 32x32+ Voxel Campfire
+ */
 export function drawCampfire(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -226,71 +401,86 @@ export function drawCampfire(
     if (blueFlame) {
       ctx.fillStyle = 'rgba(48, 178, 255, 0.28)';
     } else {
-      ctx.fillStyle = intensity >= 4 ? 'rgba(255, 118, 24, 0.22)' : 'rgba(220, 80, 15, 0.13)';
+      ctx.fillStyle = intensity >= 4 ? 'rgba(255, 118, 24, 0.24)' : 'rgba(220, 80, 15, 0.14)';
     }
-    ctx.fillRect(x - 14, y - 8, 28, 16);
+    ctx.fillRect(x - 26, y - 15, 52, 30);
   }
 
-  // Stone ring (8 voxel stones)
-  const stoneOffsets = [
-    [-9, -4],
-    [-4, -6],
-    [3, -6],
-    [7, -4],
-    [7, 2],
-    [3, 4],
-    [-4, 4],
-    [-9, 2],
+  // Stone ring (12 faceted voxel stones around ~36x24 pit)
+  const stoneOffsets: Array<[number, number, number, number]> = [
+    [-16, -7, 5, 5],
+    [-10, -11, 6, 5],
+    [-2, -12, 6, 5],
+    [6, -11, 6, 5],
+    [12, -7, 5, 5],
+    [13, -1, 5, 5],
+    [11, 5, 5, 5],
+    [4, 8, 6, 5],
+    [-4, 9, 6, 5],
+    [-12, 7, 6, 5],
+    [-16, 2, 5, 5],
+    [-17, -3, 5, 5],
   ];
-  for (const [sx, sy] of stoneOffsets) {
-    drawVoxel(ctx, x + sx, y + sy, 3, 3, 2, '#7c828d', '#494e57', '#9aa1ad');
+  for (const [sx, sy, sw, sd] of stoneOffsets) {
+    drawVoxel(ctx, x + sx, y + sy, sw, sd, 4, '#7d838f', '#464b54', '#a0a7b5', '#2f333b');
   }
 
-  // Charcoal ember bed
-  ctx.fillStyle = isOut ? '#1f1918' : blueFlame ? '#0e365c' : fireFuel > 15 ? '#5c1a0e' : '#36130c';
-  ctx.fillRect(x - 5, y - 3, 10, 6);
-  ctx.fillStyle = isOut ? '#33201b' : blueFlame ? '#1e88e5' : fireFuel > 40 ? '#e04e16' : '#85240c';
-  ctx.fillRect(x - 3, y - 2, 6, 4);
+  // Charcoal & ash ember bed
+  ctx.fillStyle = isOut ? '#1c1716' : blueFlame ? '#0c2f52' : fireFuel > 15 ? '#59180c' : '#33110b';
+  ctx.fillRect(x - 11, y - 6, 22, 12);
+  ctx.fillStyle = isOut ? '#2e1d19' : blueFlame ? '#1e88e5' : fireFuel > 40 ? '#e04e16' : '#85240c';
+  ctx.fillRect(x - 7, y - 4, 14, 8);
 
-  // Crossed voxel logs
-  drawVoxel(ctx, x - 6, y - 2, 12, 3, 2, isOut ? '#3b281c' : '#693d22', '#2b190e');
-  drawVoxel(ctx, x - 2, y - 4, 4, 8, 2, isOut ? '#422c1e' : '#7a4929', '#301b0e');
+  // Crossed voxel firewood logs with bark highlights
+  drawVoxel(ctx, x - 12, y - 4, 24, 5, 4, isOut ? '#3b281c' : '#693d22', '#2b190e', isOut ? '#4a3324' : '#8a5230');
+  drawVoxel(ctx, x - 4, y - 8, 8, 15, 4, isOut ? '#422c1e' : '#7a4929', '#301b0e', isOut ? '#523827' : '#9c6038');
+  // Cut log ends
+  ctx.fillStyle = isOut ? '#594233' : '#cf9b61';
+  ctx.fillRect(x - 12, y - 6, 2, 4);
+  ctx.fillRect(x + 10, y - 6, 2, 4);
 
   if (isOut) {
-    // Faint dim ember pixel so player can always spot the extinguished pit
-    ctx.fillStyle = '#732914';
-    ctx.fillRect(x - 1, y - 2, 2, 1);
+    // Faint dim ember pixels so player can spot extinguished pit
+    ctx.fillStyle = '#7a2c16';
+    ctx.fillRect(x - 2, y - 4, 4, 2);
+    ctx.fillStyle = '#b5461d';
+    ctx.fillRect(x - 1, y - 4, 2, 1);
     return;
   }
 
-  // Animated voxel flames scaled by fuel (1..100)
-  const flicker = Math.sin(time * 13) * 0.5 + Math.cos(time * 21) * 0.5;
-  const flameH = 2.5 + intensity * 1.45 + flicker * (0.5 + intensity * 0.14) + (blueFlame ? 2 : 0);
-  const flameW = Math.min(9, 2 + Math.floor(intensity * 0.95) + (blueFlame ? 1 : 0));
+  // Animated multi-layer voxel flames scaled by fuel (1..100)
+  const flicker = Math.sin(time * 13) * 1.1 + Math.cos(time * 21) * 0.9;
+  const flameH = 5 + intensity * 2.8 + flicker * (0.9 + intensity * 0.25) + (blueFlame ? 4 : 0);
+  const flameW = Math.min(18, 5 + Math.floor(intensity * 1.8) + (blueFlame ? 2 : 0));
 
-  const f1 = Math.max(2, Math.round(flameH));
+  const f1 = Math.max(4, Math.round(flameH));
   const halfW = Math.floor(flameW / 2);
   ctx.fillStyle = blueFlame ? '#1a6dff' : '#d93d14';
   ctx.fillRect(x - halfW, y - f1, flameW, f1);
+  // Flame side tongues
+  ctx.fillRect(x - halfW - 2, y - Math.max(3, Math.round(f1 * 0.55)), 2, Math.round(f1 * 0.45));
+  ctx.fillRect(x + halfW, y - Math.max(3, Math.round(f1 * 0.5)), 2, Math.round(f1 * 0.4));
 
-  const f2 = Math.max(1, Math.round(flameH * 0.72));
-  const sway = Math.round(Math.sin(time * 16));
+  const f2 = Math.max(3, Math.round(flameH * 0.72));
+  const sway = Math.round(Math.sin(time * 16) * 1.5);
   ctx.fillStyle = blueFlame ? '#47c8ff' : '#ff9119';
-  ctx.fillRect(x - Math.max(1, halfW - 1) + sway, y - f2, Math.max(2, flameW - 2), f2);
+  ctx.fillRect(x - Math.max(2, halfW - 2) + sway, y - f2, Math.max(4, flameW - 4), f2);
 
   if (fireFuel > 15 || blueFlame) {
-    const f3 = Math.max(2, Math.round(flameH * 0.42));
+    const f3 = Math.max(3, Math.round(flameH * 0.45));
     ctx.fillStyle = blueFlame ? '#dcf8ff' : '#fff099';
-    ctx.fillRect(x - 1, y - f3, 2, f3);
+    ctx.fillRect(x - 2 + Math.round(sway * 0.5), y - f3, 4, f3);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x - 1, y - Math.max(2, Math.round(f3 * 0.6)), 2, Math.max(2, Math.round(f3 * 0.6)));
   }
 
   // Rising pixel sparks from campfire
   if (fireFuel > 15 || blueFlame) {
-    const sparkCount = Math.min(5, Math.ceil(intensity / 1.5));
+    const sparkCount = Math.min(8, Math.ceil(intensity * 1.2));
     for (let i = 0; i < sparkCount; i++) {
       const cycle = (time * 1.6 + i * 0.37) % 1;
-      const sx = x + Math.round(Math.sin(time * 5 + i * 2.1) * (2 + intensity * 0.4));
-      const sy = y - Math.round(4 + cycle * (8 + intensity * 2));
+      const sx = x + Math.round(Math.sin(time * 5 + i * 2.1) * (4 + intensity * 0.9));
+      const sy = y - Math.round(8 + cycle * (16 + intensity * 3.5));
       ctx.fillStyle = blueFlame
         ? cycle < 0.5
           ? '#c7f5ff'
@@ -298,7 +488,7 @@ export function drawCampfire(
         : cycle < 0.5
           ? '#ffe373'
           : '#ff7b24';
-      ctx.fillRect(sx, sy, 1, 1);
+      ctx.fillRect(sx, sy, 2, 2);
     }
   }
 }
@@ -312,75 +502,101 @@ export function drawCampfireFeedBar(
 ) {
   if (!active || progress <= 0) return;
   const x = Math.round(cx);
-  const y = Math.round(cy - 20);
-  const barW = 20;
+  const y = Math.round(cy - 38);
+  const barW = 38;
   const bx = x - Math.floor(barW / 2);
 
   ctx.fillStyle = '#090b10';
-  ctx.fillRect(bx - 1, y - 1, barW + 2, 5);
+  ctx.fillRect(bx - 2, y - 2, barW + 4, 8);
   ctx.fillStyle = '#252a38';
-  ctx.fillRect(bx, y, barW, 3);
+  ctx.fillRect(bx, y, barW, 4);
 
-  const fillW = Math.max(1, Math.min(barW, Math.round(barW * progress)));
+  const fillW = Math.max(2, Math.min(barW, Math.round(barW * progress)));
   ctx.fillStyle = '#ffaa33';
-  ctx.fillRect(bx, y, fillW, 3);
+  ctx.fillRect(bx, y, fillW, 4);
   ctx.fillStyle = '#fff099';
-  ctx.fillRect(bx, y, fillW, 1);
+  ctx.fillRect(bx, y, fillW, 2);
 }
 
+/**
+ * 32x32 Voxel Drop Items (Branch, Trunk, Ember, Torch, Remains)
+ */
 export function drawDropItem(ctx: CanvasRenderingContext2D, item: DropItem, time: number) {
-  const bob = Math.round(Math.sin(time * 4.5 + item.bobPhase) * 1.3);
+  const bob = Math.round(Math.sin(time * 4.5 + item.bobPhase) * 2.2);
   const x = Math.round(item.x);
   const y = Math.round(item.y);
 
   // Ground shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.4)';
-  ctx.fillRect(x - 4, y + 1, 8, 3);
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.fillRect(x - 8, y + 2, 16, 5);
 
   if (item.kind === 'branch') {
-    // Galho (thin forked branch)
-    drawVoxel(ctx, x - 4, y - 1 + bob, 8, 2, 2, '#965c32', '#522f17', '#b57445');
-    ctx.fillStyle = '#754421';
-    ctx.fillRect(x - 1, y - 3 + bob, 2, 2);
+    // Detailed forked woodland branch with small leaves
+    drawVoxel(ctx, x - 8, y - 2 + bob, 16, 4, 3, '#965c32', '#522f17', '#b57445');
+    drawVoxel(ctx, x - 3, y - 6 + bob, 4, 4, 3, '#824d28', '#472812', '#a6693d');
+    ctx.fillStyle = '#478c3e';
+    ctx.fillRect(x - 1, y - 9 + bob, 3, 3);
+    ctx.fillRect(x + 5, y - 5 + bob, 3, 2);
   } else if (item.kind === 'trunk') {
-    // Tronco pesado (+30)
-    drawVoxel(ctx, x - 5, y - 3 + bob, 10, 5, 4, '#7d4623', '#472510', '#a36034');
+    // Heavy chopped pine trunk (+30 fuel) with bark grain & growth rings
+    drawVoxel(ctx, x - 10, y - 5 + bob, 20, 9, 7, '#7d4623', '#472510', '#a36034', '#2e1608');
+    // Bark notch / knot
+    ctx.fillStyle = '#5c3116';
+    ctx.fillRect(x - 5, y - 9 + bob, 5, 3);
+    ctx.fillRect(x - 4, y - 1, 2, 3);
+    // Cut wood face on right end
     ctx.fillStyle = '#e6ba7e';
-    ctx.fillRect(x + 3, y - 6 + bob, 2, 4);
+    ctx.fillRect(x + 6, y - 10 + bob, 4, 7);
+    ctx.fillStyle = '#b57e4a';
+    ctx.fillRect(x + 7, y - 8 + bob, 2, 3);
   } else if (item.kind === 'ember') {
-    // Brasa Rara (glowing bright orange/white core)
+    // Glowing Brasa Rara crystal/coal
     const pulse = Math.sin(time * 9 + item.bobPhase) > 0;
-    ctx.fillStyle = 'rgba(255, 130, 30, 0.32)';
-    ctx.fillRect(x - 5, y - 5 + bob, 10, 8);
+    ctx.fillStyle = 'rgba(255, 130, 30, 0.34)';
+    ctx.fillRect(x - 10, y - 10 + bob, 20, 15);
     drawVoxel(
       ctx,
-      x - 3,
-      y - 2 + bob,
+      x - 6,
+      y - 4 + bob,
+      12,
+      8,
       6,
-      4,
-      3,
       pulse ? '#ff9d2e' : '#ff6f19',
       '#8f260b',
-      '#fff5b0'
+      '#fff5b0',
+      '#5c1404'
     );
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(x - 1, y - 4 + bob, 2, 2);
+    ctx.fillRect(x - 2, y - 8 + bob, 4, 4);
+    ctx.fillStyle = '#ffe373';
+    ctx.fillRect(x - 4, y - 6 + bob, 2, 2);
   } else if (item.kind === 'torch') {
-    // Portable torch item
-    drawVoxel(ctx, x - 1, y - 3 + bob, 2, 5, 2, '#854e28', '#4a2913');
-    ctx.fillStyle = '#ff8822';
-    ctx.fillRect(x - 2, y - 6 + bob, 4, 3);
+    // Detailed portable torch item
+    drawVoxel(ctx, x - 2, y - 5 + bob, 4, 9, 3, '#854e28', '#4a2913', '#a6663a');
+    // Cloth wrap
+    drawVoxel(ctx, x - 3, y - 8 + bob, 6, 4, 3, '#c7a472', '#7a5f3b');
+    // Flame
+    ctx.fillStyle = '#ff771c';
+    ctx.fillRect(x - 4, y - 14 + bob, 8, 6);
     ctx.fillStyle = '#ffe875';
-    ctx.fillRect(x - 1, y - 5 + bob, 2, 2);
+    ctx.fillRect(x - 2, y - 13 + bob, 4, 4);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x - 1, y - 12 + bob, 2, 2);
   } else {
-    // Zombie remains
-    drawVoxel(ctx, x - 4, y - 2 + bob, 7, 4, 2, '#5c854e', '#324a2b', '#7dad6c');
-    drawVoxel(ctx, x - 2, y - 4 + bob, 4, 3, 2, '#cfc8b0', '#8f8875', '#ebe4ce');
+    // Zombie remains (skull + mossy bone/flesh)
+    drawVoxel(ctx, x - 7, y - 3 + bob, 13, 7, 4, '#5c854e', '#324a2b', '#7dad6c');
+    drawVoxel(ctx, x - 4, y - 7 + bob, 8, 6, 4, '#cfc8b0', '#8f8875', '#ebe4ce');
+    ctx.fillStyle = '#24221d';
+    ctx.fillRect(x - 2, y - 8 + bob, 2, 2);
+    ctx.fillRect(x + 1, y - 8 + bob, 2, 2);
     ctx.fillStyle = '#8a2631';
-    ctx.fillRect(x + 1, y - 3 + bob, 2, 2);
+    ctx.fillRect(x + 3, y - 5 + bob, 4, 3);
   }
 }
 
+/**
+ * 32x32 Pixel + Voxel Player Sprite
+ */
 export function drawPlayer(
   ctx: CanvasRenderingContext2D,
   player: Player,
@@ -393,59 +609,63 @@ export function drawPlayer(
   const theme = PLAYER_COLORS[player.colorId] ?? PLAYER_COLORS.red;
 
   if (player.eliminated) {
-    // Ash / bone marker where sacrificed or dead player fell
-    ctx.fillStyle = 'rgba(0,0,0,0.4)';
-    ctx.fillRect(x - 4, y - 1, 8, 3);
-    ctx.fillStyle = '#6c707a';
-    ctx.fillRect(x - 2, y - 2, 4, 2);
+    // Ash / bone / cap marker where sacrificed or dead player fell
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(x - 9, y - 2, 18, 6);
+    drawVoxel(ctx, x - 6, y - 4, 12, 5, 3, '#6c707a', '#3d4047', '#8e93a1');
+    ctx.fillStyle = theme.hatTop;
+    ctx.fillRect(x - 3, y - 6, 6, 3);
     return;
   }
 
   if (player.downed) {
     if (player.carriedByPlayerId !== null) {
-      // Drawn slung on carrier's shoulders instead
       return;
     }
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    ctx.fillRect(x - 6, y - 2, 12, 4);
-    drawVoxel(ctx, x - 5, y - 3, 10, 4, 2, theme.top, theme.front);
-    drawVoxel(ctx, x - 6, y - 4, 4, 3, 2, '#f0c497', '#bd8b61');
+    ctx.fillRect(x - 12, y - 3, 24, 7);
+    // Prone camper body + head
+    drawVoxel(ctx, x - 10, y - 6, 18, 7, 4, theme.top, theme.front, theme.highlight);
+    drawVoxel(ctx, x - 12, y - 8, 8, 6, 4, '#f0c497', '#bd8b61');
+    drawVoxel(ctx, x - 13, y - 9, 8, 4, 2, theme.hatTop, theme.hatFront);
 
-    // Pulsing SOS indicator & revive bar
+    // Pulsing SOS indicator & revive/sacrifice bar
     const pulse = Math.sin(time * 8) > 0;
-    ctx.font = 'bold 5px "Press Start 2P", monospace';
+    ctx.font = 'bold 9px "Press Start 2P", monospace';
     ctx.textAlign = 'center';
+    ctx.fillStyle = '#090b10';
+    ctx.fillText('SOS', x + 1, y - 16);
     ctx.fillStyle = pulse ? '#ff5544' : '#ffaa55';
-    ctx.fillText('SOS', x, y - 8);
+    ctx.fillText('SOS', x, y - 17);
 
     if (player.sacrificeProgress > 0) {
       const pct = Math.min(1, player.sacrificeProgress / 1.5);
-      const bx = x - 8;
-      const by = y + 4;
+      const bx = x - 16;
+      const by = y + 7;
       ctx.fillStyle = '#090b10';
-      ctx.fillRect(bx - 1, by - 1, 18, 4);
+      ctx.fillRect(bx - 2, by - 2, 36, 7);
       ctx.fillStyle = '#252a38';
-      ctx.fillRect(bx, by, 16, 2);
+      ctx.fillRect(bx, by, 32, 3);
       ctx.fillStyle = '#47c8ff';
-      ctx.fillRect(bx, by, Math.max(1, Math.round(16 * pct)), 2);
+      ctx.fillRect(bx, by, Math.max(2, Math.round(32 * pct)), 3);
     } else if (player.reviveProgress > 0) {
       const pct = Math.min(1, player.reviveProgress);
-      const bx = x - 8;
-      const by = y + 4;
+      const bx = x - 16;
+      const by = y + 7;
       ctx.fillStyle = '#090b10';
-      ctx.fillRect(bx - 1, by - 1, 18, 4);
+      ctx.fillRect(bx - 2, by - 2, 36, 7);
       ctx.fillStyle = '#252a38';
-      ctx.fillRect(bx, by, 16, 2);
+      ctx.fillRect(bx, by, 32, 3);
       ctx.fillStyle = '#52e07c';
-      ctx.fillRect(bx, by, Math.max(1, Math.round(16 * pct)), 2);
+      ctx.fillRect(bx, by, Math.max(2, Math.round(32 * pct)), 3);
     }
     return;
   }
 
   if (!player.alive) {
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.fillRect(x - 5, y - 2, 10, 4);
-    drawVoxel(ctx, x - 3, y - 3, 6, 4, 2, theme.front, '#1a1d24');
+    ctx.fillRect(x - 10, y - 3, 20, 7);
+    drawVoxel(ctx, x - 6, y - 6, 12, 7, 4, theme.front, '#1a1d24');
     return;
   }
 
@@ -453,122 +673,165 @@ export function drawPlayer(
     return;
   }
 
-  // Shadow
+  // Ground shadow
   ctx.fillStyle = 'rgba(0,0,0,0.42)';
-  ctx.fillRect(x - 5, y - 1, 10, 4);
+  ctx.fillRect(x - 10, y - 2, 20, 7);
 
   const isMoving = Math.abs(player.vx) > 1 || Math.abs(player.vy) > 1;
   const step = isMoving ? Math.sin(player.walkPhase) : 0;
-  const leftLegY = step > 0.25 ? -1 : 0;
-  const rightLegY = step < -0.25 ? -1 : 0;
-  const bodyBob = isMoving ? Math.round(Math.abs(Math.sin(player.walkPhase)) * 1) : 0;
+  const leftLegY = step > 0.25 ? -2 : 0;
+  const rightLegY = step < -0.25 ? -2 : 0;
+  const bodyBob = isMoving ? Math.round(Math.abs(Math.sin(player.walkPhase)) * 2) : 0;
 
-  // Boots / legs
-  ctx.fillStyle = '#242b38';
-  ctx.fillRect(x - 3, y - 3 + leftLegY, 2, 3);
-  ctx.fillRect(x + 1, y - 3 + rightLegY, 2, 3);
+  // Boots & trouser legs (32x32 detail)
+  ctx.fillStyle = '#1b202b';
+  ctx.fillRect(x - 6, y - 6 + leftLegY, 4, 6);
+  ctx.fillRect(x + 2, y - 6 + rightLegY, 4, 6);
+  ctx.fillStyle = '#323a4d';
+  ctx.fillRect(x - 6, y - 6 + leftLegY, 4, 3);
+  ctx.fillRect(x + 2, y - 6 + rightLegY, 4, 3);
+  // Boot soles
+  ctx.fillStyle = '#12151c';
+  ctx.fillRect(x - 6, y - 1 + leftLegY, 4, 1);
+  ctx.fillRect(x + 2, y - 1 + rightLegY, 4, 1);
 
-  // Torso
-  drawVoxel(ctx, x - 4, y - 7 - bodyBob, 8, 5, 5, theme.top, theme.front, theme.highlight);
-
-  // Backpack
   const facingUp = Math.sin(player.aimAngle) < -0.2;
+
+  // Torso jacket (16px wide, 9px deep, 9px tall voxel)
+  drawVoxel(ctx, x - 8, y - 13 - bodyBob, 16, 9, 9, theme.top, theme.front, theme.highlight, '#181a24');
+
+  // Belt & jacket collar/zipper detail
+  ctx.fillStyle = '#2b221a';
+  ctx.fillRect(x - 8, y - 7 - bodyBob, 16, 2);
+  ctx.fillStyle = '#d9b566';
+  ctx.fillRect(x - 1, y - 7 - bodyBob, 2, 2);
   if (!facingUp) {
-    ctx.fillStyle = '#5c4932';
-    ctx.fillRect(x - 3, y - 10 - bodyBob, 6, 2);
+    ctx.fillStyle = theme.front;
+    ctx.fillRect(x - 1, y - 12 - bodyBob, 2, 5);
   }
 
-  // Head
-  drawVoxel(ctx, x - 3, y - 12 - bodyBob, 6, 5, 4, '#f0c497', '#bd8b61');
+  // Camper backpack with rolled sleeping pad
+  if (!facingUp) {
+    drawVoxel(ctx, x - 6, y - 19 - bodyBob, 12, 4, 3, '#6b543a', '#423322', '#876b4c');
+    ctx.fillStyle = '#c4a878';
+    ctx.fillRect(x - 5, y - 22 - bodyBob, 10, 2);
+  } else {
+    // Full visible backpack when facing north
+    drawVoxel(ctx, x - 6, y - 13 - bodyBob, 12, 6, 8, '#6b543a', '#423322', '#876b4c');
+    ctx.fillStyle = '#473623';
+    ctx.fillRect(x - 5, y - 10 - bodyBob, 10, 2);
+  }
 
-  // Camper cap
+  // Head (12x9x8 voxel)
+  drawVoxel(ctx, x - 6, y - 22 - bodyBob, 12, 9, 8, '#f0c497', '#bd8b61', '#ffd9b3', '#966843');
+
+  // Ears
+  ctx.fillStyle = '#d9a679';
+  ctx.fillRect(x - 7, y - 22 - bodyBob, 1, 4);
+  ctx.fillRect(x + 6, y - 22 - bodyBob, 1, 4);
+
+  // Camper Cap with visor brim & emblem
   drawVoxel(
     ctx,
-    x - 4,
-    y - 14 - bodyBob,
-    8,
-    5,
-    2,
+    x - 7,
+    y - 26 - bodyBob,
+    14,
+    9,
+    4,
     theme.hatTop,
     theme.hatFront,
     theme.hatHighlight
   );
-
-  // Eyes
-  const lookX = Math.round(Math.cos(player.aimAngle) * 1.2);
   if (!facingUp) {
-    ctx.fillStyle = '#1b1d24';
-    ctx.fillRect(x - 2 + lookX, y - 11 - bodyBob, 1, 2);
-    ctx.fillRect(x + 1 + lookX, y - 11 - bodyBob, 1, 2);
+    // Cap visor brim
+    drawVoxel(ctx, x - 5, y - 23 - bodyBob, 10, 3, 2, theme.hatFront, '#1b211a', theme.hatTop);
   }
 
-  // Visual indicator: carrying downed player, carrying heavy trunk(s), swinging torch/axe, or holding rifle
+  // Eyes tracking aim direction
+  const lookX = Math.round(Math.cos(player.aimAngle) * 2.2);
+  if (!facingUp) {
+    ctx.fillStyle = '#1b1d24';
+    ctx.fillRect(x - 4 + lookX, y - 21 - bodyBob, 2, 3);
+    ctx.fillRect(x + 2 + lookX, y - 21 - bodyBob, 2, 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x - 4 + lookX, y - 21 - bodyBob, 1, 1);
+    ctx.fillRect(x + 2 + lookX, y - 21 - bodyBob, 1, 1);
+  }
+
+  // Carried downed teammate, heavy trunk(s), swinging torch/axe, or rifle
   if (carriedPlayerColorId) {
     const cTheme = PLAYER_COLORS[carriedPlayerColorId] ?? PLAYER_COLORS.blue;
-    drawVoxel(ctx, x - 6, y - 17 - bodyBob, 12, 4, 3, cTheme.top, cTheme.front);
-    drawVoxel(ctx, x - 7, y - 18 - bodyBob, 4, 3, 2, '#f0c497', '#bd8b61');
+    drawVoxel(ctx, x - 11, y - 32 - bodyBob, 22, 8, 6, cTheme.top, cTheme.front, cTheme.highlight);
+    drawVoxel(ctx, x - 13, y - 34 - bodyBob, 8, 6, 4, '#f0c497', '#bd8b61');
     if (player.sacrificeProgress > 0) {
       const pct = Math.min(1, player.sacrificeProgress / 1.5);
-      const bx = x - 8;
-      const by = y - 24 - bodyBob;
+      const bx = x - 16;
+      const by = y - 44 - bodyBob;
       ctx.fillStyle = '#090b10';
-      ctx.fillRect(bx - 1, by - 1, 18, 4);
+      ctx.fillRect(bx - 2, by - 2, 36, 7);
       ctx.fillStyle = '#252a38';
-      ctx.fillRect(bx, by, 16, 2);
+      ctx.fillRect(bx, by, 32, 3);
       ctx.fillStyle = '#47c8ff';
-      ctx.fillRect(bx, by, Math.max(1, Math.round(16 * pct)), 2);
+      ctx.fillRect(bx, by, Math.max(2, Math.round(32 * pct)), 3);
     }
   } else if (player.carriedTrunks > 0) {
-    drawVoxel(ctx, x - 6, y - 17 - bodyBob, 12, 4, 4, '#874c26', '#4a2610', '#ab683a');
+    drawVoxel(ctx, x - 12, y - 32 - bodyBob, 24, 8, 7, '#874c26', '#4a2610', '#ab683a');
     ctx.fillStyle = '#e8bd82';
-    ctx.fillRect(x + 4, y - 20 - bodyBob, 2, 3);
+    ctx.fillRect(x + 8, y - 37 - bodyBob, 4, 6);
+    ctx.fillStyle = '#b57c45';
+    ctx.fillRect(x + 9, y - 35 - bodyBob, 2, 2);
     if (player.carriedTrunks >= 2) {
-      drawVoxel(ctx, x - 6, y - 22 - bodyBob, 12, 4, 4, '#99582e', '#572d14', '#bd7646');
+      drawVoxel(ctx, x - 12, y - 41 - bodyBob, 24, 8, 7, '#99582e', '#572d14', '#bd7646');
       ctx.fillStyle = '#f2c991';
-      ctx.fillRect(x + 4, y - 25 - bodyBob, 2, 3);
+      ctx.fillRect(x + 8, y - 46 - bodyBob, 4, 6);
     }
   } else if (player.torchSwingTimer > 0) {
-    drawActiveTorch(ctx, x, y - 7 - bodyBob, player.aimAngle, time, player.torchSwingTimer);
+    drawActiveTorch(ctx, x, y - 14 - bodyBob, player.aimAngle, time, player.torchSwingTimer);
   } else if (player.axeSwingTimer > 0) {
-    drawAxe(ctx, x, y - 7 - bodyBob, player.aimAngle, player.axeSwingTimer);
+    drawAxe(ctx, x, y - 14 - bodyBob, player.aimAngle, player.axeSwingTimer);
   } else {
-    drawWeapon(ctx, x, y - 7 - bodyBob, player.aimAngle, player.recoilOffset, player.reloadTimer > 0);
+    drawWeapon(ctx, x, y - 14 - bodyBob, player.aimAngle, player.recoilOffset, player.reloadTimer > 0);
   }
 
   // Active raised portable torch held in off-hand when not swinging it
   if (player.torchActive && player.torchSwingTimer <= 0 && !carriedPlayerColorId && player.carriedTrunks === 0) {
-    const tx = x + (Math.cos(player.aimAngle) >= 0 ? -5 : 4);
-    const ty = y - 10 - bodyBob;
+    const tx = x + (Math.cos(player.aimAngle) >= 0 ? -11 : 7);
+    const ty = y - 19 - bodyBob;
     ctx.fillStyle = '#703d1d';
-    ctx.fillRect(tx, ty + 2, 2, 4);
-    const fl = Math.sin(time * 20 + player.id) > 0 ? 1 : 0;
+    ctx.fillRect(tx, ty + 4, 4, 8);
+    ctx.fillStyle = '#c7a472';
+    ctx.fillRect(tx - 1, ty + 2, 6, 3);
+    const fl = Math.sin(time * 20 + player.id) > 0 ? 2 : 0;
     ctx.fillStyle = '#ff771c';
-    ctx.fillRect(tx - 1, ty - 1 - fl, 4, 3 + fl);
+    ctx.fillRect(tx - 2, ty - 3 - fl, 8, 6 + fl);
     ctx.fillStyle = '#fff18c';
-    ctx.fillRect(tx, ty - fl, 2, 2);
+    ctx.fillRect(tx, ty - 1 - fl, 4, 4);
   } else if (!player.torchActive && player.pocketEmbers > 0) {
+    // Glowing pocket ember indicator on belt
     ctx.fillStyle = '#ff9c33';
-    ctx.fillRect(x + 4, y - 7 - bodyBob, 2, 2);
+    ctx.fillRect(x + 7, y - 13 - bodyBob, 4, 4);
+    ctx.fillStyle = '#fff29c';
+    ctx.fillRect(x + 8, y - 12 - bodyBob, 2, 2);
   }
 
   // Stunned dizzy pixel stars above head (1s melee knock)
   if (player.stunTimer > 0) {
-    const s1x = Math.round(x + Math.cos(time * 12) * 5);
-    const s2x = Math.round(x - Math.cos(time * 12) * 5);
-    const sy = y - (player.carriedTrunks >= 2 ? 27 : 18) - bodyBob;
+    const s1x = Math.round(x + Math.cos(time * 12) * 10);
+    const s2x = Math.round(x - Math.cos(time * 12) * 10);
+    const sy = y - (player.carriedTrunks >= 2 ? 50 : 34) - bodyBob;
     ctx.fillStyle = '#fff275';
-    ctx.fillRect(s1x, sy, 2, 2);
+    ctx.fillRect(s1x, sy, 4, 4);
     ctx.fillStyle = '#ffaa33';
-    ctx.fillRect(s2x, sy - 1, 2, 2);
+    ctx.fillRect(s2x, sy - 2, 4, 4);
   }
 
   // Subtle player ID tag in Co-op mode
   if (isCoop) {
     const tagY =
       y -
-      (player.carriedTrunks >= 2 ? 28 : player.carriedTrunks === 1 || carriedPlayerColorId ? 23 : 19) -
+      (player.carriedTrunks >= 2 ? 52 : player.carriedTrunks === 1 || carriedPlayerColorId ? 43 : 36) -
       bodyBob;
-    ctx.font = 'bold 5px "Press Start 2P", monospace';
+    ctx.font = 'bold 9px "Press Start 2P", monospace';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#090b10';
     ctx.fillText(`J${player.id}`, x + 1, tagY + 1);
@@ -579,15 +842,15 @@ export function drawPlayer(
   // Reload bar
   if (player.carriedTrunks === 0 && !carriedPlayerColorId && player.reloadTimer > 0) {
     const pct = 1 - Math.min(1, player.reloadTimer / player.reloadDuration);
-    const barW = 12;
-    const bx = x - 6;
-    const by = y + 4;
+    const barW = 24;
+    const bx = x - 12;
+    const by = y + 7;
     ctx.fillStyle = '#0c0f17';
-    ctx.fillRect(bx - 1, by - 1, barW + 2, 4);
+    ctx.fillRect(bx - 2, by - 2, barW + 4, 7);
     ctx.fillStyle = '#383d4d';
-    ctx.fillRect(bx, by, barW, 2);
+    ctx.fillRect(bx, by, barW, 3);
     ctx.fillStyle = '#ffb84d';
-    ctx.fillRect(bx, by, Math.round(barW * pct), 2);
+    ctx.fillRect(bx, by, Math.round(barW * pct), 3);
   }
 }
 
@@ -605,12 +868,14 @@ function drawActiveTorch(
   ctx.rotate(angle + swingOffset);
 
   ctx.fillStyle = '#8a5129';
-  ctx.fillRect(2, -1, 8, 2);
-  const fl = Math.sin(time * 24) > 0 ? 1 : 0;
+  ctx.fillRect(4, -2, 15, 4);
+  ctx.fillStyle = '#c7a472';
+  ctx.fillRect(16, -3, 4, 6);
+  const fl = Math.sin(time * 24) > 0 ? 2 : 0;
   ctx.fillStyle = '#ff771c';
-  ctx.fillRect(9, -3 - fl, 4, 5);
+  ctx.fillRect(19, -5 - fl, 8, 10);
   ctx.fillStyle = '#fff59c';
-  ctx.fillRect(10, -2, 2, 3);
+  ctx.fillRect(21, -3, 4, 6);
 
   ctx.restore();
 }
@@ -629,12 +894,16 @@ function drawAxe(
 
   // Wooden axe handle
   ctx.fillStyle = '#8a5129';
-  ctx.fillRect(2, -1, 8, 2);
-  // Steel axe blade
-  ctx.fillStyle = '#c9d4e3';
-  ctx.fillRect(8, -4, 3, 5);
+  ctx.fillRect(4, -2, 16, 4);
+  ctx.fillStyle = '#5c3317';
+  ctx.fillRect(4, 1, 16, 1);
+  // Steel axe head
+  ctx.fillStyle = '#9aa8bd';
+  ctx.fillRect(15, -7, 6, 9);
+  ctx.fillStyle = '#d4dfed';
+  ctx.fillRect(17, -7, 4, 8);
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(10, -4, 1, 4);
+  ctx.fillRect(20, -6, 2, 6);
 
   ctx.restore();
 }
@@ -652,16 +921,26 @@ function drawWeapon(
   ctx.rotate(angle);
 
   const rx = Math.round(-recoilOffset);
+  // Wooden stock & grip
   ctx.fillStyle = '#7a4522';
-  ctx.fillRect(rx + 2, -1, 4, 2);
-  ctx.fillStyle = isReloading ? '#586070' : '#9aa4b5';
-  ctx.fillRect(rx + 5, -1, 7, 2);
+  ctx.fillRect(rx + 4, -2, 9, 4);
+  ctx.fillStyle = '#522c14';
+  ctx.fillRect(rx + 4, 1, 7, 2);
+  // Receiver & barrel
+  ctx.fillStyle = isReloading ? '#586070' : '#8b95a6';
+  ctx.fillRect(rx + 10, -2, 14, 4);
   ctx.fillStyle = isReloading ? '#737c8f' : '#cfd7e6';
-  ctx.fillRect(rx + 5, -1, 6, 1);
+  ctx.fillRect(rx + 10, -2, 13, 2);
+  // Front sight
+  ctx.fillStyle = isReloading ? '#737c8f' : '#f0f4fa';
+  ctx.fillRect(rx + 22, -4, 2, 2);
 
   ctx.restore();
 }
 
+/**
+ * 32x32 Pixel + Voxel Zombies & Gnawers
+ */
 export function drawZombie(ctx: CanvasRenderingContext2D, z: Zombie, time: number) {
   const x = Math.round(z.x);
   const y = Math.round(z.y);
@@ -669,98 +948,124 @@ export function drawZombie(ctx: CanvasRenderingContext2D, z: Zombie, time: numbe
   // Emerging from ground in total darkness
   if (z.emergeTimer > 0) {
     const progress = 1 - Math.min(1, z.emergeTimer / 0.55);
-    const emergeH = Math.max(2, Math.round(progress * 11));
+    const emergeH = Math.max(4, Math.round(progress * 22));
     ctx.fillStyle = '#332419';
-    ctx.fillRect(x - 6, y - 2, 12, 4);
+    ctx.fillRect(x - 12, y - 4, 24, 8);
     ctx.fillStyle = '#4d3726';
-    ctx.fillRect(x - 4, y - 3, 8, 2);
+    ctx.fillRect(x - 9, y - 6, 18, 5);
     ctx.fillStyle = '#6d995c';
-    ctx.fillRect(x - 3, y - emergeH, 6, Math.min(4, emergeH));
-    if (emergeH > 4) {
+    ctx.fillRect(x - 6, y - emergeH, 12, Math.min(8, emergeH));
+    if (emergeH > 8) {
       ctx.fillStyle = '#3a4a42';
-      ctx.fillRect(x - 4, y - emergeH + 4, 8, emergeH - 4);
+      ctx.fillRect(x - 8, y - emergeH + 8, 16, emergeH - 8);
     }
     return;
   }
 
   if (z.kind === 'gnawer') {
-    // Roedor de Lenha (hunched woodland wood-thief)
-    ctx.fillStyle = 'rgba(0,0,0,0.42)';
-    ctx.fillRect(x - 5, y - 1, 10, 3);
+    // 32x32 Roedor de Lenha (hunched woodland wood-thief)
+    ctx.fillStyle = 'rgba(0,0,0,0.44)';
+    ctx.fillRect(x - 11, y - 2, 22, 6);
 
     if (z.hitFlash > 0) {
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(x - 4, y - 9, 8, 8);
+      ctx.fillRect(x - 9, y - 18, 18, 16);
       return;
     }
 
-    const scurry = Math.round(Math.abs(Math.sin(z.walkPhase * 1.4)) * 1);
+    const scurry = Math.round(Math.abs(Math.sin(z.walkPhase * 1.4)) * 2);
     const dir = Math.sign(z.vx) || 1;
+    // Segmented tail
     ctx.fillStyle = '#8c6958';
-    ctx.fillRect(x - dir * 5, y - 3 - scurry, 3, 1);
-    drawVoxel(ctx, x - 4, y - 5 - scurry, 8, 5, 4, '#6e4e37', '#422c1d', '#8c6649');
-    drawVoxel(ctx, x + dir * 2 - 2, y - 6 - scurry, 4, 3, 3, '#825d42', '#523826');
+    ctx.fillRect(x - dir * 11, y - 6 - scurry, 6, 3);
+    ctx.fillRect(x - dir * 14, y - 8 - scurry, 4, 2);
+    // Furred body voxel
+    drawVoxel(ctx, x - 8, y - 10 - scurry, 16, 10, 8, '#6e4e37', '#422c1d', '#8c6649', '#2b1b11');
+    // Bristle stripe
+    ctx.fillStyle = '#523826';
+    ctx.fillRect(x - 5, y - 17 - scurry, 10, 3);
+    // Snout & head
+    drawVoxel(ctx, x + dir * 4 - 4, y - 12 - scurry, 9, 7, 6, '#825d42', '#523826', '#9e7354');
+    // Prominent buck teeth & glowing amber eyes
     ctx.fillStyle = '#fff5d6';
-    ctx.fillRect(x + dir * 4, y - 4 - scurry, 1, 2);
+    ctx.fillRect(x + dir * 7, y - 9 - scurry, 2, 4);
     ctx.fillStyle = '#ffaa22';
-    ctx.fillRect(x + dir * 2, y - 7 - scurry, 1, 1);
+    ctx.fillRect(x + dir * 4, y - 14 - scurry, 2, 2);
 
     if (z.stolenFuel > 0) {
-      drawVoxel(ctx, x - 3, y - 10 - scurry, 6, 3, 3, '#9c5d32', '#542f16', '#e0b379');
+      drawVoxel(ctx, x - 6, y - 20 - scurry, 12, 6, 5, '#9c5d32', '#542f16', '#e0b379');
     }
 
     if (z.burnTimer > 0) {
-      drawBurnOverlay(ctx, x, y - 5, time);
+      drawBurnOverlay(ctx, x, y - 10, time);
     }
     return;
   }
 
-  // Standard Voxel Zombie
-  ctx.fillStyle = 'rgba(0,0,0,0.42)';
-  ctx.fillRect(x - 5, y - 1, 10, 4);
+  // Standard 32x32 Voxel Zombie
+  ctx.fillStyle = 'rgba(0,0,0,0.44)';
+  ctx.fillRect(x - 10, y - 2, 20, 7);
 
   const shamble = Math.sin(z.walkPhase);
-  const bob = Math.round(Math.abs(shamble) * 1);
-  const leftLegY = shamble > 0.25 ? -1 : 0;
-  const rightLegY = shamble < -0.25 ? -1 : 0;
+  const bob = Math.round(Math.abs(shamble) * 2);
+  const leftLegY = shamble > 0.25 ? -2 : 0;
+  const rightLegY = shamble < -0.25 ? -2 : 0;
 
   if (z.hitFlash > 0) {
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(x - 4, y - 14 - bob, 8, 13);
+    ctx.fillRect(x - 8, y - 28 - bob, 16, 26);
     return;
   }
 
-  ctx.fillStyle = '#1f2622';
-  ctx.fillRect(x - 3, y - 3 + leftLegY, 2, 3);
-  ctx.fillRect(x + 1, y - 3 + rightLegY, 2, 3);
+  // Boots & shambling trousers
+  ctx.fillStyle = '#1b211e';
+  ctx.fillRect(x - 6, y - 6 + leftLegY, 4, 6);
+  ctx.fillRect(x + 2, y - 6 + rightLegY, 4, 6);
+  ctx.fillStyle = '#29332e';
+  ctx.fillRect(x - 6, y - 6 + leftLegY, 4, 3);
+  ctx.fillRect(x + 2, y - 6 + rightLegY, 4, 3);
 
+  // Tattered voxel coat/torso
   const coatTop = z.variant % 2 === 0 ? '#3a4a42' : '#404536';
   const coatFront = '#222b26';
-  drawVoxel(ctx, x - 4, y - 7 - bob, 8, 5, 5, coatTop, coatFront, '#52665c');
+  drawVoxel(ctx, x - 8, y - 14 - bob, 16, 9, 9, coatTop, coatFront, '#52665c', '#151c18');
 
+  // Torn cloth / rib detail on variant
+  ctx.fillStyle = z.variant % 2 === 0 ? '#2b3630' : '#574e3c';
+  ctx.fillRect(x - 4, y - 13 - bob, 8, 3);
+  if (z.variant >= 2) {
+    ctx.fillStyle = '#99947c';
+    ctx.fillRect(x - 2, y - 11 - bob, 4, 2);
+  }
+
+  // Outstretched zombie arms & clawed hands
   const dirX = Math.abs(z.vx) > 0.1 || Math.abs(z.vy) > 0.1 ? Math.sign(z.vx) : 0;
-  ctx.fillStyle = '#5e8251';
-  ctx.fillRect(x - 5 + dirX * 2, y - 9 - bob, 2, 3);
-  ctx.fillRect(x + 3 + dirX * 2, y - 9 - bob, 2, 3);
+  drawVoxel(ctx, x - 11 + dirX * 3, y - 18 - bob, 4, 6, 4, '#5e8251', '#3b5732', '#7da66d');
+  drawVoxel(ctx, x + 7 + dirX * 3, y - 18 - bob, 4, 6, 4, '#5e8251', '#3b5732', '#7da66d');
 
-  drawVoxel(ctx, x - 3, y - 12 - bob, 6, 5, 4, '#6d995c', '#45663a', '#87b874');
+  // Zombie Head (12x9x8 voxel)
+  drawVoxel(ctx, x - 6, y - 24 - bob, 12, 9, 8, '#6d995c', '#45663a', '#87b874', '#2e4726');
+  // Sunken jaw/mouth line
+  ctx.fillStyle = '#2b3d24';
+  ctx.fillRect(x - 3, y - 19 - bob, 6, 2);
 
+  // Glowing eerie eyes (or fiery orange when repelled by ember)
   ctx.fillStyle = z.repelTimer > 0 ? '#ff6644' : '#d9ff8c';
-  ctx.fillRect(x - 2, y - 11 - bob, 1, 1);
-  ctx.fillRect(x + 1, y - 11 - bob, 1, 1);
+  ctx.fillRect(x - 4, y - 22 - bob, 2, 2);
+  ctx.fillRect(x + 2, y - 22 - bob, 2, 2);
 
   if (z.burnTimer > 0) {
-    drawBurnOverlay(ctx, x, y - 7 - bob, time);
+    drawBurnOverlay(ctx, x, y - 14 - bob, time);
   }
 }
 
 function drawBurnOverlay(ctx: CanvasRenderingContext2D, x: number, y: number, time: number) {
-  const f = Math.round(Math.sin(time * 24 + x) * 2);
+  const f = Math.round(Math.sin(time * 24 + x) * 3);
   ctx.fillStyle = '#ff6a1a';
-  ctx.fillRect(x - 3, y - 4 + f, 2, 3);
-  ctx.fillRect(x + 1, y - 6 - f, 2, 3);
+  ctx.fillRect(x - 6, y - 8 + f, 4, 6);
+  ctx.fillRect(x + 2, y - 11 - f, 4, 6);
   ctx.fillStyle = '#ffe875';
-  ctx.fillRect(x - 1, y - 5, 2, 2);
+  ctx.fillRect(x - 2, y - 9, 4, 4);
 }
 
 export function drawBullet(ctx: CanvasRenderingContext2D, b: Bullet) {
@@ -770,14 +1075,14 @@ export function drawBullet(ctx: CanvasRenderingContext2D, b: Bullet) {
   const py = Math.round(b.prevY);
 
   ctx.strokeStyle = '#ff9c33';
-  ctx.lineWidth = 1;
+  ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(px, py);
   ctx.lineTo(x, y);
   ctx.stroke();
 
   ctx.fillStyle = '#fff9c4';
-  ctx.fillRect(x - 1, y - 1, 2, 2);
+  ctx.fillRect(x - 2, y - 2, 4, 4);
 }
 
 export function drawParticle(ctx: CanvasRenderingContext2D, p: Particle) {
@@ -796,7 +1101,7 @@ export function drawLightPulses(ctx: CanvasRenderingContext2D, pulses: LightPuls
     ctx.strokeStyle = p.blue
       ? `rgba(110, 220, 255, ${alpha * 0.9})`
       : `rgba(255, 224, 128, ${alpha * 0.85})`;
-    ctx.lineWidth = p.blue ? 3 : 2;
+    ctx.lineWidth = p.blue ? 5 : 3;
     ctx.beginPath();
     ctx.arc(Math.round(p.x), Math.round(p.y), Math.round(p.radius), 0, Math.PI * 2);
     ctx.stroke();
@@ -857,8 +1162,8 @@ export class PixelLightRenderer {
     const imgData = this.imgData!;
 
     const isOut = fireFuel <= 0;
-    const flicker = isOut ? 0 : Math.sin(time * 9.5) * 2.0 + Math.cos(time * 15.2) * 1.2;
-    const fireRadius = Math.max(8, fireRadiusPx + flicker) * 0.5; // half-res units
+    const flicker = isOut ? 0 : Math.sin(time * 9.5) * 4.0 + Math.cos(time * 15.2) * 2.4;
+    const fireRadius = Math.max(16, fireRadiusPx + flicker) * 0.5; // half-res units
 
     const fireR2 = fireRadius * fireRadius;
     const invFireR2 = 1 / Math.max(1, fireR2);
@@ -867,13 +1172,13 @@ export class PixelLightRenderer {
     const hcy = cy * 0.5;
     const halfPlayers = playerLights.map((p) => ({
       x: p.x * 0.5,
-      y: (p.y - 5) * 0.5,
+      y: (p.y - 10) * 0.5,
       r2: (p.radius * 0.5) * (p.radius * 0.5),
       invR2: 1 / Math.max(1, (p.radius * 0.5) * (p.radius * 0.5)),
     }));
 
     const halfPulses = pulses.map((pu) => {
-      const hr = Math.max(4, pu.radius * 0.5);
+      const hr = Math.max(8, pu.radius * 0.5);
       return {
         x: pu.x * 0.5,
         y: pu.y * 0.5,
@@ -961,7 +1266,7 @@ export class PixelLightRenderer {
       mainCtx.fillStyle = blueFlame
         ? `rgba(48, 178, 255, ${warmAlpha + 0.04})`
         : `rgba(255, 130, 35, ${warmAlpha})`;
-      const r = 14 + intensity * 6;
+      const r = 28 + intensity * 12;
       mainCtx.fillRect(Math.round(cx - r), Math.round(cy - r * 0.75), r * 2, Math.round(r * 1.5));
     }
     mainCtx.restore();
@@ -981,25 +1286,25 @@ export function drawCrosshair(
   const isReloading = reloadTimer > 0;
   ctx.fillStyle = isReloading ? '#ffaa44' : '#f7f3e3';
 
-  ctx.fillRect(x - 4, y, 2, 1);
-  ctx.fillRect(x + 3, y, 2, 1);
-  ctx.fillRect(x, y - 4, 1, 2);
-  ctx.fillRect(x, y + 3, 1, 2);
+  ctx.fillRect(x - 8, y - 1, 4, 2);
+  ctx.fillRect(x + 5, y - 1, 4, 2);
+  ctx.fillRect(x - 1, y - 8, 2, 4);
+  ctx.fillRect(x - 1, y + 5, 2, 4);
 
   if (!isReloading) {
     ctx.fillStyle = '#ff5733';
-    ctx.fillRect(x, y, 1, 1);
+    ctx.fillRect(x - 1, y - 1, 2, 2);
   } else {
     const pct = 1 - Math.min(1, reloadTimer / reloadDuration);
     ctx.fillStyle = '#14171f';
-    ctx.fillRect(x - 4, y + 6, 9, 2);
+    ctx.fillRect(x - 9, y + 11, 18, 4);
     ctx.fillStyle = '#ffaa44';
-    ctx.fillRect(x - 4, y + 6, Math.round(9 * pct), 2);
+    ctx.fillRect(x - 9, y + 11, Math.round(18 * pct), 4);
   }
 }
 
 /**
- * Draws faint zombie silhouettes & glowing eyes in darkness for the Scout (+20px vision talent).
+ * Draws faint zombie silhouettes & glowing eyes in darkness for the Scout (+40px vision talent).
  */
 export function drawScoutZombieSense(
   ctx: CanvasRenderingContext2D,
@@ -1024,10 +1329,10 @@ export function drawScoutZombieSense(
     const y = Math.round(z.y);
     // Faint dark silhouette outline + keen glowing eyes in the dark
     ctx.fillStyle = 'rgba(135, 184, 116, 0.25)';
-    ctx.fillRect(x - 4, y - 12, 8, 10);
+    ctx.fillRect(x - 8, y - 24, 16, 20);
     ctx.fillStyle = '#d9ff8c';
-    ctx.fillRect(x - 2, y - 11, 1, 1);
-    ctx.fillRect(x + 1, y - 11, 1, 1);
+    ctx.fillRect(x - 4, y - 22, 2, 2);
+    ctx.fillRect(x + 2, y - 22, 2, 2);
   }
   ctx.restore();
 }

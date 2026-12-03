@@ -110,7 +110,7 @@ export const TALENT_LIST: TalentMeta[] = [
     label: 'Batedor',
     shortTag: 'BATE',
     icon: '👁️',
-    desc: '+10% velocidade e vê zumbis +20 px no escuro',
+    desc: '+10% velocidade e vê zumbis +40 px no escuro',
   },
   {
     id: 'squire',
