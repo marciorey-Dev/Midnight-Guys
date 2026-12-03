@@ -83,7 +83,7 @@ const SACRIFICE_HOLD_DURATION = 1.5;
 const MELEE_STUN_DURATION = 1.0;
 const DARKNESS_DEFEAT_LIMIT = 90.0;
 const CAMPFIRE_GUARD_RADIUS = 112;
-const DEATH_DELAY_SECONDS = 1.3;
+const DEATH_DELAY_SECONDS = 5.0;
 
 const BRANCH_SPAWN_INTERVAL = 14.0;
 const MAX_GROUND_BRANCHES = 5;
@@ -1291,10 +1291,21 @@ export class GameEngine {
     }
 
     if (this.status === 'ROUND_CLEAR') {
-      this.dawnFactor = Math.min(1, this.dawnFactor + clampedDt * 0.85);
-      this.updateParticles(clampedDt);
-      this.updateFloatingTexts(clampedDt);
-      this.updateLightPulses(clampedDt);
+      const slowScale = 0.28;
+      const slowDt = clampedDt * slowScale;
+      this.time += slowDt;
+      this.dawnFactor = Math.min(1, this.dawnFactor + slowDt * 0.85);
+      this.defeatDelayTimer += clampedDt;
+      this.updateParticles(slowDt);
+      this.updateFloatingTexts(slowDt);
+      this.updateLightPulses(slowDt);
+      for (const z of this.zombies) {
+        z.hp = 0;
+      }
+      if (!this.showGameOverOverlay && this.defeatDelayTimer >= DEATH_DELAY_SECONDS) {
+        this.showGameOverOverlay = true;
+        this.pushHud(true);
+      }
       return;
     }
 
@@ -1558,6 +1569,8 @@ export class GameEngine {
 
   private completeRound() {
     this.status = 'ROUND_CLEAR';
+    this.defeatDelayTimer = 0;
+    this.showGameOverOverlay = false;
     if (!this.runRecorded) {
       this.runRecorded = true;
       this.finalizeMatchResults(true);
