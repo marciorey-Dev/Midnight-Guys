@@ -1,9 +1,7 @@
-import { AchievementId, ArenaPreset, ArenaPresetLayout, MetaProgression, RecentRunRecord } from './types';
+import { ArenaPreset, ArenaPresetLayout, PersistedGameData } from './types';
 
 const PRESETS_KEY = 'midnight_guys_arena_presets_v1';
-const RUNS_KEY = 'midnight_guys_recent_runs_v1';
-const META_KEY = 'midnight_guys_meta_v1';
-const MAX_RECENT_RUNS = 25;
+const GAME_DATA_KEY = 'midnight_guys_game_data_v1';
 
 export function loadArenaPresets(): ArenaPreset[] {
   if (typeof window === 'undefined') return [];
@@ -24,7 +22,8 @@ export function loadArenaPresets(): ArenaPreset[] {
 export function saveArenaPreset(
   name: string,
   layout: ArenaPresetLayout,
-  existingId?: string
+  existingId?: string,
+  previewDataUrl?: string
 ): ArenaPreset[] {
   const trimmed = name.trim() || 'Arena Personalizada';
   const current = loadArenaPresets();
@@ -37,6 +36,7 @@ export function saveArenaPreset(
         ...current[idx],
         name: trimmed,
         updatedAt: now,
+        previewDataUrl: previewDataUrl ?? current[idx].previewDataUrl,
         layout: structuredClone(layout),
       };
       persistPresets(current);
@@ -49,6 +49,7 @@ export function saveArenaPreset(
     name: trimmed,
     createdAt: now,
     updatedAt: now,
+    previewDataUrl,
     layout: structuredClone(layout),
   };
   const updated = [preset, ...current];
@@ -71,98 +72,49 @@ function persistPresets(presets: ArenaPreset[]): void {
   }
 }
 
-export function loadRecentRuns(): RecentRunRecord[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(RUNS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (r): r is RecentRunRecord => Boolean(r && typeof r.id === 'string' && typeof r.timestamp === 'number')
-    );
-  } catch {
-    return [];
-  }
-}
-
-export function appendRecentRun(record: Omit<RecentRunRecord, 'id' | 'timestamp'>): RecentRunRecord[] {
-  const now = Date.now();
-  const next: RecentRunRecord = {
-    ...record,
-    id: `run_${now}_${Math.floor(Math.random() * 1000)}`,
-    timestamp: now,
+export function loadPersistedGameData(): PersistedGameData {
+  const fallback: PersistedGameData = {
+    totalMatchesPlayed: 0,
+    totalWins: 0,
+    totalKills: 0,
+    lastPlayedAt: 0,
   };
-  const current = loadRecentRuns();
-  const updated = [next, ...current].slice(0, MAX_RECENT_RUNS);
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(RUNS_KEY, JSON.stringify(updated));
-    } catch {
-      // ignore storage errors
-    }
-  }
-  return updated;
-}
-
-export function clearRecentRuns(): RecentRunRecord[] {
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.removeItem(RUNS_KEY);
-    } catch {
-      // ignore
-    }
-  }
-  return [];
-}
-
-export function loadMetaProgression(): MetaProgression {
-  const fallback: MetaProgression = { totalAshes: 0, unlockedAchievements: {} };
   if (typeof window === 'undefined') return fallback;
   try {
-    const raw = window.localStorage.getItem(META_KEY);
+    const raw = window.localStorage.getItem(GAME_DATA_KEY);
     if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<MetaProgression>;
+    const parsed = JSON.parse(raw) as Partial<PersistedGameData>;
     return {
-      totalAshes: typeof parsed.totalAshes === 'number' && parsed.totalAshes >= 0 ? Math.floor(parsed.totalAshes) : 0,
-      unlockedAchievements:
-        parsed.unlockedAchievements && typeof parsed.unlockedAchievements === 'object'
-          ? parsed.unlockedAchievements
-          : {},
+      totalMatchesPlayed:
+        typeof parsed.totalMatchesPlayed === 'number' && parsed.totalMatchesPlayed >= 0
+          ? parsed.totalMatchesPlayed
+          : 0,
+      totalWins:
+        typeof parsed.totalWins === 'number' && parsed.totalWins >= 0 ? parsed.totalWins : 0,
+      totalKills:
+        typeof parsed.totalKills === 'number' && parsed.totalKills >= 0 ? parsed.totalKills : 0,
+      lastPlayedAt:
+        typeof parsed.lastPlayedAt === 'number' && parsed.lastPlayedAt >= 0 ? parsed.lastPlayedAt : 0,
     };
   } catch {
     return fallback;
   }
 }
 
-export function recordMetaProgression(
-  ashesGained: number,
-  candidateAchievements: AchievementId[]
-): { meta: MetaProgression; newlyUnlocked: AchievementId[] } {
-  const current = loadMetaProgression();
-  const now = Date.now();
-  const newlyUnlocked: AchievementId[] = [];
-  const nextUnlocked = { ...current.unlockedAchievements };
-
-  for (const id of candidateAchievements) {
-    if (!nextUnlocked[id]) {
-      nextUnlocked[id] = now;
-      newlyUnlocked.push(id);
-    }
-  }
-
-  const meta: MetaProgression = {
-    totalAshes: current.totalAshes + Math.max(0, Math.floor(ashesGained)),
-    unlockedAchievements: nextUnlocked,
+export function recordMatchData(won: boolean, kills: number): PersistedGameData {
+  const current = loadPersistedGameData();
+  const next: PersistedGameData = {
+    totalMatchesPlayed: current.totalMatchesPlayed + 1,
+    totalWins: current.totalWins + (won ? 1 : 0),
+    totalKills: current.totalKills + Math.max(0, Math.floor(kills)),
+    lastPlayedAt: Date.now(),
   };
-
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(META_KEY, JSON.stringify(meta));
+      window.localStorage.setItem(GAME_DATA_KEY, JSON.stringify(next));
     } catch {
       // ignore storage errors
     }
   }
-
-  return { meta, newlyUnlocked };
+  return next;
 }

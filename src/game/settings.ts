@@ -1,20 +1,18 @@
 import {
-  AchievementDef,
-  AchievementId,
   EnemyKind,
   GameSettings,
-  ModifierId,
-  ModifierMeta,
+  MatchSetupConfig,
   PlayerColorId,
   PlayerColorTheme,
-  TalentChoice,
-  TalentId,
+  PlayerKeybinds,
 } from './types';
 
 export const PLAYER_COLORS: Record<PlayerColorId, PlayerColorTheme> = {
   red: {
     id: 'red',
-    label: 'Vermelho',
+    name: 'MATEUS',
+    archetype: 'GUARDA',
+    hatStyle: 'cap',
     top: '#d64533',
     front: '#8c261b',
     highlight: '#eb6752',
@@ -25,7 +23,9 @@ export const PLAYER_COLORS: Record<PlayerColorId, PlayerColorTheme> = {
   },
   blue: {
     id: 'blue',
-    label: 'Azul',
+    name: 'LUCAS',
+    archetype: 'VIGIA',
+    hatStyle: 'beanie',
     top: '#3878d6',
     front: '#1e4685',
     highlight: '#5d9af0',
@@ -36,7 +36,9 @@ export const PLAYER_COLORS: Record<PlayerColorId, PlayerColorTheme> = {
   },
   green: {
     id: 'green',
-    label: 'Verde',
+    name: 'CLARA',
+    archetype: 'EXPLORADORA',
+    hatStyle: 'hood',
     top: '#3ca35c',
     front: '#1f6134',
     highlight: '#5bc47b',
@@ -47,142 +49,25 @@ export const PLAYER_COLORS: Record<PlayerColorId, PlayerColorTheme> = {
   },
   gold: {
     id: 'gold',
-    label: 'Amarelo',
+    name: 'BRUNO',
+    archetype: 'LENHADOR',
+    hatStyle: 'ranger',
     top: '#d69b27',
     front: '#875c0f',
     highlight: '#f0b848',
-    hatTop: '#4d443c',
-    hatFront: '#2e2823',
-    hatHighlight: '#6e6257',
+    hatTop: '#544639',
+    hatFront: '#332a22',
+    hatHighlight: '#7a6653',
     uiHex: '#f0b848',
   },
-  purple: {
-    id: 'purple',
-    label: 'Roxo',
-    top: '#8c4ed6',
-    front: '#502685',
-    highlight: '#ab73f0',
-    hatTop: '#3a324d',
-    hatFront: '#231d30',
-    hatHighlight: '#554970',
-    uiHex: '#a56ef0',
-  },
-  cyan: {
-    id: 'cyan',
-    label: 'Ciano',
-    top: '#2ea8b5',
-    front: '#18636b',
-    highlight: '#4ec7d4',
-    hatTop: '#2e4e59',
-    hatFront: '#1b3038',
-    hatHighlight: '#467382',
-    uiHex: '#4ec7d4',
-  },
 };
 
-export const PLAYER_COLOR_LIST: PlayerColorTheme[] = Object.values(PLAYER_COLORS);
-
-export interface TalentMeta {
-  id: TalentId;
-  label: string;
-  shortTag: string;
-  icon: string;
-  desc: string;
-}
-
-export const TALENT_LIST: TalentMeta[] = [
-  {
-    id: 'lumberjack',
-    label: 'Lenhador',
-    shortTag: 'LENH',
-    icon: '🪓',
-    desc: 'Corta 40% mais rápido e carrega até 2 troncos (lento com 2)',
-  },
-  {
-    id: 'igniter',
-    label: 'Acendedor',
-    shortTag: 'ACEN',
-    icon: '🔥',
-    desc: 'Combustível dá +15% de fogo e tocha dura +30%',
-  },
-  {
-    id: 'scout',
-    label: 'Batedor',
-    shortTag: 'BATE',
-    icon: '👁️',
-    desc: '+10% velocidade e vê zumbis +40 px no escuro',
-  },
-  {
-    id: 'squire',
-    label: 'Escudeiro',
-    shortTag: 'ESCU',
-    icon: '🛡️',
-    desc: 'Revive em 1,5s e começa com +1 coração máximo',
-  },
+export const CHARACTER_LIST: PlayerColorTheme[] = [
+  PLAYER_COLORS.red,
+  PLAYER_COLORS.blue,
+  PLAYER_COLORS.green,
+  PLAYER_COLORS.gold,
 ];
-
-export const TALENT_BY_ID: Record<TalentId, TalentMeta> = {
-  lumberjack: TALENT_LIST[0],
-  igniter: TALENT_LIST[1],
-  scout: TALENT_LIST[2],
-  squire: TALENT_LIST[3],
-};
-
-export const TALENT_CHOICES: Array<{ id: TalentChoice; label: string; icon: string }> = [
-  { id: 'random', label: 'Aleatório', icon: '🎲' },
-  ...TALENT_LIST.map((t) => ({ id: t.id, label: t.label, icon: t.icon })),
-];
-
-export const MODIFIERS_LIST: ModifierMeta[] = [
-  {
-    id: 'long_night',
-    label: 'Noite longa',
-    desc: '90s reais por hora de jogo.',
-    ashesBonus: 0.2,
-  },
-  {
-    id: 'fast_zombies',
-    label: 'Zumbis rápidos',
-    desc: '+25% de velocidade dos zumbis.',
-    ashesBonus: 0.2,
-  },
-  {
-    id: 'friendly_fire',
-    label: 'Fogo amigo',
-    desc: 'Ataques diretos machucam aliados.',
-    ashesBonus: 0.25,
-  },
-  {
-    id: 'melee_only',
-    label: 'Só corpo a corpo',
-    desc: 'Sem arco/tiro; apenas machado e tocha.',
-    ashesBonus: 0.35,
-  },
-  {
-    id: 'deep_darkness',
-    label: 'Escuridão profunda',
-    desc: 'Raios de luz reduzidos em 40%.',
-    ashesBonus: 0.25,
-  },
-  {
-    id: 'single_spawn',
-    label: 'Spawn único',
-    desc: 'Apenas 1 portão ativo com hordas enormes.',
-    ashesBonus: 0.2,
-  },
-  {
-    id: 'no_torches',
-    label: 'Sem tochas',
-    desc: 'Tochas não existem; reacenda só com Brasa rara.',
-    ashesBonus: 0.4,
-  },
-];
-
-export const MODIFIER_BY_ID: Record<ModifierId, ModifierMeta> = Object.fromEntries(
-  MODIFIERS_LIST.map((m) => [m.id, m])
-) as Record<ModifierId, ModifierMeta>;
-
-export const MAX_ACTIVE_MODIFIERS = 3;
 
 export const ZOMBIE_SCORE_VALUES: Record<EnemyKind, number> = {
   normal: 10,
@@ -196,132 +81,105 @@ export const ZOMBIE_SCORE_VALUES: Record<EnemyKind, number> = {
   alpha: 300,
 };
 
-export const ACHIEVEMENTS_LIST: AchievementDef[] = [
-  {
-    id: 'pyromaniac',
-    label: 'Pirômano',
-    desc: 'Sobreviver ao amanhecer sem nunca alimentar a fogueira acima do estágio pequeno.',
-    icon: '🔥',
-  },
-  {
-    id: 'in_the_dark',
-    label: 'No escuro',
-    desc: 'Vencer com a fogueira apagada por mais de 2 horas de jogo.',
-    icon: '🌑',
-  },
-  {
-    id: 'necessary_sacrifice',
-    label: 'Sacrifício necessário',
-    desc: 'Salvar a partida jogando um colega na fogueira.',
-    icon: '💙',
-  },
-  {
-    id: 'arrow_collector',
-    label: 'Colecionador de flechas',
-    desc: 'Terminar vitorioso mantendo os 6 disparos iniciais (0 tiros dados).',
-    icon: '🏹',
-  },
-  {
-    id: 'solidarity_wood',
-    label: 'Madeira solidária',
-    desc: 'Entregar 100 unidades de combustível numa partida.',
-    icon: '🪵',
-  },
-  {
-    id: 'no_axe',
-    label: 'Sem machado',
-    desc: 'Vencer sem cortar nenhuma árvore.',
-    icon: '🌲',
-  },
-];
-
-export const ACHIEVEMENT_BY_ID: Record<AchievementId, AchievementDef> = Object.fromEntries(
-  ACHIEVEMENTS_LIST.map((a) => [a.id, a])
-) as Record<AchievementId, AchievementDef>;
-
 export const DURATION_OPTIONS = [3, 6, 9, 12, 15];
 
-const STORAGE_KEY = 'midnight_guys_settings_v6';
+const SETTINGS_STORAGE_KEY = 'midnight_guys_settings_v7';
+const MATCH_SETUP_STORAGE_KEY = 'midnight_guys_match_setup_v1';
+
+export function generateRandomSeed(): string {
+  const num = Math.floor(100000 + Math.random() * 900000);
+  return String(num);
+}
+
+export function hashSeedString(seedText: string): number {
+  const clean = seedText.trim();
+  if (/^\d+$/.test(clean)) {
+    const parsed = parseInt(clean, 10);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed >>> 0;
+  }
+  let h = 2166136261;
+  for (let i = 0; i < clean.length; i++) {
+    h ^= clean.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) || 1;
+}
+
+export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
+  return [
+    {
+      up: 'KeyW',
+      down: 'KeyS',
+      left: 'KeyA',
+      right: 'KeyD',
+      shoot: 'Space',
+      action: 'KeyC',
+      useEmber: 'KeyQ',
+      useTorch: 'KeyE',
+      dropItem: 'KeyX',
+    },
+    {
+      up: 'ArrowUp',
+      down: 'ArrowDown',
+      left: 'ArrowLeft',
+      right: 'ArrowRight',
+      shoot: 'Enter',
+      action: 'ShiftRight',
+      useEmber: 'Slash',
+      useTorch: 'Period',
+      dropItem: 'Comma',
+    },
+    {
+      up: 'KeyI',
+      down: 'KeyK',
+      left: 'KeyJ',
+      right: 'KeyL',
+      shoot: 'KeyO',
+      action: 'KeyU',
+      useEmber: 'KeyP',
+      useTorch: 'KeyM',
+      dropItem: 'KeyN',
+    },
+    {
+      up: 'KeyT',
+      down: 'KeyG',
+      left: 'KeyF',
+      right: 'KeyH',
+      shoot: 'KeyR',
+      action: 'KeyY',
+      useEmber: 'KeyV',
+      useTorch: 'KeyB',
+      dropItem: 'KeyZ',
+    },
+  ];
+}
 
 export function getDefaultSettings(): GameSettings {
   return {
-    playerCount: 2,
     aimMode: 'mouse',
-    durationMinutes: 9,
-    friendlyFire: false,
-    talentsEnabled: true,
-    selectedModifiers: [],
-    players: [
-      {
-        id: 1,
-        colorId: 'red',
-        talent: 'random',
-        keys: {
-          up: 'KeyW',
-          down: 'KeyS',
-          left: 'KeyA',
-          right: 'KeyD',
-          shoot: 'Space',
-          action: 'KeyC',
-          useEmber: 'KeyQ',
-          useTorch: 'KeyE',
-          dropItem: 'KeyX',
-        },
-      },
-      {
-        id: 2,
-        colorId: 'blue',
-        talent: 'random',
-        keys: {
-          up: 'ArrowUp',
-          down: 'ArrowDown',
-          left: 'ArrowLeft',
-          right: 'ArrowRight',
-          shoot: 'Enter',
-          action: 'ShiftRight',
-          useEmber: 'Slash',
-          useTorch: 'Period',
-          dropItem: 'Comma',
-        },
-      },
-      {
-        id: 3,
-        colorId: 'green',
-        talent: 'random',
-        keys: {
-          up: 'KeyI',
-          down: 'KeyK',
-          left: 'KeyJ',
-          right: 'KeyL',
-          shoot: 'KeyO',
-          action: 'KeyU',
-          useEmber: 'KeyP',
-          useTorch: 'KeyM',
-          dropItem: 'KeyN',
-        },
-      },
-      {
-        id: 4,
-        colorId: 'gold',
-        talent: 'random',
-        keys: {
-          up: 'KeyT',
-          down: 'KeyG',
-          left: 'KeyF',
-          right: 'KeyH',
-          shoot: 'KeyR',
-          action: 'KeyY',
-          useEmber: 'KeyV',
-          useTorch: 'KeyB',
-          dropItem: 'KeyZ',
-        },
-      },
-    ],
+    fullscreen: false,
+    sfxVolume: 0.8,
+    musicVolume: 0.55,
+    muted: false,
+    screenShake: true,
+    showFps: false,
+    pixelOutline: false,
+    vsync: true,
+    vibration: true,
+    playerKeys: getDefaultPlayerKeybinds(),
   };
 }
 
-function isValidTalentChoice(val: unknown): val is TalentChoice {
-  return val === 'random' || val === 'lumberjack' || val === 'igniter' || val === 'scout' || val === 'squire';
+export function getDefaultMatchSetup(): MatchSetupConfig {
+  return {
+    mode: 'solo',
+    soloCharacter: 'red',
+    coopPlayerCount: 2,
+    coopCharacters: ['red', 'blue', 'green', 'gold'],
+    friendlyFire: false,
+    durationMinutes: 9,
+    seedText: generateRandomSeed(),
+  };
 }
 
 export function loadSettings(): GameSettings {
@@ -329,60 +187,54 @@ export function loadSettings(): GameSettings {
   if (typeof window === 'undefined') return defaults;
   try {
     const raw =
-      window.localStorage.getItem(STORAGE_KEY) ||
-      window.localStorage.getItem('midnight_guys_settings_v5') ||
-      window.localStorage.getItem('midnight_guys_settings_v4');
+      window.localStorage.getItem(SETTINGS_STORAGE_KEY) ||
+      window.localStorage.getItem('midnight_guys_settings_v6');
     if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<GameSettings>;
-    const playerCount =
-      parsed.playerCount && [1, 2, 3, 4].includes(parsed.playerCount)
-        ? parsed.playerCount
-        : defaults.playerCount;
-    const aimMode =
-      parsed.aimMode === 'mouse' || parsed.aimMode === 'nearest'
-        ? parsed.aimMode
-        : 'mouse';
-    const durationMinutes =
-      typeof parsed.durationMinutes === 'number' && parsed.durationMinutes >= 1 && parsed.durationMinutes <= 30
-        ? parsed.durationMinutes
-        : defaults.durationMinutes;
-    const friendlyFire = typeof parsed.friendlyFire === 'boolean' ? parsed.friendlyFire : defaults.friendlyFire;
-    const talentsEnabled = typeof parsed.talentsEnabled === 'boolean' ? parsed.talentsEnabled : defaults.talentsEnabled;
-    const selectedModifiers: ModifierId[] = Array.isArray(parsed.selectedModifiers)
-      ? parsed.selectedModifiers
-          .filter((id): id is ModifierId => Boolean(MODIFIER_BY_ID[id as ModifierId]))
-          .slice(0, MAX_ACTIVE_MODIFIERS)
-      : [];
+    const parsed = JSON.parse(raw) as Partial<GameSettings> & {
+      players?: Array<{ keys?: Partial<PlayerKeybinds> }>;
+    };
 
-    const players = defaults.players.map((def, idx) => {
-      const saved = parsed.players?.[idx];
+    const defaultKeys = getDefaultPlayerKeybinds();
+    const rawKeysSource = Array.isArray(parsed.playerKeys)
+      ? parsed.playerKeys
+      : Array.isArray(parsed.players)
+        ? parsed.players.map((p) => p?.keys)
+        : [];
+
+    const playerKeys = defaultKeys.map((def, idx) => {
+      const saved = rawKeysSource[idx];
       if (!saved) return def;
       return {
-        id: def.id,
-        colorId: saved.colorId && PLAYER_COLORS[saved.colorId] ? saved.colorId : def.colorId,
-        talent: isValidTalentChoice(saved.talent) ? saved.talent : def.talent,
-        keys: {
-          up: saved.keys?.up || def.keys.up,
-          down: saved.keys?.down || def.keys.down,
-          left: saved.keys?.left || def.keys.left,
-          right: saved.keys?.right || def.keys.right,
-          shoot: saved.keys?.shoot || def.keys.shoot,
-          action: saved.keys?.action || def.keys.action,
-          useEmber: saved.keys?.useEmber || def.keys.useEmber,
-          useTorch: saved.keys?.useTorch || def.keys.useTorch,
-          dropItem: saved.keys?.dropItem || def.keys.dropItem,
-        },
+        up: saved.up || def.up,
+        down: saved.down || def.down,
+        left: saved.left || def.left,
+        right: saved.right || def.right,
+        shoot: saved.shoot || def.shoot,
+        action: saved.action || def.action,
+        useEmber: saved.useEmber || def.useEmber,
+        useTorch: saved.useTorch || def.useTorch,
+        dropItem: saved.dropItem || def.dropItem,
       };
     });
 
     return {
-      playerCount,
-      aimMode,
-      durationMinutes,
-      friendlyFire,
-      talentsEnabled,
-      selectedModifiers,
-      players,
+      aimMode: parsed.aimMode === 'mouse' || parsed.aimMode === 'nearest' ? parsed.aimMode : defaults.aimMode,
+      fullscreen: typeof parsed.fullscreen === 'boolean' ? parsed.fullscreen : defaults.fullscreen,
+      sfxVolume:
+        typeof parsed.sfxVolume === 'number' && parsed.sfxVolume >= 0 && parsed.sfxVolume <= 1
+          ? parsed.sfxVolume
+          : defaults.sfxVolume,
+      musicVolume:
+        typeof parsed.musicVolume === 'number' && parsed.musicVolume >= 0 && parsed.musicVolume <= 1
+          ? parsed.musicVolume
+          : defaults.musicVolume,
+      muted: typeof parsed.muted === 'boolean' ? parsed.muted : defaults.muted,
+      screenShake: typeof parsed.screenShake === 'boolean' ? parsed.screenShake : defaults.screenShake,
+      showFps: typeof parsed.showFps === 'boolean' ? parsed.showFps : defaults.showFps,
+      pixelOutline: typeof parsed.pixelOutline === 'boolean' ? parsed.pixelOutline : defaults.pixelOutline,
+      vsync: typeof parsed.vsync === 'boolean' ? parsed.vsync : defaults.vsync,
+      vibration: typeof parsed.vibration === 'boolean' ? parsed.vibration : defaults.vibration,
+      playerKeys,
     };
   } catch {
     return defaults;
@@ -392,7 +244,73 @@ export function loadSettings(): GameSettings {
 export function saveSettings(settings: GameSettings): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function isValidCharId(val: unknown): val is PlayerColorId {
+  return val === 'red' || val === 'blue' || val === 'green' || val === 'gold';
+}
+
+export function loadMatchSetup(): MatchSetupConfig {
+  const defaults = getDefaultMatchSetup();
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = window.localStorage.getItem(MATCH_SETUP_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<MatchSetupConfig>;
+
+    const coopChars: [PlayerColorId, PlayerColorId, PlayerColorId, PlayerColorId] = [
+      'red',
+      'blue',
+      'green',
+      'gold',
+    ];
+    if (Array.isArray(parsed.coopCharacters)) {
+      const used = new Set<PlayerColorId>();
+      const allIds: PlayerColorId[] = ['red', 'blue', 'green', 'gold'];
+      for (let i = 0; i < 4; i++) {
+        const candidate = parsed.coopCharacters[i];
+        if (isValidCharId(candidate) && !used.has(candidate)) {
+          coopChars[i] = candidate;
+          used.add(candidate);
+        } else {
+          const nextAvail = allIds.find((c) => !used.has(c)) ?? 'red';
+          coopChars[i] = nextAvail;
+          used.add(nextAvail);
+        }
+      }
+    }
+
+    return {
+      mode: parsed.mode === 'coop' ? 'coop' : 'solo',
+      soloCharacter: isValidCharId(parsed.soloCharacter) ? parsed.soloCharacter : defaults.soloCharacter,
+      coopPlayerCount:
+        parsed.coopPlayerCount === 2 || parsed.coopPlayerCount === 3 || parsed.coopPlayerCount === 4
+          ? parsed.coopPlayerCount
+          : defaults.coopPlayerCount,
+      coopCharacters: coopChars,
+      friendlyFire: typeof parsed.friendlyFire === 'boolean' ? parsed.friendlyFire : defaults.friendlyFire,
+      durationMinutes:
+        typeof parsed.durationMinutes === 'number' && DURATION_OPTIONS.includes(parsed.durationMinutes)
+          ? parsed.durationMinutes
+          : defaults.durationMinutes,
+      seedText:
+        typeof parsed.seedText === 'string' && parsed.seedText.trim().length > 0
+          ? parsed.seedText.trim()
+          : generateRandomSeed(),
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveMatchSetup(setup: MatchSetupConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(MATCH_SETUP_STORAGE_KEY, JSON.stringify(setup));
   } catch {
     // ignore storage errors
   }
@@ -403,10 +321,10 @@ export function formatKeyCode(code: string): string {
   if (code.startsWith('Digit')) return code.slice(5);
   if (code.startsWith('Numpad')) return `NUM${code.slice(6)}`;
   const map: Record<string, string> = {
-    ArrowUp: '↑',
-    ArrowDown: '↓',
-    ArrowLeft: '←',
-    ArrowRight: '→',
+    ArrowUp: 'CIMA',
+    ArrowDown: 'BAIXO',
+    ArrowLeft: 'ESQ',
+    ArrowRight: 'DIR',
     Space: 'ESPAÇO',
     Enter: 'ENTER',
     ShiftLeft: 'L-SHIFT',

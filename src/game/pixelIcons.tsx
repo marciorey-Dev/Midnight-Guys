@@ -1,0 +1,267 @@
+import { useEffect, useRef } from 'react';
+import { drawCharacterPreview, drawEditorToolIcon } from './sprites';
+import { EditorTool, PlayerColorId } from './types';
+
+export function PixelHeart({ filled, small = false }: { filled: boolean; small?: boolean }) {
+  return (
+    <svg
+      width={small ? 13 : 18}
+      height={small ? 12 : 16}
+      viewBox="0 0 9 8"
+      className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      <path
+        d="M1 0h2v1h1v1h1V1h1V0h2v1h1v3H8v1H7v1H6v1H5v1H4V7H3V6H2V5H1V4H0V1h1V0z"
+        fill={filled ? '#1a0a0c' : '#12151e'}
+      />
+      {filled ? (
+        <>
+          <path d="M1 1h2v1h1v1h1V2h1V1h2v3H7v1H6v1H5v1H4V6H3V5H2V4H1V1z" fill="#d9383a" />
+          <rect x="2" y="2" width="1" height="1" fill="#ff9494" />
+        </>
+      ) : (
+        <path d="M1 1h2v1h1v1h1V2h1V1h2v3H7v1H6v1H5v1H4V6H3V5H2V4H1V1z" fill="#2a3040" />
+      )}
+    </svg>
+  );
+}
+
+export function PixelFlame({ level }: { level: number }) {
+  const hot = level >= 4;
+  const low = level <= 2;
+  return (
+    <svg
+      width="16"
+      height="18"
+      viewBox="0 0 8 9"
+      className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      <path
+        d="M4 0h1v2h1v1h1v2h1v2H7v1H6v1H2V8H1V7H0V5h1V3h1V2h1V1h1V0z"
+        fill={low ? '#a63317' : '#e05319'}
+      />
+      <path d="M3 3h2v1h1v3H5v1H3V7H2V4h1V3z" fill={low ? '#e06c24' : '#ffa726'} />
+      {!low && <rect x="3" y="5" width="2" height="2" fill={hot ? '#fff7ad' : '#ffe066'} />}
+    </svg>
+  );
+}
+
+export function PixelLogIcon({ small = false }: { small?: boolean }) {
+  return (
+    <svg
+      width={small ? 11 : 14}
+      height={small ? 9 : 12}
+      viewBox="0 0 7 6"
+      className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      <rect x="0" y="1" width="7" height="4" fill="#4a2813" />
+      <rect x="0" y="1" width="5" height="2" fill="#8c532b" />
+      <rect x="5" y="1" width="2" height="3" fill="#e0b379" />
+    </svg>
+  );
+}
+
+export function PixelEmberIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 6 6" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="1" y="1" width="4" height="4" fill="#ff771c" />
+      <rect x="2" y="2" width="2" height="2" fill="#fff099" />
+    </svg>
+  );
+}
+
+export function PixelTorchIcon() {
+  return (
+    <svg width="10" height="12" viewBox="0 0 5 7" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="2" y="3" width="1" height="4" fill="#8a5129" />
+      <rect x="1" y="1" width="3" height="2" fill="#ff771c" />
+      <rect x="2" y="1" width="1" height="1" fill="#fff099" />
+    </svg>
+  );
+}
+
+export function PixelSkullIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 6 6" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="1" y="0" width="4" height="4" fill="#cfc8b0" />
+      <rect x="2" y="4" width="2" height="2" fill="#9e9782" />
+      <rect x="1" y="2" width="1" height="1" fill="#181c26" />
+      <rect x="4" y="2" width="1" height="1" fill="#181c26" />
+    </svg>
+  );
+}
+
+export function PixelPlayIcon({ size = 10 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 6 7" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="0" y="0" width="2" height="7" fill="currentColor" />
+      <rect x="2" y="1" width="2" height="5" fill="currentColor" />
+      <rect x="4" y="2" width="2" height="3" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PixelTrashIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 9" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="2" y="0" width="4" height="1" fill="currentColor" />
+      <rect x="0" y="1" width="8" height="1" fill="currentColor" />
+      <rect x="1" y="2" width="6" height="7" fill="currentColor" />
+      <rect x="2" y="3" width="1" height="5" fill="#26181c" />
+      <rect x="5" y="3" width="1" height="5" fill="#26181c" />
+    </svg>
+  );
+}
+
+export function PixelSaveIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <path d="M0 0h6l2 2v6H0V0z" fill="currentColor" />
+      <rect x="2" y="0" width="3" height="3" fill="#181c26" />
+      <rect x="3" y="0" width="1" height="2" fill="currentColor" />
+      <rect x="2" y="5" width="4" height="3" fill="#181c26" />
+    </svg>
+  );
+}
+
+export function PixelDiceIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="0" y="0" width="8" height="8" fill="currentColor" />
+      <rect x="1" y="1" width="6" height="6" fill="#142119" />
+      <rect x="2" y="2" width="1" height="1" fill="currentColor" />
+      <rect x="5" y="2" width="1" height="1" fill="currentColor" />
+      <rect x="3" y="3" width="2" height="2" fill="currentColor" />
+      <rect x="2" y="5" width="1" height="1" fill="currentColor" />
+      <rect x="5" y="5" width="1" height="1" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PixelFolderIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 7" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="0" y="0" width="3" height="1" fill="currentColor" />
+      <rect x="0" y="1" width="8" height="6" fill="currentColor" />
+      <rect x="1" y="2" width="6" height="1" fill="#181c26" />
+    </svg>
+  );
+}
+
+export function PixelUndoIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="2" y="1" width="1" height="3" fill="currentColor" />
+      <rect x="1" y="2" width="6" height="1" fill="currentColor" />
+      <rect x="0" y="2" width="1" height="1" fill="currentColor" />
+      <rect x="6" y="3" width="1" height="3" fill="currentColor" />
+      <rect x="2" y="5" width="5" height="1" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PixelRedoIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="5" y="1" width="1" height="3" fill="currentColor" />
+      <rect x="1" y="2" width="6" height="1" fill="currentColor" />
+      <rect x="7" y="2" width="1" height="1" fill="currentColor" />
+      <rect x="1" y="3" width="1" height="3" fill="currentColor" />
+      <rect x="1" y="5" width="5" height="1" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PixelCopyIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="1" y="0" width="5" height="5" fill="#9fa6b8" />
+      <rect x="2" y="1" width="3" height="3" fill="#181c26" />
+      <rect x="3" y="3" width="4" height="5" fill="currentColor" />
+      <rect x="4" y="4" width="2" height="3" fill="#181c26" />
+    </svg>
+  );
+}
+
+export function PixelArrow({ dir }: { dir: 'up' | 'down' | 'left' | 'right' }) {
+  return (
+    <svg width="10" height="10" viewBox="0 0 5 5" shapeRendering="crispEdges" aria-hidden="true">
+      {dir === 'up' && (
+        <>
+          <rect x="2" y="1" width="1" height="1" fill="currentColor" />
+          <rect x="1" y="2" width="3" height="1" fill="currentColor" />
+          <rect x="0" y="3" width="5" height="1" fill="currentColor" />
+        </>
+      )}
+      {dir === 'down' && (
+        <>
+          <rect x="0" y="1" width="5" height="1" fill="currentColor" />
+          <rect x="1" y="2" width="3" height="1" fill="currentColor" />
+          <rect x="2" y="3" width="1" height="1" fill="currentColor" />
+        </>
+      )}
+      {dir === 'left' && (
+        <>
+          <rect x="1" y="2" width="1" height="1" fill="currentColor" />
+          <rect x="2" y="1" width="1" height="3" fill="currentColor" />
+          <rect x="3" y="0" width="1" height="5" fill="currentColor" />
+        </>
+      )}
+      {dir === 'right' && (
+        <>
+          <rect x="1" y="0" width="1" height="5" fill="currentColor" />
+          <rect x="2" y="1" width="1" height="3" fill="currentColor" />
+          <rect x="3" y="2" width="1" height="1" fill="currentColor" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+export function CharacterPortrait({ colorId }: { colorId: PlayerColorId }) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    drawCharacterPreview(ctx, colorId, canvas.width, canvas.height);
+  }, [colorId]);
+
+  return (
+    <canvas
+      ref={ref}
+      width={36}
+      height={40}
+      className="pixel-canvas w-[60px] h-[68px]"
+      aria-hidden="true"
+    />
+  );
+}
+
+export function EditorSpritePreview({ tool }: { tool: EditorTool }) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    drawEditorToolIcon(ctx, tool, canvas.width);
+  }, [tool]);
+
+  return (
+    <canvas
+      ref={ref}
+      width={40}
+      height={40}
+      className="pixel-canvas w-[38px] h-[38px]"
+      aria-hidden="true"
+    />
+  );
+}

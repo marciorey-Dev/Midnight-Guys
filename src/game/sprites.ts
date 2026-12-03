@@ -1,5 +1,5 @@
 import { PLAYER_COLORS } from './settings';
-import { Bullet, DropItem, LightPulse, Obstacle, Particle, Player, Zombie } from './types';
+import { ArenaPresetLayout, Bullet, DropItem, EditorTool, LightPulse, Obstacle, Particle, Player, PlayerColorId, Zombie } from './types';
 
 // Ordered 4x4 Bayer dithering matrix normalized 0..15
 const BAYER_4X4 = [
@@ -64,15 +64,27 @@ let cachedBaseGround: {
   width: number;
   height: number;
   seed: number;
+  campfireX: number;
+  campfireY: number;
   canvas: HTMLCanvasElement;
 } | null = null;
 
-function buildBaseTerrainCanvas(width: number, height: number, seed: number): HTMLCanvasElement {
+function buildBaseTerrainCanvas(
+  width: number,
+  height: number,
+  seed: number,
+  campfireX: number,
+  campfireY: number
+): HTMLCanvasElement {
+  const rcx = Math.round(campfireX);
+  const rcy = Math.round(campfireY);
   if (
     cachedBaseGround &&
     cachedBaseGround.width === width &&
     cachedBaseGround.height === height &&
-    cachedBaseGround.seed === seed
+    cachedBaseGround.seed === seed &&
+    cachedBaseGround.campfireX === rcx &&
+    cachedBaseGround.campfireY === rcy
   ) {
     return cachedBaseGround.canvas;
   }
@@ -100,8 +112,8 @@ function buildBaseTerrainCanvas(width: number, height: number, seed: number): HT
   const cForest4 = hexToAbgr('#213320');
   const cMoss = hexToAbgr('#263d23');
 
-  const cx = Math.floor(width / 2);
-  const cy = Math.floor(height / 2);
+  const cx = rcx;
+  const cy = rcy;
 
   // Fill 2x2 pixel tiles directly in Uint32Array for crisp texture and instant generation
   for (let y = 0; y < height; y += 2) {
@@ -154,26 +166,23 @@ function buildBaseTerrainCanvas(width: number, height: number, seed: number): HT
       const n = hash2d(x >> 2, y >> 2, seed + 77);
 
       if (dist > 68 && n > 0.935) {
-        // Grass tuft
         ctx.fillStyle = '#2d4928';
         ctx.fillRect(x, y - 2, 2, 3);
         ctx.fillStyle = '#3b5e34';
         ctx.fillRect(x + 2, y - 1, 1, 2);
       } else if (dist > 40 && dist < 165 && n < 0.028) {
-        // Pebble cluster
         ctx.fillStyle = '#534c46';
         ctx.fillRect(x, y, 3, 2);
         ctx.fillStyle = '#6c645c';
         ctx.fillRect(x, y, 2, 1);
       } else if (dist > 95 && n > 0.49 && n < 0.505) {
-        // Dry pine needle / twig speck
         ctx.fillStyle = '#4f3724';
         ctx.fillRect(x, y, 4, 1);
       }
     }
   }
 
-  cachedBaseGround = { width, height, seed, canvas };
+  cachedBaseGround = { width, height, seed, campfireX: rcx, campfireY: rcy, canvas };
   return canvas;
 }
 
@@ -184,9 +193,11 @@ export function buildGroundCanvas(
   width: number,
   height: number,
   obstacles: Obstacle[],
-  seed = 1
+  seed = 1,
+  campfireX = Math.floor(width / 2),
+  campfireY = Math.floor(height / 2)
 ): HTMLCanvasElement {
-  const base = buildBaseTerrainCanvas(width, height, seed);
+  const base = buildBaseTerrainCanvas(width, height, seed, campfireX, campfireY);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -730,21 +741,34 @@ export function drawPlayer(
   ctx.fillRect(x - 7, y - 22 - bodyBob, 1, 4);
   ctx.fillRect(x + 6, y - 22 - bodyBob, 1, 4);
 
-  // Camper Cap with visor brim & emblem
-  drawVoxel(
-    ctx,
-    x - 7,
-    y - 26 - bodyBob,
-    14,
-    9,
-    4,
-    theme.hatTop,
-    theme.hatFront,
-    theme.hatHighlight
-  );
-  if (!facingUp) {
-    // Cap visor brim
-    drawVoxel(ctx, x - 5, y - 23 - bodyBob, 10, 3, 2, theme.hatFront, '#1b211a', theme.hatTop);
+  // Headgear styled per character type
+  if (theme.hatStyle === 'beanie') {
+    drawVoxel(ctx, x - 6, y - 27 - bodyBob, 12, 8, 5, theme.hatTop, theme.hatFront, theme.hatHighlight);
+    drawVoxel(ctx, x - 7, y - 24 - bodyBob, 14, 4, 2, theme.hatHighlight, theme.hatFront);
+    drawVoxel(ctx, x - 2, y - 31 - bodyBob, 4, 3, 2, theme.highlight, theme.hatTop);
+  } else if (theme.hatStyle === 'hood') {
+    drawVoxel(ctx, x - 8, y - 26 - bodyBob, 16, 10, 5, theme.hatTop, theme.hatFront, theme.hatHighlight);
+    ctx.fillStyle = theme.hatFront;
+    ctx.fillRect(x - 8, y - 22 - bodyBob, 2, 7);
+    ctx.fillRect(x + 6, y - 22 - bodyBob, 2, 7);
+  } else if (theme.hatStyle === 'ranger') {
+    drawVoxel(ctx, x - 9, y - 24 - bodyBob, 18, 10, 2, theme.hatFront, '#1b1612', theme.hatTop);
+    drawVoxel(ctx, x - 5, y - 28 - bodyBob, 10, 7, 4, theme.hatTop, theme.hatFront, theme.hatHighlight);
+  } else {
+    drawVoxel(
+      ctx,
+      x - 7,
+      y - 26 - bodyBob,
+      14,
+      9,
+      4,
+      theme.hatTop,
+      theme.hatFront,
+      theme.hatHighlight
+    );
+    if (!facingUp) {
+      drawVoxel(ctx, x - 5, y - 23 - bodyBob, 10, 3, 2, theme.hatFront, '#1b211a', theme.hatTop);
+    }
   }
 
   // Eyes tracking aim direction
@@ -834,9 +858,9 @@ export function drawPlayer(
     ctx.font = 'bold 9px "Press Start 2P", monospace';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#090b10';
-    ctx.fillText(`J${player.id}`, x + 1, tagY + 1);
+    ctx.fillText(`P${player.id}`, x + 1, tagY + 1);
     ctx.fillStyle = theme.uiHex;
-    ctx.fillText(`J${player.id}`, x, tagY);
+    ctx.fillText(`P${player.id}`, x, tagY);
   }
 
   // Reload bar
@@ -889,21 +913,32 @@ function drawAxe(
 ) {
   ctx.save();
   ctx.translate(px, py);
-  const swingOffset = Math.sin(swingTimer * 18) * 0.85;
-  ctx.rotate(angle + swingOffset);
+  const flip = Math.cos(angle) < 0 ? -1 : 1;
+  ctx.rotate(angle);
+  ctx.scale(1, flip);
+
+  // Progress 0 (cocked back at -Y) -> 1 (swung down into impact at +Y)
+  const progress = 1 - Math.min(1, swingTimer / 0.22);
+  const swingOffset = -0.95 + Math.sin(Math.min(1, progress * 1.15) * (Math.PI * 0.65)) * 1.85;
+  ctx.rotate(swingOffset);
 
   // Wooden axe handle
   ctx.fillStyle = '#8a5129';
-  ctx.fillRect(4, -2, 16, 4);
+  ctx.fillRect(4, -2, 17, 4);
   ctx.fillStyle = '#5c3317';
-  ctx.fillRect(4, 1, 16, 1);
-  // Steel axe head
+  ctx.fillRect(4, 1, 17, 1);
+
+  // Steel axe head: flat poll on -Y, curved sharp cutting edge facing +Y (impact direction)
+  ctx.fillStyle = '#6f7c91';
+  ctx.fillRect(15, -3, 5, 4);
   ctx.fillStyle = '#9aa8bd';
-  ctx.fillRect(15, -7, 6, 9);
+  ctx.fillRect(15, 1, 6, 5);
   ctx.fillStyle = '#d4dfed';
-  ctx.fillRect(17, -7, 4, 8);
+  ctx.fillRect(16, 3, 6, 4);
+  // Razor edge highlight facing the swing/impact (+Y)
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(20, -6, 2, 6);
+  ctx.fillRect(17, 7, 5, 2);
+  ctx.fillRect(21, 3, 2, 5);
 
   ctx.restore();
 }
@@ -1304,35 +1339,267 @@ export function drawCrosshair(
 }
 
 /**
- * Draws faint zombie silhouettes & glowing eyes in darkness for the Scout (+40px vision talent).
+ * Renders a crisp pixel-art character portrait for the 4 vertical character bars.
  */
-export function drawScoutZombieSense(
+export function drawCharacterPreview(
   ctx: CanvasRenderingContext2D,
-  zombies: Zombie[],
-  scoutLights: Array<{ x: number; y: number; senseRadius: number }>
+  colorId: PlayerColorId,
+  width: number,
+  height: number
 ) {
-  if (scoutLights.length === 0 || zombies.length === 0) return;
-  ctx.save();
-  for (const z of zombies) {
-    if (z.hp <= 0 || z.emergeTimer > 0) continue;
-    let sensed = false;
-    for (const s of scoutLights) {
-      const dx = z.x - s.x;
-      const dy = z.y - s.y;
-      if (dx * dx + dy * dy <= s.senseRadius * s.senseRadius) {
-        sensed = true;
-        break;
-      }
-    }
-    if (!sensed) continue;
-    const x = Math.round(z.x);
-    const y = Math.round(z.y);
-    // Faint dark silhouette outline + keen glowing eyes in the dark
-    ctx.fillStyle = 'rgba(135, 184, 116, 0.25)';
-    ctx.fillRect(x - 8, y - 24, 16, 20);
-    ctx.fillStyle = '#d9ff8c';
-    ctx.fillRect(x - 4, y - 22, 2, 2);
-    ctx.fillRect(x + 2, y - 22, 2, 2);
+  ctx.clearRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = false;
+  const mockPlayer: Player = {
+    id: 1,
+    colorId,
+    x: width / 2,
+    y: height - 8,
+    vx: 0,
+    vy: 0,
+    knockVx: 0,
+    knockVy: 0,
+    stunTimer: 0,
+    hp: 5,
+    maxHp: 5,
+    alive: true,
+    downed: false,
+    eliminated: false,
+    reviveProgress: 0,
+    sacrificeProgress: 0,
+    carryingPlayerId: null,
+    carriedByPlayerId: null,
+    aimAngle: 0.2,
+    lastMoveAngle: 0,
+    reloadTimer: 0,
+    reloadDuration: 1,
+    invulnTimer: 0,
+    walkPhase: 0,
+    recoilOffset: 0,
+    carriedBranches: 0,
+    carriedTrunks: 0,
+    pocketEmbers: 0,
+    pocketTorches: 0,
+    torchActive: false,
+    torchTimer: 0,
+    torchAttackCooldown: 0,
+    torchSwingTimer: 0,
+    rekindleProgress: 0,
+    axeSwingTimer: 0,
+    meleeHitCooldown: 0,
+    chopTickTimer: 0,
+    feedFrames: 0,
+    woodpileCooldown: 0,
+    lastFriendlyHitByPlayerId: null,
+    score: 0,
+    kills: 0,
+    fuelDelivered: 0,
+    treesChopped: 0,
+    revives: 0,
+    rekindles: 0,
+    downedCount: 0,
+    friendlyFireKills: 0,
+    friendlyFireDamage: 0,
+    sacrificedTeammates: 0,
+    idleNearFireSeconds: 0,
+  };
+  drawPlayer(ctx, mockPlayer, 0, false);
+}
+
+/**
+ * Draws the real pixel/voxel sprite inside a 40x40 editor palette square.
+ */
+export function drawEditorToolIcon(
+  ctx: CanvasRenderingContext2D,
+  tool: EditorTool,
+  size: number
+) {
+  ctx.clearRect(0, 0, size, size);
+  ctx.imageSmoothingEnabled = false;
+  const cx = Math.round(size / 2);
+  const cy = Math.round(size / 2);
+
+  if (tool === 'select') {
+    // Crisp pixel cursor arrow
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(cx - 8, cy - 10, 4, 18);
+    ctx.fillRect(cx - 4, cy - 8, 4, 14);
+    ctx.fillRect(cx, cy - 4, 4, 10);
+    ctx.fillRect(cx + 4, cy, 4, 5);
+    ctx.fillStyle = '#ffcf70';
+    ctx.fillRect(cx - 6, cy - 8, 2, 14);
+    ctx.fillRect(cx - 4, cy - 6, 2, 10);
+    ctx.fillRect(cx - 2, cy - 4, 2, 8);
+    ctx.fillRect(cx, cy - 2, 3, 5);
+    ctx.fillRect(cx + 3, cy, 3, 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(cx - 6, cy - 8, 2, 2);
+    return;
   }
-  ctx.restore();
+
+  if (tool === 'campfire') {
+    drawCampfire(ctx, cx, cy + 5, 100, 0.3, false);
+    return;
+  }
+  if (tool === 'woodpile') {
+    drawWoodpile(ctx, cx, cy + 8, 60);
+    return;
+  }
+  if (tool === 'player') {
+    drawCharacterPreview(ctx, 'red', size, size + 2);
+    return;
+  }
+  if (tool === 'zombie_spawn') {
+    ctx.strokeStyle = '#e05248';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(cx - 11, cy - 11, 22, 22);
+    ctx.fillStyle = '#5c181d';
+    ctx.fillRect(cx - 9, cy - 9, 18, 18);
+    ctx.font = 'bold 11px "Press Start 2P", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffd4d4';
+    ctx.fillText('Z', cx, cy + 5);
+    return;
+  }
+  if (tool === 'gnawer') {
+    drawZombie(
+      ctx,
+      {
+        id: 0,
+        kind: 'gnawer',
+        x: cx,
+        y: cy + 8,
+        vx: 1,
+        vy: 0,
+        hp: 2,
+        speed: 76,
+        walkPhase: 0,
+        hitFlash: 0,
+        knockX: 0,
+        knockY: 0,
+        variant: 0,
+        burnTimer: 0,
+        burnTickTimer: 0,
+        burnDamage: 1,
+        repelTimer: 0,
+        repelOriginX: 0,
+        repelOriginY: 0,
+        stolenFuel: 0,
+        emergeTimer: 0,
+        lastHitByPlayerId: null,
+      },
+      0
+    );
+    return;
+  }
+  if (tool === 'pine') {
+    ctx.save();
+    ctx.translate(cx, cy + 16);
+    ctx.scale(0.76, 0.76);
+    drawObstacle(ctx, { x: 0, y: 0, radius: 18, kind: 'pine', variant: 0 });
+    ctx.restore();
+    return;
+  }
+  if (tool === 'rock') {
+    drawObstacle(ctx, { x: cx, y: cy + 6, radius: 14, kind: 'rock', variant: 0 });
+    return;
+  }
+  if (tool === 'stump') {
+    drawObstacle(ctx, { x: cx, y: cy + 6, radius: 10, kind: 'stump', variant: 0 });
+    return;
+  }
+  if (tool === 'bush') {
+    drawObstacle(ctx, { x: cx, y: cy + 7, radius: 12, kind: 'bush', variant: 0 });
+    return;
+  }
+  if (tool === 'branch' || tool === 'trunk' || tool === 'ember' || tool === 'torch') {
+    drawDropItem(
+      ctx,
+      { id: 0, x: cx, y: cy + 6, kind: tool, bobPhase: 0, life: 99 },
+      0
+    );
+  }
+}
+
+/**
+ * Generates a miniature screenshot Data URL for a saved ArenaPresetLayout.
+ */
+export function renderArenaThumbnail(
+  layout: ArenaPresetLayout,
+  arenaWidth = 960,
+  arenaHeight = 540
+): string {
+  if (typeof document === 'undefined') return '';
+  const scale = layout.arenaWidth ? arenaWidth / layout.arenaWidth : 2;
+  const cx = layout.campfire.x * scale;
+  const cy = layout.campfire.y * scale;
+  const obstacles: Obstacle[] = (layout.obstacles || []).map((o) => ({
+    ...o,
+    x: o.x * scale,
+    y: o.y * scale,
+    radius: o.radius * scale,
+  }));
+
+  const fullCanvas = document.createElement('canvas');
+  fullCanvas.width = arenaWidth;
+  fullCanvas.height = arenaHeight;
+  const fctx = fullCanvas.getContext('2d')!;
+  fctx.imageSmoothingEnabled = false;
+
+  const ground = buildGroundCanvas(arenaWidth, arenaHeight, obstacles, layout.mapSeed || 1, cx, cy);
+  fctx.drawImage(ground, 0, 0);
+
+  for (const it of layout.items || []) {
+    drawDropItem(
+      fctx,
+      { id: 1, x: it.x * scale, y: it.y * scale, kind: it.kind, bobPhase: 0, life: 99 },
+      0
+    );
+  }
+
+  type Entry = { y: number; draw: () => void };
+  const list: Entry[] = [
+    { y: cy, draw: () => drawCampfire(fctx, cx, cy, 100, 0.2, false) },
+    ...obstacles.map((obs) => ({ y: obs.y, draw: () => drawObstacle(fctx, obs) })),
+  ];
+  if (layout.woodpile) {
+    const wx = layout.woodpile.x * scale;
+    const wy = layout.woodpile.y * scale;
+    list.push({ y: wy, draw: () => drawWoodpile(fctx, wx, wy, 40) });
+  }
+  for (const ps of layout.playerSpawns || []) {
+    list.push({
+      y: ps.y * scale,
+      draw: () => {
+        fctx.fillStyle = '#ffaa33';
+        fctx.fillRect(Math.round(ps.x * scale) - 9, Math.round(ps.y * scale) - 9, 18, 18);
+      },
+    });
+  }
+  for (const zs of layout.zombieSpawns || []) {
+    list.push({
+      y: zs.y * scale,
+      draw: () => {
+        fctx.fillStyle = '#e05248';
+        fctx.fillRect(Math.round(zs.x * scale) - 10, Math.round(zs.y * scale) - 10, 20, 20);
+      },
+    });
+  }
+
+  list.sort((a, b) => a.y - b.y);
+  for (const e of list) e.draw();
+
+  // Subtle dark night vignette around edges
+  const grad = fctx.createRadialGradient(cx, cy, 90, cx, cy, arenaWidth * 0.65);
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(1, 'rgba(4,6,10,0.68)');
+  fctx.fillStyle = grad;
+  fctx.fillRect(0, 0, arenaWidth, arenaHeight);
+
+  const thumb = document.createElement('canvas');
+  thumb.width = 240;
+  thumb.height = 135;
+  const tctx = thumb.getContext('2d')!;
+  tctx.imageSmoothingEnabled = false;
+  tctx.drawImage(fullCanvas, 0, 0, thumb.width, thumb.height);
+  return thumb.toDataURL('image/jpeg', 0.82);
 }
