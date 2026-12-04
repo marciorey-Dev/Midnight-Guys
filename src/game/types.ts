@@ -1,3 +1,7 @@
+import { WeaponId } from './weapons';
+
+export type { WeaponId } from './weapons';
+
 export type GameStatus = 'TITLE' | 'EDITOR' | 'PLAYING' | 'PAUSED' | 'ROUND_CLEAR' | 'GAME_OVER';
 
 export type AimMode = 'mouse' | 'nearest';
@@ -47,7 +51,8 @@ export type EditorTool =
   | 'branch'
   | 'trunk'
   | 'ember'
-  | 'torch';
+  | 'torch'
+  | 'weapon_drop';
 
 export type FireStageId =
   | 'extinguished'
@@ -70,6 +75,12 @@ export interface PlacedZombieUnit {
   y: number;
 }
 
+export interface PlacedWeaponDrop {
+  weaponId: WeaponId;
+  x: number;
+  y: number;
+}
+
 export interface ArenaPresetLayout {
   campfire: { x: number; y: number };
   woodpiles: Array<{ x: number; y: number }>;
@@ -80,6 +91,7 @@ export interface ArenaPresetLayout {
   placedZombies?: PlacedZombieUnit[];
   obstacles: Obstacle[];
   items: Array<{ kind: DropKind; x: number; y: number }>;
+  weaponDrops?: PlacedWeaponDrop[];
   mapSeed: number;
   seedText?: string;
   arenaWidth?: number;
@@ -184,6 +196,8 @@ export interface MatchSetupConfig {
   spawnTrunks: boolean;
   spawnTreeDrops: boolean;
   modifiers?: MatchModifierId[];
+  soloWeapon?: WeaponId;
+  coopWeapons?: [WeaponId, WeaponId, WeaponId, WeaponId];
 }
 
 export interface PersistedGameData {
@@ -245,6 +259,15 @@ export interface Player {
   friendlyFireDamage: number;
   sacrificedTeammates: number;
   idleNearFireSeconds: number;
+  // Prepared weapon loadout & state (two-hand system: primary Axe + secondary Armory weapon)
+  primaryWeapon: 'axe' | null;
+  secondaryWeapon: WeaponId | null;
+  weaponChargeTimer: number;
+  spearThrustTimer: number;
+  chainsawHeatTimer: number;
+  chainsawOverheatTimer: number;
+  nailgunBurstRemaining: number;
+  nailgunBurstTick: number;
 }
 
 export type EnemyKind =
@@ -320,6 +343,12 @@ export interface Zombie {
   attackCooldown?: number;
   specialTimer?: number;
   targetFire?: boolean;
+  pinnedTimer?: number;
+  nailHits?: number;
+  interruptTimer?: number;
+  alertTargetX?: number;
+  alertTargetY?: number;
+  alertTimer?: number;
 }
 
 export interface Bullet {
@@ -331,6 +360,39 @@ export interface Bullet {
   vx: number;
   vy: number;
   life: number;
+  weaponId?: WeaponId;
+  damage?: number;
+  pierceLeft?: number;
+  hitZombieIds?: number[];
+  isExplosive?: boolean;
+  isFlare?: boolean;
+  isNail?: boolean;
+  isBolt?: boolean;
+  isPellet?: boolean;
+  isInterrupt?: boolean;
+  ricochetsLeft?: number;
+  ricochetVisitedIds?: number[];
+}
+
+export interface GroundWeaponDrop {
+  id: number;
+  weaponId: WeaponId;
+  x: number;
+  y: number;
+  bobPhase: number;
+  life: number | null; // null = never despawns (exclusive weapons)
+  ignorePlayerId?: number;
+  ignoreTimer?: number;
+}
+
+export interface GroundFireHazard {
+  id: number;
+  ownerPlayerId: number | null;
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  tickTimer: number;
 }
 
 export interface AcidSpit {

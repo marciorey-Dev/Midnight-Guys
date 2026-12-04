@@ -427,6 +427,127 @@ class SoundEngine {
     osc.start(now);
     osc.stop(now + 0.14);
   }
+
+  public playBowShoot() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    // Soft bowstring twang + arrow whoosh (silent to zombies)
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.exponentialRampToValueAtTime(115, now + 0.12);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.002, now + 0.13);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  public playCrossbowShoot() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    // Crisp mechanical latch snap + heavy bolt launch
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.exponentialRampToValueAtTime(125, now + 0.09);
+    gain.gain.setValueAtTime(0.13, now);
+    gain.gain.exponentialRampToValueAtTime(0.003, now + 0.1);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  public playBoltPin() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(660, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.08);
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.002, now + 0.09);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  public playShotgunShoot() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    // Heavy wide buckshot blast
+    const bufferSize = Math.floor(ctx.sampleRate * 0.22);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.5);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1600, now);
+    filter.frequency.exponentialRampToValueAtTime(140, now + 0.22);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.008, now + 0.22);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(out);
+    noise.start(now);
+
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(125, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.16);
+    oscGain.gain.setValueAtTime(0.24, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.005, now + 0.16);
+    osc.connect(oscGain);
+    oscGain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  public playSpearThrust() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(110, now + 0.11);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.004, now + 0.12);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
 }
 
 export const soundEngine = new SoundEngine();

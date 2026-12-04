@@ -21,6 +21,7 @@ import {
   PixelTorchIcon,
   PixelTrashIcon,
   PixelUndoIcon,
+  WeaponIconPreview,
 } from './game/pixelIcons';
 import {
   ConnectedGamepadInfo,
@@ -57,7 +58,13 @@ import {
   PlayerColorId,
   PlayerInputMode,
   PlayerKeybinds,
+  WeaponId,
 } from './game/types';
+import {
+  getImplementedBuildWeapons,
+  getReadyArmoryWeapons,
+  getWeaponDefinition,
+} from './game/weapons';
 import { getImplementedBuildZombies } from './game/zombies';
 import { ControllerDiagram, KeyboardDiagram } from './game/InputDiagrams';
 import { focusDefaultInActiveScope, moveSpatialFocus } from './game/uiNav';
@@ -122,6 +129,7 @@ const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string 
   { tool: 'trunk', shortLabel: 'Tronco', label: 'Tronco (+30 lenha)' },
   { tool: 'ember', shortLabel: 'Brasa', label: 'Brasa Rara (+15)' },
   { tool: 'torch', shortLabel: 'Tocha', label: 'Tocha Portátil' },
+  { tool: 'weapon_drop', shortLabel: 'Armas', label: 'Colocar Arma no Chão' },
 ];
 
 function PresetThumbnail({ preset }: { preset: ArenaPreset }) {
@@ -168,7 +176,11 @@ export default function App() {
   const [activeEditorTool, setActiveEditorTool] = useState<EditorTool>('select');
   const [selectedEditorZombieKind, setSelectedEditorZombieKind] = useState<EnemyKind>('normal');
   const [selectedEditorSpawnKinds, setSelectedEditorSpawnKinds] = useState<EnemyKind[]>([]);
+  const [selectedEditorWeaponId, setSelectedEditorWeaponId] = useState<WeaponId>('starter');
+  const [showWeaponPicker, setShowWeaponPicker] = useState(false);
   const implementedBuildZombies = useMemo(() => getImplementedBuildZombies(), []);
+  const implementedBuildWeapons = useMemo(() => getImplementedBuildWeapons(), []);
+  const readyArmoryWeapons = useMemo(() => getReadyArmoryWeapons(), []);
 
   const [seedCopied, setSeedCopied] = useState(false);
   const [setupSeedNote, setSetupSeedNote] = useState<string | null>(null);
@@ -267,6 +279,12 @@ export default function App() {
       engineRef.current.activeEditorSpawnKinds = selectedEditorSpawnKinds;
     }
   }, [selectedEditorSpawnKinds]);
+
+  useEffect(() => {
+    if (engineRef.current) {
+      engineRef.current.activeEditorWeaponId = selectedEditorWeaponId;
+    }
+  }, [selectedEditorWeaponId]);
 
   useEffect(() => {
     if (settings.fullscreen) {
@@ -921,6 +939,7 @@ export default function App() {
   const openMatchSetup = (mode: 'solo' | 'coop' | 'custom') => {
     setScenarioNotice(false);
     setSetupSeedNote(null);
+    setShowWeaponPicker(false);
     setActiveCoopSlot(0);
     if (mode === 'solo' || mode === 'coop') {
       setMatchSetup((prev) => ({
@@ -930,6 +949,20 @@ export default function App() {
       }));
     }
     setSetupModalMode(mode);
+  };
+
+  const handleSelectWeapon = (weaponId: WeaponId) => {
+    if (matchSetup.mode === 'solo') {
+      setMatchSetup((prev) => ({ ...prev, soloWeapon: weaponId }));
+      return;
+    }
+    setMatchSetup((prev) => {
+      const base: [WeaponId, WeaponId, WeaponId, WeaponId] = prev.coopWeapons
+        ? [...prev.coopWeapons]
+        : ['starter', 'starter', 'starter', 'starter'];
+      base[activeCoopSlot] = weaponId;
+      return { ...prev, coopWeapons: base };
+    });
   };
 
   const handleSelectCharacter = (charId: PlayerColorId) => {
@@ -1110,6 +1143,7 @@ export default function App() {
                     <EditorSpritePreview
                       tool={t.tool}
                       zombieKind={t.tool === 'zombie_unit' ? selectedEditorZombieKind : undefined}
+                      weaponId={t.tool === 'weapon_drop' ? selectedEditorWeaponId : undefined}
                     />
                     <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
                       {t.shortLabel}
@@ -1200,6 +1234,41 @@ export default function App() {
                         </div>
                         <span className="font-pixel-ui text-[7px] text-[#858d9e] shrink-0">
                           {def.hp ?? '—'}HP · {def.speedDesignPx ?? '—'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {activeEditorTool === 'weapon_drop' && (
+              <div className="bg-[#0e1118] border border-[#3a2e22] p-2 flex flex-col gap-1.5">
+                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">
+                  ESCOLHER ARMA (CHÃO)
+                </span>
+                <div className="flex flex-col gap-1">
+                  {implementedBuildWeapons.map((def) => {
+                    const active = selectedEditorWeaponId === def.id;
+                    return (
+                      <button
+                        key={def.id}
+                        type="button"
+                        onClick={() => setSelectedEditorWeaponId(def.id)}
+                        className={`px-1.5 py-1 border flex items-center justify-between gap-1.5 cursor-pointer text-left ${
+                          active
+                            ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                            : 'bg-[#151923] border-[#262c3d] text-[#b8b2a2] hover:border-[#556182] hover:text-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="w-6 h-5 shrink-0 flex items-center justify-center">
+                            <WeaponIconPreview weaponId={def.id} size={24} />
+                          </div>
+                          <span className="font-pixel-ui text-[8px] truncate">{def.name}</span>
+                        </div>
+                        <span className="font-pixel-ui text-[7px] text-[#858d9e] shrink-0">
+                          {def.damage}D · {def.reloadSeconds.toFixed(1)}s
                         </span>
                       </button>
                     );
@@ -2200,6 +2269,94 @@ export default function App() {
                   })}
                 </div>
               </div>
+
+              {/* Armory Weapon Selector Button (shows crisp icon of chosen & ready weapons) */}
+              {(() => {
+                const activeWeaponId: WeaponId =
+                  matchSetup.mode === 'coop'
+                    ? matchSetup.coopWeapons?.[activeCoopSlot] ?? 'starter'
+                    : matchSetup.soloWeapon ?? 'starter';
+                const activeWeaponDef = getWeaponDefinition(activeWeaponId);
+                return (
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-pixel-ui text-[10px] text-[#ffcf70]">
+                        {matchSetup.mode === 'coop'
+                          ? `ARMA (ARMAZÉM · P${activeCoopSlot + 1})`
+                          : 'ARMA (ARMAZÉM)'}
+                      </span>
+                      <span className="font-pixel-ui text-[8px] text-[#8d94a6]">
+                        {readyArmoryWeapons.length}{' '}
+                        {readyArmoryWeapons.length === 1 ? 'pronta' : 'prontas'}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowWeaponPicker((prev) => !prev)}
+                      className={`ui-focusable py-2 px-3 border-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                        showWeaponPicker
+                          ? 'bg-[#202638] border-[#ffcf70] text-white'
+                          : 'bg-[#12151e] border-[#32384b] text-[#ded6c3] hover:border-[#5b6685] hover:text-white'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-10 h-7 bg-[#0b0d14] border border-[#2a3040] flex items-center justify-center shrink-0">
+                          <WeaponIconPreview weaponId={activeWeaponId} size={32} />
+                        </div>
+                        <div className="flex flex-col items-start gap-0.5 min-w-0">
+                          <span className="font-pixel-display text-[10px] text-[#fff8e7] truncate">
+                            {activeWeaponDef.name}
+                          </span>
+                          <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate">
+                            Dano {activeWeaponDef.damageNote ?? activeWeaponDef.damage} · Recarga{' '}
+                            {activeWeaponDef.reloadSeconds.toFixed(1)}s
+                          </span>
+                        </div>
+                      </div>
+
+                      <span className="px-2 py-1 bg-[#1b202e] border border-[#3a435c] font-pixel-ui text-[8px] text-[#ffcf70] shrink-0">
+                        {showWeaponPicker ? 'FECHAR' : 'ESCOLHER'}
+                      </span>
+                    </button>
+
+                    {showWeaponPicker && (
+                      <div className="bg-[#0e1017] border-2 border-[#2a3040] p-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {readyArmoryWeapons.map((w) => {
+                          const selected = activeWeaponId === w.id;
+                          return (
+                            <button
+                              key={w.id}
+                              type="button"
+                              onClick={() => {
+                                handleSelectWeapon(w.id);
+                                setShowWeaponPicker(false);
+                              }}
+                              className={`ui-focusable p-2 border-2 flex items-center gap-2 cursor-pointer text-left transition-colors ${
+                                selected
+                                  ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                                  : 'bg-[#141822] border-[#2c3345] text-[#cfc8b8] hover:border-[#6e7ba0] hover:text-white'
+                              }`}
+                            >
+                              <div className="w-9 h-6 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
+                                <WeaponIconPreview weaponId={w.id} size={28} />
+                              </div>
+                              <div className="flex flex-col min-w-0">
+                                <span className="font-pixel-display text-[8px] truncate">
+                                  {w.name}
+                                </span>
+                                <span className="font-pixel-ui text-[7px] text-[#8d94a6] truncate">
+                                  {w.damage}D · {w.reloadSeconds.toFixed(1)}s
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Scenario Selector (Placeholder non-functional) + Duration */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

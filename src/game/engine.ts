@@ -17,6 +17,7 @@ import {
   drawCrosshair,
   drawDropItem,
   drawFloatingIcon,
+  drawGroundWeapon,
   drawLightPulses,
   drawObstacle,
   drawParticle,
@@ -41,6 +42,8 @@ import {
   FloatingText,
   GameSettings,
   GameStatus,
+  GroundFireHazard,
+  GroundWeaponDrop,
   HudSnapshot,
   LightPulse,
   MatchAward,
@@ -48,13 +51,26 @@ import {
   NightPhaseId,
   Obstacle,
   Particle,
+  PlacedWeaponDrop,
   PlacedZombieUnit,
   Player,
   PlayerColorId,
   PlayerMatchSummary,
+  WeaponId,
   Zombie,
   ZombieSpawnNode,
 } from './types';
+import {
+  canWeaponChopTrees,
+  getWeaponDefinition,
+  isValidWeaponId,
+  WEAPON_AUTO_AIM_RANGE_CANVAS_PX,
+  WEAPON_DROP_RECOLLECT_DELAY_SECONDS,
+  WEAPON_FRIENDLY_FIRE_EXTRA_DAMAGE,
+  WEAPON_FRIENDLY_FIRE_STUN_SECONDS,
+  WEAPON_HANDOFF_RADIUS_CANVAS_PX,
+  WEAPON_PROJECTILE_SPEED_CANVAS_PX,
+} from './weapons';
 import {
   ARENA_RENDER_SCALE,
   FAST_ZOMBIES_SPEED_MULTIPLIER,
@@ -208,6 +224,7 @@ interface EditorSnapshot {
   placedZombies: PlacedZombieUnit[];
   obstacles: Obstacle[];
   items: Array<{ kind: DropKind; x: number; y: number }>;
+  weaponDrops: PlacedWeaponDrop[];
   seedText: string;
   mapSeed: number;
 }
@@ -228,6 +245,8 @@ export class GameEngine {
   private bullets: Bullet[] = [];
   private acidSpits: AcidSpit[] = [];
   private items: DropItem[] = [];
+  private groundWeapons: GroundWeaponDrop[] = [];
+  private groundFireHazards: GroundFireHazard[] = [];
   private particles: Particle[] = [];
   private boneDebris: BoneDebris[] = [];
   private obstacles: Obstacle[] = [];
@@ -269,6 +288,8 @@ export class GameEngine {
   private branchSpawnTimer = 9.0;
   private rareEmberTimer = 38.0;
   private torchSpawnTimer = 28.0;
+  private bowSpawnTimer = 24.0;
+  private spearSpawnTimer = 32.0;
   private completedHordes = 0;
   private waveBreakTimer = 0;
   private currentWaveHordeIndex = 0;
@@ -293,6 +314,7 @@ export class GameEngine {
   public editorPlacedZombies: PlacedZombieUnit[] = [];
   public editorObstacles: Obstacle[] = [];
   public editorItems: Array<{ kind: DropKind; x: number; y: number }> = [];
+  public editorWeaponDrops: PlacedWeaponDrop[] = [];
   private activeZombieSpawnIndex = 0;
 
   private editorUndoStack: EditorSnapshot[] = [];
@@ -302,7 +324,16 @@ export class GameEngine {
 
   // Dragging state for editor
   private draggedEntity: {
-    type: 'campfire' | 'woodpile' | 'player' | 'zombieSpawn' | 'gnawer' | 'placedZombie' | 'obstacle' | 'item';
+    type:
+      | 'campfire'
+      | 'woodpile'
+      | 'player'
+      | 'zombieSpawn'
+      | 'gnawer'
+      | 'placedZombie'
+      | 'obstacle'
+      | 'item'
+      | 'weaponDrop';
     index: number;
   } | null = null;
 
@@ -322,6 +353,7 @@ export class GameEngine {
   public activeEditorTool: EditorTool = 'select';
   public activeEditorZombieKind: EnemyKind = 'normal';
   public activeEditorSpawnKinds: EnemyKind[] = [];
+  public activeEditorWeaponId: WeaponId = 'starter';
   public editorPointerOver = false;
 
   private onHudUpdate: (hud: HudSnapshot) => void;
@@ -391,6 +423,7 @@ export class GameEngine {
       placedZombies: this.editorPlacedZombies.map((pz) => ({ ...pz })),
       obstacles: this.editorObstacles.map((o) => ({ ...o })),
       items: this.editorItems.map((it) => ({ ...it })),
+      weaponDrops: this.editorWeaponDrops.map((wd) => ({ ...wd })),
       seedText: this.seedText,
       mapSeed: this.mapSeed,
     };
@@ -412,6 +445,7 @@ export class GameEngine {
     this.editorPlacedZombies = (snap.placedZombies || []).map((pz) => ({ ...pz }));
     this.editorObstacles = snap.obstacles.map((o) => ({ ...o }));
     this.editorItems = snap.items.map((it) => ({ ...it }));
+    this.editorWeaponDrops = (snap.weaponDrops || []).map((wd) => ({ ...wd }));
     this.seedText = snap.seedText;
     this.mapSeed = snap.mapSeed;
     this.buildArenaFromEditor();
@@ -477,6 +511,7 @@ export class GameEngine {
       placedZombies: this.editorPlacedZombies.map((pz) => ({ ...pz })),
       obstacles: this.editorObstacles.map((o) => ({ ...o })),
       items: this.editorItems.map((it) => ({ ...it })),
+      weaponDrops: this.editorWeaponDrops.map((wd) => ({ ...wd })),
       mapSeed: this.mapSeed,
       seedText: this.seedText,
       arenaWidth: this.width,
@@ -523,6 +558,13 @@ export class GameEngine {
       radius: o.radius * scale,
     }));
     this.editorItems = (l.items || []).map((it) => ({ ...it, x: it.x * scale, y: it.y * scale }));
+    this.editorWeaponDrops = (l.weaponDrops || [])
+      .filter((wd) => isValidWeaponId(wd.weaponId))
+      .map((wd) => ({
+        weaponId: wd.weaponId,
+        x: wd.x * scale,
+        y: wd.y * scale,
+      }));
     this.buildArenaFromEditor();
   }
 
@@ -673,6 +715,7 @@ export class GameEngine {
       }
     }
     this.editorItems = proceduralItems;
+    this.editorWeaponDrops = [];
 
     this.buildArenaFromEditor();
     this.pushHud(true);
@@ -692,6 +735,7 @@ export class GameEngine {
     this.editorPlacedZombies = [];
     this.editorObstacles = [];
     this.editorItems = [];
+    this.editorWeaponDrops = [];
     this.buildArenaFromEditor();
     this.pushHud(true);
   }
@@ -742,6 +786,8 @@ export class GameEngine {
       this.editorItems.push({ kind: 'ember', x: nx, y: ny });
     } else if (tool === 'torch') {
       this.editorItems.push({ kind: 'torch', x: nx, y: ny });
+    } else if (tool === 'weapon_drop') {
+      this.editorWeaponDrops.push({ weaponId: this.activeEditorWeaponId, x: nx, y: ny });
     }
     this.buildArenaFromEditor();
     this.pushHud(true);
@@ -753,6 +799,13 @@ export class GameEngine {
       this.pushEditorUndoSnapshot();
       this.editorWoodpiles.splice(woodIdx, 1);
       this.buildArenaFromEditor();
+      this.pushHud(true);
+      return;
+    }
+    const weaponIdx = this.editorWeaponDrops.findIndex((w) => Math.hypot(w.x - x, w.y - y) < 36);
+    if (weaponIdx >= 0) {
+      this.pushEditorUndoSnapshot();
+      this.editorWeaponDrops.splice(weaponIdx, 1);
       this.pushHud(true);
       return;
     }
@@ -852,6 +905,12 @@ export class GameEngine {
         return pick('obstacle', i);
       }
     }
+    for (let i = 0; i < this.editorWeaponDrops.length; i++) {
+      const wd = this.editorWeaponDrops[i];
+      if (Math.hypot(wd.x - x, wd.y - y) < 32) {
+        return pick('weaponDrop', i);
+      }
+    }
     for (let i = 0; i < this.editorItems.length; i++) {
       const it = this.editorItems[i];
       if (Math.hypot(it.x - x, it.y - y) < 32) {
@@ -910,6 +969,12 @@ export class GameEngine {
         o.x = nx;
         o.y = ny;
         this.buildArenaFromEditor();
+      }
+    } else if (this.draggedEntity.type === 'weaponDrop') {
+      const wd = this.editorWeaponDrops[this.draggedEntity.index];
+      if (wd) {
+        wd.x = nx;
+        wd.y = ny;
       }
     } else if (this.draggedEntity.type === 'item') {
       const it = this.editorItems[this.draggedEntity.index];
@@ -1104,6 +1169,22 @@ export class GameEngine {
       life: 55,
     }));
 
+    const meleeOnly = this.isMeleeOnlyModifierActive();
+    this.groundWeapons = this.editorWeaponDrops
+      .filter((wd) => !(meleeOnly && getWeaponDefinition(wd.weaponId).removedByMeleeOnly))
+      .map((wd) => {
+        const def = getWeaponDefinition(wd.weaponId);
+        return {
+          id: this.nextEntityId++,
+          weaponId: wd.weaponId,
+          x: wd.x,
+          y: wd.y,
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: def.neverDespawnsOnGround ? null : rollItemDespawnSeconds(this.matchRng),
+        };
+      });
+    this.groundFireHazards = [];
+
     this.roundElapsed = 0;
     this.dawnFactor = 0;
     this.fireFuel = MAX_FIRE_FUEL;
@@ -1130,6 +1211,8 @@ export class GameEngine {
     this.branchSpawnTimer = 8.0;
     this.rareEmberTimer = 36.0;
     this.torchSpawnTimer = 26.0;
+    this.bowSpawnTimer = 24.0;
+    this.spearSpawnTimer = 32.0;
     this.screenShake = 0;
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
@@ -1147,6 +1230,19 @@ export class GameEngine {
     y: number
   ): Player {
     const maxHp = PLAYER_MAX_HP;
+    const slotIdx = Math.max(0, id - 1);
+    const requestedWeapon: WeaponId =
+      this.activePlayerCount > 1
+        ? this.lastMatchSetup.coopWeapons?.[slotIdx] ?? 'starter'
+        : this.lastMatchSetup.soloWeapon ?? 'starter';
+    const chosenWeapon: WeaponId | null =
+      this.isMeleeOnlyModifierActive() && getWeaponDefinition(requestedWeapon).removedByMeleeOnly
+        ? null
+        : requestedWeapon;
+    const initialReload = chosenWeapon
+      ? getWeaponDefinition(chosenWeapon).reloadSeconds
+      : getWeaponDefinition('axe').reloadSeconds;
+
     return {
       id,
       colorId,
@@ -1169,7 +1265,7 @@ export class GameEngine {
       aimAngle: -Math.PI / 2,
       lastMoveAngle: -Math.PI / 2,
       reloadTimer: 0,
-      reloadDuration: 1.0,
+      reloadDuration: initialReload,
       invulnTimer: 0,
       walkPhase: 0,
       recoilOffset: 0,
@@ -1199,6 +1295,14 @@ export class GameEngine {
       friendlyFireDamage: 0,
       sacrificedTeammates: 0,
       idleNearFireSeconds: 0,
+      primaryWeapon: 'axe',
+      secondaryWeapon: chosenWeapon,
+      weaponChargeTimer: 0,
+      spearThrustTimer: 0,
+      chainsawHeatTimer: 0,
+      chainsawOverheatTimer: 0,
+      nailgunBurstRemaining: 0,
+      nailgunBurstTick: 0,
     };
   }
 
@@ -1217,6 +1321,8 @@ export class GameEngine {
     this.bullets = [];
     this.acidSpits = [];
     this.items = [];
+    this.groundWeapons = [];
+    this.groundFireHazards = [];
     this.floatingTexts = [];
     this.lightPulses = [];
     this.dawnFactor = 0;
@@ -1983,6 +2089,7 @@ export class GameEngine {
       if (p.recoilOffset > 0) p.recoilOffset = Math.max(0, p.recoilOffset - dt * 32);
       if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
       if (p.axeSwingTimer > 0) p.axeSwingTimer = Math.max(0, p.axeSwingTimer - dt);
+      if (p.spearThrustTimer > 0) p.spearThrustTimer = Math.max(0, p.spearThrustTimer - dt);
 
       p.knockVx *= Math.pow(0.01, dt);
       p.knockVy *= Math.pow(0.01, dt);
@@ -1996,6 +2103,7 @@ export class GameEngine {
         this.resolveSolidCollisions(p, 10, true);
         p.sacrificeProgress = 0;
         p.rekindleProgress = 0;
+        p.weaponChargeTimer = 0;
         continue;
       }
 
@@ -2240,14 +2348,39 @@ export class GameEngine {
         (allowKeyboard && this.keys.has(keysCfg.shoot)) ||
         (i === 0 && allowKeyboard && this.mouseDown && (!isCoop || !otherPlayersNeedKeyboard || this.isTouchMode));
 
-      if (
-        wantShoot &&
+      const activeSecWeapon = p.secondaryWeapon;
+      const canUsePrimaryWeapon =
         !isCarryingHeavy &&
         p.axeSwingTimer <= 0 &&
         p.torchSwingTimer <= 0 &&
-        p.reloadTimer <= 0
-      ) {
-        this.fireWeapon(p);
+        p.spearThrustTimer <= 0;
+
+      if (activeSecWeapon === null || activeSecWeapon === 'axe') {
+        p.weaponChargeTimer = 0;
+        if (wantShoot && canUsePrimaryWeapon && p.meleeHitCooldown <= 0) {
+          this.swingAxeMelee(p);
+        }
+      } else if (activeSecWeapon === 'spear') {
+        p.weaponChargeTimer = 0;
+        if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
+          this.triggerSpearThrust(p);
+        }
+      } else if (activeSecWeapon === 'bow') {
+        if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
+          const chargeNeeded = getWeaponDefinition('bow').chargeSeconds ?? 0.35;
+          p.weaponChargeTimer += dt;
+          if (p.weaponChargeTimer >= chargeNeeded) {
+            p.weaponChargeTimer = 0;
+            this.fireWeapon(p);
+          }
+        } else {
+          p.weaponChargeTimer = 0;
+        }
+      } else {
+        p.weaponChargeTimer = 0;
+        if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
+          this.fireWeapon(p);
+        }
       }
     }
   }
@@ -2563,23 +2696,195 @@ export class GameEngine {
     this.pushHud(true);
   }
 
+  private triggerSpearThrust(p: Player) {
+    soundEngine.unlock();
+    const def = getWeaponDefinition('spear');
+    p.reloadDuration = def.reloadSeconds;
+    p.reloadTimer = def.reloadSeconds;
+    p.spearThrustTimer = 0.22;
+
+    soundEngine.playSpearThrust();
+    const pSlotIdx = this.players.indexOf(p);
+    if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 50, 0.22, 0.14);
+
+    this.performPreparedSpearThrust(p);
+
+    const cos = Math.cos(p.aimAngle);
+    const sin = Math.sin(p.aimAngle);
+    for (let i = 0; i < 6; i++) {
+      const dist = 24 + i * 8;
+      this.particles.push({
+        x: p.x + cos * dist + (Math.random() - 0.5) * 8,
+        y: p.y - 10 + sin * dist + (Math.random() - 0.5) * 8,
+        z: 4,
+        vx: cos * (95 + i * 15),
+        vy: sin * (95 + i * 15),
+        vz: 10 + Math.random() * 12,
+        color: i % 2 === 0 ? '#e6f0ff' : '#9fb6d1',
+        size: 2,
+        life: 0.18,
+        maxLife: 0.18,
+        kind: 'spark',
+      });
+    }
+  }
+
   private fireWeapon(p: Player) {
     soundEngine.unlock();
-    soundEngine.playShot();
+    const weaponId: WeaponId = p.secondaryWeapon ?? 'starter';
+    const def = getWeaponDefinition(weaponId);
 
-    p.reloadTimer = p.reloadDuration;
-    p.recoilOffset = 6.4;
+    p.reloadDuration = def.reloadSeconds;
+    p.reloadTimer = def.reloadSeconds;
     const pSlotIdx = this.players.indexOf(p);
+
+    const gunOriginY = p.y - 14;
+    const muzzleDist = weaponId === 'bow' || weaponId === 'crossbow' ? 22 : 24;
+    const mx = p.x + Math.cos(p.aimAngle) * muzzleDist;
+    const my = gunOriginY + Math.sin(p.aimAngle) * muzzleDist;
+    const bulletSpeed = WEAPON_PROJECTILE_SPEED_CANVAS_PX;
+
+    if (weaponId === 'bow') {
+      soundEngine.playBowShoot();
+      p.recoilOffset = 3.2;
+      if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 35, 0.14, 0.06);
+
+      this.bullets.push({
+        ownerPlayerId: p.id,
+        x: mx,
+        y: my,
+        prevX: mx,
+        prevY: my,
+        vx: Math.cos(p.aimAngle) * bulletSpeed,
+        vy: Math.sin(p.aimAngle) * bulletSpeed,
+        life: SHOOT_MAX_RANGE / bulletSpeed,
+        weaponId: 'bow',
+        damage: def.damage,
+      });
+
+      for (let i = 0; i < 3; i++) {
+        const spread = p.aimAngle + Math.PI + (Math.random() - 0.5) * 0.65;
+        const spd = 35 + Math.random() * 55;
+        this.particles.push({
+          x: mx,
+          y: my,
+          z: 2,
+          vx: Math.cos(spread) * spd,
+          vy: Math.sin(spread) * spd,
+          vz: 12 + Math.random() * 14,
+          color: '#e2ecff',
+          size: 2,
+          life: 0.14,
+          maxLife: 0.14,
+          kind: 'spark',
+        });
+      }
+      return;
+    }
+
+    if (weaponId === 'crossbow') {
+      soundEngine.playCrossbowShoot();
+      p.recoilOffset = 6.0;
+      this.applyPreparedWeaponRecoil(p, 'crossbow');
+      if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 70, 0.28, 0.18);
+      if (this.settings.screenShake) {
+        this.screenShake = Math.max(this.screenShake, 2.5);
+      }
+
+      this.bullets.push({
+        ownerPlayerId: p.id,
+        x: mx,
+        y: my,
+        prevX: mx,
+        prevY: my,
+        vx: Math.cos(p.aimAngle) * bulletSpeed,
+        vy: Math.sin(p.aimAngle) * bulletSpeed,
+        life: SHOOT_MAX_RANGE / bulletSpeed,
+        weaponId: 'crossbow',
+        isBolt: true,
+        damage: def.damage,
+      });
+
+      for (let i = 0; i < 4; i++) {
+        const spread = p.aimAngle + (Math.random() - 0.5) * 0.5;
+        const spd = 45 + Math.random() * 75;
+        this.particles.push({
+          x: mx,
+          y: my,
+          z: 2,
+          vx: Math.cos(spread) * spd,
+          vy: Math.sin(spread) * spd,
+          vz: 10 + Math.random() * 16,
+          color: i % 2 === 0 ? '#9be8b4' : '#dbe6f5',
+          size: 2,
+          life: 0.15,
+          maxLife: 0.15,
+          kind: 'spark',
+        });
+      }
+      return;
+    }
+
+    if (weaponId === 'shotgun') {
+      soundEngine.playShotgunShoot();
+      p.recoilOffset = 9.2;
+      this.applyPreparedWeaponRecoil(p, 'shotgun');
+      if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 120, 0.45, 0.55);
+      if (this.settings.screenShake) {
+        this.screenShake = Math.max(this.screenShake, 8.0);
+      }
+
+      const spreadAngles = this.getPreparedShotgunSpreadAngles(
+        p.aimAngle,
+        def.pellets ?? 3,
+        def.spreadConeDeg ?? 35
+      );
+      const shotgunRange = SHOOT_MAX_RANGE * 0.62;
+      for (const ang of spreadAngles) {
+        this.bullets.push({
+          ownerPlayerId: p.id,
+          x: mx,
+          y: my,
+          prevX: mx,
+          prevY: my,
+          vx: Math.cos(ang) * bulletSpeed,
+          vy: Math.sin(ang) * bulletSpeed,
+          life: shotgunRange / bulletSpeed,
+          weaponId: 'shotgun',
+          isPellet: true,
+          damage: def.damage,
+        });
+      }
+
+      this.attractNearbyZombiesOnGunshot(p.x, p.y, 'shotgun');
+
+      const coneRad = ((def.spreadConeDeg ?? 35) * Math.PI) / 180;
+      for (let i = 0; i < 12; i++) {
+        const spread = p.aimAngle + (Math.random() - 0.5) * coneRad * 1.15;
+        const spd = 90 + Math.random() * 170;
+        this.particles.push({
+          x: mx,
+          y: my,
+          z: 2,
+          vx: Math.cos(spread) * spd,
+          vy: Math.sin(spread) * spd,
+          vz: Math.random() * 28,
+          color: i < 4 ? '#fff4b0' : i < 9 ? '#ff9329' : '#c9d1de',
+          size: i < 4 ? 4 : 2,
+          life: 0.16 + Math.random() * 0.09,
+          maxLife: 0.25,
+          kind: i < 9 ? 'muzzle' : 'smoke',
+        });
+      }
+      return;
+    }
+
+    soundEngine.playShot();
+    p.recoilOffset = 6.4;
     if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 55, 0.22, 0.12);
     if (this.settings.screenShake) {
       this.screenShake = Math.max(this.screenShake, 4.0);
     }
-
-    const gunOriginY = p.y - 14;
-    const muzzleDist = 24;
-    const mx = p.x + Math.cos(p.aimAngle) * muzzleDist;
-    const my = gunOriginY + Math.sin(p.aimAngle) * muzzleDist;
-    const bulletSpeed = 760;
 
     this.bullets.push({
       ownerPlayerId: p.id,
@@ -2590,6 +2895,8 @@ export class GameEngine {
       vx: Math.cos(p.aimAngle) * bulletSpeed,
       vy: Math.sin(p.aimAngle) * bulletSpeed,
       life: SHOOT_MAX_RANGE / bulletSpeed,
+      weaponId: 'starter',
+      damage: def.damage,
     });
 
     for (let i = 0; i < 6; i++) {
@@ -2639,15 +2946,31 @@ export class GameEngine {
       }
       if (hitSolid) continue;
 
-      if (ffActive) {
+      const isWeaponRuleProjectile =
+        b.weaponId === 'bow' ||
+        b.weaponId === 'crossbow' ||
+        b.weaponId === 'shotgun' ||
+        Boolean(b.isBolt) ||
+        Boolean(b.isPellet);
+      if (ffActive || isWeaponRuleProjectile) {
         let hitTeammate = false;
         for (const pl of this.players) {
-          if (pl.id === b.ownerPlayerId || !pl.alive || pl.invulnTimer > 0) continue;
+          if (pl.id === b.ownerPlayerId || !pl.alive || pl.downed || pl.eliminated || pl.invulnTimer > 0) {
+            continue;
+          }
           const dx = b.x - pl.x;
           const dy = b.y - (pl.y - 12);
           if (dx * dx + dy * dy <= 15 * 15) {
             hitTeammate = true;
-            this.damagePlayerByAmount(pl, 1, b.prevX, b.prevY, b.ownerPlayerId);
+            if (isWeaponRuleProjectile) {
+              const attacker = this.players.find((att) => att.id === b.ownerPlayerId);
+              if (attacker) {
+                const pushPx = b.weaponId === 'shotgun' || b.isPellet ? 36 : 18;
+                this.applyPreparedWeaponFriendlyHit(attacker, pl, pushPx, false);
+              }
+            } else if (ffActive) {
+              this.damagePlayerByAmount(pl, 1, b.prevX, b.prevY, b.ownerPlayerId);
+            }
             break;
           }
         }
@@ -2670,15 +2993,42 @@ export class GameEngine {
         const mag = Math.hypot(b.vx, b.vy) || 1;
         const bulletOriginX = hitZombie.x - (b.vx / mag) * 40;
         const bulletOriginY = hitZombie.y - (b.vy / mag) * 40;
+        const dmg = b.damage ?? 1;
+        let didPin = false;
+
+        if (b.isBolt && this.hasObstacleBehindZombieForPin(hitZombie, b.vx, b.vy)) {
+          didPin = true;
+          hitZombie.pinnedTimer = getWeaponDefinition('crossbow').pinSeconds ?? 1.5;
+          soundEngine.playBoltPin();
+          this.spawnHitSparks(hitZombie.x, hitZombie.y - 14, '#8ee8ff');
+          if (hitZombie.hp - dmg > 0) {
+            this.spawnFloatingText(hitZombie.x, hitZombie.y - 28, 'PREGADO!', '#8ee8ff');
+          }
+        }
+
+        const knockForce = didPin
+          ? 45
+          : b.weaponId === 'shotgun' || b.isPellet
+            ? getWeaponDefinition('shotgun').knockbackDesignPx * ARENA_RENDER_SCALE * 8.5
+            : 170;
+
         this.hitZombie(
           hitZombie,
-          1,
+          dmg,
           bulletOriginX,
           bulletOriginY,
           b.ownerPlayerId,
-          (b.vx / mag) * 170,
-          (b.vy / mag) * 170,
-          hitZombie.kind === 'gnawer' ? '#d9a45b' : '#76b058'
+          (b.vx / mag) * knockForce,
+          (b.vy / mag) * knockForce,
+          didPin
+            ? '#8ee8ff'
+            : b.weaponId === 'shotgun' || b.isPellet
+              ? '#ffae42'
+              : b.weaponId === 'bow'
+                ? '#f5e2a8'
+                : hitZombie.kind === 'gnawer'
+                  ? '#d9a45b'
+                  : '#76b058'
         );
         continue;
       }
@@ -2736,6 +3086,425 @@ export class GameEngine {
       }
     }
     return deflected;
+  }
+
+  // ============================================================================
+  // PREPARED WEAPON SYSTEM HELPERS (Catalog rules prepared in code; NOT applied
+  // to live match combat yet until each weapon is activated)
+  // ============================================================================
+
+  /** Prepared check for 'melee_only' modifier: strips bow, shotgun and all ranged weapons; keeps axe + torch. */
+  public isMeleeOnlyModifierActive(): boolean {
+    return Boolean(this.lastMatchSetup.modifiers?.includes('melee_only'));
+  }
+
+  /** Prepared auto-aim range helper (240 design px -> 480 canvas px). */
+  public getPreparedAutoAimRangeCanvasPx(): number {
+    return WEAPON_AUTO_AIM_RANGE_CANVAS_PX;
+  }
+
+  /** Prepared projectile speed helper (380 design px/s -> 760 canvas px/s). */
+  public getPreparedProjectileSpeedCanvasPx(): number {
+    return WEAPON_PROJECTILE_SPEED_CANVAS_PX;
+  }
+
+  /** Prepared tree-chopping rule: only players carrying Axe or Chainsaw may chop pines. */
+  public canPlayerChopWithEquippedWeapons(player: Player): boolean {
+    return player.primaryWeapon === 'axe' || canWeaponChopTrees(player.secondaryWeapon);
+  }
+
+  /**
+   * Prepared two-hand weapon handoff / drop helper:
+   * - Within <= 34 design px (68 canvas px) of a teammate, passes directly.
+   * - Otherwise drops on ground with 0.85s recollection delay for the dropper.
+   * - Exclusive weapons never despawn on ground (life: null).
+   */
+  public handoffOrDropWeapon(player: Player, weaponId: WeaponId): boolean {
+    const def = getWeaponDefinition(weaponId);
+    let receiver: Player | null = null;
+    let bestD2 = WEAPON_HANDOFF_RADIUS_CANVAS_PX * WEAPON_HANDOFF_RADIUS_CANVAS_PX;
+
+    for (const other of this.players) {
+      if (other.id === player.id || !other.alive) continue;
+      const dx = other.x - player.x;
+      const dy = other.y - player.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        receiver = other;
+      }
+    }
+
+    if (receiver) {
+      const previous = receiver.secondaryWeapon;
+      receiver.secondaryWeapon = weaponId;
+      if (previous && previous !== weaponId) {
+        const prevDef = getWeaponDefinition(previous);
+        this.groundWeapons.push({
+          id: this.nextEntityId++,
+          weaponId: previous,
+          x: receiver.x,
+          y: receiver.y + 10,
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: prevDef.neverDespawnsOnGround ? null : rollItemDespawnSeconds(this.matchRng),
+          ignorePlayerId: receiver.id,
+          ignoreTimer: WEAPON_DROP_RECOLLECT_DELAY_SECONDS,
+        });
+      }
+      return true;
+    }
+
+    const dropX = Math.max(44, Math.min(this.width - 44, player.x + Math.cos(player.aimAngle) * 24));
+    const dropY = Math.max(48, Math.min(this.height - 44, player.y + Math.sin(player.aimAngle) * 24));
+    this.groundWeapons.push({
+      id: this.nextEntityId++,
+      weaponId,
+      x: dropX,
+      y: dropY,
+      bobPhase: this.matchRng() * Math.PI * 2,
+      life: def.neverDespawnsOnGround ? null : rollItemDespawnSeconds(this.matchRng),
+      ignorePlayerId: player.id,
+      ignoreTimer: WEAPON_DROP_RECOLLECT_DELAY_SECONDS,
+    });
+    return true;
+  }
+
+  /** Prepared pickup helper for swapping secondary weapon and leaving old one on ground. */
+  public tryPickupGroundWeapon(player: Player, drop: GroundWeaponDrop): boolean {
+    if (!player.alive || player.carriedTrunks > 0 || player.carryingPlayerId !== null) return false;
+    if (drop.ignorePlayerId === player.id && (drop.ignoreTimer ?? 0) > 0) return false;
+
+    const oldWeapon = player.secondaryWeapon;
+    player.secondaryWeapon = drop.weaponId;
+    if (oldWeapon) {
+      const oldDef = getWeaponDefinition(oldWeapon);
+      this.groundWeapons.push({
+        id: this.nextEntityId++,
+        weaponId: oldWeapon,
+        x: drop.x,
+        y: drop.y,
+        bobPhase: this.matchRng() * Math.PI * 2,
+        life: oldDef.neverDespawnsOnGround ? null : rollItemDespawnSeconds(this.matchRng),
+        ignorePlayerId: player.id,
+        ignoreTimer: WEAPON_DROP_RECOLLECT_DELAY_SECONDS,
+      });
+    }
+    return true;
+  }
+
+  /**
+   * Prepared weapon recoil + target knockback helper:
+   * Only Besta (8 px), Espingarda (28 px), and Motosserra (forward drag) apply player recoil.
+   */
+  public applyPreparedWeaponRecoil(player: Player, weaponId: WeaponId): void {
+    const def = getWeaponDefinition(weaponId);
+    if (def.recoilDesignPx <= 0) return;
+    const impulse = def.recoilDesignPx * ARENA_RENDER_SCALE * 7.5;
+    const dir = def.recoilDragsForward ? 1 : -1;
+    player.knockVx += Math.cos(player.aimAngle) * impulse * dir;
+    player.knockVy += Math.sin(player.aimAngle) * impulse * dir;
+  }
+
+  /**
+   * Prepared friendly-fire rule for weapon hits:
+   * - Hits & projectiles push and stun teammates for 1.0s; Friendly Fire modifier adds +1 damage.
+   * - Fire and explosions always hurt regardless of modifier.
+   */
+  public applyPreparedWeaponFriendlyHit(
+    attacker: Player,
+    target: Player,
+    pushDesignPx: number,
+    isFireOrExplosion = false
+  ): void {
+    if (target.id === attacker.id || !target.alive || target.downed || target.eliminated) return;
+    const dx = target.x - attacker.x;
+    const dy = target.y - attacker.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const pushImpulse = Math.max(16, pushDesignPx) * ARENA_RENDER_SCALE * 6.5;
+    target.knockVx = (dx / dist) * pushImpulse;
+    target.knockVy = (dy / dist) * pushImpulse;
+    target.stunTimer = WEAPON_FRIENDLY_FIRE_STUN_SECONDS;
+
+    if (isFireOrExplosion || this.isFriendlyFireActive()) {
+      this.damagePlayerByAmount(
+        target,
+        WEAPON_FRIENDLY_FIRE_EXTRA_DAMAGE,
+        attacker.x,
+        attacker.y,
+        attacker.id
+      );
+    }
+  }
+
+  /** Prepared flaregun ground fire hazard spawner (8s ground fire). */
+  public spawnPreparedGroundFire(
+    x: number,
+    y: number,
+    ownerPlayerId: number | null,
+    durationSeconds = 8.0
+  ): void {
+    this.groundFireHazards.push({
+      id: this.nextEntityId++,
+      ownerPlayerId,
+      x,
+      y,
+      radius: 26 * ARENA_RENDER_SCALE,
+      life: durationSeconds,
+      tickTimer: 0.25,
+    });
+  }
+
+  /** Prepared dynamite explosion helper (50 design px radius, 6 AoE damage, pushes all). */
+  public triggerPreparedDynamiteExplosion(
+    ox: number,
+    oy: number,
+    ownerPlayerId: number | null
+  ): void {
+    const def = getWeaponDefinition('dynamite');
+    const radius = (def.explosionRadiusDesignPx ?? 50) * ARENA_RENDER_SCALE;
+    const r2 = radius * radius;
+    const pushForce = (def.knockbackDesignPx || 24) * ARENA_RENDER_SCALE * 9;
+
+    for (const z of this.zombies) {
+      if (z.emergeTimer > 0 || z.hp <= 0) continue;
+      const dx = z.x - ox;
+      const dy = z.y - oy;
+      if (dx * dx + dy * dy <= r2) {
+        const dist = Math.hypot(dx, dy) || 1;
+        this.hitZombie(
+          z,
+          def.damage,
+          ox,
+          oy,
+          ownerPlayerId,
+          (dx / dist) * pushForce,
+          (dy / dist) * pushForce,
+          '#ff8c2b'
+        );
+      }
+    }
+
+    for (const pl of this.players) {
+      if (!pl.alive) continue;
+      const dx = pl.x - ox;
+      const dy = pl.y - oy;
+      if (dx * dx + dy * dy <= r2) {
+        const dist = Math.hypot(dx, dy) || 1;
+        pl.knockVx += (dx / dist) * pushForce;
+        pl.knockVy += (dy / dist) * pushForce;
+        this.damagePlayerByAmount(pl, 1, ox, oy, ownerPlayerId);
+      }
+    }
+  }
+
+  /**
+   * Prepared Besta ('crossbow') check: bolt only pins zombie for 1.5s when a tree ('pine')
+   * or rock ('rock') is positioned directly behind the zombie along the bolt trajectory.
+   */
+  public hasObstacleBehindZombieForPin(
+    z: Zombie,
+    dirX: number,
+    dirY: number,
+    maxDistDesignPx = 28
+  ): boolean {
+    const mag = Math.hypot(dirX, dirY) || 1;
+    const nx = dirX / mag;
+    const ny = dirY / mag;
+    const maxDist = maxDistDesignPx * ARENA_RENDER_SCALE;
+
+    for (const obs of this.obstacles) {
+      if (obs.kind !== 'pine' && obs.kind !== 'rock') continue;
+      const dx = obs.x - z.x;
+      const dy = obs.y - z.y;
+      const forwardDot = dx * nx + dy * ny;
+      if (forwardDot <= 0 || forwardDot > maxDist + obs.radius) continue;
+      const perpDist = Math.abs(dx * -ny + dy * nx);
+      if (perpDist <= obs.radius + 14) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Prepared Espingarda ('shotgun') cone distribution (3 pellets spread across 35 degrees).
+   */
+  public getPreparedShotgunSpreadAngles(
+    aimAngle: number,
+    pellets = 3,
+    coneDeg = 35
+  ): number[] {
+    if (pellets <= 1) return [aimAngle];
+    const coneRad = (coneDeg * Math.PI) / 180;
+    const step = coneRad / (pellets - 1);
+    const start = aimAngle - coneRad / 2;
+    const angles: number[] = [];
+    for (let i = 0; i < pellets; i++) {
+      angles.push(start + step * i);
+    }
+    return angles;
+  }
+
+  /**
+   * Prepared gunshot noise attraction:
+   * - Silent weapons (Arco, Besta, Estilingue) attract 0 zombies.
+   * - Espingarda attracts up to 4 nearest zombies within range toward the shooter.
+   */
+  public attractNearbyZombiesOnGunshot(
+    originX: number,
+    originY: number,
+    weaponId: WeaponId,
+    radiusDesignPx = 190
+  ): number {
+    const def = getWeaponDefinition(weaponId);
+    if (def.silent || !def.attractsZombiesCount || def.attractsZombiesCount <= 0) {
+      return 0;
+    }
+
+    const maxRadius2 = Math.pow(radiusDesignPx * ARENA_RENDER_SCALE, 2);
+    const candidates = this.zombies
+      .filter((z) => {
+        if (z.hp <= 0 || z.emergeTimer > 0) return false;
+        const dx = z.x - originX;
+        const dy = z.y - originY;
+        return dx * dx + dy * dy <= maxRadius2;
+      })
+      .sort((a, b) => {
+        const da = (a.x - originX) ** 2 + (a.y - originY) ** 2;
+        const db = (b.x - originX) ** 2 + (b.y - originY) ** 2;
+        return da - db;
+      })
+      .slice(0, def.attractsZombiesCount);
+
+    for (const z of candidates) {
+      z.alertTargetX = originX;
+      z.alertTargetY = originY;
+      z.alertTimer = 2.6;
+      z.facingAngle = Math.atan2(originY - z.y, originX - z.x);
+    }
+    return candidates.length;
+  }
+
+  /**
+   * Prepared Lança ('spear') thrust:
+   * Long linear thrust piercing up to 2 aligned zombies and knocking them back 30 design px.
+   */
+  public performPreparedSpearThrust(player: Player): number {
+    const def = getWeaponDefinition('spear');
+    const dirX = Math.cos(player.aimAngle);
+    const dirY = Math.sin(player.aimAngle);
+    const maxRange = 36 * ARENA_RENDER_SCALE;
+    const halfWidth = 12 * ARENA_RENDER_SCALE;
+    const pushForce = def.knockbackDesignPx * ARENA_RENDER_SCALE * 8.5;
+    const maxPierce = def.pierceCount ?? 2;
+
+    const alignedZombies = this.zombies
+      .filter((z) => z.hp > 0 && z.emergeTimer <= 0)
+      .map((z) => {
+        const dx = z.x - player.x;
+        const dy = z.y - (player.y - 8);
+        const along = dx * dirX + dy * dirY;
+        const perp = Math.abs(dx * -dirY + dy * dirX);
+        return { z, along, perp };
+      })
+      .filter((entry) => entry.along >= -4 && entry.along <= maxRange && entry.perp <= halfWidth)
+      .sort((a, b) => a.along - b.along)
+      .slice(0, maxPierce);
+
+    for (const { z } of alignedZombies) {
+      this.hitZombie(
+        z,
+        def.damage,
+        player.x,
+        player.y,
+        player.id,
+        dirX * pushForce,
+        dirY * pushForce,
+        '#d9e6f2'
+      );
+    }
+
+    for (const other of this.players) {
+      if (other.id === player.id || !other.alive || other.downed || other.eliminated) continue;
+      const dx = other.x - player.x;
+      const dy = other.y - player.y;
+      const along = dx * dirX + dy * dirY;
+      const perp = Math.abs(dx * -dirY + dy * dirX);
+      if (along >= 0 && along <= maxRange && perp <= halfWidth) {
+        this.applyPreparedWeaponFriendlyHit(player, other, def.knockbackDesignPx, false);
+      }
+    }
+
+    return alignedZombies.length;
+  }
+
+  /**
+   * Prepared Estilingue ('slingshot') ricochet roll:
+   * 1 to 4 bounces total, where 3 or 4 bounces are rare.
+   */
+  public rollPreparedSlingshotRicochets(rng = this.matchRng): number {
+    const r = rng();
+    if (r < 0.45) return 1;
+    if (r < 0.83) return 2;
+    if (r < 0.96) return 3;
+    return 4;
+  }
+
+  /**
+   * Prepared Estilingue ('slingshot') bounce target finder & 0.3s action interrupt.
+   */
+  public findPreparedSlingshotRicochetTarget(
+    b: Bullet,
+    hitZombie: Zombie,
+    maxBounceDesignPx = 95
+  ): Zombie | null {
+    const visited = b.ricochetVisitedIds ?? [];
+    const maxD2 = Math.pow(maxBounceDesignPx * ARENA_RENDER_SCALE, 2);
+    let best: Zombie | null = null;
+    let bestD2 = maxD2;
+
+    for (const candidate of this.zombies) {
+      if (candidate.id === hitZombie.id || candidate.hp <= 0 || candidate.emergeTimer > 0) {
+        continue;
+      }
+      if (visited.includes(candidate.id)) continue;
+      const dx = candidate.x - hitZombie.x;
+      const dy = candidate.y - hitZombie.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
+  /** Applies Estilingue 0.3s interrupt and redirects stone toward next zombie if bounces remain. */
+  public applyPreparedSlingshotHit(b: Bullet, hitZombie: Zombie): boolean {
+    const def = getWeaponDefinition('slingshot');
+    hitZombie.interruptTimer = def.interruptSeconds ?? 0.3;
+    if (!b.ricochetVisitedIds) b.ricochetVisitedIds = [];
+    if (!b.ricochetVisitedIds.includes(hitZombie.id)) {
+      b.ricochetVisitedIds.push(hitZombie.id);
+    }
+
+    const remaining = b.ricochetsLeft ?? 0;
+    if (remaining <= 0) return false;
+    const nextTarget = this.findPreparedSlingshotRicochetTarget(b, hitZombie);
+    if (!nextTarget) return false;
+
+    const speed = Math.hypot(b.vx, b.vy) || WEAPON_PROJECTILE_SPEED_CANVAS_PX;
+    const dx = nextTarget.x - hitZombie.x;
+    const dy = nextTarget.y - 10 - b.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    b.x = hitZombie.x;
+    b.y = hitZombie.y - 10;
+    b.prevX = b.x;
+    b.prevY = b.y;
+    b.vx = (dx / dist) * speed;
+    b.vy = (dy / dist) * speed;
+    b.ricochetsLeft = remaining - 1;
+    return true;
   }
 
   private downgradeCampfireStages(stages = 1, sourceKind: 'acid' | 'steam' = 'acid') {
@@ -3216,13 +3985,40 @@ export class GameEngine {
         continue;
       }
 
-      if (z.repelTimer > 0) {
+      if (z.pinnedTimer && z.pinnedTimer > 0) {
+        z.pinnedTimer = Math.max(0, z.pinnedTimer - dt);
+      }
+      if (z.alertTimer && z.alertTimer > 0) {
+        z.alertTimer = Math.max(0, z.alertTimer - dt);
+      }
+
+      if ((z.pinnedTimer ?? 0) > 0) {
+        z.vx = 0;
+        z.vy = 0;
+      } else if (z.repelTimer > 0) {
         z.repelTimer = Math.max(0, z.repelTimer - dt);
         const rdx = z.x - z.repelOriginX;
         const rdy = z.y - z.repelOriginY;
         const rdist = Math.hypot(rdx, rdy) || 1;
         z.vx = (rdx / rdist) * z.speed * 1.45;
         z.vy = (rdy / rdist) * z.speed * 1.45;
+      } else if (
+        (z.alertTimer ?? 0) > 0 &&
+        z.kind !== 'gnawer' &&
+        z.alertTargetX !== undefined &&
+        z.alertTargetY !== undefined
+      ) {
+        const adx = z.alertTargetX - z.x;
+        const ady = z.alertTargetY - z.y;
+        const adist = Math.hypot(adx, ady) || 1;
+        if (adist <= 24) {
+          z.alertTimer = 0;
+          z.vx = 0;
+          z.vy = 0;
+        } else {
+          z.vx = (adx / adist) * z.speed * 1.14;
+          z.vy = (ady / adist) * z.speed * 1.14;
+        }
       } else if (z.kind === 'gnawer') {
         const fleeToClosestBorder = (speedMult: number) => {
           const dLeft = z.x;
@@ -3627,23 +4423,25 @@ export class GameEngine {
         z.facingAngle = Math.atan2(z.vy, z.vx);
       }
 
-      z.walkPhase +=
-        dt *
-        (z.kind === 'runner'
-          ? 16
-          : z.kind === 'gnawer'
-            ? 12
-            : z.kind === 'tracker'
-              ? 9.5
-              : z.kind === 'extinguisher'
-                ? z.specialTimer === 1
-                  ? 13.5
-                  : 8.0
-                : z.kind === 'brute'
-                  ? 4.2
-                  : z.kind === 'spitter'
-                    ? 6.2
-                    : 7.5);
+      if ((z.pinnedTimer ?? 0) <= 0) {
+        z.walkPhase +=
+          dt *
+          (z.kind === 'runner'
+            ? 16
+            : z.kind === 'gnawer'
+              ? 12
+              : z.kind === 'tracker'
+                ? 9.5
+                : z.kind === 'extinguisher'
+                  ? z.specialTimer === 1
+                    ? 13.5
+                    : 8.0
+                  : z.kind === 'brute'
+                    ? 4.2
+                    : z.kind === 'spitter'
+                      ? 6.2
+                      : 7.5);
+      }
       z.x += (z.vx + z.knockX) * dt;
       z.y += (z.vy + z.knockY) * dt;
 
@@ -3832,7 +4630,7 @@ export class GameEngine {
     }
 
     if (z.kind === 'brute') {
-      // Tronco 100% + item raro 20%
+      // Tronco 100% + item raro 20% (inclui chance de Espingarda como drop raro)
       this.items.push({
         id: this.nextEntityId++,
         x: Math.max(44, ix - 8),
@@ -3842,14 +4640,28 @@ export class GameEngine {
         life: rollItemDespawnSeconds(this.matchRng),
       });
       if (this.matchRng() < 0.2) {
-        this.items.push({
-          id: this.nextEntityId++,
-          x: Math.min(this.width - 44, ix + 10),
-          y: Math.min(this.height - 44, iy + 4),
-          kind: this.lastMatchSetup.spawnEmbers ? 'ember' : 'torch',
-          bobPhase: this.matchRng() * Math.PI * 2,
-          life: rollItemDespawnSeconds(this.matchRng),
-        });
+        const canDropShotgun =
+          !this.isMeleeOnlyModifierActive() &&
+          !this.groundWeapons.some((gw) => gw.weaponId === 'shotgun');
+        if (canDropShotgun && this.matchRng() < 0.35) {
+          this.groundWeapons.push({
+            id: this.nextEntityId++,
+            weaponId: 'shotgun',
+            x: Math.min(this.width - 44, ix + 10),
+            y: Math.min(this.height - 44, iy + 4),
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        } else {
+          this.items.push({
+            id: this.nextEntityId++,
+            x: Math.min(this.width - 44, ix + 10),
+            y: Math.min(this.height - 44, iy + 4),
+            kind: this.lastMatchSetup.spawnEmbers ? 'ember' : 'torch',
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        }
       }
       return;
     }
@@ -4166,6 +4978,107 @@ export class GameEngine {
     }
 
     this.items = remaining;
+    this.updateGroundWeapons(dt);
+  }
+
+  private updateGroundWeapons(dt: number) {
+    if (this.lastMatchSetup.itemGeneration && !this.isMeleeOnlyModifierActive()) {
+      this.bowSpawnTimer -= dt;
+      if (this.bowSpawnTimer <= 0) {
+        this.bowSpawnTimer = 38.0;
+        const hasBowOnGround = this.groundWeapons.some((gw) => gw.weaponId === 'bow');
+        const allPlayersHaveBow = this.players.every((pl) => pl.secondaryWeapon === 'bow');
+        if (!hasBowOnGround && !allPlayersHaveBow) {
+          this.spawnRandomGroundWeapon('bow');
+        }
+      }
+    }
+
+    if (this.lastMatchSetup.itemGeneration) {
+      this.spearSpawnTimer -= dt;
+      if (this.spearSpawnTimer <= 0) {
+        this.spearSpawnTimer = 42.0;
+        const hasSpearOnGround = this.groundWeapons.some((gw) => gw.weaponId === 'spear');
+        const allPlayersHaveSpear = this.players.every((pl) => pl.secondaryWeapon === 'spear');
+        if (!hasSpearOnGround && !allPlayersHaveSpear) {
+          this.spawnRandomGroundWeapon('spear');
+        }
+      }
+    }
+
+    const meleeOnly = this.isMeleeOnlyModifierActive();
+    const keptWeapons: GroundWeaponDrop[] = [];
+
+    for (const gw of this.groundWeapons) {
+      if (gw.life !== null) {
+        gw.life -= dt;
+        if (gw.life <= 0) continue;
+      }
+
+      if (gw.ignoreTimer && gw.ignoreTimer > 0) {
+        gw.ignoreTimer = Math.max(0, gw.ignoreTimer - dt);
+        if (gw.ignoreTimer === 0) gw.ignorePlayerId = undefined;
+      }
+
+      const def = getWeaponDefinition(gw.weaponId);
+      if (meleeOnly && def.removedByMeleeOnly) continue;
+
+      let picked = false;
+      for (const p of this.players) {
+        if (!p.alive || p.downed || p.eliminated || p.stunTimer > 0) continue;
+        if (p.secondaryWeapon === gw.weaponId) continue;
+        const dx = p.x - gw.x;
+        const dy = p.y - gw.y;
+        if (dx * dx + dy * dy <= 28 * 28) {
+          if (this.tryPickupGroundWeapon(p, gw)) {
+            p.reloadDuration = def.reloadSeconds;
+            p.reloadTimer = 0;
+            p.weaponChargeTimer = 0;
+            soundEngine.playPickup(2);
+            this.spawnFloatingText(p.x, p.y - 26, def.name.toUpperCase(), '#ffcf70');
+            picked = true;
+            break;
+          }
+        }
+      }
+
+      if (!picked) {
+        keptWeapons.push(gw);
+      }
+    }
+
+    this.groundWeapons = keptWeapons;
+  }
+
+  private spawnRandomGroundWeapon(weaponId: WeaponId) {
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
+    const def = getWeaponDefinition(weaponId);
+
+    for (let attempt = 0; attempt < 14; attempt++) {
+      const angle = this.matchRng() * Math.PI * 2;
+      const dist = 104 + this.matchRng() * Math.min(this.width * 0.34, this.height * 0.34);
+      const lx = Math.max(56, Math.min(this.width - 56, cx + Math.cos(angle) * dist));
+      const ly = Math.max(56, Math.min(this.height - 56, cy + Math.sin(angle) * dist));
+
+      const blocked = this.obstacles.some((o) => {
+        const dx = lx - o.x;
+        const dy = ly - o.y;
+        return dx * dx + dy * dy < (o.radius + 18) * (o.radius + 18);
+      });
+
+      if (!blocked) {
+        this.groundWeapons.push({
+          id: this.nextEntityId++,
+          weaponId,
+          x: lx,
+          y: ly,
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: def.neverDespawnsOnGround ? null : rollItemDespawnSeconds(this.matchRng),
+        });
+        return;
+      }
+    }
   }
 
   private spawnRandomItem(kind: DropKind) {
@@ -4577,6 +5490,10 @@ export class GameEngine {
       drawDropItem(ctx, item, this.time);
     }
 
+    for (const gw of this.groundWeapons) {
+      drawGroundWeapon(ctx, gw.weaponId, gw.x, gw.y, this.time, gw.bobPhase);
+    }
+
     for (const bone of this.boneDebris) {
       drawBoneDebris(ctx, bone);
     }
@@ -4588,6 +5505,9 @@ export class GameEngine {
           { id: 999, x: it.x, y: it.y, kind: it.kind, bobPhase: 0, life: 99 },
           this.time
         );
+      }
+      for (const wd of this.editorWeaponDrops) {
+        drawGroundWeapon(ctx, wd.weaponId, wd.x, wd.y, this.time, 0);
       }
     }
 
@@ -5006,6 +5926,8 @@ export class GameEngine {
         { id: 0, x: mx, y: my, kind: tool, bobPhase: 0, life: 99 },
         this.time
       );
+    } else if (tool === 'weapon_drop') {
+      drawGroundWeapon(ctx, this.activeEditorWeaponId, mx, my, this.time, 0);
     }
 
     ctx.restore();

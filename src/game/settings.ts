@@ -9,7 +9,9 @@ import {
   PlayerColorTheme,
   PlayerInputMode,
   PlayerKeybinds,
+  WeaponId,
 } from './types';
+import { isValidWeaponId } from './weapons';
 import { ZOMBIE_CATALOG } from './zombies';
 
 export const PLAYER_COLORS: Record<PlayerColorId, PlayerColorTheme> = {
@@ -209,6 +211,8 @@ export function getDefaultMatchSetup(): MatchSetupConfig {
     spawnTrunks: true,
     spawnTreeDrops: true,
     modifiers: [],
+    soloWeapon: 'starter',
+    coopWeapons: ['starter', 'starter', 'starter', 'starter'],
   };
 }
 
@@ -415,6 +419,12 @@ export function loadMatchSetup(): MatchSetupConfig {
               m === 'no_torches'
           )
         : [],
+      soloWeapon: isValidWeaponId(parsed.soloWeapon) ? parsed.soloWeapon : 'starter',
+      coopWeapons: Array.isArray(parsed.coopWeapons)
+        ? ([0, 1, 2, 3].map((idx) =>
+            isValidWeaponId(parsed.coopWeapons?.[idx]) ? parsed.coopWeapons![idx] : 'starter'
+          ) as [WeaponId, WeaponId, WeaponId, WeaponId])
+        : ['starter', 'starter', 'starter', 'starter'],
     };
   } catch {
     return defaults;

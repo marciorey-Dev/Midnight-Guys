@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { drawCharacterPreview, drawEditorToolIcon } from './sprites';
-import { EditorTool, EnemyKind, PlayerColorId } from './types';
+import { drawCharacterPreview, drawEditorToolIcon, drawWeaponIcon } from './sprites';
+import { EditorTool, EnemyKind, PlayerColorId, WeaponId } from './types';
 
 export function PixelHeart({
   filled,
@@ -306,12 +306,12 @@ export function CharacterPortrait({ colorId }: { colorId: PlayerColorId }) {
   );
 }
 
-export function EditorSpritePreview({
-  tool,
-  zombieKind = 'normal',
+export function WeaponIconPreview({
+  weaponId,
+  size = 32,
 }: {
-  tool: EditorTool;
-  zombieKind?: EnemyKind;
+  weaponId: WeaponId;
+  size?: number;
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
@@ -319,8 +319,38 @@ export function EditorSpritePreview({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    drawEditorToolIcon(ctx, tool, canvas.width, zombieKind);
-  }, [tool, zombieKind]);
+    drawWeaponIcon(ctx, weaponId, canvas.width, canvas.height);
+  }, [weaponId]);
+
+  return (
+    <canvas
+      ref={ref}
+      width={64}
+      height={44}
+      style={{ width: size, height: Math.round((size * 44) / 64) }}
+      className="pixel-canvas shrink-0"
+      aria-hidden="true"
+    />
+  );
+}
+
+export function EditorSpritePreview({
+  tool,
+  zombieKind = 'normal',
+  weaponId = 'starter',
+}: {
+  tool: EditorTool;
+  zombieKind?: EnemyKind;
+  weaponId?: WeaponId;
+}) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    drawEditorToolIcon(ctx, tool, canvas.width, zombieKind, weaponId);
+  }, [tool, zombieKind, weaponId]);
 
   return (
     <canvas

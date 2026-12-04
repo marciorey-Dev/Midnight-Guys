@@ -1,0 +1,453 @@
+import { ARENA_RENDER_SCALE } from './zombies';
+
+export type WeaponId =
+  | 'starter'
+  | 'axe'
+  | 'bow'
+  | 'crossbow'
+  | 'shotgun'
+  | 'spear'
+  | 'pan'
+  | 'slingshot'
+  | 'scythe'
+  | 'nailgun'
+  | 'flaregun'
+  | 'dynamite'
+  | 'chainsaw';
+
+export type WeaponOrigin =
+  | 'initial'
+  | 'ground'
+  | 'unlockable'
+  | 'ground_rare'
+  | 'exclusive'
+  | 'boss_lumberjack';
+
+export type WeaponRecoilTier = 'none' | 'light' | 'strong' | 'forward_drag';
+
+export interface WeaponDefinition {
+  id: WeaponId;
+  slotNumber: number;
+  name: string;
+  origin: WeaponOrigin;
+  originLabel: string;
+  category: 'melee' | 'ranged' | 'throwable' | 'special';
+  damage: number;
+  damageNote?: string;
+  throwDamage?: number;
+  pellets?: number;
+  burstCount?: number;
+  damageIsPerSecond?: boolean;
+  reloadSeconds: number;
+  chargeSeconds?: number;
+  overheatSeconds?: number;
+  recoilTier: WeaponRecoilTier;
+  recoilDesignPx: number;
+  recoilDragsForward?: boolean;
+  knockbackDesignPx: number;
+  knockbackNote?: string;
+  pinSeconds?: number;
+  pinRequiredHits?: number;
+  pierceCount?: number;
+  interruptSeconds?: number;
+  explosionRadiusDesignPx?: number;
+  groundFireSeconds?: number;
+  appliesBurn?: boolean;
+  arcCleaveAll?: boolean;
+  canChopTrees?: boolean;
+  canReflectAcidSpit?: boolean;
+  silent?: boolean;
+  attractsZombiesCount?: number;
+  spreadConeDeg?: number;
+  pinRequiresObstacleBehind?: boolean;
+  ricochetMin?: number;
+  ricochetMax?: number;
+  ricochetRareThreshold?: number;
+  isLongThrust?: boolean;
+  teammatePrankPush?: boolean;
+  isExclusive: boolean;
+  neverDespawnsOnGround: boolean;
+  removedByMeleeOnly: boolean;
+  // Staged rollout flags: keep unreleased weapons prepared in code only
+  implementedInGameplay: boolean;
+  hasSpriteImplemented: boolean;
+  selectableInArmory: boolean;
+  availableInBuildMode: boolean;
+}
+
+// Prepared weapon & combat constants (design space 480x270 -> canvas 960x540 via ARENA_RENDER_SCALE = 2)
+export const WEAPON_DEFAULT_RELOAD_SECONDS = 1.0;
+export const WEAPON_PROJECTILE_SPEED_DESIGN_PX = 380;
+export const WEAPON_PROJECTILE_SPEED_CANVAS_PX =
+  WEAPON_PROJECTILE_SPEED_DESIGN_PX * ARENA_RENDER_SCALE; // 760 px/s
+export const WEAPON_AUTO_AIM_RANGE_DESIGN_PX = 240;
+export const WEAPON_AUTO_AIM_RANGE_CANVAS_PX =
+  WEAPON_AUTO_AIM_RANGE_DESIGN_PX * ARENA_RENDER_SCALE; // 480 px
+export const WEAPON_HANDOFF_RADIUS_DESIGN_PX = 34;
+export const WEAPON_HANDOFF_RADIUS_CANVAS_PX =
+  WEAPON_HANDOFF_RADIUS_DESIGN_PX * ARENA_RENDER_SCALE; // 68 px
+export const WEAPON_DROP_RECOLLECT_DELAY_SECONDS = 0.85;
+export const WEAPON_FRIENDLY_FIRE_STUN_SECONDS = 1.0;
+export const WEAPON_FRIENDLY_FIRE_EXTRA_DAMAGE = 1;
+export const WEAPON_MAX_RECOIL_WEAPONS = 3; // Besta, Espingarda, Motosserra
+
+export const WEAPON_CATALOG: Record<WeaponId, WeaponDefinition> = {
+  starter: {
+    id: 'starter',
+    slotNumber: 0,
+    name: 'Revólver Padrão',
+    origin: 'initial',
+    originLabel: 'Inicial (todos)',
+    category: 'ranged',
+    damage: 1,
+    reloadSeconds: 1.0,
+    recoilTier: 'none',
+    recoilDesignPx: 0,
+    knockbackDesignPx: 0,
+    knockbackNote: 'Padrão inicial',
+    silent: false,
+    isExclusive: false,
+    neverDespawnsOnGround: false,
+    removedByMeleeOnly: true,
+    implementedInGameplay: true,
+    hasSpriteImplemented: true,
+    selectableInArmory: true,
+    availableInBuildMode: true,
+  },
+  axe: {
+    id: 'axe',
+    slotNumber: 1,
+    name: 'Machado',
+    origin: 'initial',
+    originLabel: 'Inicial (todos)',
+    category: 'melee',
+    damage: 2,
+    damageNote: '2 (arremesso: 3)',
+    throwDamage: 3,
+    reloadSeconds: 1.0,
+    recoilTier: 'none',
+    recoilDesignPx: 0,
+    knockbackDesignPx: 20,
+    knockbackNote: 'Empurra 20 px',
+    canChopTrees: true,
+    isExclusive: false,
+    neverDespawnsOnGround: false,
+    removedByMeleeOnly: false,
+    implementedInGameplay: true,
+    hasSpriteImplemented: true,
+    selectableInArmory: true,
+    availableInBuildMode: true,
+  },
+  bow: {
+    id: 'bow',
+    slotNumber: 2,
+    name: 'Arco',
+    origin: 'ground',
+    originLabel: 'Chão',
+    category: 'ranged',
+    damage: 2,
+    reloadSeconds: 0.8,
+    chargeSeconds: 0.35,
+    recoilTier: 'none',
+    recoilDesignPx: 0,
+    knockbackDesignPx: 0,
+    knockbackNote: 'Tiro preciso e silencioso (não atrai zumbis)',
+    silent: true,
+    isExclusive: false,
+    neverDespawnsOnGround: false,
+    removedByMeleeOnly: true,
+    implementedInGameplay: true,
+    hasSpriteImplemented: true,
+    selectableInArmory: true,
+    availableInBuildMode: true,
+  },
+  crossbow: {
+    id: 'crossbow',
+    slotNumber: 3,
+    name: 'Besta',
+    origin: 'unlockable',
+    originLabel: 'Desbloqueável',
+    category: 'ranged',
+    damage: 3,
+    reloadSeconds: 2.0,
+    recoilTier: 'light',
+    recoilDesignPx: 8,
+    knockbackDesignPx: 0,
+    knockbackNote: 'Prega o alvo por 1,5 s se houver árvore ou pedra atrás',
+    pinSeconds: 1.5,
+    pinRequiresObstacleBehind: true,
+    silent: true,
+    isExclusive: false,
+    neverDespawnsOnGround: false,
+    removedByMeleeOnly: true,
+    implementedInGameplay: true,
+    hasSpriteImplemented: true,
+    selectableInArmory: true,
+    availableInBuildMode: true,
+  },
+  shotgun: {
+    id: 'shotgun',
+    slotNumber: 4,
+    name: 'Espingarda',
+    origin: 'ground_rare',
+    originLabel: 'Chão / drop raro',
+    category: 'ranged',
+    damage: 4,
+    damageNote: '4 por projétil (3 projéteis)',
+    pellets: 3,
+    spreadConeDeg: 35,
+    reloadSeconds: 2.2,
+    recoilTier: 'strong',
+    recoilDesignPx: 28,
+    knockbackDesignPx: 36,
+    knockbackNote: 'Cone 35°; empurra 36 px; barulho atrai até 4 zumbis',
+    silent: false,
+    attractsZombiesCount: 4,
+    isExclusive: false,
+    neverDespawnsOnGround: false,
+    removedByMeleeOnly: true,
+    implementedInGameplay: true,
+    hasSpriteImplemented: true,
+    selectableInArmory: true,
+    availableInBuildMode: true,
+  },
+  spear: {
+    id: 'spear',
+    slotNumber: 5,
+    name: 'Lança',
+    origin: 'ground',
+    originLabel: 'Chão',
+    category: 'melee',
+    damage: 2,
+    reloadSeconds: 0.9,
+    recoilTier: 'none',
+    recoilDesignPx: 0,
+    knockbackDesignPx: 30,
+    knockbackNote: 'Estocada longa; empurra 30 px e atravessa 2 zumbis em fila',
+    pierceCount: 2,
+    isLongThrust: true,
+    silent: true,
+    isExclusive: false,
+    neverDespawnsOnGround: false,
+    removedByMeleeOnly: false,
+    implementedInGameplay: true,
+    hasSpriteImplemented: true,
+    selectableInArmory: true,
+    availableInBuildMode: true,
+  },
+  pan: {
+    id: 'pan',
+    slotNumber: 6,
+    name: 'Frigideira',
+    origin: 'ground',
+    originLabel: 'Chão',
+    category: 'melee',
+    damage: 1,
+    reloadSeconds: 0.8,
+    recoilTier: 'none',
+    recoilDesignPx: 0,
+    knockbackDesignPx: 40,
+    knockbackNote: 'Empurra 40 px; devolve ácido com bom timing',
+    canReflectAcidSpit: true,
+    teammatePrankPush: true,
+    silent: true,
+    isExclusive: false,
+    neverDespawnsOnGround: false,
+    removedByMeleeOnly: false,
+    implementedInGameplay: false,
+    hasSpriteImplemented: false,
+    selectableInArmory: false,
+    availableInBuildMode: false,
+  },
+  slingshot: {
+    id: 'slingshot',
+    slotNumber: 7,
+    name: 'Estilingue',
+    origin: 'ground',
+    originLabel: 'Chão',
+    category: 'ranged',
+    damage: 1,
+    reloadSeconds: 0.6,
+    recoilTier: 'none',
+    recoilDesignPx: 0,
+    knockbackDesignPx: 0,
+    knockbackNote: 'Ricocheteia 1–4× (3+ raro) e interrompe por 0,3 s',
+    interruptSeconds: 0.3,
+    ricochetMin: 1,
+    ricochetMax: 4,
+    ricochetRareThreshold: 3,
+    silent: true,
+    isExclusive: false,
+    neverDespawnsOnGround: false,
+    removedByMeleeOnly: true,
+    implementedInGameplay: false,
+    hasSpriteImplemented: false,
+    selectableInArmory: false,
+    availableInBuildMode: false,
+  },
+  scythe: {
+    id: 'scythe',
+    slotNumber: 8,
+    name: 'Foice',
+    origin: 'exclusive',
+    originLabel: 'Exclusiva (100% portador)',
+    category: 'melee',
+    damage: 2,
+    reloadSeconds: 1.3,
+    recoilTier: 'none',
+    recoilDesignPx: 0,
+    knockbackDesignPx: 16,
+    knockbackNote: 'Corta todos no arco; empurra 16 px',
+    arcCleaveAll: true,
+    isExclusive: true,
+    neverDespawnsOnGround: true,
+    removedByMeleeOnly: false,
+    implementedInGameplay: false,
+    hasSpriteImplemented: false,
+    selectableInArmory: false,
+    availableInBuildMode: false,
+  },
+  nailgun: {
+    id: 'nailgun',
+    slotNumber: 9,
+    name: 'Pistola de Pregos',
+    origin: 'exclusive',
+    originLabel: 'Exclusiva (100% portador)',
+    category: 'ranged',
+    damage: 1,
+    damageNote: '1 por prego',
+    burstCount: 3,
+    reloadSeconds: 2.0,
+    recoilTier: 'none',
+    recoilDesignPx: 0,
+    knockbackDesignPx: 0,
+    knockbackNote: '3 pregos prendem 1 s',
+    pinRequiredHits: 3,
+    pinSeconds: 1.0,
+    isExclusive: true,
+    neverDespawnsOnGround: true,
+    removedByMeleeOnly: true,
+    implementedInGameplay: false,
+    hasSpriteImplemented: false,
+    selectableInArmory: false,
+    availableInBuildMode: false,
+  },
+  flaregun: {
+    id: 'flaregun',
+    slotNumber: 10,
+    name: 'Sinalizador',
+    origin: 'ground',
+    originLabel: 'Chão',
+    category: 'ranged',
+    damage: 2,
+    damageNote: '2 + queimadura',
+    reloadSeconds: 4.0,
+    recoilTier: 'none',
+    recoilDesignPx: 0,
+    knockbackDesignPx: 0,
+    knockbackNote: 'Fogo no chão por 8 s',
+    appliesBurn: true,
+    groundFireSeconds: 8.0,
+    isExclusive: false,
+    neverDespawnsOnGround: false,
+    removedByMeleeOnly: true,
+    implementedInGameplay: false,
+    hasSpriteImplemented: false,
+    selectableInArmory: false,
+    availableInBuildMode: false,
+  },
+  dynamite: {
+    id: 'dynamite',
+    slotNumber: 11,
+    name: 'Dinamite',
+    origin: 'ground',
+    originLabel: 'Chão',
+    category: 'throwable',
+    damage: 6,
+    damageNote: '6 em área',
+    reloadSeconds: 5.0,
+    recoilTier: 'none',
+    recoilDesignPx: 0,
+    knockbackDesignPx: 24,
+    knockbackNote: 'Empurra todos (explosão de 50 px)',
+    explosionRadiusDesignPx: 50,
+    isExclusive: false,
+    neverDespawnsOnGround: false,
+    removedByMeleeOnly: true,
+    implementedInGameplay: false,
+    hasSpriteImplemented: false,
+    selectableInArmory: false,
+    availableInBuildMode: false,
+  },
+  chainsaw: {
+    id: 'chainsaw',
+    slotNumber: 12,
+    name: 'Motosserra',
+    origin: 'boss_lumberjack',
+    originLabel: 'Lenhador Maldito',
+    category: 'special',
+    damage: 4,
+    damageNote: '4 por segundo',
+    damageIsPerSecond: true,
+    reloadSeconds: 3.0,
+    overheatSeconds: 4.0,
+    recoilTier: 'forward_drag',
+    recoilDesignPx: 14,
+    recoilDragsForward: true,
+    knockbackDesignPx: 10,
+    knockbackNote: 'Sobreaquece após 4 s',
+    canChopTrees: true,
+    isExclusive: true,
+    neverDespawnsOnGround: true,
+    removedByMeleeOnly: false,
+    implementedInGameplay: false,
+    hasSpriteImplemented: false,
+    selectableInArmory: false,
+    availableInBuildMode: false,
+  },
+};
+
+export const WEAPON_CATALOG_ORDER: WeaponId[] = [
+  'starter',
+  'axe',
+  'bow',
+  'crossbow',
+  'shotgun',
+  'spear',
+  'pan',
+  'slingshot',
+  'scythe',
+  'nailgun',
+  'flaregun',
+  'dynamite',
+  'chainsaw',
+];
+
+export function isValidWeaponId(val: unknown): val is WeaponId {
+  return typeof val === 'string' && val in WEAPON_CATALOG;
+}
+
+export function getWeaponDefinition(id: WeaponId): WeaponDefinition {
+  return WEAPON_CATALOG[id] ?? WEAPON_CATALOG.starter;
+}
+
+export function getReadyArmoryWeapons(): WeaponDefinition[] {
+  return WEAPON_CATALOG_ORDER.map((id) => WEAPON_CATALOG[id]).filter(
+    (def) => def.hasSpriteImplemented && def.selectableInArmory
+  );
+}
+
+export function getImplementedBuildWeapons(): WeaponDefinition[] {
+  return WEAPON_CATALOG_ORDER.map((id) => WEAPON_CATALOG[id]).filter(
+    (def) => def.hasSpriteImplemented && def.availableInBuildMode
+  );
+}
+
+export function getAllPreparedWeapons(): WeaponDefinition[] {
+  return WEAPON_CATALOG_ORDER.map((id) => WEAPON_CATALOG[id]);
+}
+
+export function canWeaponChopTrees(weaponId: WeaponId | null | undefined): boolean {
+  if (!weaponId) return false;
+  return Boolean(WEAPON_CATALOG[weaponId]?.canChopTrees);
+}
