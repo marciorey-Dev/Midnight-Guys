@@ -17,11 +17,13 @@ import {
   drawCrosshair,
   drawDropItem,
   drawFloatingIcon,
+  drawGroundFireHazard,
   drawGroundWeapon,
   drawLightPulses,
   drawObstacle,
   drawParticle,
   drawPlayer,
+  drawThrownDynamite,
   drawWoodpile,
   drawZombie,
   PixelLightRenderer,
@@ -56,6 +58,7 @@ import {
   Player,
   PlayerColorId,
   PlayerMatchSummary,
+  ThrownDynamite,
   WeaponId,
   Zombie,
   ZombieSpawnNode,
@@ -247,6 +250,7 @@ export class GameEngine {
   private items: DropItem[] = [];
   private groundWeapons: GroundWeaponDrop[] = [];
   private groundFireHazards: GroundFireHazard[] = [];
+  private thrownDynamites: ThrownDynamite[] = [];
   private particles: Particle[] = [];
   private boneDebris: BoneDebris[] = [];
   private obstacles: Obstacle[] = [];
@@ -290,6 +294,10 @@ export class GameEngine {
   private torchSpawnTimer = 28.0;
   private bowSpawnTimer = 24.0;
   private spearSpawnTimer = 32.0;
+  private panSpawnTimer = 28.0;
+  private slingshotSpawnTimer = 22.0;
+  private flaregunSpawnTimer = 30.0;
+  private dynamiteSpawnTimer = 34.0;
   private completedHordes = 0;
   private waveBreakTimer = 0;
   private currentWaveHordeIndex = 0;
@@ -1184,6 +1192,7 @@ export class GameEngine {
         };
       });
     this.groundFireHazards = [];
+    this.thrownDynamites = [];
 
     this.roundElapsed = 0;
     this.dawnFactor = 0;
@@ -1213,6 +1222,10 @@ export class GameEngine {
     this.torchSpawnTimer = 26.0;
     this.bowSpawnTimer = 24.0;
     this.spearSpawnTimer = 32.0;
+    this.panSpawnTimer = 28.0;
+    this.slingshotSpawnTimer = 22.0;
+    this.flaregunSpawnTimer = 30.0;
+    this.dynamiteSpawnTimer = 34.0;
     this.screenShake = 0;
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
@@ -1299,8 +1312,10 @@ export class GameEngine {
       secondaryWeapon: chosenWeapon,
       weaponChargeTimer: 0,
       spearThrustTimer: 0,
+      panSwingTimer: 0,
       chainsawHeatTimer: 0,
       chainsawOverheatTimer: 0,
+      chainsawActive: false,
       nailgunBurstRemaining: 0,
       nailgunBurstTick: 0,
     };
@@ -1323,6 +1338,7 @@ export class GameEngine {
     this.items = [];
     this.groundWeapons = [];
     this.groundFireHazards = [];
+    this.thrownDynamites = [];
     this.floatingTexts = [];
     this.lightPulses = [];
     this.dawnFactor = 0;
@@ -1662,6 +1678,7 @@ export class GameEngine {
           this.bullets.splice(i, 1);
         }
       }
+      this.updateThrownDynamites(slowDt);
       if (!this.showGameOverOverlay && this.defeatDelayTimer >= DEATH_DELAY_SECONDS) {
         this.showGameOverOverlay = true;
         this.pushHud(true);
@@ -1798,6 +1815,8 @@ export class GameEngine {
     this.updateDownedAndRevive(clampedDt);
     this.updateCampfireAndWoodpile(clampedDt);
     this.updateBullets(clampedDt);
+    this.updateThrownDynamites(clampedDt);
+    this.updateGroundFireHazards(clampedDt);
     this.updateAcidSpits(clampedDt);
     this.updateSpawner(clampedDt);
     this.updateZombies(clampedDt);
@@ -2090,6 +2109,37 @@ export class GameEngine {
       if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
       if (p.axeSwingTimer > 0) p.axeSwingTimer = Math.max(0, p.axeSwingTimer - dt);
       if (p.spearThrustTimer > 0) p.spearThrustTimer = Math.max(0, p.spearThrustTimer - dt);
+      if (p.panSwingTimer > 0) p.panSwingTimer = Math.max(0, p.panSwingTimer - dt);
+      p.chainsawActive = false;
+
+      if (p.chainsawOverheatTimer > 0) {
+        p.chainsawOverheatTimer = Math.max(0, p.chainsawOverheatTimer - dt);
+        if (Math.random() < dt * 8) {
+          this.particles.push({
+            x: p.x + (Math.random() - 0.5) * 10,
+            y: p.y - 16,
+            z: 6,
+            vx: (Math.random() - 0.5) * 26,
+            vy: -18 - Math.random() * 14,
+            vz: 22 + Math.random() * 16,
+            color: '#c4cad4',
+            size: 3,
+            life: 0.35,
+            maxLife: 0.35,
+            kind: 'smoke',
+          });
+        }
+      }
+
+      if (p.panSwingTimer > 0.04 && p.stunTimer <= 0 && !p.downed) {
+        const deflected = this.tryDeflectAcidSpitsInArc(p, 52);
+        if (deflected > 0) {
+          soundEngine.playPanClang();
+          this.spawnFloatingText(p.x, p.y - 32, 'DEVOLVIDO!', '#ffe066');
+          const slotIdx = this.players.indexOf(p);
+          if (slotIdx >= 0) this.rumblePlayerSlot(slotIdx, 75, 0.35, 0.2);
+        }
+      }
 
       p.knockVx *= Math.pow(0.01, dt);
       p.knockVy *= Math.pow(0.01, dt);
@@ -2104,7 +2154,22 @@ export class GameEngine {
         p.sacrificeProgress = 0;
         p.rekindleProgress = 0;
         p.weaponChargeTimer = 0;
+        p.nailgunBurstRemaining = 0;
+        p.chainsawHeatTimer = Math.max(0, p.chainsawHeatTimer - dt * 2.2);
         continue;
+      }
+
+      if (p.nailgunBurstRemaining > 0) {
+        if (p.secondaryWeapon !== 'nailgun' || p.carriedTrunks > 0 || p.carryingPlayerId !== null) {
+          p.nailgunBurstRemaining = 0;
+        } else {
+          p.nailgunBurstTick -= dt;
+          while (p.nailgunBurstTick <= 0 && p.nailgunBurstRemaining > 0) {
+            p.nailgunBurstRemaining -= 1;
+            p.nailgunBurstTick += 0.08;
+            this.spawnNailProjectile(p);
+          }
+        }
       }
 
       const inputType = this.settings.playerInputTypes[i] ?? 'auto';
@@ -2160,7 +2225,8 @@ export class GameEngine {
         p.carriedBranches === 0 &&
         p.carriedTrunks === 0 &&
         p.axeSwingTimer <= 0 &&
-        p.torchSwingTimer <= 0
+        p.torchSwingTimer <= 0 &&
+        p.panSwingTimer <= 0
       ) {
         p.idleNearFireSeconds += dt;
       }
@@ -2353,7 +2419,13 @@ export class GameEngine {
         !isCarryingHeavy &&
         p.axeSwingTimer <= 0 &&
         p.torchSwingTimer <= 0 &&
-        p.spearThrustTimer <= 0;
+        p.spearThrustTimer <= 0 &&
+        p.panSwingTimer <= 0 &&
+        p.nailgunBurstRemaining <= 0;
+
+      if (activeSecWeapon !== 'chainsaw' && p.chainsawHeatTimer > 0) {
+        p.chainsawHeatTimer = Math.max(0, p.chainsawHeatTimer - dt * 2.2);
+      }
 
       if (activeSecWeapon === null || activeSecWeapon === 'axe') {
         p.weaponChargeTimer = 0;
@@ -2364,6 +2436,18 @@ export class GameEngine {
         p.weaponChargeTimer = 0;
         if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
           this.triggerSpearThrust(p);
+        }
+      } else if (activeSecWeapon === 'pan') {
+        p.weaponChargeTimer = 0;
+        if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
+          this.triggerPanSwing(p);
+        }
+      } else if (activeSecWeapon === 'chainsaw') {
+        p.weaponChargeTimer = 0;
+        if (wantShoot && canUsePrimaryWeapon && p.chainsawOverheatTimer <= 0) {
+          this.updateChainsawActiveTick(p, dt, margin);
+        } else {
+          p.chainsawHeatTimer = Math.max(0, p.chainsawHeatTimer - dt * 2.2);
         }
       } else if (activeSecWeapon === 'bow') {
         if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
@@ -2381,6 +2465,164 @@ export class GameEngine {
         if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
           this.fireWeapon(p);
         }
+      }
+    }
+  }
+
+  private updateChainsawActiveTick(p: Player, dt: number, margin: number) {
+    const def = getWeaponDefinition('chainsaw');
+    p.chainsawActive = true;
+
+    // Drags the player forward at 25 design px/s (50 canvas px/s) along aimAngle
+    const dragSpeed = 25 * ARENA_RENDER_SCALE;
+    p.x = Math.max(margin, Math.min(this.width - margin, p.x + Math.cos(p.aimAngle) * dragSpeed * dt));
+    p.y = Math.max(margin + 8, Math.min(this.height - margin, p.y + Math.sin(p.aimAngle) * dragSpeed * dt));
+    this.resolveSolidCollisions(p, 10, true);
+
+    // Attracts zombies within a 180 design px (360 canvas px) radius
+    const attractRadius = 180 * ARENA_RENDER_SCALE;
+    const attractR2 = attractRadius * attractRadius;
+    for (const z of this.zombies) {
+      if (z.hp <= 0 || z.emergeTimer > 0 || z.kind === 'gnawer') continue;
+      const dx = z.x - p.x;
+      const dy = z.y - p.y;
+      if (dx * dx + dy * dy <= attractR2) {
+        z.alertTargetX = p.x;
+        z.alertTargetY = p.y;
+        z.alertTimer = 1.2;
+      }
+    }
+
+    // Continuous tree cutting (fells trees in 1.0 s)
+    let sawedTree = false;
+    const bladeX = p.x + Math.cos(p.aimAngle) * 16;
+    const bladeY = p.y + Math.sin(p.aimAngle) * 16;
+    const pine =
+      this.findNearestChoppablePine(bladeX, bladeY) ?? this.findNearestChoppablePine(p.x, p.y);
+    if (pine) {
+      sawedTree = true;
+      pine.shakeTimer = 0.14;
+      pine.chopProgress = (pine.chopProgress ?? 0) + dt * TREE_CHOP_DURATION;
+
+      if (Math.random() < dt * 24) {
+        this.particles.push({
+          x: pine.x + (Math.random() - 0.5) * 12,
+          y: pine.y - 10,
+          z: 6 + Math.random() * 8,
+          vx: (Math.random() - 0.5) * 130,
+          vy: (Math.random() - 0.5) * 90,
+          vz: 42 + Math.random() * 44,
+          color: Math.random() < 0.5 ? '#a86b3a' : '#4a7a42',
+          size: 3,
+          life: 0.3,
+          maxLife: 0.3,
+          kind: 'wood',
+        });
+      }
+
+      if (pine.chopProgress >= TREE_CHOP_DURATION) {
+        pine.kind = 'stump';
+        pine.radius = 10;
+        pine.chopProgress = 0;
+        pine.shakeTimer = 0;
+        p.treesChopped += 1;
+        soundEngine.playChop();
+        this.groundCanvas = buildGroundCanvas(
+          this.width,
+          this.height,
+          this.obstacles,
+          this.mapSeed,
+          this.editorCampfire.x,
+          this.editorCampfire.y
+        );
+
+        if (this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops) {
+          this.items.push({
+            id: this.nextEntityId++,
+            x: Math.max(48, Math.min(this.width - 48, pine.x + (this.matchRng() - 0.5) * 16)),
+            y: Math.max(48, Math.min(this.height - 48, pine.y + 16)),
+            kind: 'trunk',
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        }
+      }
+    }
+
+    // 4 DPS (1 damage every 0.25s) + 10 px light push in forward blade arc
+    let sawedFlesh = false;
+    if (p.meleeHitCooldown <= 0) {
+      p.meleeHitCooldown = 0.25;
+      const cos = Math.cos(p.aimAngle);
+      const sin = Math.sin(p.aimAngle);
+      const pushForce = (def.knockbackDesignPx || 10) * ARENA_RENDER_SCALE * 5;
+
+      for (const z of this.zombies) {
+        if (z.hp <= 0 || z.emergeTimer > 0) continue;
+        const dx = z.x - p.x;
+        const dy = z.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        const maxReach = 52 + (z.kind === 'brute' ? 6 : 0);
+        const dot = dist > 0.001 ? (dx / dist) * cos + (dy / dist) * sin : 1;
+        if (dist <= maxReach && (dist <= 26 || dot >= 0.05)) {
+          const dirX = dist > 0.001 ? dx / dist : cos;
+          const dirY = dist > 0.001 ? dy / dist : sin;
+          this.hitZombie(z, 1, p.x, p.y, p.id, dirX * pushForce, dirY * pushForce, '#ffd15c');
+          sawedFlesh = true;
+        }
+      }
+
+      for (const other of this.players) {
+        if (other.id === p.id || !other.alive || other.downed || other.eliminated) continue;
+        const dx = other.x - p.x;
+        const dy = other.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        const dot = dist > 0.001 ? (dx / dist) * cos + (dy / dist) * sin : 1;
+        if (dist <= 50 && (dist <= 26 || dot >= 0.05) && other.stunTimer <= 0) {
+          this.applyPreparedWeaponFriendlyHit(p, other, def.knockbackDesignPx, false);
+          other.feedFrames = 0;
+          other.rekindleProgress = 0;
+          other.sacrificeProgress = 0;
+          this.spawnHitSparks(other.x, other.y - 16, '#ffe066');
+          sawedFlesh = true;
+          this.pushHud(true);
+        }
+      }
+    }
+
+    if (Math.floor(this.time * 9) !== Math.floor((this.time - dt) * 9)) {
+      soundEngine.playChainsawRev(sawedTree || sawedFlesh);
+      const pSlotIdx = this.players.indexOf(p);
+      if (pSlotIdx >= 0) {
+        this.rumblePlayerSlot(pSlotIdx, 45, sawedTree || sawedFlesh ? 0.25 : 0.12, 0.14);
+      }
+    }
+
+    // Overheats after 4s continuous use
+    const overheatLimit = def.overheatSeconds ?? 4.0;
+    p.chainsawHeatTimer += dt;
+    if (p.chainsawHeatTimer >= overheatLimit) {
+      p.chainsawHeatTimer = 0;
+      p.chainsawOverheatTimer = def.reloadSeconds;
+      p.reloadDuration = def.reloadSeconds;
+      p.reloadTimer = def.reloadSeconds;
+      p.chainsawActive = false;
+      soundEngine.playChainsawOverheat();
+      this.spawnFloatingText(p.x, p.y - 34, 'SOBREAQUECEU!', '#ff6b4a');
+      for (let s = 0; s < 10; s++) {
+        this.particles.push({
+          x: p.x + (Math.random() - 0.5) * 14,
+          y: p.y - 14,
+          z: 6 + Math.random() * 8,
+          vx: (Math.random() - 0.5) * 70,
+          vy: (Math.random() - 0.5) * 50,
+          vz: 30 + Math.random() * 28,
+          color: s % 2 === 0 ? '#dbe3ee' : '#ff8c42',
+          size: 3,
+          life: 0.42,
+          maxLife: 0.42,
+          kind: 'smoke',
+        });
       }
     }
   }
@@ -2729,6 +2971,123 @@ export class GameEngine {
     }
   }
 
+  private triggerPanSwing(p: Player) {
+    soundEngine.unlock();
+    const def = getWeaponDefinition('pan');
+    p.reloadDuration = def.reloadSeconds;
+    p.reloadTimer = def.reloadSeconds;
+    p.panSwingTimer = 0.22;
+
+    soundEngine.playPanSwing();
+    const pSlotIdx = this.players.indexOf(p);
+    if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 45, 0.2, 0.12);
+
+    let clangPlayed = false;
+    const deflected = this.tryDeflectAcidSpitsInArc(p, 52);
+    if (deflected > 0) {
+      clangPlayed = true;
+      soundEngine.playPanClang();
+      this.spawnFloatingText(p.x, p.y - 32, 'DEVOLVIDO!', '#ffe066');
+      if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 75, 0.35, 0.2);
+    }
+
+    const cos = Math.cos(p.aimAngle);
+    const sin = Math.sin(p.aimAngle);
+    const pushForce = def.knockbackDesignPx * ARENA_RENDER_SCALE * 8.5;
+
+    for (const z of this.zombies) {
+      if (z.hp <= 0 || z.emergeTimer > 0) continue;
+      const dx = z.x - p.x;
+      const dy = z.y - p.y;
+      const dist = Math.hypot(dx, dy);
+      const maxReach = 54 + (z.kind === 'brute' ? 6 : 0);
+      const dot = dist > 0.001 ? (dx / dist) * cos + (dy / dist) * sin : 1;
+      if (dist <= maxReach && (dist <= 26 || dot >= -0.2)) {
+        const dirX = dist > 0.001 ? dx / dist : cos;
+        const dirY = dist > 0.001 ? dy / dist : sin;
+        this.hitZombie(
+          z,
+          def.damage,
+          p.x,
+          p.y,
+          p.id,
+          dirX * pushForce,
+          dirY * pushForce,
+          '#e2e8f0'
+        );
+        if (!clangPlayed) {
+          clangPlayed = true;
+          soundEngine.playPanClang();
+        }
+      }
+    }
+
+    for (const other of this.players) {
+      if (other.id === p.id || !other.alive || other.downed || other.eliminated) continue;
+      const dx = other.x - p.x;
+      const dy = other.y - p.y;
+      const dist = Math.hypot(dx, dy);
+      const dot = dist > 0.001 ? (dx / dist) * cos + (dy / dist) * sin : 1;
+      if (dist <= 54 && (dist <= 26 || dot >= -0.2)) {
+        this.applyPreparedWeaponFriendlyHit(p, other, def.knockbackDesignPx, false);
+        other.feedFrames = 0;
+        other.rekindleProgress = 0;
+        other.sacrificeProgress = 0;
+        this.spawnHitSparks(other.x, other.y - 16, '#ffe066');
+        this.spawnFloatingText(other.x, other.y - 30, 'PLONK!', '#ffe066');
+        if (!clangPlayed) {
+          clangPlayed = true;
+          soundEngine.playPanClang();
+        }
+        this.pushHud(true);
+      }
+    }
+  }
+
+  private spawnNailProjectile(p: Player) {
+    const def = getWeaponDefinition('nailgun');
+    soundEngine.playNailgunShot();
+    p.recoilOffset = 3.0;
+    const pSlotIdx = this.players.indexOf(p);
+    if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 35, 0.14, 0.08);
+
+    const mx = p.x + Math.cos(p.aimAngle) * 23;
+    const my = p.y - 14 + Math.sin(p.aimAngle) * 23;
+    const bulletSpeed = WEAPON_PROJECTILE_SPEED_CANVAS_PX;
+
+    this.bullets.push({
+      ownerPlayerId: p.id,
+      x: mx,
+      y: my,
+      prevX: mx,
+      prevY: my,
+      vx: Math.cos(p.aimAngle) * bulletSpeed,
+      vy: Math.sin(p.aimAngle) * bulletSpeed,
+      life: SHOOT_MAX_RANGE / bulletSpeed,
+      weaponId: 'nailgun',
+      isNail: true,
+      damage: def.damage,
+    });
+
+    for (let i = 0; i < 3; i++) {
+      const spread = p.aimAngle + (Math.random() - 0.5) * 0.45;
+      const spd = 55 + Math.random() * 85;
+      this.particles.push({
+        x: mx,
+        y: my,
+        z: 2,
+        vx: Math.cos(spread) * spd,
+        vy: Math.sin(spread) * spd,
+        vz: 10 + Math.random() * 14,
+        color: i === 0 ? '#ffd15c' : '#dbe3ee',
+        size: 2,
+        life: 0.12,
+        maxLife: 0.12,
+        kind: 'spark',
+      });
+    }
+  }
+
   private fireWeapon(p: Player) {
     soundEngine.unlock();
     const weaponId: WeaponId = p.secondaryWeapon ?? 'starter';
@@ -2739,10 +3098,124 @@ export class GameEngine {
     const pSlotIdx = this.players.indexOf(p);
 
     const gunOriginY = p.y - 14;
-    const muzzleDist = weaponId === 'bow' || weaponId === 'crossbow' ? 22 : 24;
+    const muzzleDist = weaponId === 'bow' || weaponId === 'crossbow' || weaponId === 'slingshot' ? 22 : 24;
     const mx = p.x + Math.cos(p.aimAngle) * muzzleDist;
     const my = gunOriginY + Math.sin(p.aimAngle) * muzzleDist;
     const bulletSpeed = WEAPON_PROJECTILE_SPEED_CANVAS_PX;
+
+    if (weaponId === 'nailgun') {
+      this.spawnNailProjectile(p);
+      p.nailgunBurstRemaining = Math.max(0, (def.burstCount ?? 3) - 1);
+      p.nailgunBurstTick = 0.08;
+      return;
+    }
+
+    if (weaponId === 'dynamite') {
+      soundEngine.playDynamiteThrow();
+      p.recoilOffset = 3.2;
+      if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 40, 0.16, 0.08);
+      const throwSpeed = 215;
+      this.thrownDynamites.push({
+        id: this.nextEntityId++,
+        ownerPlayerId: p.id,
+        x: mx,
+        y: p.y - 4,
+        z: 14,
+        vx: Math.cos(p.aimAngle) * throwSpeed,
+        vy: Math.sin(p.aimAngle) * throwSpeed,
+        vz: 132,
+        fuseTimer: 2.0,
+        maxFuse: 2.0,
+        rot: p.aimAngle,
+      });
+      return;
+    }
+
+    if (weaponId === 'flaregun') {
+      soundEngine.playFlaregunShoot();
+      p.recoilOffset = 4.6;
+      if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 50, 0.22, 0.14);
+      if (this.settings.screenShake) {
+        this.screenShake = Math.max(this.screenShake, 2.5);
+      }
+
+      const flareSpeed = bulletSpeed * 0.72;
+      const flareRange = SHOOT_MAX_RANGE * 0.56;
+      this.bullets.push({
+        ownerPlayerId: p.id,
+        x: mx,
+        y: my,
+        prevX: mx,
+        prevY: my,
+        vx: Math.cos(p.aimAngle) * flareSpeed,
+        vy: Math.sin(p.aimAngle) * flareSpeed,
+        life: flareRange / flareSpeed,
+        weaponId: 'flaregun',
+        isFlare: true,
+        damage: def.damage,
+      });
+
+      for (let i = 0; i < 6; i++) {
+        const spread = p.aimAngle + (Math.random() - 0.5) * 0.65;
+        const spd = 45 + Math.random() * 95;
+        this.particles.push({
+          x: mx,
+          y: my,
+          z: 2,
+          vx: Math.cos(spread) * spd,
+          vy: Math.sin(spread) * spd,
+          vz: 12 + Math.random() * 18,
+          color: i < 2 ? '#fff59c' : '#ff7a4d',
+          size: i < 2 ? 3 : 2,
+          life: 0.18,
+          maxLife: 0.18,
+          kind: 'muzzle',
+        });
+      }
+      return;
+    }
+
+    if (weaponId === 'slingshot') {
+      soundEngine.playSlingshotShoot();
+      p.recoilOffset = 2.6;
+      if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 25, 0.12, 0.05);
+
+      const ricochets = this.rollPreparedSlingshotRicochets();
+      this.bullets.push({
+        ownerPlayerId: p.id,
+        x: mx,
+        y: my,
+        prevX: mx,
+        prevY: my,
+        vx: Math.cos(p.aimAngle) * bulletSpeed,
+        vy: Math.sin(p.aimAngle) * bulletSpeed,
+        life: SHOOT_MAX_RANGE / bulletSpeed,
+        weaponId: 'slingshot',
+        damage: def.damage,
+        isInterrupt: true,
+        ricochetsLeft: ricochets,
+        ricochetVisitedIds: [],
+      });
+
+      for (let i = 0; i < 3; i++) {
+        const spread = p.aimAngle + Math.PI + (Math.random() - 0.5) * 0.7;
+        const spd = 30 + Math.random() * 45;
+        this.particles.push({
+          x: mx,
+          y: my,
+          z: 2,
+          vx: Math.cos(spread) * spd,
+          vy: Math.sin(spread) * spd,
+          vz: 10 + Math.random() * 14,
+          color: '#cbd5e1',
+          size: 2,
+          life: 0.12,
+          maxLife: 0.12,
+          kind: 'spark',
+        });
+      }
+      return;
+    }
 
     if (weaponId === 'bow') {
       soundEngine.playBowShoot();
@@ -2929,6 +3402,21 @@ export class GameEngine {
       b.y += b.vy * dt;
       b.life -= dt;
 
+      const isFlare = b.weaponId === 'flaregun' || Boolean(b.isFlare);
+      if (isFlare && (b.life <= 0 || b.x < 36 || b.x > this.width - 36 || b.y < 40 || b.y > this.height - 36)) {
+        const landX = Math.max(40, Math.min(this.width - 40, b.x));
+        const landY = Math.max(44, Math.min(this.height - 40, b.y));
+        this.spawnPreparedGroundFire(
+          landX,
+          landY,
+          b.ownerPlayerId,
+          getWeaponDefinition('flaregun').groundFireSeconds ?? 8.0
+        );
+        soundEngine.playFlareSizzle();
+        this.spawnHitSparks(landX, landY, '#ff9d24');
+        continue;
+      }
+
       if (b.life <= 0 || b.x < -20 || b.x > this.width + 20 || b.y < -20 || b.y > this.height + 20) {
         continue;
       }
@@ -2940,16 +3428,33 @@ export class GameEngine {
         const dy = b.y - obs.y;
         if (dx * dx + dy * dy <= hitR * hitR) {
           hitSolid = true;
-          this.spawnHitSparks(b.x, b.y, obs.kind === 'rock' ? '#b0bac9' : '#855836');
+          this.spawnHitSparks(b.x, b.y, isFlare ? '#ff9d24' : obs.kind === 'rock' ? '#b0bac9' : '#855836');
           break;
         }
       }
-      if (hitSolid) continue;
+      if (hitSolid) {
+        if (isFlare) {
+          const landX = Math.max(40, Math.min(this.width - 40, b.prevX));
+          const landY = Math.max(44, Math.min(this.height - 40, b.prevY));
+          this.spawnPreparedGroundFire(
+            landX,
+            landY,
+            b.ownerPlayerId,
+            getWeaponDefinition('flaregun').groundFireSeconds ?? 8.0
+          );
+          soundEngine.playFlareSizzle();
+        }
+        continue;
+      }
 
+      const isNail = b.weaponId === 'nailgun' || Boolean(b.isNail);
       const isWeaponRuleProjectile =
         b.weaponId === 'bow' ||
         b.weaponId === 'crossbow' ||
         b.weaponId === 'shotgun' ||
+        b.weaponId === 'slingshot' ||
+        isNail ||
+        isFlare ||
         Boolean(b.isBolt) ||
         Boolean(b.isPellet);
       if (ffActive || isWeaponRuleProjectile) {
@@ -2965,8 +3470,27 @@ export class GameEngine {
             if (isWeaponRuleProjectile) {
               const attacker = this.players.find((att) => att.id === b.ownerPlayerId);
               if (attacker) {
-                const pushPx = b.weaponId === 'shotgun' || b.isPellet ? 36 : 18;
-                this.applyPreparedWeaponFriendlyHit(attacker, pl, pushPx, false);
+                const pushPx =
+                  b.weaponId === 'shotgun' || b.isPellet
+                    ? 36
+                    : b.weaponId === 'slingshot' || isNail || isFlare
+                      ? 16
+                      : 18;
+                this.applyPreparedWeaponFriendlyHit(attacker, pl, pushPx, isFlare);
+              } else if (isFlare) {
+                this.damagePlayerByAmount(pl, 1, b.prevX, b.prevY, b.ownerPlayerId);
+              }
+              if (isFlare) {
+                const landX = Math.max(40, Math.min(this.width - 40, b.x));
+                const landY = Math.max(44, Math.min(this.height - 40, b.y));
+                this.spawnPreparedGroundFire(
+                  landX,
+                  landY,
+                  b.ownerPlayerId,
+                  getWeaponDefinition('flaregun').groundFireSeconds ?? 8.0
+                );
+                soundEngine.playFlareSizzle();
+                this.spawnFloatingText(pl.x, pl.y - 28, 'QUEIMOU!', '#ff7a4d');
               }
             } else if (ffActive) {
               this.damagePlayerByAmount(pl, 1, b.prevX, b.prevY, b.ownerPlayerId);
@@ -2979,7 +3503,8 @@ export class GameEngine {
 
       let hitZombie: Zombie | null = null;
       for (const z of this.zombies) {
-        if (z.emergeTimer > 0) continue;
+        if (z.emergeTimer > 0 || z.hp <= 0) continue;
+        if (b.ricochetVisitedIds?.includes(z.id)) continue;
         const dx = b.x - z.x;
         const dy = b.y - (z.y - 12);
         const hitR = z.kind === 'brute' ? 24 : 19;
@@ -2999,6 +3524,7 @@ export class GameEngine {
         if (b.isBolt && this.hasObstacleBehindZombieForPin(hitZombie, b.vx, b.vy)) {
           didPin = true;
           hitZombie.pinnedTimer = getWeaponDefinition('crossbow').pinSeconds ?? 1.5;
+          hitZombie.pinnedByNail = false;
           soundEngine.playBoltPin();
           this.spawnHitSparks(hitZombie.x, hitZombie.y - 14, '#8ee8ff');
           if (hitZombie.hp - dmg > 0) {
@@ -3006,11 +3532,53 @@ export class GameEngine {
           }
         }
 
+        if (isNail) {
+          const nailDef = getWeaponDefinition('nailgun');
+          const required = nailDef.pinRequiredHits ?? 3;
+          hitZombie.nailHits = (hitZombie.nailHits ?? 0) + 1;
+          if (hitZombie.nailHits >= required) {
+            hitZombie.nailHits = 0;
+            didPin = true;
+            hitZombie.pinnedTimer = Math.max(
+              hitZombie.pinnedTimer ?? 0,
+              nailDef.pinSeconds ?? 1.0
+            );
+            hitZombie.pinnedByNail = true;
+            soundEngine.playBoltPin();
+            this.spawnHitSparks(hitZombie.x, hitZombie.y - 14, '#ffd15c');
+            if (hitZombie.hp - dmg > 0) {
+              this.spawnFloatingText(hitZombie.x, hitZombie.y - 28, 'PREGADO!', '#ffd15c');
+            }
+          }
+        }
+
+        if (isFlare) {
+          const wasBurning = hitZombie.burnTimer > 0;
+          hitZombie.burnTimer = Math.max(hitZombie.burnTimer, 3.0);
+          if (!wasBurning) {
+            hitZombie.burnTickTimer = 0.6;
+          }
+          hitZombie.burnDamage = Math.max(hitZombie.burnDamage || 0, 1);
+        }
+
         const knockForce = didPin
-          ? 45
-          : b.weaponId === 'shotgun' || b.isPellet
-            ? getWeaponDefinition('shotgun').knockbackDesignPx * ARENA_RENDER_SCALE * 8.5
-            : 170;
+          ? isNail
+            ? 0
+            : 45
+          : isNail
+            ? 40
+            : isFlare
+              ? 60
+              : b.weaponId === 'shotgun' || b.isPellet
+                ? getWeaponDefinition('shotgun').knockbackDesignPx * ARENA_RENDER_SCALE * 8.5
+                : b.weaponId === 'slingshot'
+                  ? 85
+                  : 170;
+
+        const wasChargingSpit =
+          b.weaponId === 'slingshot' &&
+          hitZombie.kind === 'spitter' &&
+          (hitZombie.specialTimer ?? 0) > 0;
 
         this.hitZombie(
           hitZombie,
@@ -3021,15 +3589,51 @@ export class GameEngine {
           (b.vx / mag) * knockForce,
           (b.vy / mag) * knockForce,
           didPin
-            ? '#8ee8ff'
-            : b.weaponId === 'shotgun' || b.isPellet
-              ? '#ffae42'
-              : b.weaponId === 'bow'
-                ? '#f5e2a8'
-                : hitZombie.kind === 'gnawer'
-                  ? '#d9a45b'
-                  : '#76b058'
+            ? isNail
+              ? '#ffd15c'
+              : '#8ee8ff'
+            : isNail
+              ? '#dbe3ee'
+              : isFlare
+                ? '#ff7a4d'
+                : b.weaponId === 'slingshot'
+                  ? '#cbd5e1'
+                  : b.weaponId === 'shotgun' || b.isPellet
+                    ? '#ffae42'
+                    : b.weaponId === 'bow'
+                      ? '#f5e2a8'
+                      : hitZombie.kind === 'gnawer'
+                        ? '#d9a45b'
+                        : '#76b058'
         );
+
+        if (isFlare) {
+          const landX = Math.max(40, Math.min(this.width - 40, hitZombie.x));
+          const landY = Math.max(44, Math.min(this.height - 40, hitZombie.y));
+          this.spawnPreparedGroundFire(
+            landX,
+            landY,
+            b.ownerPlayerId,
+            getWeaponDefinition('flaregun').groundFireSeconds ?? 8.0
+          );
+          soundEngine.playFlareSizzle();
+        }
+
+        if (b.weaponId === 'slingshot') {
+          const bounced = this.applyPreparedSlingshotHit(b, hitZombie);
+          if (wasChargingSpit && hitZombie.hp > 0) {
+            hitZombie.specialTimer = 0;
+            hitZombie.attackCooldown = Math.max(hitZombie.attackCooldown ?? 0, 1.0);
+            this.spawnFloatingText(hitZombie.x, hitZombie.y - 28, 'INTERROMPIDO!', '#e2e8f0');
+          }
+          if (bounced) {
+            b.life = Math.max(b.life, 0.35);
+            soundEngine.playSlingshotRicochet();
+            this.spawnHitSparks(hitZombie.x, hitZombie.y - 12, '#e2e8f0');
+            alive.push(b);
+            continue;
+          }
+        }
         continue;
       }
 
@@ -3037,6 +3641,212 @@ export class GameEngine {
     }
 
     this.bullets = alive;
+  }
+
+  private updateGroundFireHazards(dt: number) {
+    if (this.groundFireHazards.length === 0) return;
+    const active: GroundFireHazard[] = [];
+
+    for (const h of this.groundFireHazards) {
+      h.life -= dt;
+      if (h.life <= 0) continue;
+
+      if (Math.random() < dt * 14) {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = Math.random() * h.radius * 0.75;
+        this.particles.push({
+          x: h.x + Math.cos(ang) * dist,
+          y: h.y + Math.sin(ang) * dist * 0.72,
+          z: 3 + Math.random() * 5,
+          vx: (Math.random() - 0.5) * 18,
+          vy: -14 - Math.random() * 18,
+          vz: 24 + Math.random() * 28,
+          color: Math.random() < 0.45 ? '#fff59c' : '#ff7a4d',
+          size: Math.random() < 0.5 ? 3 : 2,
+          life: 0.25 + Math.random() * 0.15,
+          maxLife: 0.4,
+          kind: 'ember',
+        });
+      }
+
+      h.tickTimer -= dt;
+      if (h.tickTimer <= 0) {
+        h.tickTimer = 0.25;
+
+        for (const z of this.zombies) {
+          if (z.emergeTimer > 0 || z.hp <= 0) continue;
+          const zr = h.radius + (z.kind === 'brute' ? 6 : 0);
+          const dx = z.x - h.x;
+          const dy = z.y - h.y;
+          if (dx * dx + dy * dy <= zr * zr) {
+            if (h.ownerPlayerId !== null) {
+              z.lastHitByPlayerId = h.ownerPlayerId;
+            }
+            if (z.burnTimer <= 0) {
+              z.burnTickTimer = 0.2;
+            }
+            z.burnTimer = Math.max(z.burnTimer, 3.0);
+            z.burnDamage = Math.max(z.burnDamage || 0, 1);
+          }
+        }
+
+        const r2 = h.radius * h.radius;
+        for (const p of this.players) {
+          if (!p.alive || p.downed || p.eliminated || p.invulnTimer > 0) continue;
+          const dx = p.x - h.x;
+          const dy = p.y - h.y;
+          if (dx * dx + dy * dy <= r2) {
+            this.damagePlayerByAmount(p, 1, h.x, h.y, h.ownerPlayerId);
+            this.spawnFloatingText(p.x, p.y - 28, 'QUEIMOU!', '#ff7a4d');
+          }
+        }
+      }
+
+      active.push(h);
+    }
+
+    this.groundFireHazards = active;
+  }
+
+  private updateThrownDynamites(dt: number) {
+    if (this.thrownDynamites.length === 0) return;
+    const active: ThrownDynamite[] = [];
+    const margin = 30;
+
+    for (const d of this.thrownDynamites) {
+      d.fuseTimer -= dt;
+      if (d.fuseTimer <= 0) {
+        this.explodeDynamite(d);
+        continue;
+      }
+
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+
+      if (d.x < margin) {
+        d.x = margin;
+        d.vx = Math.abs(d.vx) * 0.5;
+      } else if (d.x > this.width - margin) {
+        d.x = this.width - margin;
+        d.vx = -Math.abs(d.vx) * 0.5;
+      }
+      if (d.y < margin + 8) {
+        d.y = margin + 8;
+        d.vy = Math.abs(d.vy) * 0.5;
+      } else if (d.y > this.height - margin) {
+        d.y = this.height - margin;
+        d.vy = -Math.abs(d.vy) * 0.5;
+      }
+
+      for (const obs of this.obstacles) {
+        if (obs.kind !== 'pine' && obs.kind !== 'rock') continue;
+        const dx = d.x - obs.x;
+        const dy = d.y - obs.y;
+        const minD = obs.radius + 7;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.001 && dist < minD) {
+          const nx = dx / dist;
+          const ny = dy / dist;
+          d.x = obs.x + nx * minD;
+          d.y = obs.y + ny * minD;
+          const vn = d.vx * nx + d.vy * ny;
+          if (vn < 0) {
+            d.vx -= 1.45 * vn * nx;
+            d.vy -= 1.45 * vn * ny;
+          }
+        }
+      }
+
+      if (d.z > 0 || d.vz > 0) {
+        d.z += d.vz * dt;
+        d.vz -= 420 * dt;
+        d.vx *= Math.pow(0.68, dt);
+        d.vy *= Math.pow(0.68, dt);
+        d.rot += 7.5 * dt;
+        if (d.z <= 0) {
+          d.z = 0;
+          if (Math.abs(d.vz) > 42) {
+            d.vz = -d.vz * 0.36;
+          } else {
+            d.vz = 0;
+          }
+        }
+      } else {
+        d.vx *= Math.pow(0.04, dt);
+        d.vy *= Math.pow(0.04, dt);
+        const speed = Math.hypot(d.vx, d.vy);
+        if (speed > 8) {
+          d.rot += (speed * 0.04) * dt;
+        }
+      }
+
+      if (Math.random() < dt * 18) {
+        this.particles.push({
+          x: d.x + Math.cos(d.rot - 0.35) * 10,
+          y: d.y + Math.sin(d.rot - 0.35) * 10,
+          z: d.z + 3,
+          vx: (Math.random() - 0.5) * 54,
+          vy: (Math.random() - 0.5) * 44,
+          vz: 24 + Math.random() * 28,
+          color: Math.random() < 0.5 ? '#fff59c' : '#ff9d24',
+          size: 2,
+          life: 0.16,
+          maxLife: 0.16,
+          kind: 'spark',
+        });
+      }
+
+      active.push(d);
+    }
+
+    this.thrownDynamites = active;
+  }
+
+  private explodeDynamite(d: ThrownDynamite) {
+    soundEngine.playDynamiteExplode();
+    if (this.settings.screenShake) {
+      this.screenShake = Math.max(this.screenShake, 12.0);
+    }
+
+    const def = getWeaponDefinition('dynamite');
+    const radius = (def.explosionRadiusDesignPx ?? 50) * ARENA_RENDER_SCALE;
+
+    this.triggerPreparedDynamiteExplosion(d.x, d.y, d.ownerPlayerId);
+
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
+    if (this.fireFuel > 0 && Math.hypot(d.x - cx, d.y - cy) <= radius) {
+      this.downgradeCampfireStages(2, 'blast');
+    }
+
+    this.lightPulses.push({
+      x: d.x,
+      y: d.y,
+      radius: 20,
+      maxRadius: radius + 24,
+      life: 0.38,
+      maxLife: 0.38,
+      blue: false,
+    });
+
+    for (let i = 0; i < 26; i++) {
+      const ang = (i / 26) * Math.PI * 2 + Math.random() * 0.3;
+      const spd = 70 + Math.random() * 195;
+      const isSmoke = i >= 18;
+      this.particles.push({
+        x: d.x + (Math.random() - 0.5) * 10,
+        y: d.y + (Math.random() - 0.5) * 10,
+        z: 4 + Math.random() * 10,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd * 0.85,
+        vz: 36 + Math.random() * 68,
+        color: isSmoke ? '#585f6b' : i % 3 === 0 ? '#fff59c' : i % 2 === 0 ? '#ff8c2b' : '#e04226',
+        size: isSmoke ? 4 : i % 3 === 0 ? 3 : 2,
+        life: isSmoke ? 0.45 : 0.28 + Math.random() * 0.14,
+        maxLife: 0.45,
+        kind: isSmoke ? 'smoke' : 'ember',
+      });
+    }
   }
 
   /**
@@ -3071,16 +3881,20 @@ export class GameEngine {
   }
 
   /**
-   * Prepared melee-arc deflection check for future Frigideira ('pan').
+   * Melee-arc deflection check for Frigideira ('pan').
    */
   public tryDeflectAcidSpitsInArc(player: Player, radius = 46): number {
     let deflected = 0;
     const r2 = radius * radius;
+    const frontX = player.x + Math.cos(player.aimAngle) * 14;
+    const frontY = player.y - 10 + Math.sin(player.aimAngle) * 14;
     for (const spit of this.acidSpits) {
       if (spit.reflected) continue;
       const dx = spit.x - player.x;
       const dy = spit.y - (player.y - 10);
-      if (dx * dx + dy * dy <= r2) {
+      const fdx = spit.x - frontX;
+      const fdy = spit.y - frontY;
+      if (dx * dx + dy * dy <= r2 || fdx * fdx + fdy * fdy <= r2) {
         this.reflectAcidSpit(spit, player, player.aimAngle);
         deflected += 1;
       }
@@ -3285,14 +4099,18 @@ export class GameEngine {
     }
 
     for (const pl of this.players) {
-      if (!pl.alive) continue;
+      if (!pl.alive || pl.downed || pl.eliminated) continue;
       const dx = pl.x - ox;
       const dy = pl.y - oy;
       if (dx * dx + dy * dy <= r2) {
-        const dist = Math.hypot(dx, dy) || 1;
-        pl.knockVx += (dx / dist) * pushForce;
-        pl.knockVy += (dy / dist) * pushForce;
-        this.damagePlayerByAmount(pl, 1, ox, oy, ownerPlayerId);
+        const rawDist = Math.hypot(dx, dy);
+        const dirX = rawDist > 0.5 ? dx / rawDist : Math.cos(pl.aimAngle + Math.PI);
+        const dirY = rawDist > 0.5 ? dy / rawDist : Math.sin(pl.aimAngle + Math.PI);
+        pl.knockVx += dirX * pushForce;
+        pl.knockVy += dirY * pushForce;
+        if (pl.invulnTimer <= 0) {
+          this.damagePlayerByAmount(pl, 1, ox, oy, ownerPlayerId);
+        }
       }
     }
   }
@@ -3507,7 +4325,7 @@ export class GameEngine {
     return true;
   }
 
-  private downgradeCampfireStages(stages = 1, sourceKind: 'acid' | 'steam' = 'acid') {
+  private downgradeCampfireStages(stages = 1, sourceKind: 'acid' | 'steam' | 'blast' = 'acid') {
     if (this.fireFuel <= 0) return;
     for (let s = 0; s < stages; s++) {
       if (this.fireFuel <= 0) break;
@@ -3530,28 +4348,39 @@ export class GameEngine {
     const cy = this.editorCampfire.y;
     soundEngine.playFireDecay();
     const isSteam = sourceKind === 'steam';
+    const isBlast = sourceKind === 'blast';
     this.floatingTexts.push({
       x: cx,
       y: cy - 34,
       text: stages > 1 ? `-${stages} ESTÁGIOS` : '-1 ESTÁGIO',
-      color: isSteam ? '#7cc4ff' : '#9eff45',
+      color: isSteam ? '#7cc4ff' : isBlast ? '#ff8c2b' : '#9eff45',
       life: 1.15,
       maxLife: 1.15,
       icon: 'fire',
     });
-    const particleCount = isSteam ? 18 : 10;
+    const particleCount = isSteam || isBlast ? 18 : 10;
     for (let i = 0; i < particleCount; i++) {
       this.particles.push({
-        x: cx + (Math.random() - 0.5) * (isSteam ? 28 : 18),
+        x: cx + (Math.random() - 0.5) * (isSteam || isBlast ? 28 : 18),
         y: cy - 8,
         z: 6 + Math.random() * 12,
-        vx: (Math.random() - 0.5) * (isSteam ? 120 : 90),
-        vy: (Math.random() - 0.5) * (isSteam ? 90 : 70),
+        vx: (Math.random() - 0.5) * (isSteam || isBlast ? 120 : 90),
+        vy: (Math.random() - 0.5) * (isSteam || isBlast ? 90 : 70),
         vz: 34 + Math.random() * 50,
-        color: isSteam ? (i % 2 === 0 ? '#dbe9f5' : '#6f96b8') : i % 2 === 0 ? '#66ff33' : '#c4c9be',
-        size: isSteam ? 4 : 3,
-        life: isSteam ? 0.6 : 0.45,
-        maxLife: isSteam ? 0.6 : 0.45,
+        color: isSteam
+          ? i % 2 === 0
+            ? '#dbe9f5'
+            : '#6f96b8'
+          : isBlast
+            ? i % 2 === 0
+              ? '#ff8c2b'
+              : '#686d78'
+            : i % 2 === 0
+              ? '#66ff33'
+              : '#c4c9be',
+        size: isSteam || isBlast ? 4 : 3,
+        life: isSteam || isBlast ? 0.6 : 0.45,
+        maxLife: isSteam || isBlast ? 0.6 : 0.45,
         kind: 'smoke',
       });
     }
@@ -3987,12 +4816,22 @@ export class GameEngine {
 
       if (z.pinnedTimer && z.pinnedTimer > 0) {
         z.pinnedTimer = Math.max(0, z.pinnedTimer - dt);
+        if (z.pinnedTimer === 0) {
+          z.pinnedByNail = false;
+        }
+      }
+      if (z.interruptTimer && z.interruptTimer > 0) {
+        z.interruptTimer = Math.max(0, z.interruptTimer - dt);
       }
       if (z.alertTimer && z.alertTimer > 0) {
         z.alertTimer = Math.max(0, z.alertTimer - dt);
       }
 
-      if ((z.pinnedTimer ?? 0) > 0) {
+      if ((z.pinnedTimer ?? 0) > 0 || (z.interruptTimer ?? 0) > 0) {
+        if ((z.interruptTimer ?? 0) > 0 && z.kind === 'spitter' && (z.specialTimer ?? 0) > 0) {
+          z.specialTimer = 0;
+          z.attackCooldown = Math.max(z.attackCooldown ?? 0, 1.0);
+        }
         z.vx = 0;
         z.vy = 0;
       } else if (z.repelTimer > 0) {
@@ -4423,7 +5262,7 @@ export class GameEngine {
         z.facingAngle = Math.atan2(z.vy, z.vx);
       }
 
-      if ((z.pinnedTimer ?? 0) <= 0) {
+      if ((z.pinnedTimer ?? 0) <= 0 && (z.interruptTimer ?? 0) <= 0) {
         z.walkPhase +=
           dt *
           (z.kind === 'runner'
@@ -4467,6 +5306,8 @@ export class GameEngine {
 
       if (
         z.repelTimer <= 0 &&
+        (z.pinnedTimer ?? 0) <= 0 &&
+        (z.interruptTimer ?? 0) <= 0 &&
         z.kind !== 'spitter' &&
         z.kind !== 'gnawer' &&
         z.kind !== 'extinguisher'
@@ -5004,6 +5845,48 @@ export class GameEngine {
           this.spawnRandomGroundWeapon('spear');
         }
       }
+
+      this.panSpawnTimer -= dt;
+      if (this.panSpawnTimer <= 0) {
+        this.panSpawnTimer = 40.0;
+        const hasPanOnGround = this.groundWeapons.some((gw) => gw.weaponId === 'pan');
+        const allPlayersHavePan = this.players.every((pl) => pl.secondaryWeapon === 'pan');
+        if (!hasPanOnGround && !allPlayersHavePan) {
+          this.spawnRandomGroundWeapon('pan');
+        }
+      }
+    }
+
+    if (this.lastMatchSetup.itemGeneration && !this.isMeleeOnlyModifierActive()) {
+      this.slingshotSpawnTimer -= dt;
+      if (this.slingshotSpawnTimer <= 0) {
+        this.slingshotSpawnTimer = 36.0;
+        const hasSlingshotOnGround = this.groundWeapons.some((gw) => gw.weaponId === 'slingshot');
+        const allPlayersHaveSlingshot = this.players.every((pl) => pl.secondaryWeapon === 'slingshot');
+        if (!hasSlingshotOnGround && !allPlayersHaveSlingshot) {
+          this.spawnRandomGroundWeapon('slingshot');
+        }
+      }
+
+      this.flaregunSpawnTimer -= dt;
+      if (this.flaregunSpawnTimer <= 0) {
+        this.flaregunSpawnTimer = 44.0;
+        const hasFlaregunOnGround = this.groundWeapons.some((gw) => gw.weaponId === 'flaregun');
+        const allPlayersHaveFlaregun = this.players.every((pl) => pl.secondaryWeapon === 'flaregun');
+        if (!hasFlaregunOnGround && !allPlayersHaveFlaregun) {
+          this.spawnRandomGroundWeapon('flaregun');
+        }
+      }
+
+      this.dynamiteSpawnTimer -= dt;
+      if (this.dynamiteSpawnTimer <= 0) {
+        this.dynamiteSpawnTimer = 46.0;
+        const hasDynamiteOnGround = this.groundWeapons.some((gw) => gw.weaponId === 'dynamite');
+        const allPlayersHaveDynamite = this.players.every((pl) => pl.secondaryWeapon === 'dynamite');
+        if (!hasDynamiteOnGround && !allPlayersHaveDynamite) {
+          this.spawnRandomGroundWeapon('dynamite');
+        }
+      }
     }
 
     const meleeOnly = this.isMeleeOnlyModifierActive();
@@ -5494,6 +6377,14 @@ export class GameEngine {
       drawGroundWeapon(ctx, gw.weaponId, gw.x, gw.y, this.time, gw.bobPhase);
     }
 
+    for (const hazard of this.groundFireHazards) {
+      drawGroundFireHazard(ctx, hazard, this.time);
+    }
+
+    for (const dyn of this.thrownDynamites) {
+      drawThrownDynamite(ctx, dyn, this.time);
+    }
+
     for (const bone of this.boneDebris) {
       drawBoneDebris(ctx, bone);
     }
@@ -5722,6 +6613,19 @@ export class GameEngine {
               .filter((z) => z.kind === 'spitter' && (z.specialTimer ?? 0) > 0 && z.emergeTimer <= 0)
               .map((z) => ({ x: z.x, y: z.y - 10, radius: 28 })),
             ...this.acidSpits.map((s) => ({ x: s.x, y: s.y, radius: 18 })),
+            ...this.bullets
+              .filter((b) => b.isFlare || b.weaponId === 'flaregun')
+              .map((b) => ({ x: b.x, y: b.y, radius: 28 })),
+            ...this.groundFireHazards.map((h) => ({
+              x: h.x,
+              y: h.y,
+              radius: 60 * ARENA_RENDER_SCALE + Math.sin(this.time * 16 + h.id) * 4,
+            })),
+            ...this.thrownDynamites.map((d) => ({
+              x: d.x,
+              y: d.y,
+              radius: 26 + Math.sin(this.time * 24 + d.id) * 3,
+            })),
           ];
 
     const activeFuel =

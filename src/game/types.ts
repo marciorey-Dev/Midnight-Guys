@@ -264,8 +264,10 @@ export interface Player {
   secondaryWeapon: WeaponId | null;
   weaponChargeTimer: number;
   spearThrustTimer: number;
+  panSwingTimer: number;
   chainsawHeatTimer: number;
   chainsawOverheatTimer: number;
+  chainsawActive: boolean;
   nailgunBurstRemaining: number;
   nailgunBurstTick: number;
 }
@@ -344,6 +346,7 @@ export interface Zombie {
   specialTimer?: number;
   targetFire?: boolean;
   pinnedTimer?: number;
+  pinnedByNail?: boolean;
   nailHits?: number;
   interruptTimer?: number;
   alertTargetX?: number;
@@ -393,6 +396,20 @@ export interface GroundFireHazard {
   radius: number;
   life: number;
   tickTimer: number;
+}
+
+export interface ThrownDynamite {
+  id: number;
+  ownerPlayerId: number | null;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  fuseTimer: number;
+  maxFuse: number;
+  rot: number;
 }
 
 export interface AcidSpit {

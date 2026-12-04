@@ -1,5 +1,5 @@
 import { PLAYER_COLORS } from './settings';
-import { AcidSpit, ArenaPresetLayout, BoneDebris, Bullet, DropItem, EditorTool, EnemyKind, FloatingIconKind, LightPulse, Obstacle, Particle, Player, PlayerColorId, WeaponId, Zombie } from './types';
+import { AcidSpit, ArenaPresetLayout, BoneDebris, Bullet, DropItem, EditorTool, EnemyKind, FloatingIconKind, GroundFireHazard, LightPulse, Obstacle, Particle, Player, PlayerColorId, ThrownDynamite, WeaponId, Zombie } from './types';
 
 // Ordered 4x4 Bayer dithering matrix normalized 0..15
 const BAYER_4X4 = [
@@ -829,6 +829,8 @@ export function drawPlayer(
     drawAxe(ctx, x, y - 14 - bodyBob, player.aimAngle, player.axeSwingTimer);
   } else if (player.spearThrustTimer > 0) {
     drawSpearThrust(ctx, x, y - 14 - bodyBob, player.aimAngle, player.spearThrustTimer);
+  } else if (player.panSwingTimer > 0) {
+    drawPanSwing(ctx, x, y - 14 - bodyBob, player.aimAngle, player.panSwingTimer);
   } else {
     const heldWeapon: WeaponId =
       player.secondaryWeapon ?? (player.primaryWeapon === 'axe' ? 'axe' : 'starter');
@@ -840,7 +842,9 @@ export function drawPlayer(
       player.recoilOffset,
       player.reloadTimer > 0,
       heldWeapon,
-      player.weaponChargeTimer
+      player.weaponChargeTimer,
+      player.chainsawActive,
+      time
     );
   }
 
@@ -890,7 +894,7 @@ export function drawPlayer(
     ctx.fillText(`P${player.id}`, x, tagY);
   }
 
-  // Bow draw charge bar or reload bar
+  // Bow draw charge bar, chainsaw heat/overheat bar, or reload bar
   if (
     player.carriedTrunks === 0 &&
     !carriedPlayerColorId &&
@@ -906,6 +910,31 @@ export function drawPlayer(
     ctx.fillStyle = '#24303d';
     ctx.fillRect(bx, by, barW, 3);
     ctx.fillStyle = pct >= 0.95 ? '#fff3a1' : '#7ae8ff';
+    ctx.fillRect(bx, by, Math.max(2, Math.round(barW * pct)), 3);
+  } else if (
+    player.carriedTrunks === 0 &&
+    !carriedPlayerColorId &&
+    player.secondaryWeapon === 'chainsaw' &&
+    (player.chainsawOverheatTimer > 0 || player.chainsawHeatTimer > 0)
+  ) {
+    const isOverheated = player.chainsawOverheatTimer > 0;
+    const pct = isOverheated
+      ? Math.max(0, Math.min(1, player.chainsawOverheatTimer / Math.max(0.1, player.reloadDuration || 3.0)))
+      : Math.max(0, Math.min(1, player.chainsawHeatTimer / 4.0));
+    const barW = 24;
+    const bx = x - 12;
+    const by = y + 7;
+    ctx.fillStyle = '#0c0f17';
+    ctx.fillRect(bx - 2, by - 2, barW + 4, 7);
+    ctx.fillStyle = '#2d2326';
+    ctx.fillRect(bx, by, barW, 3);
+    ctx.fillStyle = isOverheated
+      ? Math.sin(time * 22) > 0
+        ? '#ff4733'
+        : '#ff9642'
+      : pct >= 0.72
+        ? '#ff6a2b'
+        : '#ffcf70';
     ctx.fillRect(bx, by, Math.max(2, Math.round(barW * pct)), 3);
   } else if (player.carriedTrunks === 0 && !carriedPlayerColorId && player.reloadTimer > 0) {
     const pct = 1 - Math.min(1, player.reloadTimer / player.reloadDuration);
@@ -1595,6 +1624,54 @@ function drawSpearThrust(
   drawPixelSpriteRotated(ctx, WEAPON_ICON_SPRITES.spear, drawX, drawY, angle, flip, 1);
 }
 
+const SLINGSHOT_RELOAD_SPRITE: PixelSpriteMatrix = {
+  pivotX: 2,
+  pivotY: 7,
+  palette: WEAPON_ICON_SPRITES.slingshot.palette,
+  rows: [
+    '........kkk......',
+    '.......khhwk.....',
+    '......kwwdkr.....',
+    '.....kwwdkr......',
+    '....kwwdkr.......',
+    '.kkkwwdkr........',
+    'kwwwwdkr.........',
+    'kddddkr..........',
+    '.kkkkwwdkr.......',
+    '....kwwdkr.......',
+    '.....kwwdkr......',
+    '......kwwdkr.....',
+    '.......khhwk.....',
+    '........kkk......',
+  ],
+};
+
+function drawPanSwing(
+  ctx: CanvasRenderingContext2D,
+  px: number,
+  py: number,
+  angle: number,
+  swingTimer: number
+) {
+  const flip = Math.cos(angle) < 0;
+  const progress = 1 - Math.min(1, swingTimer / 0.22);
+  const swingOffset = -1.15 + Math.sin(Math.min(1, progress * 1.1) * (Math.PI * 0.68)) * 2.25;
+  const effectiveAngle = angle + (flip ? -swingOffset : swingOffset);
+
+  if (progress < 0.85) {
+    const alpha = (1 - progress / 0.85) * 0.72;
+    ctx.save();
+    ctx.strokeStyle = `rgba(220, 232, 248, ${alpha.toFixed(2)})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(Math.round(px), Math.round(py), 28, angle - 0.9, angle + 0.9);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  drawPixelSpriteRotated(ctx, WEAPON_ICON_SPRITES.pan, px, py, effectiveAngle, flip, 1);
+}
+
 function drawWeapon(
   ctx: CanvasRenderingContext2D,
   px: number,
@@ -1603,12 +1680,16 @@ function drawWeapon(
   recoilOffset: number,
   isReloading: boolean,
   weaponId: WeaponId = 'starter',
-  chargeTimer = 0
+  chargeTimer = 0,
+  chainsawActive = false,
+  time = 0
 ) {
   const flip = Math.cos(angle) < 0;
   const rx = Math.round(recoilOffset);
-  const drawX = px - Math.cos(angle) * rx;
-  const drawY = py - Math.sin(angle) * rx;
+  const jitterX = weaponId === 'chainsaw' && chainsawActive ? Math.round(Math.sin(time * 58) * 1.4) : 0;
+  const jitterY = weaponId === 'chainsaw' && chainsawActive ? Math.round(Math.cos(time * 66) * 1.2) : 0;
+  const drawX = px - Math.cos(angle) * rx + jitterX;
+  const drawY = py - Math.sin(angle) * rx + jitterY;
 
   if (weaponId === 'axe') {
     drawPixelSpriteRotated(ctx, AXE_SPRITE, drawX, drawY, angle, flip, 1);
@@ -1632,10 +1713,31 @@ function drawWeapon(
     return;
   }
 
+  if (weaponId === 'slingshot') {
+    const slSprite = isReloading ? SLINGSHOT_RELOAD_SPRITE : WEAPON_ICON_SPRITES.slingshot;
+    drawPixelSpriteRotated(ctx, slSprite, drawX, drawY, angle, flip, 1);
+    return;
+  }
+
   const sprite = WEAPON_ICON_SPRITES[weaponId] ?? STARTER_REVOLVER_SPRITE;
   const paletteOverride =
     weaponId === 'starter' && isReloading ? STARTER_REVOLVER_RELOAD_PALETTE : undefined;
   drawPixelSpriteRotated(ctx, sprite, drawX, drawY, angle, flip, 1, paletteOverride);
+
+  if (weaponId === 'chainsaw' && chainsawActive) {
+    const tipX = Math.round(drawX + Math.cos(angle) * 22);
+    const tipY = Math.round(drawY + Math.sin(angle) * 22);
+    const sparkPhase = Math.sin(time * 42);
+    ctx.fillStyle = sparkPhase > 0 ? '#fff59c' : '#ffcf70';
+    ctx.fillRect(tipX - 2, tipY - 2, 4, 4);
+    ctx.fillStyle = '#ff9124';
+    ctx.fillRect(
+      Math.round(tipX + Math.cos(angle + 1.1) * 4) - 1,
+      Math.round(tipY + Math.sin(angle + 1.1) * 4) - 1,
+      3,
+      3
+    );
+  }
 }
 
 /**
@@ -1709,17 +1811,66 @@ export function drawWeaponIcon(
  */
 export function drawZombie(ctx: CanvasRenderingContext2D, z: Zombie, time: number) {
   drawZombieBody(ctx, z, time);
+  if ((z.nailHits ?? 0) > 0 && z.emergeTimer <= 0 && (z.pinnedTimer ?? 0) <= 0) {
+    const nx = Math.round(z.x);
+    const ny = Math.round(z.y - 12);
+    const count = Math.min(2, z.nailHits ?? 0);
+    for (let i = 0; i < count; i++) {
+      const ox = nx - 5 + i * 7;
+      const oy = ny - i * 3;
+      ctx.fillStyle = '#090b10';
+      ctx.fillRect(ox - 1, oy - 1, 6, 4);
+      ctx.fillStyle = '#dbe3ee';
+      ctx.fillRect(ox, oy, 4, 2);
+      ctx.fillStyle = '#ffd15c';
+      ctx.fillRect(ox - 1, oy - 1, 2, 3);
+    }
+  }
   if ((z.pinnedTimer ?? 0) > 0 && z.emergeTimer <= 0) {
     const px = Math.round(z.x);
     const py = Math.round(z.y);
-    // Crisp cyan/amber pin ring at feet + embedded crossbow bolt sticking out of chest
-    ctx.strokeStyle = 'rgba(130, 224, 255, 0.72)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(px, py + 1, 12, 5, 0, 0, Math.PI * 2);
-    ctx.stroke();
+    if (z.pinnedByNail) {
+      // Amber/steel pin ring at feet + 3 nails pinning zombie to the ground
+      ctx.strokeStyle = 'rgba(255, 209, 92, 0.82)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(px, py + 1, z.kind === 'brute' ? 16 : 12, 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
 
-    drawPixelSpriteRotated(ctx, BOLT_PROJECTILE_SPRITE, px - 2, py - 14, -0.32, false, 1);
+      const nailOffsets = [-7, 0, 7];
+      for (let i = 0; i < nailOffsets.length; i++) {
+        const ox = px + nailOffsets[i];
+        const oy = py - 5 - (i % 2) * 3;
+        ctx.fillStyle = '#090b10';
+        ctx.fillRect(ox - 2, oy - 5, 4, 8);
+        ctx.fillStyle = '#dbe3ee';
+        ctx.fillRect(ox - 1, oy - 3, 2, 5);
+        ctx.fillStyle = '#ffd15c';
+        ctx.fillRect(ox - 2, oy - 5, 4, 2);
+      }
+    } else {
+      // Crisp cyan/amber pin ring at feet + embedded crossbow bolt sticking out of chest
+      ctx.strokeStyle = 'rgba(130, 224, 255, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(px, py + 1, 12, 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      drawPixelSpriteRotated(ctx, BOLT_PROJECTILE_SPRITE, px - 2, py - 14, -0.32, false, 1);
+    }
+  }
+  if ((z.interruptTimer ?? 0) > 0 && z.emergeTimer <= 0) {
+    const ix = Math.round(z.x);
+    const iy = Math.round(z.y - (z.kind === 'brute' ? 38 : 30));
+    const s1x = Math.round(ix + Math.cos(time * 18) * 8);
+    const s2x = Math.round(ix - Math.cos(time * 18) * 8);
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(s1x - 1, iy - 1, 5, 5);
+    ctx.fillRect(s2x - 1, iy - 3, 5, 5);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(s1x, iy, 3, 3);
+    ctx.fillStyle = '#ffd166';
+    ctx.fillRect(s2x, iy - 2, 3, 3);
   }
   if ((z.alertTimer ?? 0) > 0 && z.emergeTimer <= 0 && (z.pinnedTimer ?? 0) <= 0) {
     const ax = Math.round(z.x);
@@ -2404,6 +2555,76 @@ export function drawBullet(ctx: CanvasRenderingContext2D, b: Bullet) {
     return;
   }
 
+  if (b.weaponId === 'slingshot') {
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.58)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(x - 3, y - 3, 6, 6);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(x - 2, y - 2, 4, 4);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(x - 2, y - 2, 2, 2);
+    return;
+  }
+
+  if (b.weaponId === 'nailgun' || b.isNail) {
+    const angle = Math.atan2(b.vy, b.vx);
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    ctx.strokeStyle = 'rgba(219, 227, 238, 0.65)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+
+    const tailX = Math.round(x - cos * 6);
+    const tailY = Math.round(y - sin * 6);
+    const tipX = Math.round(x + cos * 5);
+    const tipY = Math.round(y + sin * 5);
+    ctx.strokeStyle = '#090b10';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(tailX, tailY);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#dbe3ee';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(tailX, tailY);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffd15c';
+    ctx.fillRect(tailX - 2, tailY - 2, 4, 4);
+    return;
+  }
+
+  if (b.weaponId === 'flaregun' || b.isFlare) {
+    ctx.strokeStyle = 'rgba(255, 118, 48, 0.85)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255, 120, 40, 0.42)';
+    ctx.fillRect(x - 6, y - 6, 12, 12);
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(x - 4, y - 4, 8, 8);
+    ctx.fillStyle = '#e04226';
+    ctx.fillRect(x - 3, y - 3, 6, 6);
+    ctx.fillStyle = '#fff59c';
+    ctx.fillRect(x - 1, y - 1, 3, 3);
+    return;
+  }
+
   if (b.weaponId === 'shotgun' || b.isPellet) {
     ctx.strokeStyle = 'rgba(255, 152, 48, 0.75)';
     ctx.lineWidth = 2.5;
@@ -2458,6 +2679,107 @@ export function drawAcidSpit(ctx: CanvasRenderingContext2D, s: AcidSpit, time: n
   ctx.fillRect(x - 3, y - 3, 6, 6);
   ctx.fillStyle = '#eeffad';
   ctx.fillRect(x - 1, y - 1, 3, 3);
+}
+
+export function drawGroundFireHazard(
+  ctx: CanvasRenderingContext2D,
+  hazard: GroundFireHazard,
+  time: number
+) {
+  const x = Math.round(hazard.x);
+  const y = Math.round(hazard.y);
+  const fade = Math.min(1, hazard.life / 1.1);
+  const pulse = 0.5 + 0.5 * Math.sin(time * 18 + hazard.id);
+
+  ctx.save();
+  ctx.globalAlpha = fade;
+
+  // Burning hazard ground ring & glowing ember pool
+  const poolR = Math.round(hazard.radius);
+  ctx.fillStyle = 'rgba(255, 72, 24, 0.16)';
+  ctx.beginPath();
+  ctx.ellipse(x, y, poolR, Math.round(poolR * 0.72), 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = `rgba(255, 148, 48, ${(0.35 + pulse * 0.25).toFixed(2)})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(x, y, poolR - 2, Math.round((poolR - 2) * 0.72), 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Scattered flickering ground flamelets inside the burn radius
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2 + hazard.id * 0.7;
+    const dist = (i % 2 === 0 ? 0.52 : 0.72) * poolR;
+    const fx = Math.round(x + Math.cos(ang) * dist);
+    const fy = Math.round(y + Math.sin(ang) * dist * 0.72);
+    const fl = Math.round(Math.sin(time * 20 + i * 1.9) * 2);
+    ctx.fillStyle = '#e04226';
+    ctx.fillRect(fx - 3, fy - 4 - fl, 6, 5 + fl);
+    ctx.fillStyle = '#ff9d24';
+    ctx.fillRect(fx - 2, fy - 3 - fl, 4, 4);
+    ctx.fillStyle = '#fff59c';
+    ctx.fillRect(fx - 1, fy - 1 - fl, 2, 2);
+  }
+
+  // Fallen flare rocket cylinder in the center
+  ctx.fillStyle = '#090b10';
+  ctx.fillRect(x - 7, y - 3, 14, 6);
+  ctx.fillStyle = '#b82518';
+  ctx.fillRect(x - 6, y - 2, 8, 4);
+  ctx.fillStyle = '#ff6a33';
+  ctx.fillRect(x - 5, y - 2, 6, 2);
+  // White-hot burning flare head
+  const tipH = pulse > 0.5 ? 6 : 5;
+  ctx.fillStyle = '#ff8c1a';
+  ctx.fillRect(x + 1, y - tipH, 6, tipH + 2);
+  ctx.fillStyle = '#fff7a8';
+  ctx.fillRect(x + 2, y - tipH + 1, 4, tipH);
+
+  ctx.restore();
+}
+
+export function drawThrownDynamite(ctx: CanvasRenderingContext2D, d: ThrownDynamite, time: number) {
+  const x = Math.round(d.x);
+  const y = Math.round(d.y);
+  const drawY = Math.round(d.y - d.z);
+  const fusePct = 1 - Math.max(0, Math.min(1, d.fuseTimer / Math.max(0.1, d.maxFuse)));
+  const urgentBlink = d.fuseTimer <= 0.65 && Math.sin(time * 34 + d.id) > 0;
+
+  ctx.save();
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+  ctx.fillRect(x - 7, y - 1, 14, 4);
+
+  // Subtle warning ring in final 0.7s before detonation
+  if (d.fuseTimer <= 0.7) {
+    const ringR = 16 + Math.round(fusePct * 8);
+    ctx.strokeStyle = urgentBlink ? 'rgba(255, 84, 46, 0.8)' : 'rgba(255, 168, 56, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(x, y, ringR, Math.round(ringR * 0.72), 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Crisp rotated dynamite bundle sprite
+  const sprite = WEAPON_ICON_SPRITES.dynamite;
+  const paletteOverride = urgentBlink
+    ? { ...sprite.palette, r: '#ff7043', d: '#b82518', h: '#ffd1a1' }
+    : undefined;
+  drawPixelSpriteRotated(ctx, sprite, x, drawY, d.rot, false, 1, paletteOverride);
+
+  // Sizzling spark at fuse tip
+  const tipDist = 11;
+  const tipX = Math.round(x + Math.cos(d.rot - 0.35) * tipDist);
+  const tipY = Math.round(drawY + Math.sin(d.rot - 0.35) * tipDist);
+  const flash = Math.sin(time * 38 + d.id) > 0;
+  ctx.fillStyle = flash ? '#fff59c' : '#ff9d24';
+  ctx.fillRect(tipX - 2, tipY - 2, 4, 4);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(tipX - 1, tipY - 1, 2, 2);
+
+  ctx.restore();
 }
 
 export function drawParticle(ctx: CanvasRenderingContext2D, p: Particle) {
@@ -2828,8 +3150,10 @@ export function drawCharacterPreview(
     secondaryWeapon: 'starter',
     weaponChargeTimer: 0,
     spearThrustTimer: 0,
+    panSwingTimer: 0,
     chainsawHeatTimer: 0,
     chainsawOverheatTimer: 0,
+    chainsawActive: false,
     nailgunBurstRemaining: 0,
     nailgunBurstTick: 0,
   };
