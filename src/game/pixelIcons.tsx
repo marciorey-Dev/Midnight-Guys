@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { drawCharacterPreview, drawEditorToolIcon } from './sprites';
-import { EditorTool, PlayerColorId } from './types';
+import { EditorTool, EnemyKind, PlayerColorId } from './types';
 
 export function PixelHeart({
   filled,
@@ -306,15 +306,21 @@ export function CharacterPortrait({ colorId }: { colorId: PlayerColorId }) {
   );
 }
 
-export function EditorSpritePreview({ tool }: { tool: EditorTool }) {
+export function EditorSpritePreview({
+  tool,
+  zombieKind = 'normal',
+}: {
+  tool: EditorTool;
+  zombieKind?: EnemyKind;
+}) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    drawEditorToolIcon(ctx, tool, canvas.width);
-  }, [tool]);
+    drawEditorToolIcon(ctx, tool, canvas.width, zombieKind);
+  }, [tool, zombieKind]);
 
   return (
     <canvas

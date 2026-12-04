@@ -1,5 +1,5 @@
 import { PLAYER_COLORS } from './settings';
-import { ArenaPresetLayout, BoneDebris, Bullet, DropItem, EditorTool, FloatingIconKind, LightPulse, Obstacle, Particle, Player, PlayerColorId, Zombie } from './types';
+import { AcidSpit, ArenaPresetLayout, BoneDebris, Bullet, DropItem, EditorTool, EnemyKind, FloatingIconKind, LightPulse, Obstacle, Particle, Player, PlayerColorId, Zombie } from './types';
 
 // Ordered 4x4 Bayer dithering matrix normalized 0..15
 const BAYER_4X4 = [
@@ -509,24 +509,37 @@ export function drawCampfireFeedBar(
   cx: number,
   cy: number,
   progress: number,
-  active: boolean
+  active: boolean,
+  isRekindling = false
 ) {
-  if (!active || progress <= 0) return;
+  if (!isRekindling && (!active || progress <= 0)) return;
   const x = Math.round(cx);
   const y = Math.round(cy - 38);
-  const barW = 38;
+  const barW = isRekindling ? 46 : 38;
   const bx = x - Math.floor(barW / 2);
 
-  ctx.fillStyle = '#090b10';
-  ctx.fillRect(bx - 2, y - 2, barW + 4, 8);
-  ctx.fillStyle = '#252a38';
-  ctx.fillRect(bx, y, barW, 4);
+  if (isRekindling) {
+    ctx.font = 'bold 7px "Press Start 2P", monospace';
+    ctx.textAlign = 'center';
+    const label = progress > 0 ? 'ACENDENDO' : 'TOCHA 3S';
+    ctx.fillStyle = '#090b10';
+    ctx.fillText(label, x + 1, y - 4);
+    ctx.fillStyle = progress > 0 ? '#ffd875' : '#858d9e';
+    ctx.fillText(label, x, y - 5);
+  }
 
-  const fillW = Math.max(2, Math.min(barW, Math.round(barW * progress)));
-  ctx.fillStyle = '#ffaa33';
-  ctx.fillRect(bx, y, fillW, 4);
-  ctx.fillStyle = '#fff099';
-  ctx.fillRect(bx, y, fillW, 2);
+  ctx.fillStyle = '#090b10';
+  ctx.fillRect(bx - 2, y - 2, barW + 4, 9);
+  ctx.fillStyle = isRekindling ? '#1d222e' : '#252a38';
+  ctx.fillRect(bx, y, barW, 5);
+
+  if (progress > 0) {
+    const fillW = Math.max(2, Math.min(barW, Math.round(barW * progress)));
+    ctx.fillStyle = isRekindling ? '#ff7b1c' : '#ffaa33';
+    ctx.fillRect(bx, y, fillW, 5);
+    ctx.fillStyle = '#fff099';
+    ctx.fillRect(bx, y, fillW, 2);
+  }
 }
 
 /**
@@ -989,19 +1002,44 @@ export function drawZombie(ctx: CanvasRenderingContext2D, z: Zombie, time: numbe
     ctx.fillRect(x - 12, y - 4, 24, 8);
     ctx.fillStyle = '#4d3726';
     ctx.fillRect(x - 9, y - 6, 18, 5);
-    ctx.fillStyle = '#6d995c';
+    ctx.fillStyle =
+      z.kind === 'extinguisher'
+        ? '#1c2733'
+        : z.kind === 'tracker'
+          ? '#6e7351'
+          : '#6d995c';
     ctx.fillRect(x - 6, y - emergeH, 12, Math.min(8, emergeH));
     if (emergeH > 8) {
-      ctx.fillStyle = '#3a4a42';
+      ctx.fillStyle =
+        z.kind === 'runner'
+          ? '#4d6b6e'
+          : z.kind === 'brute'
+            ? '#334866'
+            : z.kind === 'spitter'
+              ? '#3e523a'
+              : z.kind === 'tracker'
+                ? '#4a4335'
+                : z.kind === 'extinguisher'
+                  ? '#121b24'
+                  : '#3a4a42';
       ctx.fillRect(x - 8, y - emergeH + 8, 16, emergeH - 8);
     }
     return;
   }
 
   if (z.kind === 'gnawer') {
-    // 32x32 Roedor de Lenha (hunched woodland wood-thief)
+    // Roedor de Lenha: pequeno, quase de quatro, dentes enormes e um saco de lenha às costas
+    const dir =
+      Math.abs(z.vx) > 0.4
+        ? Math.sign(z.vx)
+        : z.facingAngle !== undefined
+          ? Math.sign(Math.cos(z.facingAngle)) || 1
+          : 1;
+    const scurry = Math.round(Math.abs(Math.sin(z.walkPhase * 1.5)) * 2);
+    const pawStride = Math.round(Math.sin(z.walkPhase * 1.5) * 2.5);
+
     ctx.fillStyle = 'rgba(0,0,0,0.44)';
-    ctx.fillRect(x - 11, y - 2, 22, 6);
+    ctx.fillRect(x - 10, y - 2, 20, 5);
 
     if (z.hitFlash > 0) {
       ctx.fillStyle = '#ffffff';
@@ -1009,31 +1047,520 @@ export function drawZombie(ctx: CanvasRenderingContext2D, z: Zombie, time: numbe
       return;
     }
 
-    const scurry = Math.round(Math.abs(Math.sin(z.walkPhase * 1.4)) * 2);
-    const dir = Math.sign(z.vx) || 1;
-    // Segmented tail
-    ctx.fillStyle = '#8c6958';
-    ctx.fillRect(x - dir * 11, y - 6 - scurry, 6, 3);
-    ctx.fillRect(x - dir * 14, y - 8 - scurry, 4, 2);
-    // Furred body voxel
-    drawVoxel(ctx, x - 8, y - 10 - scurry, 16, 10, 8, '#6e4e37', '#422c1d', '#8c6649', '#2b1b11');
-    // Bristle stripe
-    ctx.fillStyle = '#523826';
-    ctx.fillRect(x - 5, y - 17 - scurry, 10, 3);
-    // Snout & head
-    drawVoxel(ctx, x + dir * 4 - 4, y - 12 - scurry, 9, 7, 6, '#825d42', '#523826', '#9e7354');
-    // Prominent buck teeth & glowing amber eyes
-    ctx.fillStyle = '#fff5d6';
-    ctx.fillRect(x + dir * 7, y - 9 - scurry, 2, 4);
-    ctx.fillStyle = '#ffaa22';
-    ctx.fillRect(x + dir * 4, y - 14 - scurry, 2, 2);
+    // Cauda fina atrás
+    ctx.fillStyle = '#997262';
+    ctx.fillRect(x - dir * 10, y - 5 - scurry, 5, 2);
+    ctx.fillRect(x - dir * 13, y - 6 - scurry, 4, 2);
 
-    if (z.stolenFuel > 0) {
-      drawVoxel(ctx, x - 6, y - 20 - scurry, 12, 6, 5, '#9c5d32', '#542f16', '#e0b379');
+    // 4 patas curtas correndo quase de quatro
+    ctx.fillStyle = '#3d281a';
+    ctx.fillRect(x - 6 + pawStride, y - 4, 3, 4);
+    ctx.fillRect(x + 3 - pawStride, y - 4, 3, 4);
+    ctx.fillStyle = '#523826';
+    ctx.fillRect(x - 4 - pawStride, y - 3, 3, 3);
+    ctx.fillRect(x + 2 + pawStride, y - 3, 3, 3);
+
+    // Corpo pequeno e agachado quase de quatro
+    drawVoxel(ctx, x - 7, y - 9 - scurry, 14, 7, 7, '#6e4e37', '#422c1d', '#8c6649', '#2b1b11');
+
+    // Saco de lenha às costas (vazio/enrolado antes de roubar; estufado com galhos ao roubar!)
+    const hasLoot = z.stolenFuel > 0;
+    const sackX = x - dir * 2 - (hasLoot ? 6 : 5);
+    const sackY = y - (hasLoot ? 18 : 14) - scurry;
+    const sackW = hasLoot ? 12 : 9;
+    const sackH = hasLoot ? 9 : 6;
+    drawVoxel(
+      ctx,
+      sackX,
+      sackY,
+      sackW,
+      sackH,
+      hasLoot ? 7 : 5,
+      '#b38c57',
+      '#7a5a30',
+      '#cfb07c',
+      '#4f391c'
+    );
+    // Corda amarrando o saco
+    ctx.fillStyle = '#3d2812';
+    ctx.fillRect(sackX + 1, sackY + 2, sackW - 2, 1);
+    if (hasLoot) {
+      // Galhos/lenhas saindo do topo do saco às costas
+      ctx.fillStyle = '#6e3d1d';
+      ctx.fillRect(sackX - dir * 2 + 2, sackY - 5, 3, 5);
+      ctx.fillRect(sackX - dir * 2 + 6, sackY - 6, 3, 6);
+      ctx.fillStyle = '#e0b379';
+      ctx.fillRect(sackX - dir * 2 + 2, sackY - 5, 2, 2);
+      ctx.fillRect(sackX - dir * 2 + 6, sackY - 6, 2, 2);
+    }
+
+    // Cabeça projetada para baixo/frente (postura quase quadrúpede)
+    const headX = x + dir * 5 - 4;
+    const headY = y - 10 - scurry;
+    drawVoxel(ctx, headX, headY, 8, 6, 5, '#825d42', '#523826', '#9e7354');
+    // Orelhas pequenas atrás da cabeça
+    ctx.fillStyle = '#523826';
+    ctx.fillRect(headX + (dir > 0 ? 1 : 5), headY - 6, 2, 3);
+    // Olhos espertos brilhantes
+    ctx.fillStyle = '#ffbb22';
+    ctx.fillRect(headX + (dir > 0 ? 5 : 1), headY - 4, 2, 2);
+
+    // DENTES ENORMES salientes no focinho
+    const teethX = x + dir * 7 - (dir < 0 ? 2 : 0);
+    ctx.fillStyle = '#d9ccb0';
+    ctx.fillRect(teethX, headY - 1, 4, 5);
+    ctx.fillStyle = '#fff9e0';
+    ctx.fillRect(teethX, headY - 1, 3, 5);
+    ctx.fillStyle = '#3b2819';
+    ctx.fillRect(teethX + 1, headY, 1, 4);
+
+    if (z.burnTimer > 0) {
+      drawBurnOverlay(ctx, x, y - 10 - scurry, time);
+    }
+    return;
+  }
+
+  if (z.kind === 'runner') {
+    // Corredor: magro, inclinado para a frente, fato de treino desbotado, um só ténis, braços agitados
+    const dir = Math.abs(z.vx) > 0.5 ? Math.sign(z.vx) : z.variant % 2 === 0 ? 1 : -1;
+    const stride = Math.sin(z.walkPhase);
+    const bob = Math.round(Math.abs(stride) * 2.5);
+    const leftLegY = stride > 0.2 ? -3 : 0;
+    const rightLegY = stride < -0.2 ? -3 : 0;
+    const armPhase = Math.sin(z.walkPhase * 1.55);
+    const armSwing = Math.round(armPhase * 6);
+    const armLiftA = Math.round(Math.cos(z.walkPhase * 1.55) * 4);
+    const armLiftB = -armLiftA;
+
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fillRect(x - 9, y - 2, 18, 6);
+
+    if (z.hitFlash > 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x - 6 + dir * 2, y - 26 - bob, 13, 24);
+      return;
+    }
+
+    // Pernas magras do fato de treino desbotado (uma descalça, outra com um só ténis)
+    const leftLegX = x - 4 + Math.round(stride * 2);
+    const rightLegX = x + 2 - Math.round(stride * 2);
+    ctx.fillStyle = '#2d4042';
+    ctx.fillRect(leftLegX, y - 7 + leftLegY, 3, 5);
+    ctx.fillRect(rightLegX, y - 7 + rightLegY, 3, 5);
+    // Faixa lateral desbotada na calça
+    ctx.fillStyle = '#aba382';
+    ctx.fillRect(leftLegX, y - 6 + leftLegY, 1, 3);
+    ctx.fillRect(rightLegX + 2, y - 6 + rightLegY, 1, 3);
+
+    // Pé esquerdo DESCALÇO (sem ténis)
+    ctx.fillStyle = '#5a7d4d';
+    ctx.fillRect(leftLegX, y - 2 + leftLegY, 3, 2);
+    ctx.fillStyle = '#3a5430';
+    ctx.fillRect(leftLegX + (dir > 0 ? 2 : -1), y - 2 + leftLegY, 2, 2);
+
+    // Pé direito com UM SÓ TÉNIS desbotado (sola branca + tecido vermelho gasto)
+    ctx.fillStyle = '#9e433a';
+    ctx.fillRect(rightLegX - (dir < 0 ? 2 : 0), y - 3 + rightLegY, 5, 2);
+    ctx.fillStyle = '#ded7c5';
+    ctx.fillRect(rightLegX - (dir < 0 ? 2 : 0), y - 1 + rightLegY, 5, 2);
+
+    // Braço de trás (agitado exageradamente)
+    const backArmX = x - dir * 5 - armSwing;
+    const backArmY = y - 16 - bob + armLiftB;
+    drawVoxel(ctx, backArmX - 1, backArmY, 3, 6, 3, '#425e61', '#283b3d', '#5c7f82');
+    ctx.fillStyle = '#6d995c';
+    ctx.fillRect(backArmX - 1, backArmY + 3, 3, 3);
+
+    // Tronco magro e inclinado para a frente em fato de treino desbotado
+    const torsoX = x - 5 + dir * 2;
+    drawVoxel(ctx, torsoX, y - 14 - bob, 10, 7, 8, '#4d6b6e', '#314547', '#6b8e91', '#1f2d2e');
+    // Zíper e faixas desbotadas do agasalho
+    ctx.fillStyle = '#b8b08c';
+    ctx.fillRect(torsoX + (dir > 0 ? 1 : 8), y - 14 - bob, 1, 7);
+    ctx.fillStyle = '#999275';
+    ctx.fillRect(torsoX + 4, y - 13 - bob, 2, 6);
+
+    // Cabeça magra inclinada ainda mais à frente
+    const headX = x - 4 + dir * 4;
+    const headY = y - 22 - bob;
+    drawVoxel(ctx, headX, headY, 9, 8, 7, '#6b9459', '#436337', '#84b370', '#2b4223');
+    // Faixa atlética de suor desbotada na testa
+    ctx.fillStyle = '#964740';
+    ctx.fillRect(headX, headY - 6, 9, 2);
+    ctx.fillStyle = '#b8635c';
+    ctx.fillRect(headX + 1, headY - 6, 7, 1);
+    // Boca ofegante e olhos acesos
+    ctx.fillStyle = '#25361f';
+    ctx.fillRect(headX + (dir > 0 ? 4 : 2), headY - 2, 3, 2);
+    ctx.fillStyle = z.repelTimer > 0 ? '#ff6644' : '#e6ff80';
+    ctx.fillRect(headX + (dir > 0 ? 5 : 1), headY - 4, 2, 2);
+
+    // Braço da frente (agitando alto e rápido para a frente e para trás)
+    const frontArmX = x + dir * 4 + armSwing;
+    const frontArmY = y - 17 - bob + armLiftA;
+    drawVoxel(ctx, frontArmX - 1, frontArmY, 3, 6, 3, '#56787a', '#354d4f', '#739a9e');
+    ctx.fillStyle = '#7ba868';
+    ctx.fillRect(frontArmX - 1, frontArmY + 3, 3, 3);
+
+    if (z.burnTimer > 0) {
+      drawBurnOverlay(ctx, torsoX + 5, y - 14 - bob, time);
+    }
+    return;
+  }
+
+  if (z.kind === 'spitter') {
+    // Cuspidor: corcunda, papo inchado verde-ácido que brilha antes do cuspe
+    const dir =
+      Math.abs(z.vx) > 0.4
+        ? Math.sign(z.vx)
+        : z.facingAngle !== undefined
+          ? Math.sign(Math.cos(z.facingAngle)) || 1
+          : z.variant % 2 === 0
+            ? 1
+            : -1;
+    const shamble = Math.sin(z.walkPhase);
+    const bob = Math.round(Math.abs(shamble) * 1.8);
+    const leftLegY = shamble > 0.25 ? -2 : 0;
+    const rightLegY = shamble < -0.25 ? -2 : 0;
+    const windup = z.specialTimer && z.specialTimer > 0 ? Math.min(1, 1 - z.specialTimer / 0.8) : 0;
+    const isCharging = windup > 0;
+    const glowPulse = isCharging ? 0.55 + 0.45 * Math.sin(time * 26) : 0;
+    const swell = isCharging ? 1 + Math.round(windup * 2.5) : 0;
+
+    ctx.fillStyle = 'rgba(0,0,0,0.44)';
+    ctx.fillRect(x - 10, y - 2, 20, 6);
+
+    if (z.hitFlash > 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x - 8, y - 24 - bob, 16, 22);
+      return;
+    }
+
+    // Pernas arqueadas e fracas
+    ctx.fillStyle = '#242e22';
+    ctx.fillRect(x - 5, y - 6 + leftLegY, 3, 6);
+    ctx.fillRect(x + 2, y - 6 + rightLegY, 3, 6);
+
+    // Corcunda nas costas (tronco arqueado bem saliente atrás)
+    const humpX = x - 6 - dir * 2;
+    drawVoxel(ctx, humpX, y - 18 - bob, 12, 11, 10, '#3e523a', '#283625', '#55704f', '#1a2418');
+    // Pústulas esverdeadas na corcunda
+    ctx.fillStyle = isCharging ? '#8bff42' : '#4fa339';
+    ctx.fillRect(humpX + (dir > 0 ? 2 : 7), y - 24 - bob, 3, 3);
+    ctx.fillRect(humpX + (dir > 0 ? 4 : 5), y - 20 - bob, 2, 2);
+
+    // Braços finos e nervosos encolhidos perto do corpo
+    const armShake = isCharging ? Math.round(Math.sin(time * 32) * 1.5) : 0;
+    drawVoxel(ctx, x - 9 + armShake, y - 14 - bob, 3, 6, 3, '#5c824e', '#3a5430', '#79a668');
+    drawVoxel(ctx, x + 6 - armShake, y - 14 - bob, 3, 6, 3, '#5c824e', '#3a5430', '#79a668');
+
+    // Cabeça projetada à frente e baixa (postura corcunda)
+    const headX = x - 5 + dir * 4;
+    const headY = y - 19 - bob;
+    drawVoxel(ctx, headX, headY, 9, 7, 6, '#658f54', '#405e34', '#80b06d', '#283d20');
+    // Olhos arregalados esverdeados
+    ctx.fillStyle = isCharging ? '#eeff80' : '#b7ff66';
+    ctx.fillRect(headX + (dir > 0 ? 5 : 1), headY - 4, 2, 2);
+    ctx.fillRect(headX + (dir > 0 ? 2 : 4), headY - 4, 2, 2);
+    // Boca escancarada quando vai cuspir
+    ctx.fillStyle = isCharging ? '#b8ff4d' : '#24361d';
+    ctx.fillRect(headX + (dir > 0 ? 4 : 2), headY - 1, 3, isCharging ? 3 : 2);
+
+    // Papo inchado verde-ácido (brilha intensamente antes do cuspe)
+    const sacW = 9 + swell * 2;
+    const sacH = 6 + swell;
+    const sacX = Math.round(x + dir * 4 - sacW / 2);
+    const sacY = y - 14 - bob - Math.round(swell * 0.5);
+
+    if (isCharging) {
+      // Halo luminoso de aviso durante os 0,8 s
+      ctx.fillStyle =
+        glowPulse > 0.5 ? 'rgba(165, 255, 70, 0.42)' : 'rgba(102, 255, 51, 0.28)';
+      ctx.fillRect(sacX - 2, sacY - 2, sacW + 4, sacH + 4);
+    }
+
+    ctx.fillStyle = isCharging ? '#287a1c' : '#225918';
+    ctx.fillRect(sacX, sacY, sacW, sacH);
+    ctx.fillStyle = isCharging ? (glowPulse > 0.5 ? '#9eff45' : '#66ff33') : '#46b832';
+    ctx.fillRect(sacX + 1, sacY + 1, sacW - 2, sacH - 2);
+    ctx.fillStyle = isCharging ? '#eaff99' : '#85eb52';
+    ctx.fillRect(sacX + 2, sacY + 1, Math.max(2, sacW - 5), Math.max(2, sacH - 3));
+
+    if (z.burnTimer > 0) {
+      drawBurnOverlay(ctx, x, y - 14 - bob, time);
+    }
+    return;
+  }
+
+  if (z.kind === 'brute') {
+    // Brutamontes: enorme e largo, cabeça pequena, macacão apertado
+    const angle =
+      z.facingAngle !== undefined
+        ? z.facingAngle
+        : Math.abs(z.vx) > 0.1 || Math.abs(z.vy) > 0.1
+          ? Math.atan2(z.vy, z.vx)
+          : 0;
+    const fx = Math.cos(angle);
+    const fy = Math.sin(angle);
+    const facingAway = fy < -0.2;
+    const shamble = Math.sin(z.walkPhase);
+    const bob = Math.round(Math.abs(shamble) * 1.5);
+    const leftLegY = shamble > 0.3 ? -2 : 0;
+    const rightLegY = shamble < -0.3 ? -2 : 0;
+
+    // Grande sombra larga no chão
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(x - 16, y - 3, 32, 9);
+
+    if (z.hitFlash > 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x - 14, y - 32 - bob, 28, 30);
+      return;
+    }
+
+    // Pernas grossas e botas pesadas
+    ctx.fillStyle = '#202b3d';
+    ctx.fillRect(x - 10, y - 8 + leftLegY, 7, 6);
+    ctx.fillRect(x + 3, y - 8 + rightLegY, 7, 6);
+    ctx.fillStyle = '#171a1f';
+    ctx.fillRect(x - 11, y - 4 + leftLegY, 8, 4);
+    ctx.fillRect(x + 3, y - 4 + rightLegY, 8, 4);
+
+    // Barriga/laterais enormes espremidas pelo macacão apertado
+    drawVoxel(ctx, x - 14, y - 20 - bob, 28, 13, 12, '#5a7d4a', '#3b5431', '#739e5f', '#24361d');
+
+    // Macacão jeans apertado cobrindo o tronco largo (com carne esverdeada estourando nas bordas)
+    drawVoxel(ctx, x - 12, y - 16 - bob, 24, 10, 11, '#31496b', '#1f3047', '#44638f', '#131d2b');
+    // Costuras tensionadas e bolso frontal/traseiro do macacão
+    ctx.fillStyle = '#5c7fa8';
+    ctx.fillRect(x - 11, y - 16 - bob, 22, 1);
+    ctx.fillRect(x - 1, y - 15 - bob, 2, 7);
+    if (!facingAway) {
+      // Alças apertadas na frente + botões de latão esticados + barriga saliente
+      ctx.fillStyle = '#273b57';
+      ctx.fillRect(x - 8, y - 22 - bob, 4, 7);
+      ctx.fillRect(x + 4, y - 22 - bob, 4, 7);
+      ctx.fillStyle = '#e3b549';
+      ctx.fillRect(x - 7, y - 17 - bob, 2, 2);
+      ctx.fillRect(x + 5, y - 17 - bob, 2, 2);
+      // Fresta apertada no peito mostrando pele zumbi
+      ctx.fillStyle = '#4c6e3e';
+      ctx.fillRect(x - 4, y - 21 - bob, 8, 4);
+    } else {
+      // Costas largas com alças cruzadas do macacão apertado
+      ctx.fillStyle = '#273b57';
+      ctx.fillRect(x - 8, y - 22 - bob, 4, 7);
+      ctx.fillRect(x + 4, y - 22 - bob, 4, 7);
+      ctx.fillRect(x - 5, y - 20 - bob, 10, 4);
+    }
+
+    // Ombros largos e massivos
+    drawVoxel(ctx, x - 15, y - 24 - bob, 7, 6, 7, '#648a53', '#405c34', '#7ca868');
+    drawVoxel(ctx, x + 8, y - 24 - bob, 7, 6, 7, '#648a53', '#405c34', '#7ca868');
+
+    // Braços pesados balançando devagar na direção do avanço
+    const armReach = Math.round(fx * 3);
+    const armSwing = Math.round(shamble * 2);
+    drawVoxel(ctx, x - 16 + armReach, y - 19 - bob + armSwing, 6, 9, 5, '#557846', '#364f2b', '#6d965b');
+    drawVoxel(ctx, x + 10 + armReach, y - 19 - bob - armSwing, 6, 9, 5, '#557846', '#364f2b', '#6d965b');
+    // Punhos cerrados
+    ctx.fillStyle = '#364f2b';
+    ctx.fillRect(x - 16 + armReach, y - 11 - bob + armSwing, 6, 3);
+    ctx.fillRect(x + 10 + armReach, y - 11 - bob - armSwing, 6, 3);
+
+    // Cabeça DESPROPORCIONALMENTE PEQUENA encaixada baixa entre os ombros
+    const headX = x - 4 + Math.round(fx * 2);
+    const headY = y - 28 - bob + (facingAway ? 1 : 0);
+    drawVoxel(ctx, headX, headY, 8, 6, 6, '#6d965b', '#446337', '#86b572', '#2b4022');
+    if (!facingAway) {
+      ctx.fillStyle = '#293b21';
+      ctx.fillRect(headX + 2, headY - 2, 4, 2);
+      ctx.fillStyle = z.repelTimer > 0 ? '#ff6644' : '#ffe066';
+      ctx.fillRect(headX + 1, headY - 4, 2, 2);
+      ctx.fillRect(headX + 5, headY - 4, 2, 2);
     }
 
     if (z.burnTimer > 0) {
-      drawBurnOverlay(ctx, x, y - 10, time);
+      drawBurnOverlay(ctx, x, y - 18 - bob, time);
+    }
+    return;
+  }
+
+  if (z.kind === 'tracker') {
+    // Rastreador: curvado, farejando, nariz saliente e um único olho amarelo brilhante
+    const dir =
+      Math.abs(z.vx) > 0.4
+        ? Math.sign(z.vx)
+        : z.facingAngle !== undefined
+          ? Math.sign(Math.cos(z.facingAngle)) || 1
+          : 1;
+    const stalk = Math.sin(z.walkPhase);
+    const bob = Math.round(Math.abs(stalk) * 1.6);
+    const sniffBob = Math.round(Math.sin(time * 14 + z.id) * 1.2);
+    const leftLegY = stalk > 0.25 ? -2 : 0;
+    const rightLegY = stalk < -0.25 ? -2 : 0;
+
+    ctx.fillStyle = 'rgba(0,0,0,0.44)';
+    ctx.fillRect(x - 10, y - 2, 20, 6);
+
+    if (z.hitFlash > 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x - 8, y - 23 - bob, 17, 21);
+      return;
+    }
+
+    // Pernas dobradas em postura curvada de caça
+    ctx.fillStyle = '#23201b';
+    ctx.fillRect(x - 6, y - 6 + leftLegY, 4, 6);
+    ctx.fillRect(x + 2, y - 6 + rightLegY, 4, 6);
+    ctx.fillStyle = '#383229';
+    ctx.fillRect(x - 6, y - 6 + leftLegY, 4, 3);
+    ctx.fillRect(x + 2, y - 6 + rightLegY, 4, 3);
+
+    // Dorso curvado para a frente (casaco rasgado de caçador)
+    const torsoX = x - 7 - dir * 1;
+    drawVoxel(ctx, torsoX, y - 14 - bob, 14, 8, 8, '#4a4335', '#2e2920', '#615847', '#1c1813');
+    // Gola/manto esfarrapado nas costas curvadas
+    ctx.fillStyle = '#2e3628';
+    ctx.fillRect(torsoX + 1, y - 16 - bob, 12, 3);
+    ctx.fillStyle = '#3f4a37';
+    ctx.fillRect(torsoX + 2, y - 17 - bob, 8, 2);
+
+    // Braços baixos farejando à frente
+    const clawReach = dir * 4;
+    drawVoxel(ctx, x - 9 + clawReach, y - 12 - bob, 3, 6, 3, '#5c6343', '#393d28', '#757d56');
+    drawVoxel(ctx, x + 6 + clawReach, y - 12 - bob, 3, 6, 3, '#5c6343', '#393d28', '#757d56');
+
+    // Cabeça projetada bem à frente e baixa (farejando)
+    const headX = x - 4 + dir * 5;
+    const headY = y - 16 - bob + sniffBob;
+    drawVoxel(ctx, headX, headY, 9, 7, 6, '#6e7351', '#454a32', '#878c64', '#2a2e1d');
+
+    // Nariz saliente longo farejando na direção do movimento
+    const noseBaseX = dir > 0 ? headX + 8 : headX - 5;
+    drawVoxel(ctx, noseBaseX, headY - 1, 5, 4, 3, '#858a60', '#585e3e', '#9ea373');
+    const noseTipX = dir > 0 ? noseBaseX + 4 : noseBaseX - 2;
+    ctx.fillStyle = '#9ea373';
+    ctx.fillRect(noseTipX, headY - 3, 3, 3);
+    ctx.fillStyle = '#242619';
+    ctx.fillRect(dir > 0 ? noseTipX + 2 : noseTipX, headY - 2, 1, 2);
+
+    // Faixa escura/cicatriz cobrindo o outro olho + UM ÚNICO OLHO AMARELO BRILHANTE
+    ctx.fillStyle = '#242618';
+    ctx.fillRect(headX + 1, headY - 5, 7, 2);
+    const eyeX = headX + (dir > 0 ? 5 : 1);
+    const eyeY = headY - 5;
+    ctx.fillStyle = 'rgba(255, 232, 56, 0.42)';
+    ctx.fillRect(eyeX - 1, eyeY - 1, 4, 4);
+    ctx.fillStyle = z.repelTimer > 0 ? '#ff6644' : '#ffe63b';
+    ctx.fillRect(eyeX, eyeY, 2, 2);
+    ctx.fillStyle = '#fffce0';
+    ctx.fillRect(eyeX + (dir > 0 ? 1 : 0), eyeY, 1, 1);
+
+    if (z.burnTimer > 0) {
+      drawBurnOverlay(ctx, x, y - 14 - bob, time);
+    }
+    return;
+  }
+
+  if (z.kind === 'extinguisher') {
+    // Apagador: silhueta escura e encharcada, envolta numa manta molhada que deita vapor
+    const dir =
+      Math.abs(z.vx) > 0.4
+        ? Math.sign(z.vx)
+        : z.facingAngle !== undefined
+          ? Math.sign(Math.cos(z.facingAngle)) || 1
+          : 1;
+    const rushing = z.specialTimer === 1;
+    const shamble = Math.sin(z.walkPhase);
+    const bob = Math.round(Math.abs(shamble) * (rushing ? 2.4 : 1.6));
+    const lean = rushing ? dir * 2 : 0;
+    const leftLegY = shamble > 0.25 ? -2 : 0;
+    const rightLegY = shamble < -0.25 ? -2 : 0;
+
+    // Sombra + poça d'água encharcada no chão
+    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    ctx.fillRect(x - 11, y - 2, 22, 7);
+    ctx.fillStyle = 'rgba(64, 118, 160, 0.36)';
+    ctx.fillRect(x - 9, y - 1, 18, 4);
+    ctx.fillStyle = 'rgba(130, 185, 224, 0.32)';
+    ctx.fillRect(x - 5, y, 7, 2);
+
+    if (z.hitFlash > 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x - 9 + lean, y - 29 - bob, 18, 27);
+      return;
+    }
+
+    // Pernas escuras molhadas
+    ctx.fillStyle = '#0c1218';
+    ctx.fillRect(x - 6, y - 6 + leftLegY, 4, 6);
+    ctx.fillRect(x + 2, y - 6 + rightLegY, 4, 6);
+    ctx.fillStyle = '#182430';
+    ctx.fillRect(x - 6, y - 6 + leftLegY, 4, 3);
+    ctx.fillRect(x + 2, y - 6 + rightLegY, 4, 3);
+
+    // Manta molhada pesada cobrindo toda a silhueta escura
+    drawVoxel(
+      ctx,
+      x - 9 + lean,
+      y - 19 - bob,
+      18,
+      13,
+      10,
+      '#1a2530',
+      '#0e151d',
+      '#283847',
+      '#080c12'
+    );
+    // Dobras úmidas e reflexos encharcados na manta
+    ctx.fillStyle = '#101821';
+    ctx.fillRect(x - 6 + lean, y - 17 - bob, 2, 10);
+    ctx.fillRect(x + 3 + lean, y - 17 - bob, 2, 10);
+    ctx.fillStyle = '#38546e';
+    ctx.fillRect(x - 8 + lean, y - 21 - bob, 5, 2);
+    ctx.fillRect(x + 2 + lean, y - 20 - bob, 6, 2);
+    ctx.fillStyle = '#4e7596';
+    ctx.fillRect(x - 2 + lean, y - 16 - bob, 3, 5);
+
+    // Gotas de água pingando da barra da manta molhada
+    const dripOff = Math.round(((time * 4 + z.id) % 1) * 3);
+    ctx.fillStyle = '#5e8eb5';
+    ctx.fillRect(x - 7 + lean, y - 6 - bob + dripOff, 2, 2);
+    ctx.fillRect(x + 5 + lean, y - 5 - bob + ((dripOff + 1) % 3), 2, 2);
+
+    // Capuz/cabeça sombria envolta na manta molhada
+    drawVoxel(
+      ctx,
+      x - 6 + lean,
+      y - 25 - bob,
+      12,
+      8,
+      7,
+      '#151e29',
+      '#0b1017',
+      '#243342',
+      '#070a0f'
+    );
+    // Interior escuro do capuz e brilho frio (ou laranja se repelido pela Brasa)
+    ctx.fillStyle = '#070a0f';
+    ctx.fillRect(x - 4 + lean + dir, y - 24 - bob, 8, 5);
+    ctx.fillStyle = z.repelTimer > 0 ? '#ff6644' : rushing ? '#a8e2ff' : '#5fa3cc';
+    ctx.fillRect(x - 3 + lean + dir, y - 22 - bob, 2, 2);
+    ctx.fillRect(x + 1 + lean + dir, y - 22 - bob, 2, 2);
+
+    // Vapor subindo continuamente da manta molhada
+    for (let i = 0; i < 3; i++) {
+      const steamPhase = (time * 1.9 + i * 0.34 + (z.id % 5) * 0.17) % 1;
+      const sx = x + Math.round(Math.sin(time * 4 + i * 2.1) * 5) + (i - 1) * 4 + lean;
+      const sy = Math.round(y - 28 - bob - steamPhase * 12);
+      const alpha = (1 - steamPhase) * 0.55;
+      ctx.fillStyle = `rgba(205, 226, 242, ${alpha.toFixed(2)})`;
+      ctx.fillRect(sx, sy, steamPhase < 0.5 ? 3 : 2, steamPhase < 0.5 ? 3 : 2);
+    }
+
+    if (z.burnTimer > 0) {
+      drawBurnOverlay(ctx, x + lean, y - 16 - bob, time);
     }
     return;
   }
@@ -1119,6 +1646,34 @@ export function drawBullet(ctx: CanvasRenderingContext2D, b: Bullet) {
 
   ctx.fillStyle = '#fff9c4';
   ctx.fillRect(x - 2, y - 2, 4, 4);
+}
+
+export function drawAcidSpit(ctx: CanvasRenderingContext2D, s: AcidSpit, time: number) {
+  const x = Math.round(s.x);
+  const y = Math.round(s.y);
+  const px = Math.round(s.prevX);
+  const py = Math.round(s.prevY);
+  const pulse = 0.5 + 0.5 * Math.sin(time * 24 + s.id);
+
+  // Acid trail
+  ctx.strokeStyle = s.reflected ? '#ffe066' : '#35a824';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(px, py);
+  ctx.lineTo(x, y);
+  ctx.stroke();
+
+  // Outer glow
+  ctx.fillStyle = s.reflected ? 'rgba(255, 224, 102, 0.4)' : 'rgba(115, 255, 65, 0.35)';
+  ctx.fillRect(x - 5, y - 5, 10, 10);
+
+  // Globule core
+  ctx.fillStyle = s.reflected ? '#ffbf36' : '#2f9e20';
+  ctx.fillRect(x - 4, y - 4, 8, 8);
+  ctx.fillStyle = pulse > 0.5 ? '#9eff45' : '#66ff33';
+  ctx.fillRect(x - 3, y - 3, 6, 6);
+  ctx.fillStyle = '#eeffad';
+  ctx.fillRect(x - 1, y - 1, 3, 3);
 }
 
 export function drawParticle(ctx: CanvasRenderingContext2D, p: Particle) {
@@ -1495,7 +2050,8 @@ export function drawCharacterPreview(
 export function drawEditorToolIcon(
   ctx: CanvasRenderingContext2D,
   tool: EditorTool,
-  size: number
+  size: number,
+  zombieKind: EnemyKind = 'normal'
 ) {
   ctx.clearRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = false;
@@ -1544,19 +2100,22 @@ export function drawEditorToolIcon(
     ctx.fillText('Z', cx, cy + 5);
     return;
   }
-  if (tool === 'gnawer') {
+  if (tool === 'zombie_unit' || tool === 'gnawer') {
+    const previewKind: EnemyKind = tool === 'gnawer' ? 'gnawer' : zombieKind;
     drawZombie(
       ctx,
       {
         id: 0,
-        kind: 'gnawer',
+        kind: previewKind,
         x: cx,
-        y: cy + 8,
+        y: previewKind === 'brute' ? cy + 15 : previewKind === 'gnawer' ? cy + 8 : cy + 12,
         vx: 1,
         vy: 0,
-        hp: 2,
-        speed: 76,
-        walkPhase: 0,
+        hp: previewKind === 'brute' ? 6 : previewKind === 'gnawer' ? 1 : 3,
+        maxHp: previewKind === 'brute' ? 6 : previewKind === 'gnawer' ? 1 : 3,
+        speed: 44,
+        facingAngle: previewKind === 'brute' ? 0.4 : 0,
+        walkPhase: 0.4,
         hitFlash: 0,
         knockX: 0,
         knockY: 0,
@@ -1567,9 +2126,10 @@ export function drawEditorToolIcon(
         repelTimer: 0,
         repelOriginX: 0,
         repelOriginY: 0,
-        stolenFuel: 0,
+        stolenFuel: previewKind === 'gnawer' ? 24 : 0,
         emergeTimer: 0,
         lastHitByPlayerId: null,
+        specialTimer: previewKind === 'spitter' ? 0.35 : 0,
       },
       0
     );

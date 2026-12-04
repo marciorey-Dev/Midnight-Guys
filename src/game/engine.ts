@@ -9,6 +9,7 @@ import {
 } from './settings';
 import {
   buildGroundCanvas,
+  drawAcidSpit,
   drawBoneDebris,
   drawBullet,
   drawCampfire,
@@ -26,6 +27,7 @@ import {
 } from './sprites';
 import { recordMatchData } from './storage';
 import {
+  AcidSpit,
   ArenaPreset,
   ArenaPresetLayout,
   BoneDebris,
@@ -46,11 +48,25 @@ import {
   NightPhaseId,
   Obstacle,
   Particle,
+  PlacedZombieUnit,
   Player,
   PlayerColorId,
   PlayerMatchSummary,
   Zombie,
+  ZombieSpawnNode,
 } from './types';
+import {
+  ARENA_RENDER_SCALE,
+  FAST_ZOMBIES_SPEED_MULTIPLIER,
+  getEnabledSpawnerZombieKindsAtHour,
+  getZombieDefinition,
+  isValidEnemyKind,
+  PLAYER_BASE_SPEED_DESIGN_PX,
+  PLAYER_INVULN_SECONDS,
+  PLAYER_MAX_HP,
+  pickSpawnerZombieKind,
+  rollItemDespawnSeconds,
+} from './zombies';
 
 export const ARENA_WIDTH = 960;
 export const ARENA_HEIGHT = 540;
@@ -70,7 +86,7 @@ const MAX_BRANCHES = 3;
 
 const TREE_CHOP_DURATION = 2.5;
 const CHOP_HIT_INTERVAL = 0.5;
-const TRUNK_SPEED_PENALTY = 0.23; // ~40.5 px/s: slightly slower than a 44-74 px/s zombie
+const TRUNK_SPEED_PENALTY = 0.7; // 61.6 px/s base (123.2 px/s canvas): matches downed carry, slightly slower than Corredor (62 px/s)
 const RESCUE_CARRY_SPEED_FACTOR = 0.7;
 
 const EMBER_PULSE_RADIUS = 240;
@@ -83,7 +99,7 @@ const TORCH_LIGHT_RADIUS = 120; // Increased by +60px from 60px
 const LIT_FIRE_PLAYER_RADIUS = 44;
 const DARK_UNLIT_PLAYER_RADIUS = 28;
 const AUTO_TORCH_DELAY = 0.7;
-const REKINDLE_TORCH_DURATION = 5.0;
+const REKINDLE_TORCH_DURATION = 3.0;
 const REVIVE_DURATION = 5.0;
 const SACRIFICE_HOLD_DURATION = 1.5;
 const MELEE_STUN_DURATION = 1.0;
@@ -106,11 +122,31 @@ export interface NightMilestone {
 }
 
 export const NIGHT_MILESTONES: NightMilestone[] = [
-  { startHourIndex: 0, label: '21h', maxConcurrent: 12, reservedPool: ['normal'] },
-  { startHourIndex: 2, label: '23h', maxConcurrent: 18, reservedPool: ['normal', 'runner'] },
-  { startHourIndex: 4, label: '01h', maxConcurrent: 26, reservedPool: ['normal', 'runner', 'spitter', 'gnawer'] },
-  { startHourIndex: 6, label: '03h', maxConcurrent: 36, reservedPool: ['normal', 'runner', 'spitter', 'gnawer', 'brute', 'tracker'] },
-  { startHourIndex: 8, label: '05h', maxConcurrent: 50, reservedPool: ['normal', 'runner', 'spitter', 'gnawer', 'brute', 'tracker', 'extinguisher', 'moth'] },
+  { startHourIndex: 0, label: '21h', maxConcurrent: 6, reservedPool: ['normal'] },
+  {
+    startHourIndex: 2,
+    label: '23h',
+    maxConcurrent: 9,
+    reservedPool: ['normal', 'runner', 'gnawer'],
+  },
+  {
+    startHourIndex: 4,
+    label: '01h',
+    maxConcurrent: 13,
+    reservedPool: ['normal', 'runner', 'gnawer', 'spitter'],
+  },
+  {
+    startHourIndex: 6,
+    label: '03h',
+    maxConcurrent: 17,
+    reservedPool: ['normal', 'runner', 'gnawer', 'spitter', 'tracker', 'brute'],
+  },
+  {
+    startHourIndex: 8,
+    label: '05h',
+    maxConcurrent: 22,
+    reservedPool: ['normal', 'runner', 'gnawer', 'spitter', 'tracker', 'brute', 'extinguisher'],
+  },
 ];
 
 export function getNightMilestone(hourIndex: number): NightMilestone {
@@ -167,8 +203,9 @@ interface EditorSnapshot {
   woodpiles: Array<{ x: number; y: number }>;
   woodpile?: { x: number; y: number } | null;
   playerSpawns: Array<{ id: number; x: number; y: number }>;
-  zombieSpawns: Array<{ x: number; y: number }>;
+  zombieSpawns: ZombieSpawnNode[];
   gnawers: Array<{ x: number; y: number }>;
+  placedZombies: PlacedZombieUnit[];
   obstacles: Obstacle[];
   items: Array<{ kind: DropKind; x: number; y: number }>;
   seedText: string;
@@ -189,6 +226,7 @@ export class GameEngine {
   private players: Player[] = [];
   private zombies: Zombie[] = [];
   private bullets: Bullet[] = [];
+  private acidSpits: AcidSpit[] = [];
   private items: DropItem[] = [];
   private particles: Particle[] = [];
   private boneDebris: BoneDebris[] = [];
@@ -234,8 +272,10 @@ export class GameEngine {
   private completedHordes = 0;
   private waveBreakTimer = 0;
   private currentWaveHordeIndex = 0;
-  private currentWaveTotalHordes = 3;
+  private currentWaveTotalHordes = 2;
   private currentHordeRemainingToSpawn = 0;
+  private currentHordeSpecialsRemaining = 0;
+  private lastSpawnedSpecialKind: EnemyKind | null = null;
   private hordeGapTimer = 1.4;
   private wavePostSpawnWait = 0;
   private nextEntityId = 1;
@@ -248,8 +288,9 @@ export class GameEngine {
     ARENA_WIDTH / 2,
     ARENA_HEIGHT / 2
   );
-  public editorZombieSpawns: Array<{ x: number; y: number }> = [];
+  public editorZombieSpawns: ZombieSpawnNode[] = [];
   public editorGnawers: Array<{ x: number; y: number }> = [];
+  public editorPlacedZombies: PlacedZombieUnit[] = [];
   public editorObstacles: Obstacle[] = [];
   public editorItems: Array<{ kind: DropKind; x: number; y: number }> = [];
   private activeZombieSpawnIndex = 0;
@@ -261,7 +302,7 @@ export class GameEngine {
 
   // Dragging state for editor
   private draggedEntity: {
-    type: 'campfire' | 'woodpile' | 'player' | 'zombieSpawn' | 'gnawer' | 'obstacle' | 'item';
+    type: 'campfire' | 'woodpile' | 'player' | 'zombieSpawn' | 'gnawer' | 'placedZombie' | 'obstacle' | 'item';
     index: number;
   } | null = null;
 
@@ -279,6 +320,8 @@ export class GameEngine {
   public mouseDown = false;
   public rightMouseDown = false;
   public activeEditorTool: EditorTool = 'select';
+  public activeEditorZombieKind: EnemyKind = 'normal';
+  public activeEditorSpawnKinds: EnemyKind[] = [];
   public editorPointerOver = false;
 
   private onHudUpdate: (hud: HudSnapshot) => void;
@@ -340,8 +383,12 @@ export class GameEngine {
       campfire: { ...this.editorCampfire },
       woodpiles: this.editorWoodpiles.map((w) => ({ ...w })),
       playerSpawns: this.editorPlayerSpawns.map((p) => ({ ...p })),
-      zombieSpawns: this.editorZombieSpawns.map((z) => ({ ...z })),
+      zombieSpawns: this.editorZombieSpawns.map((z) => ({
+        ...z,
+        allowedKinds: z.allowedKinds ? [...z.allowedKinds] : undefined,
+      })),
       gnawers: this.editorGnawers.map((g) => ({ ...g })),
+      placedZombies: this.editorPlacedZombies.map((pz) => ({ ...pz })),
       obstacles: this.editorObstacles.map((o) => ({ ...o })),
       items: this.editorItems.map((it) => ({ ...it })),
       seedText: this.seedText,
@@ -357,8 +404,12 @@ export class GameEngine {
         ? [{ ...snap.woodpile }]
         : [];
     this.editorPlayerSpawns = snap.playerSpawns.map((p) => ({ ...p }));
-    this.editorZombieSpawns = snap.zombieSpawns.map((z) => ({ ...z }));
+    this.editorZombieSpawns = snap.zombieSpawns.map((z) => ({
+      ...z,
+      allowedKinds: z.allowedKinds ? [...z.allowedKinds] : undefined,
+    }));
     this.editorGnawers = snap.gnawers.map((g) => ({ ...g }));
+    this.editorPlacedZombies = (snap.placedZombies || []).map((pz) => ({ ...pz }));
     this.editorObstacles = snap.obstacles.map((o) => ({ ...o }));
     this.editorItems = snap.items.map((it) => ({ ...it }));
     this.seedText = snap.seedText;
@@ -418,8 +469,12 @@ export class GameEngine {
       woodpiles: this.editorWoodpiles.map((w) => ({ ...w })),
       woodpile: this.editorWoodpiles[0] ? { ...this.editorWoodpiles[0] } : null,
       playerSpawns: this.editorPlayerSpawns.map((p) => ({ ...p })),
-      zombieSpawns: this.editorZombieSpawns.map((z) => ({ ...z })),
+      zombieSpawns: this.editorZombieSpawns.map((z) => ({
+        ...z,
+        allowedKinds: z.allowedKinds ? [...z.allowedKinds] : undefined,
+      })),
       gnawers: this.editorGnawers.map((g) => ({ ...g })),
+      placedZombies: this.editorPlacedZombies.map((pz) => ({ ...pz })),
       obstacles: this.editorObstacles.map((o) => ({ ...o })),
       items: this.editorItems.map((it) => ({ ...it })),
       mapSeed: this.mapSeed,
@@ -445,8 +500,22 @@ export class GameEngine {
       l.playerSpawns.length > 0
         ? l.playerSpawns.map((p) => ({ id: p.id, x: p.x * scale, y: p.y * scale }))
         : getCardinalSpawnsAround(this.editorCampfire.x, this.editorCampfire.y);
-    this.editorZombieSpawns = (l.zombieSpawns || []).map((z) => ({ x: z.x * scale, y: z.y * scale }));
+    this.editorZombieSpawns = (l.zombieSpawns || []).map((z) => {
+      const validKinds = z.allowedKinds?.filter((k) => isValidEnemyKind(k));
+      return {
+        x: z.x * scale,
+        y: z.y * scale,
+        allowedKinds: validKinds && validKinds.length > 0 ? validKinds : undefined,
+      };
+    });
     this.editorGnawers = (l.gnawers || []).map((g) => ({ x: g.x * scale, y: g.y * scale }));
+    this.editorPlacedZombies = (l.placedZombies || [])
+      .filter((pz) => isValidEnemyKind(pz.kind))
+      .map((pz) => ({
+        kind: pz.kind,
+        x: pz.x * scale,
+        y: pz.y * scale,
+      }));
     this.editorObstacles = (l.obstacles || []).map((o) => ({
       ...o,
       x: o.x * scale,
@@ -568,6 +637,7 @@ export class GameEngine {
       { x: this.width - 64, y: this.height - 64 },
     ];
     this.editorGnawers = [];
+    this.editorPlacedZombies = [];
     this.editorObstacles = obs;
 
     const proceduralItems: Array<{ kind: DropKind; x: number; y: number }> = [];
@@ -619,6 +689,7 @@ export class GameEngine {
     this.editorPlayerSpawns = getCardinalSpawnsAround(cx, cy);
     this.editorZombieSpawns = [];
     this.editorGnawers = [];
+    this.editorPlacedZombies = [];
     this.editorObstacles = [];
     this.editorItems = [];
     this.buildArenaFromEditor();
@@ -641,9 +712,20 @@ export class GameEngine {
         this.editorPlayerSpawns.push({ id: nextId, x: nx, y: ny });
       }
     } else if (tool === 'zombie_spawn') {
-      this.editorZombieSpawns.push({ x: nx, y: ny });
+      this.editorZombieSpawns.push({
+        x: nx,
+        y: ny,
+        allowedKinds:
+          this.activeEditorSpawnKinds.length > 0 ? [...this.activeEditorSpawnKinds] : undefined,
+      });
     } else if (tool === 'gnawer') {
       this.editorGnawers.push({ x: nx, y: ny });
+    } else if (tool === 'zombie_unit') {
+      if (this.activeEditorZombieKind === 'gnawer') {
+        this.editorGnawers.push({ x: nx, y: ny });
+      } else {
+        this.editorPlacedZombies.push({ kind: this.activeEditorZombieKind, x: nx, y: ny });
+      }
     } else if (tool === 'pine') {
       this.editorObstacles.push({ x: nx, y: ny, radius: 18, kind: 'pine', variant: Math.floor(Math.random() * 50) });
     } else if (tool === 'rock') {
@@ -697,6 +779,13 @@ export class GameEngine {
       this.pushHud(true);
       return;
     }
+    const placedZIdx = this.editorPlacedZombies.findIndex((pz) => Math.hypot(pz.x - x, pz.y - y) < 36);
+    if (placedZIdx >= 0) {
+      this.pushEditorUndoSnapshot();
+      this.editorPlacedZombies.splice(placedZIdx, 1);
+      this.pushHud(true);
+      return;
+    }
     const zSpawnIdx = this.editorZombieSpawns.findIndex((s) => Math.hypot(s.x - x, s.y - y) < 36);
     if (zSpawnIdx >= 0) {
       this.pushEditorUndoSnapshot();
@@ -743,6 +832,12 @@ export class GameEngine {
       const g = this.editorGnawers[i];
       if (Math.hypot(g.x - x, g.y - y) < 36) {
         return pick('gnawer', i);
+      }
+    }
+    for (let i = 0; i < this.editorPlacedZombies.length; i++) {
+      const pz = this.editorPlacedZombies[i];
+      if (Math.hypot(pz.x - x, pz.y - y) < 36) {
+        return pick('placedZombie', i);
       }
     }
     for (let i = 0; i < this.editorZombieSpawns.length; i++) {
@@ -797,6 +892,12 @@ export class GameEngine {
         g.x = nx;
         g.y = ny;
       }
+    } else if (this.draggedEntity.type === 'placedZombie') {
+      const pz = this.editorPlacedZombies[this.draggedEntity.index];
+      if (pz) {
+        pz.x = nx;
+        pz.y = ny;
+      }
     } else if (this.draggedEntity.type === 'zombieSpawn') {
       const zs = this.editorZombieSpawns[this.draggedEntity.index];
       if (zs) {
@@ -830,6 +931,26 @@ export class GameEngine {
     this.draggedEntity = null;
     this.pendingDragSnapshot = null;
     this.dragDidMove = false;
+  }
+
+  public setEditorZombieSpawnKinds(index: number, allowedKinds?: EnemyKind[]) {
+    const node = this.editorZombieSpawns[index];
+    if (!node) return;
+    this.pushEditorUndoSnapshot();
+    node.allowedKinds = allowedKinds && allowedKinds.length > 0 ? [...allowedKinds] : undefined;
+    this.pushHud(true);
+  }
+
+  public addEditorPlacedZombie(kind: EnemyKind, x: number, y: number) {
+    this.pushEditorUndoSnapshot();
+    const nx = Math.max(36, Math.min(this.width - 36, Math.round(x)));
+    const ny = Math.max(36, Math.min(this.height - 36, Math.round(y)));
+    if (kind === 'gnawer') {
+      this.editorGnawers.push({ x: nx, y: ny });
+    } else {
+      this.editorPlacedZombies.push({ kind, x: nx, y: ny });
+    }
+    this.pushHud(true);
   }
 
   public canStartCustomGame(): { valid: boolean; error?: string } {
@@ -960,32 +1081,15 @@ export class GameEngine {
     this.players = list;
     this.prevActionDown.clear();
 
-    this.zombies = this.editorGnawers.map((g) => ({
-      id: this.nextEntityId++,
-      kind: 'gnawer',
-      x: g.x,
-      y: g.y,
-      vx: 0,
-      vy: 0,
-      hp: 2,
-      speed: 76,
-      walkPhase: this.matchRng() * Math.PI * 2,
-      hitFlash: 0,
-      knockX: 0,
-      knockY: 0,
-      variant: 0,
-      burnTimer: 0,
-      burnTickTimer: 0,
-      burnDamage: 1,
-      repelTimer: 0,
-      repelOriginX: 0,
-      repelOriginY: 0,
-      stolenFuel: 0,
-      emergeTimer: 0,
-      lastHitByPlayerId: null,
-    }));
+    this.zombies = [
+      ...this.editorGnawers.map((g) => this.createPreparedZombie('gnawer', g.x, g.y, false, 0)),
+      ...this.editorPlacedZombies.map((pz) =>
+        this.createPreparedZombie(pz.kind, pz.x, pz.y, false, 0)
+      ),
+    ];
 
     this.bullets = [];
+    this.acidSpits = [];
     this.particles = [];
     this.boneDebris = [];
     this.floatingTexts = [];
@@ -1016,9 +1120,11 @@ export class GameEngine {
     this.completedHordes = 0;
     this.waveBreakTimer = 0;
     this.currentWaveHordeIndex = 0;
-    this.currentWaveTotalHordes = 3;
+    this.currentWaveTotalHordes = 2;
     this.currentHordeRemainingToSpawn = 0;
-    this.hordeGapTimer = 1.4;
+    this.currentHordeSpecialsRemaining = 0;
+    this.lastSpawnedSpecialKind = null;
+    this.hordeGapTimer = 1.6;
     this.wavePostSpawnWait = 0;
     this.spawnTimer = 0.2;
     this.branchSpawnTimer = 8.0;
@@ -1040,7 +1146,7 @@ export class GameEngine {
     x: number,
     y: number
   ): Player {
-    const maxHp = 5;
+    const maxHp = PLAYER_MAX_HP;
     return {
       id,
       colorId,
@@ -1109,6 +1215,7 @@ export class GameEngine {
     this.activePlayerCount = 1;
     this.zombies = [];
     this.bullets = [];
+    this.acidSpits = [];
     this.items = [];
     this.floatingTexts = [];
     this.lightPulses = [];
@@ -1585,6 +1692,7 @@ export class GameEngine {
     this.updateDownedAndRevive(clampedDt);
     this.updateCampfireAndWoodpile(clampedDt);
     this.updateBullets(clampedDt);
+    this.updateAcidSpits(clampedDt);
     this.updateSpawner(clampedDt);
     this.updateZombies(clampedDt);
     this.updateItems(clampedDt);
@@ -1788,6 +1896,7 @@ export class GameEngine {
     }
     this.zombies = [];
     this.bullets = [];
+    this.acidSpits = [];
     this.pushHud(true);
   }
 
@@ -1843,7 +1952,7 @@ export class GameEngine {
 
   private updatePlayers(dt: number) {
     const isCoop = this.isCoopSession();
-    const baseSpeed = 176;
+    const baseSpeed = PLAYER_BASE_SPEED_DESIGN_PX * ARENA_RENDER_SCALE;
     const margin = 36;
     const cx = this.editorCampfire.x;
     const cy = this.editorCampfire.y;
@@ -2065,38 +2174,36 @@ export class GameEngine {
         }
       }
 
-      if (
-        wantAction &&
-        !isCarryingHeavy &&
-        this.fireFuel <= 0 &&
-        p.torchActive &&
-        p.torchTimer > 0 &&
-        distFire <= 52
-      ) {
-        p.rekindleProgress += dt;
-        if (Math.random() < dt * 8) {
-          this.particles.push({
-            x: cx + (Math.random() - 0.5) * 12,
-            y: cy - 4,
-            z: 4,
-            vx: (Math.random() - 0.5) * 40,
-            vy: (Math.random() - 0.5) * 28,
-            vz: 36 + Math.random() * 28,
-            color: '#ffaa33',
-            size: 2,
-            life: 0.3,
-            maxLife: 0.3,
-            kind: 'spark',
-          });
+      if (this.fireFuel <= 0) {
+        if (p.torchActive && p.torchTimer > 0 && p.stunTimer <= 0 && distFire <= 56) {
+          p.rekindleProgress += dt;
+          if (Math.random() < dt * 8) {
+            this.particles.push({
+              x: cx + (Math.random() - 0.5) * 12,
+              y: cy - 4,
+              z: 4,
+              vx: (Math.random() - 0.5) * 40,
+              vy: (Math.random() - 0.5) * 28,
+              vz: 36 + Math.random() * 28,
+              color: '#ffaa33',
+              size: 2,
+              life: 0.3,
+              maxLife: 0.3,
+              kind: 'spark',
+            });
+          }
+          if (p.rekindleProgress >= REKINDLE_TORCH_DURATION) {
+            for (const pl of this.players) {
+              pl.rekindleProgress = 0;
+            }
+            this.addFuelToCampfire(REKINDLE_TORCH_FUEL, cx, cy, p.id);
+            this.extinguishedTimer = 0;
+            this.darknessDefeatTimer = 0;
+            this.autoTorchTriggered = false;
+          }
+        } else if (p.rekindleProgress > 0) {
+          p.rekindleProgress = Math.max(0, p.rekindleProgress - dt * 1.5);
         }
-        if (p.rekindleProgress >= REKINDLE_TORCH_DURATION) {
-          p.rekindleProgress = 0;
-          this.addFuelToCampfire(REKINDLE_TORCH_FUEL, cx, cy, p.id);
-          this.extinguishedTimer = 0;
-          this.darknessDefeatTimer = 0;
-          this.autoTorchTriggered = false;
-        }
-        continue;
       } else {
         p.rekindleProgress = 0;
       }
@@ -2171,6 +2278,28 @@ export class GameEngine {
     }
   }
 
+  private hitZombie(
+    z: Zombie,
+    baseDamage: number,
+    _srcX: number,
+    _srcY: number,
+    attackerPlayerId: number | null,
+    knockVx: number,
+    knockVy: number,
+    sparkColor: string
+  ) {
+    z.hp -= baseDamage;
+    if (attackerPlayerId !== null) {
+      z.lastHitByPlayerId = attackerPlayerId;
+    }
+    z.hitFlash = 0.09;
+    const knockScale = z.kind === 'brute' ? 0.35 : 1.0;
+    z.knockX = knockVx * knockScale;
+    z.knockY = knockVy * knockScale;
+    soundEngine.playZombieHit();
+    this.spawnHitSparks(z.x, z.y - 12, sparkColor);
+  }
+
   private swingAxeMelee(p: Player) {
     p.meleeHitCooldown = 0.45;
     p.axeSwingTimer = 0.22;
@@ -2181,17 +2310,22 @@ export class GameEngine {
       if (z.hp <= 0 || z.emergeTimer > 0) continue;
       const dx = z.x - p.x;
       const dy = z.y - p.y;
-      if (dx * dx + dy * dy <= range2) {
-        z.hp -= 1;
-        z.lastHitByPlayerId = p.id;
-        z.hitFlash = 0.1;
+      const hitRadiusExtra = z.kind === 'brute' ? 6 : 0;
+      if (dx * dx + dy * dy <= (48 + hitRadiusExtra) * (48 + hitRadiusExtra)) {
         const dist = Math.hypot(dx, dy) || 1;
-        z.knockX = (dx / dist) * 230;
-        z.knockY = (dy / dist) * 230;
-        soundEngine.playZombieHit();
-        this.spawnHitSparks(z.x, z.y - 12, '#cfd7e6');
+        this.hitZombie(
+          z,
+          1,
+          p.x,
+          p.y,
+          p.id,
+          (dx / dist) * 230,
+          (dy / dist) * 230,
+          '#cfd7e6'
+        );
       }
     }
+    void range2;
 
     this.applyMeleeHitToTeammates(p, false);
   }
@@ -2201,23 +2335,26 @@ export class GameEngine {
     p.torchSwingTimer = 0.22;
     soundEngine.playChop();
 
-    const range2 = 52 * 52;
     for (const z of this.zombies) {
       if (z.hp <= 0 || z.emergeTimer > 0) continue;
       const dx = z.x - p.x;
       const dy = z.y - p.y;
-      if (dx * dx + dy * dy <= range2) {
-        z.hp -= 1;
-        z.lastHitByPlayerId = p.id;
-        z.hitFlash = 0.1;
+      const hitRadiusExtra = z.kind === 'brute' ? 6 : 0;
+      if (dx * dx + dy * dy <= (52 + hitRadiusExtra) * (52 + hitRadiusExtra)) {
         z.burnTimer = 3.0;
         z.burnTickTimer = 1.0;
         z.burnDamage = 1;
         const dist = Math.hypot(dx, dy) || 1;
-        z.knockX = (dx / dist) * 210;
-        z.knockY = (dy / dist) * 210;
-        soundEngine.playZombieHit();
-        this.spawnHitSparks(z.x, z.y - 12, '#ff9c33');
+        this.hitZombie(
+          z,
+          1,
+          p.x,
+          p.y,
+          p.id,
+          (dx / dist) * 210,
+          (dy / dist) * 210,
+          '#ff9c33'
+        );
       }
     }
 
@@ -2304,7 +2441,7 @@ export class GameEngine {
           y: Math.max(48, Math.min(this.height - 48, pine.y + 16)),
           kind: 'trunk',
           bobPhase: this.matchRng() * Math.PI * 2,
-          life: 60,
+          life: rollItemDespawnSeconds(this.matchRng),
         });
       }
     }
@@ -2382,11 +2519,14 @@ export class GameEngine {
           z.hitFlash = 0.1;
         }
         z.burnTimer = EMBER_BURN_DURATION;
-        z.burnTickTimer = 0.2;
+        z.burnTickTimer = z.kind === 'extinguisher' && multiplier === 1 ? 1.05 : 0.2;
         z.burnDamage = multiplier;
         z.repelTimer = EMBER_REPEL_DURATION * multiplier;
         z.repelOriginX = ox;
         z.repelOriginY = oy;
+        if (z.kind === 'extinguisher') {
+          z.specialTimer = 0;
+        }
         const dist = Math.hypot(dx, dy) || 1;
         z.knockX = (dx / dist) * 250 * multiplier;
         z.knockY = (dy / dist) * 250 * multiplier;
@@ -2519,21 +2659,27 @@ export class GameEngine {
         if (z.emergeTimer > 0) continue;
         const dx = b.x - z.x;
         const dy = b.y - (z.y - 12);
-        if (dx * dx + dy * dy <= 19 * 19) {
+        const hitR = z.kind === 'brute' ? 24 : 19;
+        if (dx * dx + dy * dy <= hitR * hitR) {
           hitZombie = z;
           break;
         }
       }
 
       if (hitZombie) {
-        hitZombie.hp -= 1;
-        hitZombie.lastHitByPlayerId = b.ownerPlayerId;
-        hitZombie.hitFlash = 0.09;
         const mag = Math.hypot(b.vx, b.vy) || 1;
-        hitZombie.knockX = (b.vx / mag) * 170;
-        hitZombie.knockY = (b.vy / mag) * 170;
-        soundEngine.playZombieHit();
-        this.spawnHitSparks(hitZombie.x, hitZombie.y - 12, hitZombie.kind === 'gnawer' ? '#d9a45b' : '#76b058');
+        const bulletOriginX = hitZombie.x - (b.vx / mag) * 40;
+        const bulletOriginY = hitZombie.y - (b.vy / mag) * 40;
+        this.hitZombie(
+          hitZombie,
+          1,
+          bulletOriginX,
+          bulletOriginY,
+          b.ownerPlayerId,
+          (b.vx / mag) * 170,
+          (b.vy / mag) * 170,
+          hitZombie.kind === 'gnawer' ? '#d9a45b' : '#76b058'
+        );
         continue;
       }
 
@@ -2543,14 +2689,236 @@ export class GameEngine {
     this.bullets = alive;
   }
 
-  private startHordeForMilestone(milestone: NightMilestone, progress: number) {
-    const coopScale = 1 + (this.activePlayerCount - 1) * 0.35;
-    const baseSize = 3 + Math.floor(progress * 8);
+  /**
+   * Prepared reaction hook for future Frigideira ('pan') weapon:
+   * reflects incoming AcidSpit back toward zombies/spitters.
+   */
+  public reflectAcidSpit(spit: AcidSpit, player: Player, aimAngleOverride?: number): void {
+    const speed = (Math.hypot(spit.vx, spit.vy) || 270) * 1.45;
+    if (aimAngleOverride !== undefined) {
+      spit.vx = Math.cos(aimAngleOverride) * speed;
+      spit.vy = Math.sin(aimAngleOverride) * speed;
+    } else {
+      const source = this.zombies.find((z) => z.id === spit.sourceZombieId && z.hp > 0);
+      if (source) {
+        const dx = source.x - spit.x;
+        const dy = source.y - 12 - spit.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        spit.vx = (dx / dist) * speed;
+        spit.vy = (dy / dist) * speed;
+      } else {
+        const mag = Math.hypot(spit.vx, spit.vy) || 1;
+        spit.vx = (-spit.vx / mag) * speed;
+        spit.vy = (-spit.vy / mag) * speed;
+      }
+    }
+    spit.reflected = true;
+    spit.reflectedByPlayerId = player.id;
+    spit.damage = 2;
+    spit.life = 1.6;
+    spit.maxLife = 1.6;
+    this.spawnHitSparks(spit.x, spit.y, '#ffe066');
+  }
+
+  /**
+   * Prepared melee-arc deflection check for future Frigideira ('pan').
+   */
+  public tryDeflectAcidSpitsInArc(player: Player, radius = 46): number {
+    let deflected = 0;
+    const r2 = radius * radius;
+    for (const spit of this.acidSpits) {
+      if (spit.reflected) continue;
+      const dx = spit.x - player.x;
+      const dy = spit.y - (player.y - 10);
+      if (dx * dx + dy * dy <= r2) {
+        this.reflectAcidSpit(spit, player, player.aimAngle);
+        deflected += 1;
+      }
+    }
+    return deflected;
+  }
+
+  private downgradeCampfireStages(stages = 1, sourceKind: 'acid' | 'steam' = 'acid') {
+    if (this.fireFuel <= 0) return;
+    for (let s = 0; s < stages; s++) {
+      if (this.fireFuel <= 0) break;
+      if (this.fireFuel > 80) {
+        this.fireFuel = 75; // Fogo Grande -> Sustentável
+      } else if (this.fireFuel > 70) {
+        this.fireFuel = 64; // Sustentável -> Fogo Médio
+      } else if (this.fireFuel > 50) {
+        this.fireFuel = 46; // Fogo Médio -> Fogo Ligeiro
+      } else if (this.fireFuel > 40) {
+        this.fireFuel = 32; // Fogo Ligeiro -> Fogo Pequeno
+      } else if (this.fireFuel > 15) {
+        this.fireFuel = 12; // Fogo Pequeno -> Brasa
+      } else {
+        this.fireFuel = 0; // Brasa -> Apagada
+      }
+    }
+
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
+    soundEngine.playFireDecay();
+    const isSteam = sourceKind === 'steam';
+    this.floatingTexts.push({
+      x: cx,
+      y: cy - 34,
+      text: stages > 1 ? `-${stages} ESTÁGIOS` : '-1 ESTÁGIO',
+      color: isSteam ? '#7cc4ff' : '#9eff45',
+      life: 1.15,
+      maxLife: 1.15,
+      icon: 'fire',
+    });
+    const particleCount = isSteam ? 18 : 10;
+    for (let i = 0; i < particleCount; i++) {
+      this.particles.push({
+        x: cx + (Math.random() - 0.5) * (isSteam ? 28 : 18),
+        y: cy - 8,
+        z: 6 + Math.random() * 12,
+        vx: (Math.random() - 0.5) * (isSteam ? 120 : 90),
+        vy: (Math.random() - 0.5) * (isSteam ? 90 : 70),
+        vz: 34 + Math.random() * 50,
+        color: isSteam ? (i % 2 === 0 ? '#dbe9f5' : '#6f96b8') : i % 2 === 0 ? '#66ff33' : '#c4c9be',
+        size: isSteam ? 4 : 3,
+        life: isSteam ? 0.6 : 0.45,
+        maxLife: isSteam ? 0.6 : 0.45,
+        kind: 'smoke',
+      });
+    }
+    this.pushHud(true);
+  }
+
+  private spawnAcidSplash(x: number, y: number, color = '#66ff33') {
+    for (let i = 0; i < 8; i++) {
+      this.particles.push({
+        x,
+        y,
+        z: 4 + Math.random() * 6,
+        vx: (Math.random() - 0.5) * 120,
+        vy: (Math.random() - 0.5) * 100,
+        vz: 24 + Math.random() * 36,
+        color: i % 2 === 0 ? color : '#b8ff4d',
+        size: 3,
+        life: 0.32 + Math.random() * 0.14,
+        maxLife: 0.46,
+        kind: 'blood',
+      });
+    }
+  }
+
+  private updateAcidSpits(dt: number) {
+    const alive: AcidSpit[] = [];
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
+
+    for (const s of this.acidSpits) {
+      s.prevX = s.x;
+      s.prevY = s.y;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.life -= dt;
+
+      if (s.life <= 0 || s.x < -24 || s.x > this.width + 24 || s.y < -24 || s.y > this.height + 24) {
+        continue;
+      }
+
+      let hitSolid = false;
+      for (const obs of this.obstacles) {
+        const hitR = obs.kind === 'pine' ? 9 : obs.radius;
+        const dx = s.x - obs.x;
+        const dy = s.y - obs.y;
+        if (dx * dx + dy * dy <= hitR * hitR) {
+          hitSolid = true;
+          this.spawnAcidSplash(s.x, s.y);
+          soundEngine.playAcidSplash();
+          break;
+        }
+      }
+      if (hitSolid) continue;
+
+      if (s.reflected) {
+        let hitZ: Zombie | null = null;
+        for (const z of this.zombies) {
+          if (z.emergeTimer > 0 || z.hp <= 0) continue;
+          const dx = s.x - z.x;
+          const dy = s.y - (z.y - 12);
+          const hitR = z.kind === 'brute' ? 24 : 20;
+          if (dx * dx + dy * dy <= hitR * hitR) {
+            hitZ = z;
+            break;
+          }
+        }
+        if (hitZ) {
+          const mag = Math.hypot(s.vx, s.vy) || 1;
+          this.hitZombie(
+            hitZ,
+            s.damage,
+            s.prevX,
+            s.prevY,
+            s.reflectedByPlayerId,
+            (s.vx / mag) * 160,
+            (s.vy / mag) * 160,
+            '#9eff45'
+          );
+          this.spawnAcidSplash(hitZ.x, hitZ.y - 12, '#ffe066');
+          soundEngine.playAcidSplash();
+          continue;
+        }
+      } else {
+        let hitPlayer = false;
+        for (const p of this.players) {
+          if (!p.alive || p.invulnTimer > 0) continue;
+          const dx = s.x - p.x;
+          const dy = s.y - (p.y - 12);
+          if (dx * dx + dy * dy <= 16 * 16) {
+            hitPlayer = true;
+            this.damagePlayerByAmount(p, s.damage, s.prevX, s.prevY, null);
+            this.spawnAcidSplash(s.x, s.y);
+            soundEngine.playAcidSplash();
+            break;
+          }
+        }
+        if (hitPlayer) continue;
+
+        if (this.fireFuel > 0) {
+          const fdx = s.x - cx;
+          const fdy = s.y - (cy - 4);
+          const fireHitR = s.targetFire ? 24 : 16;
+          if (fdx * fdx + fdy * fdy <= fireHitR * fireHitR) {
+            this.downgradeCampfireStages(1, 'acid');
+            this.spawnAcidSplash(cx, cy - 6);
+            soundEngine.playAcidSplash();
+            continue;
+          }
+        }
+      }
+
+      alive.push(s);
+    }
+
+    this.acidSpits = alive;
+  }
+
+  private getEffectiveMaxConcurrent(milestone: NightMilestone): number {
+    return milestone.maxConcurrent + (this.activePlayerCount - 1) * 2;
+  }
+
+  private startHordeForMilestone(milestone: NightMilestone, progress: number, hourIndex: number) {
+    const coopScale = 1 + (this.activePlayerCount - 1) * 0.28;
+    const baseSize = 2 + Math.floor(progress * 4);
+    const maxCap = this.getEffectiveMaxConcurrent(milestone);
     this.currentHordeRemainingToSpawn = Math.min(
-      milestone.maxConcurrent,
-      Math.max(3, Math.round(baseSize * coopScale))
+      maxCap,
+      Math.max(2, Math.round(baseSize * coopScale))
     );
-    this.spawnTimer = 0.08;
+    const maxSpecialsBase = hourIndex < 2 ? 0 : hourIndex < 4 ? 1 : 2;
+    this.currentHordeSpecialsRemaining = Math.min(
+      this.currentHordeRemainingToSpawn,
+      maxSpecialsBase + (this.activePlayerCount >= 3 && hourIndex >= 2 ? 1 : 0)
+    );
+    this.lastSpawnedSpecialKind = null;
+    this.spawnTimer = 0.12;
   }
 
   private updateSpawner(dt: number) {
@@ -2558,15 +2926,15 @@ export class GameEngine {
     const hourIndex = Math.min(8, Math.floor(progress * 9));
     const milestone = getNightMilestone(hourIndex);
     const phase = getNightPhase(hourIndex);
+    const maxCap = this.getEffectiveMaxConcurrent(milestone);
 
     if (this.waveBreakTimer > 0) {
       this.waveBreakTimer = Math.max(0, this.waveBreakTimer - dt);
       if (this.waveBreakTimer === 0) {
-        this.currentWaveTotalHordes =
-          phase === 'dusk' ? 3 : phase === 'midnight' ? (this.matchRng() < 0.5 ? 3 : 4) : 4;
+        this.currentWaveTotalHordes = phase === 'dusk' ? 2 : 3;
         this.currentWaveHordeIndex = 1;
         this.wavePostSpawnWait = 0;
-        this.startHordeForMilestone(milestone, progress);
+        this.startHordeForMilestone(milestone, progress, hourIndex);
         this.pushHud(true);
       }
       return;
@@ -2576,13 +2944,13 @@ export class GameEngine {
       this.hordeGapTimer = Math.max(0, this.hordeGapTimer - dt);
       if (this.hordeGapTimer === 0) {
         if (this.currentWaveHordeIndex === 0) {
-          this.currentWaveTotalHordes = phase === 'dusk' ? 3 : 4;
+          this.currentWaveTotalHordes = phase === 'dusk' ? 2 : 3;
           this.currentWaveHordeIndex = 1;
         } else {
           this.currentWaveHordeIndex += 1;
         }
         this.wavePostSpawnWait = 0;
-        this.startHordeForMilestone(milestone, progress);
+        this.startHordeForMilestone(milestone, progress, hourIndex);
       }
       return;
     }
@@ -2590,20 +2958,12 @@ export class GameEngine {
     if (this.currentHordeRemainingToSpawn > 0) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
-        const fastRate = phase === 'dawn_hours' ? 0.38 : phase === 'midnight' ? 0.55 : 0.85;
-        this.spawnTimer = fastRate + this.matchRng() * 0.35;
+        const fastRate = phase === 'dawn_hours' ? 0.65 : phase === 'midnight' ? 0.85 : 1.05;
+        this.spawnTimer = fastRate + this.matchRng() * 0.45;
 
-        if (this.zombies.length < milestone.maxConcurrent) {
-          const burst =
-            phase === 'dawn_hours' && this.currentHordeRemainingToSpawn > 1 && this.zombies.length + 1 < milestone.maxConcurrent
-              ? 2
-              : 1;
-          for (let i = 0; i < burst; i++) {
-            if (this.currentHordeRemainingToSpawn > 0 && this.zombies.length < milestone.maxConcurrent) {
-              this.spawnZombie(progress);
-              this.currentHordeRemainingToSpawn -= 1;
-            }
-          }
+        if (this.zombies.length < maxCap) {
+          this.spawnZombie(progress);
+          this.currentHordeRemainingToSpawn -= 1;
         }
       }
       return;
@@ -2611,22 +2971,77 @@ export class GameEngine {
 
     if (this.currentWaveHordeIndex < this.currentWaveTotalHordes) {
       this.completedHordes += 1;
-      this.hordeGapTimer = phase === 'dusk' ? 3.8 : phase === 'midnight' ? 2.8 : 1.9;
+      this.hordeGapTimer = phase === 'dusk' ? 4.8 : phase === 'midnight' ? 3.8 : 3.0;
       return;
     }
 
     this.wavePostSpawnWait += dt;
-    if (this.zombies.length === 0 || this.wavePostSpawnWait >= 8.0) {
+    if (this.zombies.length === 0 || this.wavePostSpawnWait >= 9.0) {
       this.completedHordes += 1;
-      this.waveBreakTimer = 8.0 + this.matchRng() * 7.0;
+      this.waveBreakTimer = 9.0 + this.matchRng() * 5.0;
       this.pushHud(true);
     }
+  }
+
+  private getZombieSpeedMultiplier(): number {
+    return this.lastMatchSetup.modifiers?.includes('fast_zombies')
+      ? FAST_ZOMBIES_SPEED_MULTIPLIER
+      : 1;
+  }
+
+  private createPreparedZombie(
+    kind: EnemyKind,
+    x: number,
+    y: number,
+    emergeFromGround: boolean,
+    nightProgress: number
+  ): Zombie {
+    const def = getZombieDefinition(kind);
+    const speedMult = this.getZombieSpeedMultiplier();
+    const baseDesignSpeed = def.speedDesignPx ?? 22;
+    const speed =
+      kind === 'normal'
+        ? (44 + nightProgress * 24 + this.matchRng() * 6) * speedMult
+        : baseDesignSpeed * ARENA_RENDER_SCALE * speedMult;
+    const hp = kind === 'normal' ? 1 : def.hp ?? 3;
+
+    return {
+      id: this.nextEntityId++,
+      kind,
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      hp,
+      maxHp: hp,
+      speed,
+      damage: def.damage ?? 1,
+      facingAngle: Math.atan2(this.editorCampfire.y - y, this.editorCampfire.x - x),
+      walkPhase: this.matchRng() * Math.PI * 2,
+      hitFlash: 0,
+      knockX: 0,
+      knockY: 0,
+      variant: Math.floor(this.matchRng() * 4),
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnDamage: 1,
+      repelTimer: 0,
+      repelOriginX: 0,
+      repelOriginY: 0,
+      stolenFuel: 0,
+      emergeTimer: emergeFromGround ? 0.55 : 0,
+      lastHitByPlayerId: null,
+      attackCooldown: kind === 'spitter' ? 1.6 + this.matchRng() * 1.0 : 0,
+      specialTimer: 0,
+      targetFire: kind === 'extinguisher',
+    };
   }
 
   private spawnZombie(nightProgress: number) {
     let sx = 0;
     let sy = 0;
     let emergeFromGround = false;
+    let spawnAllowedKinds: EnemyKind[] | undefined;
 
     if (this.activeMatchMode === 'custom') {
       // Build / Custom maps must strictly spawn ONLY at placed zombie spawns
@@ -2638,6 +3053,7 @@ export class GameEngine {
       sx = node.x + (this.matchRng() - 0.5) * 24;
       sy = node.y + (this.matchRng() - 0.5) * 24;
       emergeFromGround = this.fireFuel <= 0;
+      spawnAllowedKinds = node.allowedKinds;
     } else if (this.fireFuel <= 0) {
       emergeFromGround = true;
       const living = this.players.filter((p) => p.alive);
@@ -2654,6 +3070,7 @@ export class GameEngine {
       const node = this.editorZombieSpawns[idx];
       sx = node.x + (this.matchRng() - 0.5) * 24;
       sy = node.y + (this.matchRng() - 0.5) * 24;
+      spawnAllowedKinds = node.allowedKinds;
     } else {
       const cornerRoll = this.matchRng();
       const pad = 20;
@@ -2691,31 +3108,51 @@ export class GameEngine {
       }
     }
 
-    const baseSpeed = 44 + nightProgress * 24 + this.matchRng() * 6;
-    this.zombies.push({
-      id: this.nextEntityId++,
-      kind: 'normal',
-      x: sx,
-      y: sy,
-      vx: 0,
-      vy: 0,
-      hp: 1,
-      speed: baseSpeed,
-      walkPhase: this.matchRng() * Math.PI * 2,
-      hitFlash: 0,
-      knockX: 0,
-      knockY: 0,
-      variant: Math.floor(this.matchRng() * 4),
-      burnTimer: 0,
-      burnTickTimer: 0,
-      burnDamage: 1,
-      repelTimer: 0,
-      repelOriginX: 0,
-      repelOriginY: 0,
-      stolenFuel: 0,
-      emergeTimer: emergeFromGround ? 0.55 : 0,
-      lastHitByPlayerId: null,
-    });
+    const hourIndex = this.getCurrentHourIndex();
+    const enabledPool = getEnabledSpawnerZombieKindsAtHour(hourIndex, spawnAllowedKinds);
+    let chosenKind: EnemyKind;
+
+    if (spawnAllowedKinds && spawnAllowedKinds.length > 0) {
+      chosenKind = pickSpawnerZombieKind(enabledPool, this.matchRng);
+    } else if (this.currentHordeSpecialsRemaining <= 0) {
+      chosenKind = enabledPool.includes('normal') ? 'normal' : pickSpawnerZombieKind(enabledPool, this.matchRng);
+    } else {
+      const perKindCap: Partial<Record<EnemyKind, number>> = {
+        runner: this.activePlayerCount >= 3 ? 3 : 2,
+        gnawer: this.activePlayerCount >= 2 ? 2 : 1,
+        spitter: 2,
+        tracker: this.activePlayerCount >= 3 ? 2 : 1,
+        brute: this.activePlayerCount >= 3 ? 2 : 1,
+        extinguisher: this.activePlayerCount >= 2 ? 2 : 1,
+      };
+      const counts = new Map<EnemyKind, number>();
+      for (const z of this.zombies) {
+        counts.set(z.kind, (counts.get(z.kind) ?? 0) + 1);
+      }
+      const filteredPool = enabledPool.filter((kind) => {
+        if (kind === 'normal') return true;
+        const cap = perKindCap[kind] ?? 2;
+        return (counts.get(kind) ?? 0) < cap;
+      });
+      const nonRepeatPool = filteredPool.filter(
+        (kind) => kind === 'normal' || kind !== this.lastSpawnedSpecialKind
+      );
+      const finalPool =
+        nonRepeatPool.some((k) => k !== 'normal')
+          ? nonRepeatPool
+          : filteredPool.length > 0
+            ? filteredPool
+            : (['normal'] as EnemyKind[]);
+      chosenKind = pickSpawnerZombieKind(finalPool, this.matchRng);
+      if (chosenKind !== 'normal') {
+        this.currentHordeSpecialsRemaining = Math.max(0, this.currentHordeSpecialsRemaining - 1);
+        this.lastSpawnedSpecialKind = chosenKind;
+      }
+    }
+
+    this.zombies.push(
+      this.createPreparedZombie(chosenKind, sx, sy, emergeFromGround, nightProgress)
+    );
   }
 
   private findNearestLivingPlayer(zx: number, zy: number): Player | null {
@@ -2787,22 +3224,35 @@ export class GameEngine {
         z.vx = (rdx / rdist) * z.speed * 1.45;
         z.vy = (rdy / rdist) * z.speed * 1.45;
       } else if (z.kind === 'gnawer') {
-        if (z.stolenFuel > 0) {
-          const edgeX = z.x < this.width / 2 ? -44 : this.width + 44;
-          const edgeY = z.y < this.height / 2 ? -44 : this.height + 44;
+        const fleeToClosestBorder = (speedMult: number) => {
+          const dLeft = z.x;
+          const dRight = this.width - z.x;
+          const dTop = z.y;
+          const dBot = this.height - z.y;
+          const minEdge = Math.min(dLeft, dRight, dTop, dBot);
+          let edgeX = z.x;
+          let edgeY = z.y;
+          if (minEdge === dLeft) edgeX = -44;
+          else if (minEdge === dRight) edgeX = this.width + 44;
+          else if (minEdge === dTop) edgeY = -44;
+          else edgeY = this.height + 44;
           const dx = edgeX - z.x;
           const dy = edgeY - z.y;
           const d = Math.hypot(dx, dy) || 1;
-          z.vx = (dx / d) * z.speed * 1.15;
-          z.vy = (dy / d) * z.speed * 1.15;
-          if (z.x < -28 || z.x > this.width + 28 || z.y < -28 || z.y > this.height + 28) {
+          z.vx = (dx / d) * z.speed * speedMult;
+          z.vy = (dy / d) * z.speed * speedMult;
+          return z.x < -28 || z.x > this.width + 28 || z.y < -28 || z.y > this.height + 28;
+        };
+
+        if (z.stolenFuel > 0) {
+          if (fleeToClosestBorder(1.12)) {
             continue;
           }
         } else {
           let targetWoodpile: { x: number; y: number; fuel: number } | null = null;
           let bestWoodDist = Infinity;
           for (const wp of this.matchWoodpiles) {
-            if (wp.fuel < BRANCH_FUEL) continue;
+            if (wp.fuel <= 0) continue;
             const wd = Math.hypot(wp.x - z.x, wp.y - z.y);
             if (wd < bestWoodDist) {
               bestWoodDist = wd;
@@ -2814,9 +3264,13 @@ export class GameEngine {
             const dy = targetWoodpile.y - z.y;
             const d = Math.hypot(dx, dy) || 1;
             if (d <= 30) {
-              const take = Math.min(targetWoodpile.fuel, BRANCH_FUEL);
+              const branchCount = 3 + Math.floor(this.matchRng() * 3);
+              const take = Math.min(targetWoodpile.fuel, branchCount * BRANCH_FUEL);
               targetWoodpile.fuel -= take;
-              z.stolenFuel = take;
+              z.stolenFuel = Math.max(1, take);
+              z.specialTimer = branchCount;
+              this.spawnFloatingText(z.x, z.y - 22, 'ROUBOU LENHA!', '#ff9f43');
+              soundEngine.playPickup(0);
               this.pushHud(true);
             } else {
               z.vx = (dx / d) * z.speed;
@@ -2832,21 +3286,324 @@ export class GameEngine {
               if (d <= 24) {
                 this.items.splice(fuelIdx, 1);
                 z.stolenFuel = targetItem.kind === 'trunk' ? TRUNK_FUEL : BRANCH_FUEL;
+                z.specialTimer = 3 + Math.floor(this.matchRng() * 3);
+                this.spawnFloatingText(z.x, z.y - 22, 'ROUBOU LENHA!', '#ff9f43');
+                soundEngine.playPickup(0);
               } else {
                 z.vx = (dx / d) * z.speed;
                 z.vy = (dy / d) * z.speed;
               }
-            } else {
-              const target = this.findNearestLivingPlayer(z.x, z.y);
-              if (target) {
-                const dx = target.x - z.x;
-                const dy = target.y - z.y;
-                const d = Math.hypot(dx, dy) || 1;
-                z.vx = (dx / d) * z.speed;
-                z.vy = (dy / d) * z.speed;
-              }
+            } else if (fleeToClosestBorder(1.0)) {
+              // Ladrão guloso que nunca ataca ninguém: foge para a borda se não houver lenha
+              continue;
             }
           }
+        }
+      } else if (z.kind === 'runner') {
+        // Corredor: sprints straight at target and prioritizes distracted/slow players (carrying trunk/ally or still)
+        let bestTarget: Player | null = null;
+        let bestScore = Infinity;
+        for (const p of this.players) {
+          if (!p.alive) continue;
+          const dist = Math.hypot(p.x - z.x, p.y - z.y);
+          const distracted =
+            p.carriedTrunks > 0 ||
+            p.carryingPlayerId !== null ||
+            p.rekindleProgress > 0 ||
+            p.sacrificeProgress > 0 ||
+            p.axeSwingTimer > 0 ||
+            Math.hypot(p.vx, p.vy) < 18;
+          const score = dist * (distracted ? 0.72 : 1.0);
+          if (score < bestScore) {
+            bestScore = score;
+            bestTarget = p;
+          }
+        }
+        if (bestTarget) {
+          const dx = bestTarget.x - z.x;
+          const dy = bestTarget.y - z.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          z.vx = (dx / dist) * z.speed;
+          z.vy = (dy / dist) * z.speed;
+          if (Math.random() < dt * 9) {
+            this.particles.push({
+              x: z.x + (Math.random() - 0.5) * 8,
+              y: z.y + 2,
+              z: 1,
+              vx: -z.vx * 0.16 + (Math.random() - 0.5) * 14,
+              vy: -z.vy * 0.16 + (Math.random() - 0.5) * 10,
+              vz: 10 + Math.random() * 14,
+              color: '#7a7567',
+              size: 2,
+              life: 0.22,
+              maxLife: 0.22,
+              kind: 'smoke',
+            });
+          }
+        } else {
+          z.vx = 0;
+          z.vy = 0;
+        }
+      } else if (z.kind === 'spitter') {
+        // Cuspidor: mantém ~100 px (200 canvas px), recua se alguém se aproxima e avisa 0,8 s antes de cuspir
+        if (z.attackCooldown && z.attackCooldown > 0) {
+          z.attackCooldown = Math.max(0, z.attackCooldown - dt);
+        }
+
+        const nearestP = this.findNearestLivingPlayer(z.x, z.y);
+        const distP = nearestP ? Math.hypot(nearestP.x - z.x, nearestP.y - z.y) : Infinity;
+        const cx = this.editorCampfire.x;
+        const cy = this.editorCampfire.y;
+        const distFire = Math.hypot(cx - z.x, cy - z.y);
+
+        const retreatDist = 82 * ARENA_RENDER_SCALE; // 164 canvas px
+        const panicDist = 56 * ARENA_RENDER_SCALE; // 112 canvas px
+        const advanceDist = 112 * ARENA_RENDER_SCALE; // 224 canvas px
+        const maxSpitRange = 155 * ARENA_RENDER_SCALE; // 310 canvas px
+
+        if (nearestP && distP < retreatDist) {
+          // Cobarde: recua quando alguém se aproxima
+          const dx = z.x - nearestP.x;
+          const dy = z.y - nearestP.y;
+          const d = Math.hypot(dx, dy) || 1;
+          const retreatMult = distP < panicDist ? 1.35 : 1.15;
+          z.vx = (dx / d) * z.speed * retreatMult;
+          z.vy = (dy / d) * z.speed * retreatMult;
+        } else if (z.specialTimer && z.specialTimer > 0) {
+          // Fica quase imóvel enquanto carrega o papo verde-ácido (aviso de 0,8 s)
+          z.vx *= 0.65;
+          z.vy *= 0.65;
+        } else if (nearestP && distP > advanceDist) {
+          const dx = nearestP.x - z.x;
+          const dy = nearestP.y - z.y;
+          const d = Math.hypot(dx, dy) || 1;
+          z.vx = (dx / d) * z.speed;
+          z.vy = (dy / d) * z.speed;
+        } else if (nearestP) {
+          // Mantém cerca de 100 px circulando suavemente
+          const dx = nearestP.x - z.x;
+          const dy = nearestP.y - z.y;
+          const d = Math.hypot(dx, dy) || 1;
+          const strafeDir = z.variant % 2 === 0 ? 1 : -1;
+          z.vx = (-dy / d) * z.speed * 0.65 * strafeDir;
+          z.vy = (dx / d) * z.speed * 0.65 * strafeDir;
+        } else if (this.fireFuel > 0 && distFire > advanceDist) {
+          const dx = cx - z.x;
+          const dy = cy - z.y;
+          const d = Math.hypot(dx, dy) || 1;
+          z.vx = (dx / d) * z.speed;
+          z.vy = (dy / d) * z.speed;
+        } else {
+          z.vx = 0;
+          z.vy = 0;
+        }
+
+        if (z.specialTimer && z.specialTimer > 0) {
+          z.specialTimer = Math.max(0, z.specialTimer - dt);
+          const aimX = z.targetFire && this.fireFuel > 0 ? cx : nearestP ? nearestP.x : cx;
+          const aimY = z.targetFire && this.fireFuel > 0 ? cy : nearestP ? nearestP.y : cy;
+          z.facingAngle = Math.atan2(aimY - z.y, aimX - z.x);
+          if (Math.random() < dt * 9) {
+            this.particles.push({
+              x: z.x + Math.cos(z.facingAngle) * 6 + (Math.random() - 0.5) * 4,
+              y: z.y - 12,
+              z: 4,
+              vx: (Math.random() - 0.5) * 24,
+              vy: -14 - Math.random() * 14,
+              vz: 12 + Math.random() * 16,
+              color: '#9eff45',
+              size: 2,
+              life: 0.25,
+              maxLife: 0.25,
+              kind: 'spark',
+            });
+          }
+          if (z.specialTimer === 0) {
+            const targetIsFire = Boolean(z.targetFire && this.fireFuel > 0);
+            const tx = targetIsFire ? cx : nearestP ? nearestP.x : this.fireFuel > 0 ? cx : null;
+            const ty = targetIsFire ? cy - 4 : nearestP ? nearestP.y - 10 : this.fireFuel > 0 ? cy - 4 : null;
+            if (tx !== null && ty !== null && Math.hypot(tx - z.x, ty - z.y) <= maxSpitRange + 40) {
+              const sdx = tx - z.x;
+              const sdy = ty - (z.y - 12);
+              const sd = Math.hypot(sdx, sdy) || 1;
+              const spitSpeed = 135 * ARENA_RENDER_SCALE;
+              this.acidSpits.push({
+                id: this.nextEntityId++,
+                sourceZombieId: z.id,
+                x: z.x + (sdx / sd) * 8,
+                y: z.y - 12 + (sdy / sd) * 8,
+                prevX: z.x,
+                prevY: z.y - 12,
+                vx: (sdx / sd) * spitSpeed,
+                vy: (sdy / sd) * spitSpeed,
+                life: 1.5,
+                maxLife: 1.5,
+                damage: z.damage ?? 1,
+                targetFire: targetIsFire,
+                reflected: false,
+                reflectedByPlayerId: null,
+              });
+              soundEngine.playSpitterSpit();
+            }
+            z.attackCooldown = 4.4 + this.matchRng() * 1.0;
+          }
+        } else if ((z.attackCooldown ?? 0) <= 0) {
+          const canHitFire =
+            this.fireFuel > 0 &&
+            distFire <= maxSpitRange &&
+            (!nearestP || distP > 130 * ARENA_RENDER_SCALE || this.matchRng() < 0.28);
+          const canHitPlayer = Boolean(nearestP && distP <= maxSpitRange);
+          if (canHitFire || canHitPlayer) {
+            z.targetFire = canHitFire && (!canHitPlayer || this.matchRng() < 0.35 || distP > 130 * ARENA_RENDER_SCALE);
+            z.specialTimer = 0.8; // Avisa 0,8 s antes de cuspir
+          }
+        }
+      } else if (z.kind === 'brute') {
+        // Brutamontes: teimoso e lento a virar-se, avança devagar na direção atual
+        if (z.facingAngle === undefined) {
+          z.facingAngle = Math.atan2(this.editorCampfire.y - z.y, this.editorCampfire.x - z.x);
+        }
+        const target = this.findNearestLivingPlayer(z.x, z.y);
+        if (target) {
+          const desired = Math.atan2(target.y - z.y, target.x - z.x);
+          const diff = Math.atan2(
+            Math.sin(desired - z.facingAngle),
+            Math.cos(desired - z.facingAngle)
+          );
+          const maxTurn = 0.85 * dt;
+          z.facingAngle += Math.max(-maxTurn, Math.min(maxTurn, diff));
+          z.vx = Math.cos(z.facingAngle) * z.speed;
+          z.vy = Math.sin(z.facingAngle) * z.speed;
+        } else {
+          z.vx = 0;
+          z.vy = 0;
+        }
+      } else if (z.kind === 'tracker') {
+        // Rastreador: ignora a luz e persegue o jogador mais distante da fogueira (castiga quem se isola)
+        const cx = this.editorCampfire.x;
+        const cy = this.editorCampfire.y;
+        let farthestTarget: Player | null = null;
+        let maxFireDist = -1;
+        for (const p of this.players) {
+          if (!p.alive) continue;
+          const dFire = Math.hypot(p.x - cx, p.y - cy);
+          if (dFire > maxFireDist) {
+            maxFireDist = dFire;
+            farthestTarget = p;
+          }
+        }
+        if (farthestTarget) {
+          const dx = farthestTarget.x - z.x;
+          const dy = farthestTarget.y - z.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          // Se estiver em dupla ou próximo ao grupo, o caçador hesita e fica mais cauteloso
+          const hasAllyNearby = this.players.some(
+            (other) =>
+              other.alive &&
+              other.id !== farthestTarget!.id &&
+              Math.hypot(other.x - farthestTarget!.x, other.y - farthestTarget!.y) <= 112
+          );
+          const speedScale = hasAllyNearby ? 0.76 : 1.0;
+          z.vx = (dx / dist) * z.speed * speedScale;
+          z.vy = (dy / dist) * z.speed * speedScale;
+        } else {
+          z.vx = 0;
+          z.vy = 0;
+        }
+      } else if (z.kind === 'extinguisher') {
+        // Apagador: solta vapor, contorna pelas sombras e na borda da luz corre para apagar 3 estágios da fogueira
+        if (Math.random() < dt * 7) {
+          this.particles.push({
+            x: z.x + (Math.random() - 0.5) * 10,
+            y: z.y - 20,
+            z: 6 + Math.random() * 6,
+            vx: (Math.random() - 0.5) * 18,
+            vy: -10 - Math.random() * 14,
+            vz: 20 + Math.random() * 18,
+            color: Math.random() < 0.5 ? '#c6dced' : '#85a6bf',
+            size: 2,
+            life: 0.38,
+            maxLife: 0.38,
+            kind: 'smoke',
+          });
+        }
+
+        const cx = this.editorCampfire.x;
+        const cy = this.editorCampfire.y;
+        const dxFire = cx - z.x;
+        const dyFire = cy - z.y;
+        const distFire = Math.hypot(dxFire, dyFire) || 1;
+
+        if (this.fireFuel > 0) {
+          if (distFire <= 38) {
+            this.downgradeCampfireStages(3, 'steam');
+            soundEngine.playAcidSplash();
+            for (let i = 0; i < 14; i++) {
+              this.particles.push({
+                x: z.x + (Math.random() - 0.5) * 14,
+                y: z.y - 10,
+                z: 4 + Math.random() * 10,
+                vx: (Math.random() - 0.5) * 120,
+                vy: (Math.random() - 0.5) * 90,
+                vz: 30 + Math.random() * 48,
+                color: i % 2 === 0 ? '#d8eaf7' : '#587d9c',
+                size: 3,
+                life: 0.5,
+                maxLife: 0.5,
+                kind: 'smoke',
+              });
+            }
+            continue;
+          }
+
+          const fireStage = getFireStage(this.fireFuel);
+          const lightEdgeDist = Math.max(92, Math.min(300, fireStage.radius * 0.88));
+          if (distFire <= lightEdgeDist) {
+            z.specialTimer = 1;
+          }
+
+          if (z.specialTimer === 1) {
+            const rushSpeed = z.speed * 1.42;
+            z.vx = (dxFire / distFire) * rushSpeed;
+            z.vy = (dyFire / distFire) * rushSpeed;
+          } else {
+            const orbitDir = z.variant % 2 === 0 ? 1 : -1;
+            const rx = dxFire / distFire;
+            const ry = dyFire / distFire;
+            const tx = -ry * orbitDir;
+            const ty = rx * orbitDir;
+            let steerX = rx * 0.52 + tx * 0.85;
+            let steerY = ry * 0.52 + ty * 0.85;
+
+            // Desvia suavemente da luz das tochas enquanto contorna pelas sombras
+            for (const p of this.players) {
+              if (!p.alive || !p.torchActive || p.torchTimer <= 0) continue;
+              const px = z.x - p.x;
+              const py = z.y - p.y;
+              const pd = Math.hypot(px, py) || 1;
+              const avoidR = TORCH_LIGHT_RADIUS + 20;
+              if (pd < avoidR) {
+                const weight = (1 - pd / avoidR) * 1.3;
+                steerX += (px / pd) * weight;
+                steerY += (py / pd) * weight;
+              }
+            }
+
+            const smag = Math.hypot(steerX, steerY) || 1;
+            z.vx = (steerX / smag) * z.speed;
+            z.vy = (steerY / smag) * z.speed;
+          }
+        } else {
+          z.specialTimer = 0;
+          const orbitDir = z.variant % 2 === 0 ? 1 : -1;
+          const rx = dxFire / distFire;
+          const ry = dyFire / distFire;
+          const radialPush = distFire > 125 ? 0.5 : distFire < 95 ? -0.5 : 0;
+          const sx = rx * radialPush + -ry * orbitDir * 0.85;
+          const sy = ry * radialPush + rx * orbitDir * 0.85;
+          const smag = Math.hypot(sx, sy) || 1;
+          z.vx = (sx / smag) * z.speed * 0.7;
+          z.vy = (sy / smag) * z.speed * 0.7;
         }
       } else {
         const target = this.findNearestLivingPlayer(z.x, z.y);
@@ -2862,7 +3619,31 @@ export class GameEngine {
         }
       }
 
-      z.walkPhase += dt * (z.kind === 'gnawer' ? 12 : 7.5);
+      if (
+        z.kind !== 'brute' &&
+        !(z.kind === 'spitter' && (z.specialTimer ?? 0) > 0) &&
+        Math.hypot(z.vx, z.vy) > 0.5
+      ) {
+        z.facingAngle = Math.atan2(z.vy, z.vx);
+      }
+
+      z.walkPhase +=
+        dt *
+        (z.kind === 'runner'
+          ? 16
+          : z.kind === 'gnawer'
+            ? 12
+            : z.kind === 'tracker'
+              ? 9.5
+              : z.kind === 'extinguisher'
+                ? z.specialTimer === 1
+                  ? 13.5
+                  : 8.0
+                : z.kind === 'brute'
+                  ? 4.2
+                  : z.kind === 'spitter'
+                    ? 6.2
+                    : 7.5);
       z.x += (z.vx + z.knockX) * dt;
       z.y += (z.vy + z.knockY) * dt;
 
@@ -2874,23 +3655,30 @@ export class GameEngine {
         const sdx = z.x - other.x;
         const sdy = z.y - other.y;
         const sd2 = sdx * sdx + sdy * sdy;
-        if (sd2 > 0 && sd2 < 400) {
+        const minSep = z.kind === 'brute' || other.kind === 'brute' ? 28 : 20;
+        if (sd2 > 0 && sd2 < minSep * minSep) {
           const sd = Math.sqrt(sd2);
-          const push = (20 - sd) * 0.35;
+          const push = (minSep - sd) * 0.35;
           z.x += (sdx / sd) * push;
           z.y += (sdy / sd) * push;
         }
       }
 
       // Zombie AI ignores scenic obstacles (trees, rocks, stumps, bushes) to path straight toward target
-      this.resolveSolidCollisions(z, 10, false);
+      this.resolveSolidCollisions(z, z.kind === 'brute' ? 14 : 10, false);
 
-      if (z.repelTimer <= 0 && (z.kind === 'normal' || z.stolenFuel === 0)) {
+      if (
+        z.repelTimer <= 0 &&
+        z.kind !== 'spitter' &&
+        z.kind !== 'gnawer' &&
+        z.kind !== 'extinguisher'
+      ) {
+        const hitR = z.kind === 'brute' ? 26 : 21;
         for (const p of this.players) {
           if (!p.alive || p.invulnTimer > 0 || z.hp <= 0) continue;
           const pdx = p.x - z.x;
           const pdy = p.y - z.y;
-          if (pdx * pdx + pdy * pdy < 21 * 21) {
+          if (pdx * pdx + pdy * pdy < hitR * hitR) {
             this.damagePlayer(p, z);
             break;
           }
@@ -2913,16 +3701,50 @@ export class GameEngine {
       }
     }
 
-    for (let i = 0; i < 9; i++) {
+    const particleCount = z.kind === 'brute' ? 14 : 9;
+    for (let i = 0; i < particleCount; i++) {
       this.particles.push({
-        x: z.x + (Math.random() - 0.5) * 8,
+        x: z.x + (Math.random() - 0.5) * (z.kind === 'brute' ? 16 : 8),
         y: z.y - 8,
         z: 4 + Math.random() * 12,
         vx: (Math.random() - 0.5) * 140,
         vy: (Math.random() - 0.5) * 110,
         vz: 36 + Math.random() * 60,
-        color: z.kind === 'gnawer' ? '#b88754' : i % 3 === 0 ? '#87b874' : '#3a4a42',
-        size: i % 2 === 0 ? 4 : 2,
+        color:
+          z.kind === 'gnawer'
+            ? '#b88754'
+            : z.kind === 'runner'
+              ? i % 3 === 0
+                ? '#9e433a'
+                : i % 2 === 0
+                  ? '#87b874'
+                  : '#4d6b6e'
+              : z.kind === 'spitter'
+                ? i % 2 === 0
+                  ? '#66ff33'
+                  : '#3e523a'
+                : z.kind === 'brute'
+                  ? i % 3 === 0
+                    ? '#5a7d4a'
+                    : i % 2 === 0
+                      ? '#4f6b47'
+                      : '#31496b'
+                  : z.kind === 'tracker'
+                    ? i % 3 === 0
+                      ? '#ffe63b'
+                      : i % 2 === 0
+                        ? '#6e7351'
+                        : '#4a4335'
+                    : z.kind === 'extinguisher'
+                      ? i % 3 === 0
+                        ? '#a8cbe6'
+                        : i % 2 === 0
+                          ? '#2b3e52'
+                          : '#141e29'
+                      : i % 3 === 0
+                        ? '#87b874'
+                        : '#3a4a42',
+        size: z.kind === 'brute' ? (i % 2 === 0 ? 5 : 3) : i % 2 === 0 ? 4 : 2,
         life: 0.45 + Math.random() * 0.25,
         maxLife: 0.7,
         kind: 'blood',
@@ -2934,19 +3756,103 @@ export class GameEngine {
     const ix = Math.max(44, Math.min(this.width - 44, z.x));
     const iy = Math.max(48, Math.min(this.height - 44, z.y));
 
-    if (z.kind === 'gnawer' && z.stolenFuel > 0) {
-      this.items.push({
-        id: this.nextEntityId++,
-        x: ix,
-        y: iy,
-        kind: z.stolenFuel >= TRUNK_FUEL ? 'trunk' : 'branch',
-        bobPhase: this.matchRng() * Math.PI * 2,
-        life: 45,
-      });
+    if (z.kind === 'gnawer') {
+      if (z.stolenFuel > 0) {
+        const dropCount =
+          z.specialTimer && z.specialTimer >= 3
+            ? Math.min(5, Math.max(3, Math.round(z.specialTimer)))
+            : 3 + Math.floor(this.matchRng() * 3);
+        for (let i = 0; i < dropCount; i++) {
+          const ang = (i / dropCount) * Math.PI * 2 + this.matchRng() * 0.5;
+          const dist = 6 + this.matchRng() * 10;
+          this.items.push({
+            id: this.nextEntityId++,
+            x: Math.max(44, Math.min(this.width - 44, ix + Math.cos(ang) * dist)),
+            y: Math.max(48, Math.min(this.height - 44, iy + Math.sin(ang) * dist)),
+            kind: 'branch',
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        }
+      }
       return;
     }
 
     if (!this.lastMatchSetup.itemGeneration) return;
+
+    if (z.kind === 'runner') {
+      if (this.lastMatchSetup.spawnZombieRemnants && this.matchRng() < 0.15) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: ix,
+          y: iy,
+          kind: 'drop',
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: rollItemDespawnSeconds(this.matchRng),
+        });
+      }
+      return;
+    }
+
+    if (z.kind === 'spitter') {
+      if (this.lastMatchSetup.spawnZombieRemnants && this.matchRng() < 0.4) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: ix,
+          y: iy,
+          kind: 'drop',
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: rollItemDespawnSeconds(this.matchRng),
+        });
+      }
+      return;
+    }
+
+    if (z.kind === 'tracker') {
+      // Curativo 10% (preparado para quando o item Curativo for adicionado)
+      if (this.matchRng() < 0.1) {
+        // Reservado para futuro drop 'bandage'
+      }
+      return;
+    }
+
+    if (z.kind === 'extinguisher') {
+      // Brasa rara 5%
+      if (this.lastMatchSetup.spawnEmbers && this.matchRng() < 0.05) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: ix,
+          y: iy,
+          kind: 'ember',
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: rollItemDespawnSeconds(this.matchRng),
+        });
+      }
+      return;
+    }
+
+    if (z.kind === 'brute') {
+      // Tronco 100% + item raro 20%
+      this.items.push({
+        id: this.nextEntityId++,
+        x: Math.max(44, ix - 8),
+        y: iy,
+        kind: 'trunk',
+        bobPhase: this.matchRng() * Math.PI * 2,
+        life: rollItemDespawnSeconds(this.matchRng),
+      });
+      if (this.matchRng() < 0.2) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: Math.min(this.width - 44, ix + 10),
+          y: Math.min(this.height - 44, iy + 4),
+          kind: this.lastMatchSetup.spawnEmbers ? 'ember' : 'torch',
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: rollItemDespawnSeconds(this.matchRng),
+        });
+      }
+      return;
+    }
 
     const roll = this.matchRng();
     if (roll < 0.08) {
@@ -2957,7 +3863,7 @@ export class GameEngine {
           y: iy,
           kind: 'ember',
           bobPhase: this.matchRng() * Math.PI * 2,
-          life: 40,
+          life: rollItemDespawnSeconds(this.matchRng),
         });
       }
     } else if (roll < 0.14) {
@@ -2967,7 +3873,7 @@ export class GameEngine {
         y: iy,
         kind: 'torch',
         bobPhase: this.matchRng() * Math.PI * 2,
-        life: 40,
+        life: rollItemDespawnSeconds(this.matchRng),
       });
     } else if (roll < 0.44) {
       if (this.lastMatchSetup.spawnZombieRemnants) {
@@ -2977,7 +3883,7 @@ export class GameEngine {
           y: iy,
           kind: 'drop',
           bobPhase: this.matchRng() * Math.PI * 2,
-          life: 30,
+          life: rollItemDespawnSeconds(this.matchRng),
         });
       }
     }
@@ -2991,7 +3897,7 @@ export class GameEngine {
     attackerPlayerId: number | null = null
   ) {
     p.hp = Math.max(0, p.hp - amount);
-    p.invulnTimer = 1.1;
+    p.invulnTimer = PLAYER_INVULN_SECONDS;
     const hurtIdx = this.players.indexOf(p);
     if (hurtIdx >= 0) this.rumblePlayerSlot(hurtIdx, 160, 0.5, 0.7);
     if (this.settings.screenShake) {
@@ -3078,12 +3984,15 @@ export class GameEngine {
   }
 
   private damagePlayer(p: Player, attacker: Zombie) {
+    const dmg = attacker.damage ?? 1;
+    if (dmg <= 0) return;
     const dx = attacker.x - p.x;
     const dy = attacker.y - p.y;
     const dist = Math.hypot(dx, dy) || 1;
-    attacker.knockX = (dx / dist) * 220;
-    attacker.knockY = (dy / dist) * 220;
-    this.damagePlayerByAmount(p, 1, attacker.x, attacker.y, null);
+    const attackerKnock = attacker.kind === 'brute' ? 65 : 220;
+    attacker.knockX = (dx / dist) * attackerKnock;
+    attacker.knockY = (dy / dist) * attackerKnock;
+    this.damagePlayerByAmount(p, dmg, attacker.x, attacker.y, null);
   }
 
   private canPlayerCarryKind(p: Player, kind: DropKind): boolean {
@@ -3744,7 +4653,11 @@ export class GameEngine {
             ctx.font = 'bold 11px "Press Start 2P", monospace';
             ctx.fillStyle = '#fff';
             ctx.textAlign = 'center';
-            ctx.fillText('Z', Math.round(zs.x), Math.round(zs.y) - 16);
+            const tag =
+              zs.allowedKinds && zs.allowedKinds.length > 0
+                ? `Z(${zs.allowedKinds.length})`
+                : 'Z';
+            ctx.fillText(tag, Math.round(zs.x), Math.round(zs.y) - 16);
           },
         });
       }
@@ -3761,8 +4674,9 @@ export class GameEngine {
                 y: g.y,
                 vx: 1,
                 vy: 0,
-                hp: 2,
-                speed: 76,
+                hp: 1,
+                maxHp: 1,
+                speed: 122,
                 walkPhase: 0,
                 hitFlash: 0,
                 knockX: 0,
@@ -3774,7 +4688,44 @@ export class GameEngine {
                 repelTimer: 0,
                 repelOriginX: 0,
                 repelOriginY: 0,
-                stolenFuel: 0,
+                stolenFuel: 24,
+                emergeTimer: 0,
+                lastHitByPlayerId: null,
+              },
+              this.time
+            );
+          },
+        });
+      }
+      for (const pz of this.editorPlacedZombies) {
+        drawList.push({
+          y: pz.y,
+          draw: () => {
+            drawZombie(
+              ctx,
+              {
+                id: 0,
+                kind: pz.kind,
+                x: pz.x,
+                y: pz.y,
+                vx: 1,
+                vy: 0,
+                hp: pz.kind === 'brute' ? 6 : pz.kind === 'gnawer' ? 1 : 3,
+                maxHp: pz.kind === 'brute' ? 6 : pz.kind === 'gnawer' ? 1 : 3,
+                speed: 60,
+                facingAngle: pz.kind === 'brute' ? 0.4 : 0,
+                walkPhase: 0,
+                hitFlash: 0,
+                knockX: 0,
+                knockY: 0,
+                variant: 0,
+                burnTimer: 0,
+                burnTickTimer: 0,
+                burnDamage: 1,
+                repelTimer: 0,
+                repelOriginX: 0,
+                repelOriginY: 0,
+                stolenFuel: pz.kind === 'gnawer' ? 24 : 0,
                 emergeTimer: 0,
                 lastHitByPlayerId: null,
               },
@@ -3813,6 +4764,9 @@ export class GameEngine {
     for (const b of this.bullets) {
       drawBullet(ctx, b);
     }
+    for (const s of this.acidSpits) {
+      drawAcidSpit(ctx, s, this.time);
+    }
     for (const p of this.particles) {
       drawParticle(ctx, p);
     }
@@ -3826,22 +4780,29 @@ export class GameEngine {
             ...this.editorPlayerSpawns.map((p) => ({ x: p.x, y: p.y, radius: 72 })),
             ...this.editorZombieSpawns.map((z) => ({ x: z.x, y: z.y, radius: 60 })),
             ...this.editorGnawers.map((g) => ({ x: g.x, y: g.y, radius: 52 })),
+            ...this.editorPlacedZombies.map((pz) => ({ x: pz.x, y: pz.y, radius: 52 })),
           ]
-        : this.players
-            .filter((p) => p.alive)
-            .map((p) => {
-              const baseR =
-                p.torchActive && p.torchTimer > 0
-                  ? TORCH_LIGHT_RADIUS
-                  : this.fireFuel <= 0
-                    ? DARK_UNLIT_PLAYER_RADIUS
-                    : LIT_FIRE_PLAYER_RADIUS;
-              return {
-                x: p.x,
-                y: p.y,
-                radius: Math.max(16, baseR),
-              };
-            });
+        : [
+            ...this.players
+              .filter((p) => p.alive)
+              .map((p) => {
+                const baseR =
+                  p.torchActive && p.torchTimer > 0
+                    ? TORCH_LIGHT_RADIUS
+                    : this.fireFuel <= 0
+                      ? DARK_UNLIT_PLAYER_RADIUS
+                      : LIT_FIRE_PLAYER_RADIUS;
+                return {
+                  x: p.x,
+                  y: p.y,
+                  radius: Math.max(16, baseR),
+                };
+              }),
+            ...this.zombies
+              .filter((z) => z.kind === 'spitter' && (z.specialTimer ?? 0) > 0 && z.emergeTimer <= 0)
+              .map((z) => ({ x: z.x, y: z.y - 10, radius: 28 })),
+            ...this.acidSpits.map((s) => ({ x: s.x, y: s.y, radius: 18 })),
+          ];
 
     const activeFuel =
       this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.fireFuel;
@@ -3873,19 +4834,28 @@ export class GameEngine {
     }
 
     if (this.status === 'PLAYING') {
+      const isRekindling = this.fireFuel <= 0;
       let activeFeedProgress = 0;
       let activeHasItems = false;
       for (const p of this.players) {
         if (!p.alive) continue;
-        if (this.fireFuel <= 0 && p.rekindleProgress > 0) {
-          activeFeedProgress = Math.max(activeFeedProgress, p.rekindleProgress / REKINDLE_TORCH_DURATION);
-          activeHasItems = true;
-        } else if ((p.carriedTrunks > 0 || p.carriedBranches > 0) && p.feedFrames > activeFeedProgress * FEED_FRAMES_PER_ITEM) {
+        if (isRekindling) {
+          if (p.rekindleProgress > 0) {
+            activeFeedProgress = Math.max(
+              activeFeedProgress,
+              Math.min(1, p.rekindleProgress / REKINDLE_TORCH_DURATION)
+            );
+            activeHasItems = true;
+          }
+        } else if (
+          (p.carriedTrunks > 0 || p.carriedBranches > 0) &&
+          p.feedFrames > activeFeedProgress * FEED_FRAMES_PER_ITEM
+        ) {
           activeFeedProgress = p.feedFrames / FEED_FRAMES_PER_ITEM;
           activeHasItems = true;
         }
       }
-      drawCampfireFeedBar(ctx, cx, cy, activeFeedProgress, activeHasItems);
+      drawCampfireFeedBar(ctx, cx, cy, activeFeedProgress, activeHasItems, isRekindling);
     }
 
     if (this.settings.hudDisplayMode !== 'clean') {
@@ -3991,20 +4961,25 @@ export class GameEngine {
       ctx.font = 'bold 11px "Press Start 2P", monospace';
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
-      ctx.fillText('Z', mx, my - 16);
-    } else if (tool === 'gnawer') {
+      const spawnTag =
+        this.activeEditorSpawnKinds.length > 0 ? `Z(${this.activeEditorSpawnKinds.length})` : 'Z';
+      ctx.fillText(spawnTag, mx, my - 16);
+    } else if (tool === 'gnawer' || tool === 'zombie_unit') {
+      const previewKind = tool === 'gnawer' ? 'gnawer' : this.activeEditorZombieKind;
       drawZombie(
         ctx,
         {
           id: 0,
-          kind: 'gnawer',
+          kind: previewKind,
           x: mx,
           y: my,
           vx: 1,
           vy: 0,
-          hp: 2,
+          hp: previewKind === 'brute' ? 6 : previewKind === 'gnawer' ? 1 : 3,
+          maxHp: previewKind === 'brute' ? 6 : previewKind === 'gnawer' ? 1 : 3,
           speed: 76,
-          walkPhase: this.time * 4,
+          facingAngle: previewKind === 'brute' ? 0.4 : 0,
+          walkPhase: this.time * (previewKind === 'runner' ? 8 : previewKind === 'brute' ? 2.5 : 4),
           hitFlash: 0,
           knockX: 0,
           knockY: 0,
@@ -4015,9 +4990,10 @@ export class GameEngine {
           repelTimer: 0,
           repelOriginX: 0,
           repelOriginY: 0,
-          stolenFuel: 0,
+          stolenFuel: previewKind === 'gnawer' ? 24 : 0,
           emergeTimer: 0,
           lastHitByPlayerId: null,
+          specialTimer: previewKind === 'spitter' ? 0.35 : 0,
         },
         this.time
       );

@@ -3,12 +3,14 @@ import {
   GamepadBindings,
   GameSettings,
   HudDisplayMode,
+  MatchModifierId,
   MatchSetupConfig,
   PlayerColorId,
   PlayerColorTheme,
   PlayerInputMode,
   PlayerKeybinds,
 } from './types';
+import { ZOMBIE_CATALOG } from './zombies';
 
 export const PLAYER_COLORS: Record<PlayerColorId, PlayerColorTheme> = {
   red: {
@@ -73,15 +75,13 @@ export const CHARACTER_LIST: PlayerColorTheme[] = [
 ];
 
 export const ZOMBIE_SCORE_VALUES: Record<EnemyKind, number> = {
-  normal: 10,
-  runner: 15,
-  spitter: 20,
-  gnawer: 20,
-  tracker: 25,
-  moth: 25,
-  extinguisher: 30,
-  brute: 60,
-  alpha: 300,
+  normal: ZOMBIE_CATALOG.normal.points,
+  runner: ZOMBIE_CATALOG.runner.points,
+  gnawer: ZOMBIE_CATALOG.gnawer.points,
+  spitter: ZOMBIE_CATALOG.spitter.points,
+  tracker: ZOMBIE_CATALOG.tracker.points,
+  brute: ZOMBIE_CATALOG.brute.points,
+  extinguisher: ZOMBIE_CATALOG.extinguisher.points,
 };
 
 export const DURATION_OPTIONS = [3, 6, 9, 12, 15];
@@ -208,6 +208,7 @@ export function getDefaultMatchSetup(): MatchSetupConfig {
     spawnBranches: true,
     spawnTrunks: true,
     spawnTreeDrops: true,
+    modifiers: [],
   };
 }
 
@@ -402,6 +403,18 @@ export function loadMatchSetup(): MatchSetupConfig {
       spawnBranches: typeof parsed.spawnBranches === 'boolean' ? parsed.spawnBranches : defaults.spawnBranches,
       spawnTrunks: typeof parsed.spawnTrunks === 'boolean' ? parsed.spawnTrunks : defaults.spawnTrunks,
       spawnTreeDrops: typeof parsed.spawnTreeDrops === 'boolean' ? parsed.spawnTreeDrops : defaults.spawnTreeDrops,
+      modifiers: Array.isArray(parsed.modifiers)
+        ? parsed.modifiers.filter(
+            (m): m is MatchModifierId =>
+              m === 'long_night' ||
+              m === 'fast_zombies' ||
+              m === 'friendly_fire' ||
+              m === 'melee_only' ||
+              m === 'deep_darkness' ||
+              m === 'single_spawn' ||
+              m === 'no_torches'
+          )
+        : [],
     };
   } catch {
     return defaults;

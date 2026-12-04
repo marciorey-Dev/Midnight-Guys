@@ -47,6 +47,7 @@ import {
   AimMode,
   ArenaPreset,
   EditorTool,
+  EnemyKind,
   GamepadBindings,
   GamepadProfile,
   GameSettings,
@@ -57,6 +58,7 @@ import {
   PlayerInputMode,
   PlayerKeybinds,
 } from './game/types';
+import { getImplementedBuildZombies } from './game/zombies';
 import { ControllerDiagram, KeyboardDiagram } from './game/InputDiagrams';
 import { focusDefaultInActiveScope, moveSpatialFocus } from './game/uiNav';
 
@@ -111,7 +113,7 @@ const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string 
   { tool: 'woodpile', shortLabel: 'Pilha', label: 'Pilha de Lenha' },
   { tool: 'player', shortLabel: 'Jogador', label: 'Posição de Jogador' },
   { tool: 'zombie_spawn', shortLabel: 'Spawn Z', label: 'Spawn de Zumbi' },
-  { tool: 'gnawer', shortLabel: 'Roedor', label: 'Roedor de Lenha' },
+  { tool: 'zombie_unit', shortLabel: 'Zumbis', label: 'Colocar Zumbi' },
   { tool: 'pine', shortLabel: 'Pinheiro', label: 'Árvore (Pinheiro)' },
   { tool: 'rock', shortLabel: 'Rocha', label: 'Rocha' },
   { tool: 'stump', shortLabel: 'Toco', label: 'Toco' },
@@ -164,6 +166,9 @@ export default function App() {
   const [editorError, setEditorError] = useState<string | null>(null);
   const [selectedConfigPlayer, setSelectedConfigPlayer] = useState(0);
   const [activeEditorTool, setActiveEditorTool] = useState<EditorTool>('select');
+  const [selectedEditorZombieKind, setSelectedEditorZombieKind] = useState<EnemyKind>('normal');
+  const [selectedEditorSpawnKinds, setSelectedEditorSpawnKinds] = useState<EnemyKind[]>([]);
+  const implementedBuildZombies = useMemo(() => getImplementedBuildZombies(), []);
 
   const [seedCopied, setSeedCopied] = useState(false);
   const [setupSeedNote, setSetupSeedNote] = useState<string | null>(null);
@@ -250,6 +255,18 @@ export default function App() {
       engineRef.current.activeEditorTool = activeEditorTool;
     }
   }, [activeEditorTool]);
+
+  useEffect(() => {
+    if (engineRef.current) {
+      engineRef.current.activeEditorZombieKind = selectedEditorZombieKind;
+    }
+  }, [selectedEditorZombieKind]);
+
+  useEffect(() => {
+    if (engineRef.current) {
+      engineRef.current.activeEditorSpawnKinds = selectedEditorSpawnKinds;
+    }
+  }, [selectedEditorSpawnKinds]);
 
   useEffect(() => {
     if (settings.fullscreen) {
@@ -470,6 +487,8 @@ export default function App() {
     engine.isTouchMode = detectMobileDevice();
     engine.setMatchSetup(loadMatchSetup());
     engine.activeEditorTool = activeEditorTool;
+    engine.activeEditorZombieKind = selectedEditorZombieKind;
+    engine.activeEditorSpawnKinds = selectedEditorSpawnKinds;
     engineRef.current = engine;
 
     const handleResize = () => {
@@ -1088,7 +1107,10 @@ export default function App() {
                         : 'bg-[#181c26] border-[#2c3345] text-[#b8b2a2] hover:border-[#556182] hover:text-white'
                     }`}
                   >
-                    <EditorSpritePreview tool={t.tool} />
+                    <EditorSpritePreview
+                      tool={t.tool}
+                      zombieKind={t.tool === 'zombie_unit' ? selectedEditorZombieKind : undefined}
+                    />
                     <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
                       {t.shortLabel}
                     </span>
@@ -1096,6 +1118,95 @@ export default function App() {
                 );
               })}
             </div>
+
+            {activeEditorTool === 'zombie_spawn' && (
+              <div className="bg-[#0e1118] border border-[#3a262c] p-2 flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-pixel-ui text-[8px] text-[#ff9b8e]">
+                    ZUMBIS NO SPAWN
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEditorSpawnKinds([])}
+                    className={`px-1.5 py-0.5 border font-pixel-ui text-[8px] cursor-pointer ${
+                      selectedEditorSpawnKinds.length === 0
+                        ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
+                        : 'bg-[#181c26] border-[#2c3345] text-[#858d9e] hover:text-white'
+                    }`}
+                  >
+                    TODOS (HORA)
+                  </button>
+                </div>
+                <div className="flex flex-col gap-1">
+                  {implementedBuildZombies.map((def) => {
+                    const active = selectedEditorSpawnKinds.includes(def.id);
+                    return (
+                      <button
+                        key={def.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedEditorSpawnKinds((prev) =>
+                            prev.includes(def.id)
+                              ? prev.filter((k) => k !== def.id)
+                              : [...prev, def.id]
+                          )
+                        }
+                        className={`px-1.5 py-1 border flex items-center justify-between gap-1.5 cursor-pointer text-left ${
+                          active
+                            ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                            : 'bg-[#151923] border-[#262c3d] text-[#b8b2a2] hover:border-[#556182] hover:text-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="w-5 h-5 shrink-0 flex items-center justify-center">
+                            <EditorSpritePreview tool="zombie_unit" zombieKind={def.id} />
+                          </div>
+                          <span className="font-pixel-ui text-[8px] truncate">{def.name}</span>
+                        </div>
+                        <span className="font-pixel-ui text-[7px] text-[#858d9e] shrink-0">
+                          {def.availableFromLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {activeEditorTool === 'zombie_unit' && (
+              <div className="bg-[#0e1118] border border-[#3a262c] p-2 flex flex-col gap-1.5">
+                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">
+                  ESCOLHER ZUMBI
+                </span>
+                <div className="flex flex-col gap-1">
+                  {implementedBuildZombies.map((def) => {
+                    const active = selectedEditorZombieKind === def.id;
+                    return (
+                      <button
+                        key={def.id}
+                        type="button"
+                        onClick={() => setSelectedEditorZombieKind(def.id)}
+                        className={`px-1.5 py-1 border flex items-center justify-between gap-1.5 cursor-pointer text-left ${
+                          active
+                            ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                            : 'bg-[#151923] border-[#262c3d] text-[#b8b2a2] hover:border-[#556182] hover:text-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="w-5 h-5 shrink-0 flex items-center justify-center">
+                            <EditorSpritePreview tool="zombie_unit" zombieKind={def.id} />
+                          </div>
+                          <span className="font-pixel-ui text-[8px] truncate">{def.name}</span>
+                        </div>
+                        <span className="font-pixel-ui text-[7px] text-[#858d9e] shrink-0">
+                          {def.hp ?? '—'}HP · {def.speedDesignPx ?? '—'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="bg-[#0e1118] border border-[#262c3d] px-2 py-1.5 flex flex-col gap-0.5">
               <span className="font-pixel-ui text-[9px] text-[#ffcf70] truncate">
@@ -3268,7 +3379,7 @@ export default function App() {
                   <div className="bg-[#12151e] border-2 border-[#2a3040] p-3 flex flex-col gap-2">
                     <span className="font-pixel-display text-[11px] text-[#ffcf70]">PLACAR CO-OP</span>
                     {[...hud.lastMatchSummary.players]
-                      .sort((a, b) => b.score - a.score)
+                      .sort((a, b) => b.score - a.score || b.kills - a.kills || a.id - b.id)
                       .map((pl, rankIdx) => {
                         const theme = PLAYER_COLORS[pl.colorId] ?? PLAYER_COLORS.red;
                         return (

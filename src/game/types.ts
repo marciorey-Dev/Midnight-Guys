@@ -38,6 +38,7 @@ export type EditorTool =
   | 'woodpile'
   | 'player'
   | 'zombie_spawn'
+  | 'zombie_unit'
   | 'gnawer'
   | 'pine'
   | 'rock'
@@ -57,13 +58,26 @@ export type FireStageId =
   | 'sustainable'
   | 'large';
 
+export interface ZombieSpawnNode {
+  x: number;
+  y: number;
+  allowedKinds?: EnemyKind[];
+}
+
+export interface PlacedZombieUnit {
+  kind: EnemyKind;
+  x: number;
+  y: number;
+}
+
 export interface ArenaPresetLayout {
   campfire: { x: number; y: number };
   woodpiles: Array<{ x: number; y: number }>;
   woodpile?: { x: number; y: number } | null;
   playerSpawns: Array<{ id: number; x: number; y: number }>;
-  zombieSpawns: Array<{ x: number; y: number }>;
+  zombieSpawns: ZombieSpawnNode[];
   gnawers: Array<{ x: number; y: number }>;
+  placedZombies?: PlacedZombieUnit[];
   obstacles: Obstacle[];
   items: Array<{ kind: DropKind; x: number; y: number }>;
   mapSeed: number;
@@ -145,6 +159,15 @@ export interface GameSettings {
   gamepadDeadzone: number;
 }
 
+export type MatchModifierId =
+  | 'long_night'
+  | 'fast_zombies'
+  | 'friendly_fire'
+  | 'melee_only'
+  | 'deep_darkness'
+  | 'single_spawn'
+  | 'no_torches';
+
 export interface MatchSetupConfig {
   mode: 'solo' | 'coop';
   soloCharacter: PlayerColorId;
@@ -160,6 +183,7 @@ export interface MatchSetupConfig {
   spawnBranches: boolean;
   spawnTrunks: boolean;
   spawnTreeDrops: boolean;
+  modifiers?: MatchModifierId[];
 }
 
 export interface PersistedGameData {
@@ -230,9 +254,42 @@ export type EnemyKind =
   | 'gnawer'
   | 'brute'
   | 'tracker'
-  | 'extinguisher'
-  | 'moth'
-  | 'alpha';
+  | 'extinguisher';
+
+export type PreparedLootDropKind =
+  | DropKind
+  | 'ammo'
+  | 'bandage'
+  | 'rare_item'
+  | 'stolen_fuel';
+
+export type PreparedWeaponKind = 'default' | 'bow' | 'pan';
+
+export interface ZombieDropRule {
+  kind: PreparedLootDropKind;
+  chance: number; // 0..1
+  label: string;
+  conditionalNote?: string;
+}
+
+export interface ZombieDefinition {
+  id: EnemyKind;
+  slotNumber: number; // 1..7
+  name: string;
+  availableFromHour: number; // 0=21h, 2=23h, 4=01h, 6=03h, 8=05h
+  availableFromLabel: string;
+  hp: number | null;
+  speedDesignPx: number | null; // px/s in 480x270 design space
+  damage: number | null;
+  damageNote?: string;
+  drops: ZombieDropRule[];
+  points: number;
+  category: 'standard';
+  behaviorNote: string;
+  enabledInSpawner: boolean;
+  hasSpriteImplemented: boolean;
+  availableInBuildMode: boolean;
+}
 
 export interface Zombie {
   id: number;
@@ -242,7 +299,10 @@ export interface Zombie {
   vx: number;
   vy: number;
   hp: number;
+  maxHp?: number;
   speed: number;
+  damage?: number;
+  facingAngle?: number;
   walkPhase: number;
   hitFlash: number;
   knockX: number;
@@ -257,6 +317,9 @@ export interface Zombie {
   stolenFuel: number;
   emergeTimer: number;
   lastHitByPlayerId: number | null;
+  attackCooldown?: number;
+  specialTimer?: number;
+  targetFire?: boolean;
 }
 
 export interface Bullet {
@@ -268,6 +331,23 @@ export interface Bullet {
   vx: number;
   vy: number;
   life: number;
+}
+
+export interface AcidSpit {
+  id: number;
+  sourceZombieId: number;
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  damage: number;
+  targetFire: boolean;
+  reflected: boolean;
+  reflectedByPlayerId: number | null;
 }
 
 export type DropKind = 'branch' | 'trunk' | 'ember' | 'drop' | 'torch';
