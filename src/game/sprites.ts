@@ -1,5 +1,5 @@
 import { PLAYER_COLORS } from './settings';
-import { ArenaPresetLayout, Bullet, DropItem, EditorTool, LightPulse, Obstacle, Particle, Player, PlayerColorId, Zombie } from './types';
+import { ArenaPresetLayout, BoneDebris, Bullet, DropItem, EditorTool, FloatingIconKind, LightPulse, Obstacle, Particle, Player, PlayerColorId, Zombie } from './types';
 
 // Ordered 4x4 Bayer dithering matrix normalized 0..15
 const BAYER_4X4 = [
@@ -621,12 +621,12 @@ export function drawPlayer(
   const theme = PLAYER_COLORS[player.colorId] ?? PLAYER_COLORS.red;
 
   if (player.eliminated) {
-    // Ash / bone / cap marker where sacrificed or dead player fell
+    // Ground stain & fallen hat beside the shattered sliding bones
+    ctx.fillStyle = 'rgba(72, 12, 14, 0.52)';
+    ctx.fillRect(x - 10, y - 3, 20, 7);
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.fillRect(x - 9, y - 2, 18, 6);
-    drawVoxel(ctx, x - 6, y - 4, 12, 5, 3, '#6c707a', '#3d4047', '#8e93a1');
-    ctx.fillStyle = theme.hatTop;
-    ctx.fillRect(x - 3, y - 6, 6, 3);
+    ctx.fillRect(x - 6, y - 1, 12, 4);
+    drawVoxel(ctx, x - 4, y - 3, 8, 5, 2, theme.hatTop, theme.hatFront, theme.hatHighlight);
     return;
   }
 
@@ -1129,6 +1129,87 @@ export function drawParticle(ctx: CanvasRenderingContext2D, p: Particle) {
   ctx.globalAlpha = 1;
 }
 
+export function drawBoneDebris(ctx: CanvasRenderingContext2D, b: BoneDebris) {
+  const alpha = b.life < 1.2 ? Math.max(0, b.life / 1.2) : 1;
+  const rx = Math.round(b.x);
+  const ry = Math.round(b.y - b.z);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Ground shadow under flying/sliding bone
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  const shadowW = b.kind === 'thorax' ? 12 : b.kind === 'skull' ? 10 : b.kind === 'splinter' ? 4 : 9;
+  ctx.fillRect(Math.round(b.x - shadowW / 2), Math.round(b.y - 1), shadowW, 3);
+
+  ctx.translate(rx, ry);
+  ctx.rotate(b.rot);
+
+  if (b.kind === 'skull') {
+    // Ivory cranium + jaw + eye sockets
+    ctx.fillStyle = '#1b1817';
+    ctx.fillRect(-5, -5, 10, 9);
+    ctx.fillStyle = '#f2ead7';
+    ctx.fillRect(-4, -4, 8, 6);
+    ctx.fillStyle = '#d1c5ad';
+    ctx.fillRect(-3, 2, 6, 2);
+    // Eye sockets & nasal cavity
+    ctx.fillStyle = '#1b1817';
+    ctx.fillRect(-3, -2, 2, 2);
+    ctx.fillRect(1, -2, 2, 2);
+    ctx.fillRect(-1, 0, 2, 1);
+    // Teeth notches
+    ctx.fillStyle = '#9e917b';
+    ctx.fillRect(-2, 2, 1, 2);
+    ctx.fillRect(1, 2, 1, 2);
+  } else if (b.kind === 'thorax') {
+    // Ribcage + spine column
+    ctx.fillStyle = '#201c1a';
+    ctx.fillRect(-6, -5, 12, 10);
+    // Ribs (3 pairs)
+    ctx.fillStyle = '#ece3cf';
+    ctx.fillRect(-5, -4, 10, 2);
+    ctx.fillRect(-5, -1, 10, 2);
+    ctx.fillRect(-4, 2, 8, 2);
+    // Dark gaps between ribs
+    ctx.fillStyle = '#3b2422';
+    ctx.fillRect(-4, -2, 3, 1);
+    ctx.fillRect(1, -2, 3, 1);
+    ctx.fillRect(-4, 1, 3, 1);
+    ctx.fillRect(1, 1, 3, 1);
+    // Central spine / sternum
+    ctx.fillStyle = '#d4c8af';
+    ctx.fillRect(-1, -4, 2, 8);
+  } else if (b.kind === 'leg') {
+    // Thick femur/leg bone with double joint knobs
+    ctx.fillStyle = '#1f1b19';
+    ctx.fillRect(-6, -2, 12, 5);
+    ctx.fillStyle = '#efe6d2';
+    ctx.fillRect(-5, -1, 10, 3);
+    ctx.fillStyle = '#cbbda3';
+    ctx.fillRect(-4, 1, 8, 1);
+    // Joint condyles
+    ctx.fillStyle = '#f7f0df';
+    ctx.fillRect(-6, -2, 2, 4);
+    ctx.fillRect(4, -2, 2, 4);
+  } else if (b.kind === 'arm') {
+    // Slender arm bone with joint knobs
+    ctx.fillStyle = '#1f1b19';
+    ctx.fillRect(-5, -2, 10, 4);
+    ctx.fillStyle = '#efe6d2';
+    ctx.fillRect(-4, -1, 8, 2);
+    ctx.fillStyle = '#f7f0df';
+    ctx.fillRect(-5, -2, 2, 3);
+    ctx.fillRect(3, -2, 2, 3);
+  } else {
+    // Shattered bone splinter
+    ctx.fillStyle = '#e8dec9';
+    ctx.fillRect(-2, -1, 4, 2);
+  }
+
+  ctx.restore();
+}
+
 export function drawLightPulses(ctx: CanvasRenderingContext2D, pulses: LightPulse[]) {
   if (pulses.length === 0) return;
   ctx.save();
@@ -1564,9 +1645,15 @@ export function renderArenaThumbnail(
     { y: cy, draw: () => drawCampfire(fctx, cx, cy, 100, 0.2, false) },
     ...obstacles.map((obs) => ({ y: obs.y, draw: () => drawObstacle(fctx, obs) })),
   ];
-  if (layout.woodpile) {
-    const wx = layout.woodpile.x * scale;
-    const wy = layout.woodpile.y * scale;
+  const thumbWoodpiles =
+    Array.isArray(layout.woodpiles) && layout.woodpiles.length > 0
+      ? layout.woodpiles
+      : layout.woodpile
+        ? [layout.woodpile]
+        : [];
+  for (const wp of thumbWoodpiles) {
+    const wx = wp.x * scale;
+    const wy = wp.y * scale;
     list.push({ y: wy, draw: () => drawWoodpile(fctx, wx, wy, 40) });
   }
   for (const ps of layout.playerSpawns || []) {
@@ -1605,4 +1692,75 @@ export function renderArenaThumbnail(
   tctx.imageSmoothingEnabled = false;
   tctx.drawImage(fullCanvas, 0, 0, thumb.width, thumb.height);
   return thumb.toDataURL('image/jpeg', 0.82);
+}
+
+/**
+ * Draws a crisp 12x12 pixel-art icon for floating collection/campfire feedback.
+ */
+export function drawFloatingIcon(
+  ctx: CanvasRenderingContext2D,
+  kind: FloatingIconKind,
+  cx: number,
+  cy: number
+) {
+  const x = Math.round(cx);
+  const y = Math.round(cy);
+
+  // Dark outline plate for crisp legibility over dark forest or bright flame
+  ctx.fillStyle = 'rgba(9, 11, 16, 0.85)';
+  ctx.fillRect(x - 7, y - 7, 14, 14);
+
+  if (kind === 'branch') {
+    ctx.fillStyle = '#522f17';
+    ctx.fillRect(x - 5, y, 10, 3);
+    ctx.fillStyle = '#a8693b';
+    ctx.fillRect(x - 5, y - 1, 10, 2);
+    ctx.fillRect(x - 1, y - 4, 3, 4);
+    ctx.fillStyle = '#478c3e';
+    ctx.fillRect(x - 2, y - 6, 4, 3);
+    ctx.fillRect(x + 2, y - 3, 3, 2);
+  } else if (kind === 'trunk') {
+    ctx.fillStyle = '#472510';
+    ctx.fillRect(x - 6, y - 2, 12, 6);
+    ctx.fillStyle = '#874c26';
+    ctx.fillRect(x - 6, y - 4, 12, 4);
+    ctx.fillStyle = '#e6ba7e';
+    ctx.fillRect(x + 3, y - 4, 3, 5);
+    ctx.fillStyle = '#b57e4a';
+    ctx.fillRect(x + 4, y - 2, 1, 2);
+  } else if (kind === 'ember') {
+    ctx.fillStyle = '#8f260b';
+    ctx.fillRect(x - 4, y - 3, 8, 7);
+    ctx.fillStyle = '#ff8c24';
+    ctx.fillRect(x - 3, y - 4, 6, 5);
+    ctx.fillStyle = '#fff5b0';
+    ctx.fillRect(x - 1, y - 3, 3, 3);
+  } else if (kind === 'torch') {
+    ctx.fillStyle = '#703d1d';
+    ctx.fillRect(x - 1, y - 1, 3, 6);
+    ctx.fillStyle = '#c7a472';
+    ctx.fillRect(x - 2, y - 2, 5, 2);
+    ctx.fillStyle = '#ff771c';
+    ctx.fillRect(x - 3, y - 6, 6, 4);
+    ctx.fillStyle = '#fff18c';
+    ctx.fillRect(x - 1, y - 5, 3, 3);
+  } else if (kind === 'fire') {
+    ctx.fillStyle = '#d93d14';
+    ctx.fillRect(x - 5, y - 3, 10, 8);
+    ctx.fillRect(x - 3, y - 6, 6, 4);
+    ctx.fillStyle = '#ff9119';
+    ctx.fillRect(x - 3, y - 2, 6, 6);
+    ctx.fillRect(x - 2, y - 5, 4, 3);
+    ctx.fillStyle = '#fff099';
+    ctx.fillRect(x - 1, y, 2, 4);
+  } else {
+    // 'drop' (remains)
+    ctx.fillStyle = '#324a2b';
+    ctx.fillRect(x - 5, y - 1, 10, 5);
+    ctx.fillStyle = '#cfc8b0';
+    ctx.fillRect(x - 3, y - 5, 6, 5);
+    ctx.fillStyle = '#1c1a17';
+    ctx.fillRect(x - 2, y - 4, 1, 2);
+    ctx.fillRect(x + 1, y - 4, 1, 2);
+  }
 }

@@ -2,11 +2,21 @@ import { useEffect, useRef } from 'react';
 import { drawCharacterPreview, drawEditorToolIcon } from './sprites';
 import { EditorTool, PlayerColorId } from './types';
 
-export function PixelHeart({ filled, small = false }: { filled: boolean; small?: boolean }) {
+export function PixelHeart({
+  filled,
+  small = false,
+  size,
+}: {
+  filled: boolean;
+  small?: boolean;
+  size?: number;
+}) {
+  const w = size ?? (small ? 16 : 22);
+  const h = size ? Math.round((size * 8) / 9) : small ? 14 : 20;
   return (
     <svg
-      width={small ? 13 : 18}
-      height={small ? 12 : 16}
+      width={w}
+      height={h}
       viewBox="0 0 9 8"
       className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]"
       shapeRendering="crispEdges"
@@ -28,13 +38,15 @@ export function PixelHeart({ filled, small = false }: { filled: boolean; small?:
   );
 }
 
-export function PixelFlame({ level }: { level: number }) {
+export function PixelFlame({ level, size }: { level: number; size?: number }) {
   const hot = level >= 4;
   const low = level <= 2;
+  const w = size ?? 16;
+  const h = size ? Math.round((size * 9) / 8) : 18;
   return (
     <svg
-      width="16"
-      height="18"
+      width={w}
+      height={h}
       viewBox="0 0 8 9"
       className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]"
       shapeRendering="crispEdges"
@@ -50,11 +62,13 @@ export function PixelFlame({ level }: { level: number }) {
   );
 }
 
-export function PixelLogIcon({ small = false }: { small?: boolean }) {
+export function PixelLogIcon({ small = false, size }: { small?: boolean; size?: number }) {
+  const w = size ?? (small ? 11 : 14);
+  const h = size ? Math.round((size * 6) / 7) : small ? 9 : 12;
   return (
     <svg
-      width={small ? 11 : 14}
-      height={small ? 9 : 12}
+      width={w}
+      height={h}
       viewBox="0 0 7 6"
       className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]"
       shapeRendering="crispEdges"
@@ -67,18 +81,25 @@ export function PixelLogIcon({ small = false }: { small?: boolean }) {
   );
 }
 
-export function PixelEmberIcon() {
+export function PixelEmberIcon({ size = 11 }: { size?: number }) {
   return (
-    <svg width="11" height="11" viewBox="0 0 6 6" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 6 6" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
       <rect x="1" y="1" width="4" height="4" fill="#ff771c" />
       <rect x="2" y="2" width="2" height="2" fill="#fff099" />
     </svg>
   );
 }
 
-export function PixelTorchIcon() {
+export function PixelTorchIcon({ size = 10 }: { size?: number }) {
   return (
-    <svg width="10" height="12" viewBox="0 0 5 7" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+    <svg
+      width={size}
+      height={Math.round((size * 7) / 5)}
+      viewBox="0 0 5 7"
+      className="shrink-0"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
       <rect x="2" y="3" width="1" height="4" fill="#8a5129" />
       <rect x="1" y="1" width="3" height="2" fill="#ff771c" />
       <rect x="2" y="1" width="1" height="1" fill="#fff099" />
@@ -86,9 +107,9 @@ export function PixelTorchIcon() {
   );
 }
 
-export function PixelSkullIcon() {
+export function PixelSkullIcon({ size = 11 }: { size?: number }) {
   return (
-    <svg width="11" height="11" viewBox="0 0 6 6" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 6 6" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
       <rect x="1" y="0" width="4" height="4" fill="#cfc8b0" />
       <rect x="2" y="4" width="2" height="2" fill="#9e9782" />
       <rect x="1" y="2" width="1" height="1" fill="#181c26" />
@@ -185,6 +206,46 @@ export function PixelCopyIcon({ size = 13 }: { size?: number }) {
       <rect x="2" y="1" width="3" height="3" fill="#181c26" />
       <rect x="3" y="3" width="4" height="5" fill="currentColor" />
       <rect x="4" y="4" width="2" height="3" fill="#181c26" />
+    </svg>
+  );
+}
+
+export function PixelGearIcon({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 9 9" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      {/* Top, bottom, left, right teeth */}
+      <rect x="3" y="0" width="3" height="1" fill="currentColor" />
+      <rect x="3" y="8" width="3" height="1" fill="currentColor" />
+      <rect x="0" y="3" width="1" height="3" fill="currentColor" />
+      <rect x="8" y="3" width="1" height="3" fill="currentColor" />
+      {/* Corner teeth */}
+      <rect x="1" y="1" width="1" height="1" fill="currentColor" />
+      <rect x="7" y="1" width="1" height="1" fill="currentColor" />
+      <rect x="1" y="7" width="1" height="1" fill="currentColor" />
+      <rect x="7" y="7" width="1" height="1" fill="currentColor" />
+      {/* Ring */}
+      <rect x="2" y="1" width="5" height="1" fill="currentColor" />
+      <rect x="2" y="7" width="5" height="1" fill="currentColor" />
+      <rect x="1" y="2" width="1" height="5" fill="currentColor" />
+      <rect x="7" y="2" width="1" height="5" fill="currentColor" />
+      <rect x="2" y="2" width="5" height="5" fill="currentColor" />
+      {/* Hollow center */}
+      <rect x="3" y="3" width="3" height="3" fill="#18261e" />
+      <rect x="4" y="4" width="1" height="1" fill="currentColor" opacity="0.35" />
+    </svg>
+  );
+}
+
+export function PixelMoveIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="1" y="0" width="1" height="7" fill="currentColor" />
+      <rect x="2" y="1" width="1" height="5" fill="currentColor" />
+      <rect x="3" y="2" width="1" height="3" fill="currentColor" />
+      <rect x="4" y="3" width="2" height="2" fill="currentColor" />
+      <rect x="6" y="4" width="1" height="1" fill="currentColor" />
+      <rect x="3" y="5" width="1" height="2" fill="currentColor" />
+      <rect x="4" y="6" width="1" height="2" fill="currentColor" />
     </svg>
   );
 }

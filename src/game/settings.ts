@@ -1,9 +1,12 @@
 import {
   EnemyKind,
+  GamepadBindings,
   GameSettings,
+  HudDisplayMode,
   MatchSetupConfig,
   PlayerColorId,
   PlayerColorTheme,
+  PlayerInputMode,
   PlayerKeybinds,
 } from './types';
 
@@ -83,7 +86,7 @@ export const ZOMBIE_SCORE_VALUES: Record<EnemyKind, number> = {
 
 export const DURATION_OPTIONS = [3, 6, 9, 12, 15];
 
-const SETTINGS_STORAGE_KEY = 'midnight_guys_settings_v7';
+const SETTINGS_STORAGE_KEY = 'midnight_guys_settings_v8';
 const MATCH_SETUP_STORAGE_KEY = 'midnight_guys_match_setup_v1';
 
 export function generateRandomSeed(): string {
@@ -112,11 +115,11 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       down: 'KeyS',
       left: 'KeyA',
       right: 'KeyD',
-      shoot: 'KeyJ',
-      action: 'KeyK',
-      useEmber: 'KeyL',
-      useTorch: 'KeyI',
-      dropItem: 'KeyU',
+      shoot: 'KeyF',
+      action: 'KeyE',
+      useEmber: 'KeyQ',
+      useTorch: 'KeyR',
+      dropItem: 'KeyC',
     },
     {
       up: 'ArrowUp',
@@ -125,33 +128,45 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       right: 'ArrowRight',
       shoot: 'Enter',
       action: 'ShiftRight',
-      useEmber: 'Slash',
+      useEmber: 'ControlRight',
       useTorch: 'Period',
       dropItem: 'Comma',
     },
     {
-      up: 'KeyT',
-      down: 'KeyG',
-      left: 'KeyF',
-      right: 'KeyH',
-      shoot: 'KeyY',
-      action: 'KeyH',
-      useEmber: 'KeyV',
-      useTorch: 'KeyB',
-      dropItem: 'KeyZ',
+      up: 'KeyY',
+      down: 'KeyH',
+      left: 'KeyG',
+      right: 'KeyJ',
+      shoot: 'KeyU',
+      action: 'KeyT',
+      useEmber: 'KeyB',
+      useTorch: 'KeyN',
+      dropItem: 'KeyM',
     },
     {
-      up: 'KeyI',
-      down: 'KeyK',
-      left: 'KeyJ',
-      right: 'KeyL',
-      shoot: 'KeyO',
-      action: 'KeyU',
-      useEmber: 'KeyP',
-      useTorch: 'KeyM',
-      dropItem: 'KeyN',
+      up: 'KeyO',
+      down: 'KeyL',
+      left: 'KeyK',
+      right: 'Semicolon',
+      shoot: 'KeyI',
+      action: 'KeyP',
+      useEmber: 'Digit8',
+      useTorch: 'Digit9',
+      dropItem: 'Digit0',
     },
   ];
+}
+
+export function getDefaultGamepadBindings(): GamepadBindings[] {
+  const base = (): GamepadBindings => ({
+    shoot: 7,     // RT / R2
+    action: 0,    // A / Cross
+    useEmber: 3,  // Y / Triangle
+    useTorch: 1,  // B / Circle
+    dropItem: 2,  // X / Square
+    pause: 9,     // Start / Options
+  });
+  return [base(), base(), base(), base()];
 }
 
 export function getDefaultSettings(): GameSettings {
@@ -164,12 +179,16 @@ export function getDefaultSettings(): GameSettings {
     screenShake: true,
     showFps: false,
     showFullHud: false,
+    hudDisplayMode: 'minimal',
     pixelOutline: false,
     vsync: true,
     vibration: true,
     playerKeys: getDefaultPlayerKeybinds(),
-    playerInputTypes: ['keyboard', 'keyboard', 'keyboard', 'keyboard'],
+    playerInputTypes: ['auto', 'auto', 'auto', 'auto'],
     gamepadIndices: [0, 1, 2, 3],
+    gamepadBindings: getDefaultGamepadBindings(),
+    gamepadProfile: 'auto',
+    gamepadDeadzone: 0.2,
   };
 }
 
@@ -196,35 +215,72 @@ export function loadSettings(): GameSettings {
   const defaults = getDefaultSettings();
   if (typeof window === 'undefined') return defaults;
   try {
-    const raw =
-      window.localStorage.getItem(SETTINGS_STORAGE_KEY) ||
-      window.localStorage.getItem('midnight_guys_settings_v6');
+    const rawV8 = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    const rawLegacy = !rawV8
+      ? window.localStorage.getItem('midnight_guys_settings_v7') ||
+        window.localStorage.getItem('midnight_guys_settings_v6')
+      : null;
+    const raw = rawV8 || rawLegacy;
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<GameSettings> & {
       players?: Array<{ keys?: Partial<PlayerKeybinds> }>;
     };
 
     const defaultKeys = getDefaultPlayerKeybinds();
-    const rawKeysSource = Array.isArray(parsed.playerKeys)
-      ? parsed.playerKeys
-      : Array.isArray(parsed.players)
-        ? parsed.players.map((p) => p?.keys)
-        : [];
+    let playerKeys = defaultKeys;
+    if (rawV8 && Array.isArray(parsed.playerKeys)) {
+      const usedCodes = new Set<string>();
+      playerKeys = defaultKeys.map((def, idx) => {
+        const saved = parsed.playerKeys?.[idx];
+        if (!saved) return def;
+        const fields: Array<keyof PlayerKeybinds> = [
+          'up',
+          'down',
+          'left',
+          'right',
+          'shoot',
+          'action',
+          'useEmber',
+          'useTorch',
+          'dropItem',
+        ];
+        const out = { ...def };
+        for (const f of fields) {
+          const candidate = saved[f];
+          if (typeof candidate === 'string' && candidate && !usedCodes.has(candidate)) {
+            out[f] = candidate;
+            usedCodes.add(candidate);
+          } else if (!usedCodes.has(def[f])) {
+            out[f] = def[f];
+            usedCodes.add(def[f]);
+          }
+        }
+        return out;
+      });
+    }
 
-    const playerKeys = defaultKeys.map((def, idx) => {
-      const saved = rawKeysSource[idx];
+    const defaultGpBindings = getDefaultGamepadBindings();
+    const gamepadBindings = defaultGpBindings.map((def, idx) => {
+      const saved = Array.isArray(parsed.gamepadBindings) ? parsed.gamepadBindings[idx] : undefined;
       if (!saved) return def;
       return {
-        up: saved.up || def.up,
-        down: saved.down || def.down,
-        left: saved.left || def.left,
-        right: saved.right || def.right,
-        shoot: saved.shoot || def.shoot,
-        action: saved.action || def.action,
-        useEmber: saved.useEmber || def.useEmber,
-        useTorch: saved.useTorch || def.useTorch,
-        dropItem: saved.dropItem || def.dropItem,
+        shoot: typeof saved.shoot === 'number' ? saved.shoot : def.shoot,
+        action: typeof saved.action === 'number' ? saved.action : def.action,
+        useEmber: typeof saved.useEmber === 'number' ? saved.useEmber : def.useEmber,
+        useTorch: typeof saved.useTorch === 'number' ? saved.useTorch : def.useTorch,
+        dropItem: typeof saved.dropItem === 'number' ? saved.dropItem : def.dropItem,
+        pause: typeof saved.pause === 'number' ? saved.pause : def.pause,
       };
+    });
+
+    const playerInputTypes: PlayerInputMode[] = [0, 1, 2, 3].map((idx) => {
+      const val = Array.isArray(parsed.playerInputTypes) ? parsed.playerInputTypes[idx] : undefined;
+      return val === 'keyboard' || val === 'gamepad' || val === 'auto' ? val : 'auto';
+    });
+
+    const gamepadIndices = [0, 1, 2, 3].map((idx) => {
+      const val = Array.isArray(parsed.gamepadIndices) ? parsed.gamepadIndices[idx] : undefined;
+      return typeof val === 'number' && val >= 0 && val <= 7 ? val : idx;
     });
 
     return {
@@ -242,12 +298,37 @@ export function loadSettings(): GameSettings {
       screenShake: typeof parsed.screenShake === 'boolean' ? parsed.screenShake : defaults.screenShake,
       showFps: typeof parsed.showFps === 'boolean' ? parsed.showFps : defaults.showFps,
       showFullHud: typeof parsed.showFullHud === 'boolean' ? parsed.showFullHud : defaults.showFullHud,
+      hudDisplayMode: ((): HudDisplayMode => {
+        if (
+          parsed.hudDisplayMode === 'minimal' ||
+          parsed.hudDisplayMode === 'full' ||
+          parsed.hudDisplayMode === 'clean'
+        ) {
+          return parsed.hudDisplayMode;
+        }
+        if (parsed.showFullHud === true) return 'full';
+        return defaults.hudDisplayMode;
+      })(),
       pixelOutline: typeof parsed.pixelOutline === 'boolean' ? parsed.pixelOutline : defaults.pixelOutline,
       vsync: typeof parsed.vsync === 'boolean' ? parsed.vsync : defaults.vsync,
       vibration: typeof parsed.vibration === 'boolean' ? parsed.vibration : defaults.vibration,
       playerKeys,
-      playerInputTypes: Array.isArray(parsed.playerInputTypes) ? parsed.playerInputTypes : defaults.playerInputTypes,
-      gamepadIndices: Array.isArray(parsed.gamepadIndices) ? parsed.gamepadIndices : defaults.gamepadIndices,
+      playerInputTypes,
+      gamepadIndices,
+      gamepadBindings,
+      gamepadProfile:
+        parsed.gamepadProfile === 'xbox' ||
+        parsed.gamepadProfile === 'playstation' ||
+        parsed.gamepadProfile === 'generic' ||
+        parsed.gamepadProfile === 'auto'
+          ? parsed.gamepadProfile
+          : defaults.gamepadProfile,
+      gamepadDeadzone:
+        typeof parsed.gamepadDeadzone === 'number' &&
+        parsed.gamepadDeadzone >= 0.05 &&
+        parsed.gamepadDeadzone <= 0.45
+          ? parsed.gamepadDeadzone
+          : defaults.gamepadDeadzone,
     };
   } catch {
     return defaults;
@@ -356,6 +437,7 @@ export function formatKeyCode(code: string): string {
     Slash: '/',
     Period: '.',
     Comma: ',',
+    Semicolon: ';',
     Tab: 'TAB',
     Backspace: 'BACK',
   };

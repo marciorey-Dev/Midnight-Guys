@@ -10,8 +10,10 @@ import {
   PixelEmberIcon,
   PixelFlame,
   PixelFolderIcon,
+  PixelGearIcon,
   PixelHeart,
   PixelLogIcon,
+  PixelMoveIcon,
   PixelPlayIcon,
   PixelRedoIcon,
   PixelSaveIcon,
@@ -20,6 +22,13 @@ import {
   PixelTrashIcon,
   PixelUndoIcon,
 } from './game/pixelIcons';
+import {
+  ConnectedGamepadInfo,
+  GAMEPAD_ACTION_FIELDS,
+  getConnectedGamepads,
+  getGamepadButtonLabel,
+  readNormalizedGamepad,
+} from './game/gamepad';
 import {
   CHARACTER_LIST,
   DURATION_OPTIONS,
@@ -38,12 +47,17 @@ import {
   AimMode,
   ArenaPreset,
   EditorTool,
+  GamepadBindings,
+  GamepadProfile,
   GameSettings,
+  HudDisplayMode,
   HudSnapshot,
   MatchSetupConfig,
   PlayerColorId,
+  PlayerInputMode,
   PlayerKeybinds,
 } from './game/types';
+import { ControllerDiagram, KeyboardDiagram } from './game/InputDiagrams';
 import { focusDefaultInActiveScope, moveSpatialFocus } from './game/uiNav';
 
 function detectMobileDevice(): boolean {
@@ -139,6 +153,8 @@ export default function App() {
   const [scenarioNotice, setScenarioNotice] = useState(false);
 
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'general' | 'video' | 'audio' | 'controls'>('general');
+  const [controlsSubTab, setControlsSubTab] = useState<'keyboard' | 'gamepad'>('keyboard');
   const [showSavedArenas, setShowSavedArenas] = useState(false);
   const [presets, setPresets] = useState<ArenaPreset[]>(() => loadArenaPresets());
   const [presetNameInput, setPresetNameInput] = useState('');
@@ -157,6 +173,15 @@ export default function App() {
     playerIndex: number;
     field: keyof PlayerKeybinds;
   } | null>(null);
+  const [keyConflictMsg, setKeyConflictMsg] = useState<string | null>(null);
+  const [listeningGamepad, setListeningGamepad] = useState<{
+    playerIndex: number;
+    field: keyof GamepadBindings;
+  } | null>(null);
+  const [gamepadConflictMsg, setGamepadConflictMsg] = useState<string | null>(null);
+  const [connectedGamepads, setConnectedGamepads] = useState<ConnectedGamepadInfo[]>(() =>
+    getConnectedGamepads()
+  );
 
   const [isMobile, setIsMobile] = useState<boolean>(() => detectMobileDevice());
   const [activeDir, setActiveDir] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
@@ -192,6 +217,7 @@ export default function App() {
     darknessSecondsLeft: null,
     hasWoodpile: true,
     woodpileFuel: 16,
+    woodpileMaxFuel: 60,
     gameOverReason: null,
     showGameOverOverlay: false,
     clockText: '21:00',
@@ -216,7 +242,14 @@ export default function App() {
 
   useEffect(() => {
     saveMatchSetup(matchSetup);
+    engineRef.current?.setMatchSetup(matchSetup);
   }, [matchSetup]);
+
+  useEffect(() => {
+    if (engineRef.current) {
+      engineRef.current.activeEditorTool = activeEditorTool;
+    }
+  }, [activeEditorTool]);
 
   useEffect(() => {
     if (settings.fullscreen) {
@@ -232,19 +265,40 @@ export default function App() {
 
   useEffect(() => {
     const preventReload = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') {
+      const isCtrlOrCmdR = (e.ctrlKey || e.metaKey) && (e.code === 'KeyR' || e.key.toLowerCase() === 'r');
+      const isF5 = e.code === 'F5' || e.key === 'F5';
+      if (isCtrlOrCmdR || isF5) {
         e.preventDefault();
+        e.stopPropagation();
       }
     };
     window.addEventListener('keydown', preventReload, { capture: true });
-    return () => window.removeEventListener('keydown', preventReload, { capture: true });
+    document.addEventListener('keydown', preventReload, { capture: true });
+    return () => {
+      window.removeEventListener('keydown', preventReload, { capture: true });
+      document.removeEventListener('keydown', preventReload, { capture: true });
+    };
   }, []);
 
   useEffect(() => {
     soundEngine.setTitleMusicActive(hud.status === 'TITLE');
   }, [hud.status]);
 
-  // Capture keybind rebinding
+  // Track connected controllers (Xbox, PlayStation, generic)
+  useEffect(() => {
+    const syncPads = () => setConnectedGamepads(getConnectedGamepads());
+    syncPads();
+    window.addEventListener('gamepadconnected', syncPads);
+    window.addEventListener('gamepaddisconnected', syncPads);
+    const interval = showSettings ? window.setInterval(syncPads, 700) : null;
+    return () => {
+      window.removeEventListener('gamepadconnected', syncPads);
+      window.removeEventListener('gamepaddisconnected', syncPads);
+      if (interval !== null) window.clearInterval(interval);
+    };
+  }, [showSettings]);
+
+  // Capture keybind rebinding (strictly disallow duplicate keys across all players/actions)
   useEffect(() => {
     if (!listeningKey) return;
 
@@ -254,9 +308,45 @@ export default function App() {
 
       if (e.code === 'Escape') {
         setListeningKey(null);
+        setKeyConflictMsg(null);
         return;
       }
 
+      const fields: Array<keyof PlayerKeybinds> = [
+        'up',
+        'down',
+        'left',
+        'right',
+        'shoot',
+        'action',
+        'useEmber',
+        'useTorch',
+        'dropItem',
+      ];
+
+      let conflictOwner: { playerIdx: number; label: string } | null = null;
+      for (let pIdx = 0; pIdx < settings.playerKeys.length; pIdx++) {
+        const pKeys = settings.playerKeys[pIdx];
+        if (!pKeys) continue;
+        for (const f of fields) {
+          if (pIdx === listeningKey.playerIndex && f === listeningKey.field) continue;
+          if (pKeys[f] === e.code) {
+            const labelMeta = KEY_ACTION_LABELS.find((k) => k.field === f);
+            conflictOwner = { playerIdx: pIdx, label: labelMeta?.label ?? f };
+            break;
+          }
+        }
+        if (conflictOwner) break;
+      }
+
+      if (conflictOwner) {
+        setKeyConflictMsg(
+          `Tecla ${formatKeyCode(e.code)} já usada em P${conflictOwner.playerIdx + 1} (${conflictOwner.label}). Escolha outra!`
+        );
+        return;
+      }
+
+      setKeyConflictMsg(null);
       setSettings((prev) => {
         const nextPlayerKeys = prev.playerKeys.map((keys, idx) =>
           idx === listeningKey.playerIndex
@@ -273,7 +363,103 @@ export default function App() {
 
     window.addEventListener('keydown', handleCapture, { capture: true });
     return () => window.removeEventListener('keydown', handleCapture, { capture: true });
-  }, [listeningKey]);
+  }, [listeningKey, settings.playerKeys]);
+
+  // Capture Gamepad button rebinding
+  useEffect(() => {
+    if (!listeningGamepad) return;
+
+    let rafId = 0;
+    let baselineSet = false;
+    const prevPressed = new Map<number, boolean[]>();
+
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        setListeningGamepad(null);
+        setGamepadConflictMsg(null);
+      }
+    };
+    window.addEventListener('keydown', onEsc, { capture: true });
+
+    const tick = () => {
+      const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
+      const targetPadIdx = settings.gamepadIndices[listeningGamepad.playerIndex] ?? listeningGamepad.playerIndex;
+      const targetPad = pads[targetPadIdx];
+      const padToRead =
+        targetPad && targetPad.connected
+          ? targetPad
+          : pads.find((gp) => Boolean(gp && gp.connected)) ?? null;
+
+      if (padToRead && padToRead.connected) {
+        const norm = readNormalizedGamepad(
+          padToRead,
+          settings.gamepadDeadzone ?? 0.2,
+          settings.gamepadProfile ?? 'auto'
+        );
+        const prev = prevPressed.get(padToRead.index) ?? [];
+
+        if (!baselineSet) {
+          prevPressed.set(padToRead.index, [...norm.buttons]);
+          baselineSet = true;
+        } else {
+          // Ignore D-pad indices 12..15 for action remapping unless pressed explicitly; check 0..11 + 16+
+          for (let btnIdx = 0; btnIdx < norm.buttons.length; btnIdx++) {
+            if (btnIdx >= 12 && btnIdx <= 15) continue;
+            if (norm.buttons[btnIdx] && !prev[btnIdx]) {
+              const curBindings = settings.gamepadBindings[listeningGamepad.playerIndex];
+              let conflictField: string | null = null;
+              if (curBindings) {
+                for (const meta of GAMEPAD_ACTION_FIELDS) {
+                  if (meta.field === listeningGamepad.field) continue;
+                  if (curBindings[meta.field] === btnIdx) {
+                    conflictField = meta.label;
+                    break;
+                  }
+                }
+              }
+
+              if (conflictField) {
+                const lbl = getGamepadButtonLabel(
+                  btnIdx,
+                  norm.family,
+                  settings.gamepadProfile ?? 'auto'
+                );
+                setGamepadConflictMsg(`Botão ${lbl} já usado em "${conflictField}". Escolha outro!`);
+              } else {
+                setGamepadConflictMsg(null);
+                setSettings((prevSet) => {
+                  const nextGp = prevSet.gamepadBindings.map((b, idx) =>
+                    idx === listeningGamepad.playerIndex
+                      ? { ...b, [listeningGamepad.field]: btnIdx }
+                      : b
+                  );
+                  return { ...prevSet, gamepadBindings: nextGp };
+                });
+                setListeningGamepad(null);
+                return;
+              }
+            }
+          }
+          prevPressed.set(padToRead.index, [...norm.buttons]);
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', onEsc, { capture: true });
+    };
+  }, [
+    listeningGamepad,
+    settings.gamepadBindings,
+    settings.gamepadDeadzone,
+    settings.gamepadIndices,
+    settings.gamepadProfile,
+  ]);
 
   // Main Canvas + GameEngine loop
   useEffect(() => {
@@ -282,6 +468,8 @@ export default function App() {
 
     const engine = new GameEngine(ARENA_WIDTH, ARENA_HEIGHT, loadSettings(), setHud);
     engine.isTouchMode = detectMobileDevice();
+    engine.setMatchSetup(loadMatchSetup());
+    engine.activeEditorTool = activeEditorTool;
     engineRef.current = engine;
 
     const handleResize = () => {
@@ -307,7 +495,7 @@ export default function App() {
           e.preventDefault();
         }
       }
-      if (!isTyping) {
+      if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (e.code === 'Escape' && engine.getStatus() !== 'PLAYING') {
           return;
         }
@@ -416,6 +604,91 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [activeScopeKey]);
 
+  // Gamepad UI Navigation when menus/modals/pause are open
+  useEffect(() => {
+    if (activeScopeKey === 'none' || listeningKey || listeningGamepad) return;
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+
+    let rafId = 0;
+    let lastNavAt = 0;
+    let prevConfirm = false;
+    let prevBack = false;
+    let prevStart = false;
+    let initialized = false;
+
+    const step = (now: number) => {
+      const pads = Array.from(navigator.getGamepads());
+      const assignedIdx = settings.gamepadIndices[0] ?? 0;
+      const gp =
+        (pads[assignedIdx]?.connected ? pads[assignedIdx] : null) ??
+        pads.find((p) => Boolean(p && p.connected)) ??
+        null;
+
+      if (gp && gp.connected) {
+        const state = readNormalizedGamepad(
+          gp,
+          Math.max(0.28, settings.gamepadDeadzone ?? 0.2),
+          settings.gamepadProfile ?? 'auto'
+        );
+        const confirmDown = Boolean(state.buttons[0]);
+        const backDown = Boolean(state.buttons[1]);
+        const startDown = Boolean(state.buttons[9]);
+
+        if (!initialized) {
+          prevConfirm = confirmDown;
+          prevBack = backDown;
+          prevStart = startDown;
+          initialized = true;
+        } else {
+          if (now - lastNavAt > 180) {
+            let moved = false;
+            if (state.moveY < -0.55 || state.buttons[12]) moved = moveSpatialFocus('up');
+            else if (state.moveY > 0.55 || state.buttons[13]) moved = moveSpatialFocus('down');
+            else if (state.moveX < -0.55 || state.buttons[14]) moved = moveSpatialFocus('left');
+            else if (state.moveX > 0.55 || state.buttons[15]) moved = moveSpatialFocus('right');
+            if (moved) lastNavAt = now;
+          }
+
+          if (confirmDown && !prevConfirm) {
+            const activeEl = document.activeElement as HTMLElement | null;
+            if (activeEl && typeof activeEl.click === 'function') {
+              activeEl.click();
+            }
+          }
+
+          if ((backDown && !prevBack) || (startDown && !prevStart && hud.status === 'PAUSED' && !showSettings)) {
+            if (showSavedArenas) setShowSavedArenas(false);
+            else if (showSettings) setShowSettings(false);
+            else if (setupModalMode) setSetupModalMode(null);
+            else if (hud.status === 'PAUSED') engineRef.current?.togglePause();
+          }
+
+          prevConfirm = confirmDown;
+          prevBack = backDown;
+          prevStart = startDown;
+        }
+      } else {
+        initialized = false;
+      }
+
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    activeScopeKey,
+    hud.status,
+    listeningGamepad,
+    listeningKey,
+    settings.gamepadDeadzone,
+    settings.gamepadIndices,
+    settings.gamepadProfile,
+    setupModalMode,
+    showSavedArenas,
+    showSettings,
+  ]);
+
   // Editor keyboard shortcuts + UI keyboard navigation
   useEffect(() => {
     const onGlobalKeyDown = (e: KeyboardEvent) => {
@@ -480,6 +753,9 @@ export default function App() {
           setShowSavedArenas(false);
         } else if (showSettings) {
           setListeningKey(null);
+          setKeyConflictMsg(null);
+          setListeningGamepad(null);
+          setGamepadConflictMsg(null);
           setShowSettings(false);
         } else if (setupModalMode) {
           setSetupModalMode(null);
@@ -553,6 +829,7 @@ export default function App() {
     const { x, y } = getCanvasCoords(clientX, clientY);
     engine.mouseX = x;
     engine.mouseY = y;
+    engine.editorPointerOver = true;
     if (engine.getStatus() === 'EDITOR') {
       engine.dragEditorEntity(x, y);
     }
@@ -613,6 +890,9 @@ export default function App() {
 
   const handleResetDefaults = () => {
     setListeningKey(null);
+    setKeyConflictMsg(null);
+    setListeningGamepad(null);
+    setGamepadConflictMsg(null);
     setSelectedConfigPlayer(0);
     const def = getDefaultSettings();
     setSettings(def);
@@ -794,7 +1074,7 @@ export default function App() {
 
             {/* 3-Column Pixel Sprite Palette */}
             <div className="grid grid-cols-3 gap-1.5">
-              {EDITOR_TOOLS.map((t) => {
+              {EDITOR_TOOLS.filter((t) => t.tool !== 'select').map((t) => {
                 const selected = activeEditorTool === t.tool;
                 return (
                   <button
@@ -839,17 +1119,99 @@ export default function App() {
                 />
                 <button
                   type="button"
-                  title="Nova seed aleatória"
+                  title="Gerar nova seed aleatória"
                   onClick={() => {
                     const nextSeed = generateRandomSeed();
                     setEditorSeedInput(nextSeed);
                     setEditingPresetId(null);
                     engineRef.current?.generateProceduralEditorMap(nextSeed);
                   }}
-                  className="p-1.5 bg-[#1b2b22] border border-[#2b4737] text-[#86d49c] hover:text-white cursor-pointer"
+                  className="px-2 py-1.5 bg-[#1b2b22] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1 shrink-0"
                 >
-                  <PixelDiceIcon size={14} />
+                  <PixelDiceIcon size={13} />
+                  <span>GERAR</span>
                 </button>
+              </div>
+            </div>
+
+            {/* Match Rules / Drops & Item Generation Checkboxes */}
+            <div className="border-t border-[#262c3d] pt-2 flex flex-col gap-1.5">
+              <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                MODOS PADRÃO NO JOGO
+              </span>
+
+              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
+                <input
+                  type="checkbox"
+                  checked={matchSetup.zombieDrops}
+                  onChange={(e) =>
+                    setMatchSetup((prev) => ({ ...prev, zombieDrops: e.target.checked }))
+                  }
+                  className="w-3.5 h-3.5 accent-[#ffaa5e] cursor-pointer"
+                />
+                <span>Drop de zumbis</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
+                <input
+                  type="checkbox"
+                  checked={matchSetup.itemGeneration}
+                  onChange={(e) => {
+                    const enabled = e.target.checked;
+                    setMatchSetup((prev) => ({
+                      ...prev,
+                      itemGeneration: enabled,
+                      spawnEmbers: enabled,
+                      spawnZombieRemnants: enabled,
+                      spawnBranches: enabled,
+                      spawnTrunks: enabled,
+                      spawnTreeDrops: enabled,
+                    }));
+                  }}
+                  className="w-3.5 h-3.5 accent-[#86d49c] cursor-pointer"
+                />
+                <span>Geração de itens (todos)</span>
+              </label>
+
+              <div className="pl-4 flex flex-col gap-1 border-l border-[#262c3d] ml-1.5">
+                {(
+                  [
+                    { key: 'spawnEmbers', label: 'Brasas' },
+                    { key: 'spawnZombieRemnants', label: 'Resto de zumbi' },
+                    { key: 'spawnBranches', label: 'Galho' },
+                    { key: 'spawnTrunks', label: 'Tronco' },
+                    { key: 'spawnTreeDrops', label: 'Drop das árvores' },
+                  ] as const
+                ).map((itemFlag) => (
+                  <label
+                    key={itemFlag.key}
+                    className={`flex items-center gap-2 cursor-pointer font-pixel-ui text-[8.5px] select-none ${
+                      matchSetup.itemGeneration
+                        ? 'text-[#b8b2a2] hover:text-white'
+                        : 'text-[#6d7487] hover:text-[#9fa6b8]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={matchSetup[itemFlag.key]}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setMatchSetup((prev) => {
+                          const next = { ...prev, [itemFlag.key]: checked };
+                          const anyOn =
+                            next.spawnEmbers ||
+                            next.spawnZombieRemnants ||
+                            next.spawnBranches ||
+                            next.spawnTrunks ||
+                            next.spawnTreeDrops;
+                          return { ...next, itemGeneration: anyOn };
+                        });
+                      }}
+                      className="w-3 h-3 accent-[#ffaa5e] cursor-pointer"
+                    />
+                    <span>{itemFlag.label}</span>
+                  </label>
+                ))}
               </div>
             </div>
 
@@ -882,6 +1244,20 @@ export default function App() {
               >
                 <PixelSaveIcon size={12} />
                 <span>{editingPresetId ? 'ATUALIZAR' : 'SALVAR'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveEditorTool('select')}
+                title="Selecionar / Mover / Apagar"
+                className={`px-2.5 py-1.5 border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                  activeEditorTool === 'select'
+                    ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                    : 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white'
+                }`}
+              >
+                <PixelMoveIcon size={12} />
+                <span>MOVER</span>
               </button>
 
               <button
@@ -966,8 +1342,16 @@ export default function App() {
               }
             }
           }}
+          onPointerEnter={(e) => {
+            updatePointerPos(e.clientX, e.clientY);
+          }}
           onPointerMove={(e) => {
             updatePointerPos(e.clientX, e.clientY);
+          }}
+          onPointerLeave={() => {
+            if (engineRef.current) {
+              engineRef.current.editorPointerOver = false;
+            }
           }}
           onPointerUp={(e) => {
             handleCanvasMouseUp();
@@ -987,13 +1371,17 @@ export default function App() {
             if (engineRef.current) {
               engineRef.current.mouseDown = false;
               engineRef.current.rightMouseDown = false;
+              engineRef.current.editorPointerOver = false;
             }
           }}
           onMouseLeave={() => {
             handleCanvasMouseUp();
-            if (!isMobile && engineRef.current) {
-              engineRef.current.mouseDown = false;
-              engineRef.current.rightMouseDown = false;
+            if (engineRef.current) {
+              engineRef.current.editorPointerOver = false;
+              if (!isMobile) {
+                engineRef.current.mouseDown = false;
+                engineRef.current.rightMouseDown = false;
+              }
             }
           }}
           onContextMenu={(e) => e.preventDefault()}
@@ -1001,12 +1389,14 @@ export default function App() {
             isPlaying && !isMobile && settings.aimMode === 'mouse' && !isCoop
               ? 'cursor-none'
               : isEditor
-                ? 'cursor-crosshair'
+                ? activeEditorTool === 'select'
+                  ? 'cursor-grab'
+                  : 'cursor-none'
                 : 'cursor-default'
           }`}
         />
 
-        {/* Minimalist Top-Left HUD */}
+        {/* Top-Left HUD (by default only hearts; extra info when hudDisplayMode === 'full') */}
         {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
           <div className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2">
             {!isCoop && hud.players[0] && (
@@ -1021,7 +1411,7 @@ export default function App() {
             )}
 
             {isCoop && (
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1.5">
                 {hud.players.map((pl) => {
                   const theme = PLAYER_COLORS[pl.colorId] ?? PLAYER_COLORS.red;
                   return (
@@ -1030,7 +1420,7 @@ export default function App() {
                       className={`flex items-center gap-1.5 ${pl.alive ? '' : 'opacity-55'}`}
                     >
                       <span
-                        className="font-pixel-display text-[9px] leading-none drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]"
+                        className="font-pixel-display text-[10px] leading-none drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]"
                         style={{ color: theme.uiHex }}
                       >
                         P{pl.id}
@@ -1040,50 +1430,54 @@ export default function App() {
                           <PixelHeart key={i} filled={i < pl.hp} small />
                         ))}
                       </div>
-                      <span className="font-pixel-ui text-[9px] leading-none text-[#c4d0e6] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                        {pl.score}p
-                      </span>
-                      {pl.stunned && pl.alive && (
-                        <span className="font-pixel-ui text-[9px] leading-none text-[#fff275] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                          TONTO
-                        </span>
-                      )}
-                      {pl.downed && !pl.eliminated && (
-                        <span className="font-pixel-ui text-[9px] leading-none text-[#ff6655] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                          CAÍDO
-                        </span>
-                      )}
-                      {pl.eliminated && (
-                        <span className="font-pixel-ui text-[9px] leading-none text-[#8b919e] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                          ELIM
-                        </span>
-                      )}
-                      {pl.alive && pl.carriedBranches > 0 && (
-                        <span className="font-pixel-ui text-[10px] leading-none text-[#f2d08a] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ml-1">
-                          {pl.carriedBranches}/3
-                        </span>
-                      )}
-                      {pl.alive && pl.carriedTrunks > 0 && (
-                        <span className="font-pixel-ui text-[9px] leading-none text-[#e8bd82] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                          {pl.carriedTrunks > 1 ? `TRONCOS ${pl.carriedTrunks}/2` : 'TRONCO'}
-                        </span>
-                      )}
-                      {pl.alive && pl.carryingPlayerId !== null && (
-                        <span className="font-pixel-ui text-[9px] leading-none text-[#ffd480] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                          CARREG. P{pl.carryingPlayerId}
-                        </span>
-                      )}
-                      {pl.alive && pl.pocketEmbers > 0 && (
-                        <span className="inline-flex items-center gap-0.5 font-pixel-ui text-[9px] leading-none text-[#ffae42] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                          <PixelEmberIcon />
-                          {pl.pocketEmbers}
-                        </span>
-                      )}
-                      {pl.alive && (pl.torchActive || pl.pocketTorches > 0) && (
-                        <span className="inline-flex items-center gap-0.5 font-pixel-ui text-[9px] leading-none text-[#ffcf70] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                          <PixelTorchIcon />
-                          {pl.torchActive ? `${pl.torchSeconds}s` : `×${pl.pocketTorches}`}
-                        </span>
+                      {settings.hudDisplayMode === 'full' && (
+                        <>
+                          <span className="font-pixel-ui text-[9px] leading-none text-[#c4d0e6] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                            {pl.score}p
+                          </span>
+                          {pl.stunned && pl.alive && (
+                            <span className="font-pixel-ui text-[9px] leading-none text-[#fff275] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                              TONTO
+                            </span>
+                          )}
+                          {pl.downed && !pl.eliminated && (
+                            <span className="font-pixel-ui text-[9px] leading-none text-[#ff6655] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                              CAÍDO
+                            </span>
+                          )}
+                          {pl.eliminated && (
+                            <span className="font-pixel-ui text-[9px] leading-none text-[#8b919e] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                              ELIM
+                            </span>
+                          )}
+                          {pl.alive && pl.carriedBranches > 0 && (
+                            <span className="font-pixel-ui text-[10px] leading-none text-[#f2d08a] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ml-1">
+                              {pl.carriedBranches}/3
+                            </span>
+                          )}
+                          {pl.alive && pl.carriedTrunks > 0 && (
+                            <span className="font-pixel-ui text-[9px] leading-none text-[#e8bd82] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                              {pl.carriedTrunks > 1 ? `TRONCOS ${pl.carriedTrunks}/2` : 'TRONCO'}
+                            </span>
+                          )}
+                          {pl.alive && pl.carryingPlayerId !== null && (
+                            <span className="font-pixel-ui text-[9px] leading-none text-[#ffd480] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                              CARREG. P{pl.carryingPlayerId}
+                            </span>
+                          )}
+                          {pl.alive && pl.pocketEmbers > 0 && (
+                            <span className="inline-flex items-center gap-0.5 font-pixel-ui text-[9px] leading-none text-[#ffae42] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                              <PixelEmberIcon />
+                              {pl.pocketEmbers}
+                            </span>
+                          )}
+                          {pl.alive && (pl.torchActive || pl.pocketTorches > 0) && (
+                            <span className="inline-flex items-center gap-0.5 font-pixel-ui text-[9px] leading-none text-[#ffcf70] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                              <PixelTorchIcon />
+                              {pl.torchActive ? `${pl.torchSeconds}s` : `×${pl.pocketTorches}`}
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
                   );
@@ -1091,85 +1485,92 @@ export default function App() {
               </div>
             )}
 
-            {/* Fuel 0..100 + Stage (+ Woodpile & Darkness countdown) */}
-            <div className="flex items-center gap-2.5 mt-0.5">
-              <div className="flex items-center gap-1.5" aria-label={`Fogueira ${hud.fireFuel} de 100`}>
-                <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} />
-                <div className="flex flex-col gap-0.5">
-                  <div className="w-[74px] h-2.5 bg-[#12151f] border border-[#32384b] p-[1px] shadow-[0_2px_0_rgba(0,0,0,0.85)]">
-                    <div
-                      className={`h-full transition-all duration-150 ${
-                        hud.blueFlameSeconds > 0
-                          ? 'bg-[#47c8ff]'
-                          : hud.fireFuel > 70
-                            ? 'bg-[#ffaa33]'
-                            : hud.fireFuel > 40
-                              ? 'bg-[#e07022]'
-                              : hud.fireFuel > 0
-                                ? 'bg-[#c9331c]'
-                                : 'bg-[#333]'
-                      }`}
-                      style={{ width: `${Math.max(0, Math.min(100, hud.fireFuel))}%` }}
-                    />
+            {/* Fuel 0..100 + Stage (+ Woodpile & Darkness countdown) — visible only in 'full' HUD mode */}
+            {settings.hudDisplayMode === 'full' && (
+              <>
+                <div className="flex items-center gap-2.5 mt-0.5">
+                  <div className="flex items-center gap-1.5" aria-label={`Fogueira ${hud.fireFuel} de 100`}>
+                    <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} />
+                    <div className="flex flex-col gap-0.5">
+                      <div className="w-[74px] h-2.5 bg-[#12151f] border border-[#32384b] p-[1px] shadow-[0_2px_0_rgba(0,0,0,0.85)]">
+                        <div
+                          className={`h-full transition-all duration-150 ${
+                            hud.blueFlameSeconds > 0
+                              ? 'bg-[#47c8ff]'
+                              : hud.fireFuel > 70
+                                ? 'bg-[#ffaa33]'
+                                : hud.fireFuel > 40
+                                  ? 'bg-[#e07022]'
+                                  : hud.fireFuel > 0
+                                    ? 'bg-[#c9331c]'
+                                    : 'bg-[#333]'
+                          }`}
+                          style={{ width: `${Math.max(0, Math.min(100, hud.fireFuel))}%` }}
+                        />
+                      </div>
+                      <span
+                        className={`font-pixel-ui text-[8px] leading-none drop-shadow-[0_1px_0_rgba(0,0,0,0.95)] ${
+                          hud.blueFlameSeconds > 0 ? 'text-[#7ce0ff]' : 'text-[#ffcf70]'
+                        }`}
+                      >
+                        {hud.blueFlameSeconds > 0
+                          ? `CHAMA AZUL ${hud.blueFlameSeconds}s`
+                          : `${hud.fireFuel}% · ${hud.fireStageLabel}`}
+                      </span>
+                    </div>
                   </div>
-                  <span
-                    className={`font-pixel-ui text-[8px] leading-none drop-shadow-[0_1px_0_rgba(0,0,0,0.95)] ${
-                      hud.blueFlameSeconds > 0 ? 'text-[#7ce0ff]' : 'text-[#ffcf70]'
-                    }`}
-                  >
-                    {hud.blueFlameSeconds > 0
-                      ? `CHAMA AZUL ${hud.blueFlameSeconds}s`
-                      : `${hud.fireFuel}% · ${hud.fireStageLabel}`}
-                  </span>
+
+                  {hud.hasWoodpile && (
+                    <div
+                      className="flex items-center gap-1"
+                      title={`Reserva na Pilha de Lenha (máx ${hud.woodpileMaxFuel})`}
+                    >
+                      <PixelLogIcon />
+                      <span className="font-pixel-ui text-[10px] leading-none text-[#d9b882] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                        {hud.woodpileFuel}/{hud.woodpileMaxFuel}
+                      </span>
+                    </div>
+                  )}
+
+                  {hud.darknessSecondsLeft !== null && (
+                    <span className="font-pixel-ui text-[9px] leading-none text-[#ff5c5c] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                      ESCURIDÃO {hud.darknessSecondsLeft}s
+                    </span>
+                  )}
                 </div>
-              </div>
 
-              {hud.hasWoodpile && (
-                <div className="flex items-center gap-1" title="Reserva na Pilha de Lenha (máx 60)">
-                  <PixelLogIcon />
-                  <span className="font-pixel-ui text-[10px] leading-none text-[#d9b882] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                    {hud.woodpileFuel}/60
-                  </span>
-                </div>
-              )}
-
-              {hud.darknessSecondsLeft !== null && (
-                <span className="font-pixel-ui text-[9px] leading-none text-[#ff5c5c] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                  ESCURIDÃO {hud.darknessSecondsLeft}s
-                </span>
-              )}
-            </div>
-
-            {!isCoop && hud.players[0] && (
-              <div className="flex items-center flex-wrap gap-2.5 font-pixel-ui text-[10px] leading-none drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                {hud.players[0].carriedBranches > 0 && (
-                  <span className="text-[#f2d08a]">GALHO {hud.players[0].carriedBranches}/3</span>
+                {!isCoop && hud.players[0] && (
+                  <div className="flex items-center flex-wrap gap-2.5 font-pixel-ui text-[10px] leading-none drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                    {hud.players[0].carriedBranches > 0 && (
+                      <span className="text-[#f2d08a]">GALHO {hud.players[0].carriedBranches}/3</span>
+                    )}
+                    {hud.players[0].carriedTrunks > 0 && (
+                      <span className="text-[#e8bd82]">
+                        {hud.players[0].carriedTrunks > 1
+                          ? `TRONCOS ${hud.players[0].carriedTrunks}/2 (LENTO)`
+                          : 'TRONCO (-30% VEL)'}
+                      </span>
+                    )}
+                    {hud.players[0].pocketEmbers > 0 && (
+                      <span className="text-[#ffae42]">
+                        BRASA ×{hud.players[0].pocketEmbers} [
+                        {formatKeyCode(settings.playerKeys[0]?.useEmber ?? 'KeyQ')}]
+                      </span>
+                    )}
+                    {(hud.players[0].torchActive ||
+                      hud.players[0].torchSeconds > 0 ||
+                      hud.players[0].pocketTorches > 0) && (
+                      <span className={hud.players[0].torchActive ? 'text-[#ffe066]' : 'text-[#c9b896]'}>
+                        {hud.players[0].torchActive
+                          ? `TOCHA ${hud.players[0].torchSeconds}s [${formatKeyCode(settings.playerKeys[0]?.useTorch ?? 'KeyE')}]`
+                          : hud.players[0].torchSeconds > 0
+                            ? `TOCHA ${hud.players[0].torchSeconds}s [${formatKeyCode(settings.playerKeys[0]?.useTorch ?? 'KeyE')}]`
+                            : `TOCHA ×${hud.players[0].pocketTorches} [${formatKeyCode(settings.playerKeys[0]?.useTorch ?? 'KeyE')}]`}
+                      </span>
+                    )}
+                  </div>
                 )}
-                {hud.players[0].carriedTrunks > 0 && (
-                  <span className="text-[#e8bd82]">
-                    {hud.players[0].carriedTrunks > 1
-                      ? `TRONCOS ${hud.players[0].carriedTrunks}/2 (LENTO)`
-                      : 'TRONCO (-30% VEL)'}
-                  </span>
-                )}
-                {hud.players[0].pocketEmbers > 0 && (
-                  <span className="text-[#ffae42]">
-                    BRASA ×{hud.players[0].pocketEmbers} [
-                    {formatKeyCode(settings.playerKeys[0]?.useEmber ?? 'KeyQ')}]
-                  </span>
-                )}
-                {(hud.players[0].torchActive ||
-                  hud.players[0].torchSeconds > 0 ||
-                  hud.players[0].pocketTorches > 0) && (
-                  <span className={hud.players[0].torchActive ? 'text-[#ffe066]' : 'text-[#c9b896]'}>
-                    {hud.players[0].torchActive
-                      ? `TOCHA ${hud.players[0].torchSeconds}s [${formatKeyCode(settings.playerKeys[0]?.useTorch ?? 'KeyE')}]`
-                      : hud.players[0].torchSeconds > 0
-                        ? `TOCHA ${hud.players[0].torchSeconds}s [${formatKeyCode(settings.playerKeys[0]?.useTorch ?? 'KeyE')}]`
-                        : `TOCHA ×${hud.players[0].pocketTorches} [${formatKeyCode(settings.playerKeys[0]?.useTorch ?? 'KeyE')}]`}
-                  </span>
-                )}
-              </div>
+              </>
             )}
           </div>
         )}
@@ -1177,14 +1578,14 @@ export default function App() {
         {/* Top-Right Clock, Optional FPS & Mobile Pause (NO Volume button) */}
         <div className="absolute top-4 right-5 flex items-center gap-3 z-20 pointer-events-auto">
           {settings.showFps && (
-            <span className="px-2 py-0.5 bg-[#0e1118]/80 border border-[#2a3040] font-pixel-ui text-[9px] text-[#86d49c]">
+            <span className="px-2 py-0.5 bg-[#0e1118]/80 border border-[#2a3040] font-pixel-ui text-[10px] text-[#86d49c]">
               {fpsValue} FPS
             </span>
           )}
 
           {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
             <div
-              className="font-pixel-display text-[13px] sm:text-[16px] tracking-wider text-[#f5efe0] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]"
+              className="font-pixel-display text-[15px] sm:text-[18px] tracking-wider text-[#f5efe0] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]"
               aria-live="off"
             >
               {hud.clockText}
@@ -1203,8 +1604,8 @@ export default function App() {
           )}
         </div>
 
-        {/* Wave-break Horde Counter */}
-        {isPlaying && (
+        {/* Wave-break Horde Counter (Full HUD mode) */}
+        {isPlaying && settings.hudDisplayMode === 'full' && (
           <div
             className={`pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-700 ${
               hud.waveBreakActive && hud.completedHordes > 0 ? 'opacity-100' : 'opacity-0'
@@ -1391,60 +1792,50 @@ export default function App() {
                 MIDNIGHT GUYS
               </h1>
 
-              <div className="mt-8 flex flex-col gap-3 w-full max-w-[270px]">
+              <div className="mt-8 flex flex-col items-center gap-3.5 w-full max-w-[310px]">
                 <button
                   type="button"
                   data-default-focus="true"
                   onClick={() => openMatchSetup('solo')}
-                  className="ui-focusable w-full px-8 py-3.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[13px] tracking-wide pixel-btn cursor-pointer whitespace-nowrap"
+                  className="ui-focusable w-full px-8 py-4 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[14px] sm:text-[15px] tracking-wide pixel-btn cursor-pointer whitespace-nowrap"
                 >
                   JOGAR SOLO
                 </button>
                 <button
                   type="button"
                   onClick={() => openMatchSetup('coop')}
-                  className="ui-focusable w-full px-8 py-3 bg-[#244c7a] text-[#fff8e7] hover:bg-[#2d5f99] font-pixel-display text-[12px] tracking-wide border-2 border-[#6ea8f0] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#10233b]"
+                  className="ui-focusable w-full px-8 py-3.5 bg-[#244c7a] text-[#fff8e7] hover:bg-[#2d5f99] font-pixel-display text-[13px] sm:text-[14px] tracking-wide border-2 border-[#6ea8f0] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#10233b]"
                 >
                   JOGAR CO-OP
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingPresetId(null);
-                    setPresetNameInput('');
-                    setPresets(loadArenaPresets());
-                    setEditorSeedInput(matchSetup.seedText);
-                    engineRef.current?.enterEditorMode();
-                  }}
-                  className="ui-focusable w-full px-6 py-2.5 bg-[#18261e] text-[#86d49c] hover:text-white font-pixel-ui text-[12px] border-2 border-[#2b4737] cursor-pointer whitespace-nowrap"
-                >
-                  CONSTRUTOR DE NÍVEL
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowSettings(true)}
-                  className="ui-focusable w-full px-6 py-2.5 bg-[#181c26]/90 text-[#d6d0c0] hover:text-white font-pixel-ui text-[12px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
-                >
-                  CONFIGURAÇÕES
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      const tauri = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> } }).__TAURI_INTERNALS__;
-                      if (tauri?.invoke) {
-                        await tauri.invoke('plugin:window|close');
-                        return;
-                      }
-                    } catch {}
-                    try {
-                      window.close();
-                    } catch {}
-                  }}
-                  className="ui-focusable w-full px-6 py-2.5 bg-[#381914] text-[#ffaa55] hover:bg-[#4a221a] font-pixel-ui text-[12px] border-2 border-[#8f3410] cursor-pointer whitespace-nowrap"
-                >
-                  SAIR
-                </button>
+
+                <div className="mt-1 flex flex-col gap-2 w-full max-w-[215px]">
+                  <button
+                    type="button"
+                    onClick={() => setShowSettings(true)}
+                    className="ui-focusable w-full px-5 py-2 bg-[#181c26]/90 text-[#d6d0c0] hover:text-white font-pixel-ui text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+                  >
+                    Opções
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const tauri = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> } }).__TAURI_INTERNALS__;
+                        if (tauri?.invoke) {
+                          await tauri.invoke('plugin:window|close');
+                          return;
+                        }
+                      } catch {}
+                      try {
+                        window.close();
+                      } catch {}
+                    }}
+                    className="ui-focusable w-full px-5 py-2 bg-[#381914] text-[#ffaa55] hover:bg-[#4a221a] font-pixel-ui text-[11px] border-2 border-[#8f3410] cursor-pointer whitespace-nowrap"
+                  >
+                    SAIR
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1452,6 +1843,22 @@ export default function App() {
             <div className="absolute bottom-4 left-4 text-left font-pixel-ui text-[10px] text-[#707c96] pointer-events-none">
               V1.0.0 &bull; Márcio Rey &copy; 2026
             </div>
+
+            {/* Bottom-right Editor button with pixel gear icon */}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingPresetId(null);
+                setPresetNameInput('');
+                setPresets(loadArenaPresets());
+                setEditorSeedInput(matchSetup.seedText);
+                engineRef.current?.enterEditorMode();
+              }}
+              className="ui-focusable absolute bottom-4 right-4 px-3.5 py-2 bg-[#18261e]/95 text-[#86d49c] hover:text-white hover:border-[#86d49c] font-pixel-ui text-[12px] border-2 border-[#2b4737] cursor-pointer whitespace-nowrap flex items-center gap-2 shadow-[0_3px_0_#0b140f]"
+            >
+              <PixelGearIcon size={15} />
+              <span>Editor</span>
+            </button>
           </div>
         )}
 
@@ -1872,15 +2279,16 @@ export default function App() {
           </div>
         )}
 
-        {/* Settings Screen Modal (Audio, Video/Fullscreen, Game Options, Controls — NO player count/duration/colors) */}
+        {/* Settings Screen Modal (4 Modern Tabs: Geral, Vídeo, Áudio, Controles + Read-Only Input Diagrams) */}
         {showSettings && (
           <div
             data-nav-scope="active"
-            className="absolute inset-0 flex items-center justify-center bg-black/75 px-4 py-4 overflow-y-auto z-50"
+            className="absolute inset-0 flex items-center justify-center bg-black/80 px-3 sm:px-4 py-3 sm:py-4 overflow-y-auto z-50"
           >
-            <div className="bg-[#181c26] px-5 sm:px-7 py-5 pixel-box w-full max-w-[560px] max-h-[94vh] overflow-y-auto flex flex-col gap-4">
-              <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-3">
-                <h2 className="font-pixel-display text-[14px] sm:text-[16px] text-[#ffcf70]">
+            <div className="bg-[#181c26] px-4 sm:px-6 py-4 sm:py-5 pixel-box w-full max-w-[760px] max-h-[94vh] flex flex-col gap-3">
+              {/* Top Header */}
+              <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-2.5 shrink-0">
+                <h2 className="font-pixel-display text-[13px] sm:text-[15px] text-[#ffcf70]">
                   CONFIGURAÇÕES
                 </h2>
                 <button
@@ -1888,276 +2296,804 @@ export default function App() {
                   onClick={handleResetDefaults}
                   className="ui-focusable px-2.5 py-1 bg-[#12151e] border border-[#32384b] font-pixel-ui text-[10px] text-[#9fa6b8] hover:text-white cursor-pointer whitespace-nowrap"
                 >
-                  PADRÃO
+                  RESTAURAR PADRÃO
                 </button>
               </div>
 
-              {/* Audio Volumes */}
-              <div className="flex flex-col gap-2.5 bg-[#12151e] border border-[#2a3040] p-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-pixel-ui text-[11px] text-[#ffcf70]">ÁUDIO</span>
-                  <button
-                    type="button"
-                    onClick={() => setSettings((prev) => ({ ...prev, muted: !prev.muted }))}
-                    className={`ui-focusable px-2.5 py-1 border font-pixel-ui text-[9px] cursor-pointer ${
-                      settings.muted
-                        ? 'bg-[#9c2a2a] border-[#ff6b6b] text-white'
-                        : 'bg-[#18261e] border-[#2b4737] text-[#86d49c]'
-                    }`}
-                  >
-                    {settings.muted ? 'SOM: MUDO' : 'SOM: ATIVO'}
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="font-pixel-ui text-[10px] text-[#ded6c3] w-[128px] shrink-0">
-                    MÚSICA DO JOGO
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(settings.musicVolume * 100)}
-                    onChange={(e) =>
-                      setSettings((prev) => ({
-                        ...prev,
-                        musicVolume: Number(e.target.value) / 100,
-                        muted: false,
-                      }))
-                    }
-                    className="ui-focusable flex-1 accent-[#d9531e] cursor-pointer"
-                  />
-                  <span className="font-pixel-ui text-[10px] text-[#ffcf70] w-9 text-right">
-                    {Math.round(settings.musicVolume * 100)}%
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="font-pixel-ui text-[10px] text-[#ded6c3] w-[128px] shrink-0">
-                    EFEITOS SONOROS
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(settings.sfxVolume * 100)}
-                    onChange={(e) =>
-                      setSettings((prev) => ({
-                        ...prev,
-                        sfxVolume: Number(e.target.value) / 100,
-                        muted: false,
-                      }))
-                    }
-                    className="ui-focusable flex-1 accent-[#d9531e] cursor-pointer"
-                  />
-                  <span className="font-pixel-ui text-[10px] text-[#ffcf70] w-9 text-right">
-                    {Math.round(settings.sfxVolume * 100)}%
-                  </span>
-                </div>
-              </div>
-
-              {/* Video, Gameplay & Prepared Future Options */}
-              <div className="flex flex-col gap-2">
-                <span className="font-pixel-ui text-[11px] text-[#ffcf70]">VÍDEO E JOGO</span>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextVal = !settings.fullscreen;
-                      setSettings((prev) => ({ ...prev, fullscreen: nextVal }));
-                      applyFullscreenSetting(nextVal);
-                    }}
-                    className={`ui-focusable py-2 px-2 border-2 font-pixel-ui text-[10px] cursor-pointer flex flex-col items-center gap-0.5 ${
-                      settings.fullscreen
-                        ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                        : 'bg-[#12151e] border-[#32384b] text-[#b8b2a2] hover:text-white'
-                    }`}
-                  >
-                    <span>TELA CHEIA</span>
-                    <span className="text-[9px] opacity-85">
-                      {settings.fullscreen ? 'LIGADA' : 'JANELA'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSettings((prev) => ({ ...prev, screenShake: !prev.screenShake }))
-                    }
-                    className={`ui-focusable py-2 px-2 border-2 font-pixel-ui text-[10px] cursor-pointer flex flex-col items-center gap-0.5 ${
-                      settings.screenShake
-                        ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                        : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                    }`}
-                  >
-                    <span>TREMOR TELA</span>
-                    <span className="text-[9px] opacity-85">
-                      {settings.screenShake ? 'LIGADO' : 'DESLIGADO'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSettings((prev) => ({ ...prev, showFps: !prev.showFps }))}
-                    className={`ui-focusable py-2 px-2 border-2 font-pixel-ui text-[10px] cursor-pointer flex flex-col items-center gap-0.5 ${
-                      settings.showFps
-                        ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                        : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                    }`}
-                  >
-                    <span>CONTADOR FPS</span>
-                    <span className="text-[9px] opacity-85">
-                      {settings.showFps ? 'VISÍVEL' : 'OCULTO'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSettings((prev) => ({ ...prev, pixelOutline: !prev.pixelOutline }))
-                    }
-                    className={`ui-focusable py-2 px-2 border-2 font-pixel-ui text-[10px] cursor-pointer flex flex-col items-center gap-0.5 ${
-                      settings.pixelOutline
-                        ? 'bg-[#202638] border-[#5c72ad] text-[#c7d6ff]'
-                        : 'bg-[#12151e] border-[#2c3345] text-[#858d9e] hover:text-white'
-                    }`}
-                  >
-                    <span>CONTORNO PIXEL</span>
-                    <span className="text-[8px] opacity-75">
-                      {settings.pixelOutline ? 'ON (EM BREVE)' : 'OFF (EM BREVE)'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSettings((prev) => ({ ...prev, vsync: !prev.vsync }))}
-                    className={`ui-focusable py-2 px-2 border-2 font-pixel-ui text-[10px] cursor-pointer flex flex-col items-center gap-0.5 ${
-                      settings.vsync
-                        ? 'bg-[#202638] border-[#5c72ad] text-[#c7d6ff]'
-                        : 'bg-[#12151e] border-[#2c3345] text-[#858d9e] hover:text-white'
-                    }`}
-                  >
-                    <span>V-SYNC</span>
-                    <span className="text-[8px] opacity-75">
-                      {settings.vsync ? 'ON (EM BREVE)' : 'OFF (EM BREVE)'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSettings((prev) => ({ ...prev, vibration: !prev.vibration }))}
-                    className={`ui-focusable py-2 px-2 border-2 font-pixel-ui text-[10px] cursor-pointer flex flex-col items-center gap-0.5 ${
-                      settings.vibration
-                        ? 'bg-[#202638] border-[#5c72ad] text-[#c7d6ff]'
-                        : 'bg-[#12151e] border-[#2c3345] text-[#858d9e] hover:text-white'
-                    }`}
-                  >
-                    <span>VIBRAÇÃO</span>
-                    <span className="text-[8px] opacity-75">
-                      {settings.vibration ? 'ON (EM BREVE)' : 'OFF (EM BREVE)'}
-                    </span>
-                  </button>
-                </div>
-
-                {/* Aim Mode (1P) */}
-                <div className="flex flex-col gap-1 mt-1">
-                  <span className="font-pixel-ui text-[10px] text-[#b8b2a2]">MIRA (SOLO 1P)</span>
-                  <div className="grid grid-cols-2 gap-2">
+              {/* 4 Main Settings Tabs */}
+              <div className="grid grid-cols-4 gap-1.5 shrink-0">
+                {(
+                  [
+                    { id: 'general', label: 'GERAL' },
+                    { id: 'video', label: 'VÍDEO' },
+                    { id: 'audio', label: 'ÁUDIO' },
+                    { id: 'controls', label: 'CONTROLES' },
+                  ] as const
+                ).map((tab) => {
+                  const active = settingsTab === tab.id;
+                  return (
                     <button
+                      key={tab.id}
                       type="button"
-                      onClick={() => handleAimModeChange('mouse')}
-                      className={`ui-focusable py-1.5 font-pixel-ui text-[11px] border-2 cursor-pointer ${
-                        settings.aimMode === 'mouse'
-                          ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                          : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                      onClick={() => {
+                        setListeningKey(null);
+                        setKeyConflictMsg(null);
+                        setListeningGamepad(null);
+                        setGamepadConflictMsg(null);
+                        setSettingsTab(tab.id);
+                      }}
+                      className={`ui-focusable py-2 px-1.5 font-pixel-display text-[9px] sm:text-[10px] border-2 cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#d9531e] border-[#ffaa5e] text-[#fff8e7]'
+                          : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white hover:border-[#4b5573]'
                       }`}
                     >
-                      MOUSE
+                      {tab.label}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAimModeChange('nearest')}
-                      className={`ui-focusable py-1.5 font-pixel-ui text-[11px] border-2 cursor-pointer ${
-                        settings.aimMode === 'nearest'
-                          ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                          : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                      }`}
-                    >
-                      ALVO PRÓXIMO
-                    </button>
-                  </div>
-                </div>
+                  );
+                })}
               </div>
 
-              {/* Per-Player Keybinds ONLY (P1..P4) */}
-              <div className="flex flex-col gap-2 border-t-2 border-[#2a3040] pt-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-pixel-ui text-[10px] text-[#ffcf70]">CONTROLES</span>
-                  <div className="flex items-center gap-1.5">
-                    {[0, 1, 2, 3].map((idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => {
-                          setListeningKey(null);
-                          setSelectedConfigPlayer(idx);
-                        }}
-                        className={`ui-focusable px-2.5 py-1 font-pixel-display text-[9px] border-2 cursor-pointer ${
-                          selectedConfigPlayer === idx
-                            ? 'bg-[#262c3d] border-[#ffcf70] text-white'
-                            : 'bg-[#12151e] border-[#2e3447] text-[#9fa6b8] hover:text-white'
-                        }`}
-                      >
-                        P{idx + 1}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              {/* Scrollable Tab Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-3">
+                {/* TAB 1: GERAL */}
+                {settingsTab === 'general' && (
+                  <div className="flex flex-col gap-3">
+                    {/* HUD Display Mode */}
+                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2">
+                      <div className="flex items-center justify-between flex-wrap gap-1">
+                        <span className="font-pixel-ui text-[11px] text-[#ffcf70]">HUD NA TELA</span>
+                        <span className="font-pixel-ui text-[9px] text-[#8d94a6]">
+                          Define quantas informações aparecem durante a partida
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {(
+                          [
+                            {
+                              mode: 'minimal',
+                              label: 'PADRÃO',
+                              sub: 'Corações, relógio e aviso de coleta',
+                            },
+                            {
+                              mode: 'full',
+                              label: 'COMPLETO',
+                              sub: 'Mostra fogueira, lenha, itens e placar',
+                            },
+                            {
+                              mode: 'clean',
+                              label: 'MÍNIMO',
+                              sub: 'Apenas corações dos jogadores e hora',
+                            },
+                          ] as Array<{ mode: HudDisplayMode; label: string; sub: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.mode}
+                            type="button"
+                            onClick={() =>
+                              setSettings((prev) => ({
+                                ...prev,
+                                hudDisplayMode: opt.mode,
+                                showFullHud: opt.mode === 'full',
+                              }))
+                            }
+                            className={`ui-focusable py-2.5 px-2.5 font-pixel-ui text-[10px] border-2 cursor-pointer flex flex-col items-center gap-1 ${
+                              settings.hudDisplayMode === opt.mode
+                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                            }`}
+                          >
+                            <span className="font-pixel-display text-[10px]">{opt.label}</span>
+                            <span className="text-[9px] opacity-85 text-center leading-snug">
+                              {opt.sub}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-                <div className="grid grid-cols-3 sm:grid-cols-9 gap-1.5">
-                  {KEY_ACTION_LABELS.map(({ field, label }) => {
-                    const isListening =
-                      listeningKey?.playerIndex === selectedConfigPlayer &&
-                      listeningKey?.field === field;
-                    const code = activePlayerKeys[field];
-                    return (
-                      <button
-                        key={field}
-                        type="button"
-                        onClick={() =>
-                          setListeningKey({ playerIndex: selectedConfigPlayer, field })
-                        }
-                        className={`ui-focusable py-2 px-1 flex flex-col items-center gap-1 border-2 cursor-pointer ${
-                          isListening
-                            ? 'bg-[#d9531e] border-[#ffd480] text-white'
-                            : 'bg-[#12151e] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
-                        }`}
-                      >
-                        <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate max-w-full">
-                          {label}
+                    {/* Aim Mode */}
+                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2">
+                      <div className="flex items-center justify-between flex-wrap gap-1">
+                        <span className="font-pixel-ui text-[11px] text-[#ffcf70]">
+                          MIRA (SOLO / 1P NO TECLADO)
                         </span>
-                        <span className="font-pixel-display text-[8px] leading-none truncate max-w-full">
-                          {isListening ? '...' : formatKeyCode(code)}
+                        <span className="font-pixel-ui text-[9px] text-[#8d94a6]">
+                          No co-op Teclado + Controle, o P1 também usa esta mira
                         </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {listeningKey && (
-                  <p className="font-pixel-ui text-[10px] text-[#ffcf70] text-center">
-                    Pressione qualquer tecla (ESC cancela)
-                  </p>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleAimModeChange('mouse')}
+                          className={`ui-focusable py-2.5 px-3 font-pixel-ui text-[10px] border-2 cursor-pointer flex flex-col items-center gap-0.5 ${
+                            settings.aimMode === 'mouse'
+                              ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          <span className="font-pixel-display text-[10px]">MOUSE</span>
+                          <span className="text-[8px] opacity-80">Aponta para o cursor</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAimModeChange('nearest')}
+                          className={`ui-focusable py-2.5 px-3 font-pixel-ui text-[10px] border-2 cursor-pointer flex flex-col items-center gap-0.5 ${
+                            settings.aimMode === 'nearest'
+                              ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          <span className="font-pixel-display text-[10px]">ALVO PRÓXIMO</span>
+                          <span className="text-[8px] opacity-80">Mira automática no zumbi</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Feedback Options */}
+                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2">
+                      <span className="font-pixel-ui text-[11px] text-[#ffcf70]">SENSAÇÃO E RESPOSTA</span>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSettings((prev) => ({ ...prev, screenShake: !prev.screenShake }))
+                          }
+                          className={`ui-focusable py-2.5 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex flex-col items-center gap-0.5 ${
+                            settings.screenShake
+                              ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          <span>TREMOR DE TELA</span>
+                          <span className="text-[9px] opacity-85">
+                            {settings.screenShake ? 'LIGADO' : 'DESLIGADO'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSettings((prev) => ({ ...prev, vibration: !prev.vibration }))
+                          }
+                          className={`ui-focusable py-2.5 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex flex-col items-center gap-0.5 ${
+                            settings.vibration
+                              ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          <span>VIBRAÇÃO (CONTROLE)</span>
+                          <span className="text-[9px] opacity-85">
+                            {settings.vibration ? 'LIGADA' : 'DESLIGADA'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2: VÍDEO */}
+                {settingsTab === 'video' && (
+                  <div className="flex flex-col gap-3">
+                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2.5">
+                      <span className="font-pixel-ui text-[11px] text-[#ffcf70]">TELA E EXIBIÇÃO</span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextVal = !settings.fullscreen;
+                            setSettings((prev) => ({ ...prev, fullscreen: nextVal }));
+                            applyFullscreenSetting(nextVal);
+                          }}
+                          className={`ui-focusable py-3 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-between ${
+                            settings.fullscreen
+                              ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                              : 'bg-[#181c26] border-[#32384b] text-[#b8b2a2] hover:text-white'
+                          }`}
+                        >
+                          <div className="flex flex-col items-start gap-0.5">
+                            <span className="font-pixel-display text-[10px]">TELA CHEIA</span>
+                            <span className="text-[8px] opacity-80">Alternar janela / fullscreen</span>
+                          </div>
+                          <span className="font-pixel-display text-[9px]">
+                            {settings.fullscreen ? 'LIGADA' : 'JANELA'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setSettings((prev) => ({ ...prev, showFps: !prev.showFps }))}
+                          className={`ui-focusable py-3 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-between ${
+                            settings.showFps
+                              ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          <div className="flex flex-col items-start gap-0.5">
+                            <span className="font-pixel-display text-[10px]">CONTADOR FPS</span>
+                            <span className="text-[8px] opacity-80">Exibe taxa de quadros</span>
+                          </div>
+                          <span className="font-pixel-display text-[9px]">
+                            {settings.showFps ? 'VISÍVEL' : 'OCULTO'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2.5">
+                      <span className="font-pixel-ui text-[11px] text-[#b8b2a2]">
+                        OPÇÕES GRÁFICAS EXPERIMENTAIS
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSettings((prev) => ({ ...prev, pixelOutline: !prev.pixelOutline }))
+                          }
+                          className={`ui-focusable py-2.5 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-between ${
+                            settings.pixelOutline
+                              ? 'bg-[#202638] border-[#5c72ad] text-[#c7d6ff]'
+                              : 'bg-[#181c26] border-[#2c3345] text-[#858d9e] hover:text-white'
+                          }`}
+                        >
+                          <span>CONTORNO PIXEL</span>
+                          <span className="text-[9px] opacity-80">
+                            {settings.pixelOutline ? 'ON (EM BREVE)' : 'OFF (EM BREVE)'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setSettings((prev) => ({ ...prev, vsync: !prev.vsync }))}
+                          className={`ui-focusable py-2.5 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-between ${
+                            settings.vsync
+                              ? 'bg-[#202638] border-[#5c72ad] text-[#c7d6ff]'
+                              : 'bg-[#181c26] border-[#2c3345] text-[#858d9e] hover:text-white'
+                          }`}
+                        >
+                          <span>V-SYNC</span>
+                          <span className="text-[9px] opacity-80">
+                            {settings.vsync ? 'ON (EM BREVE)' : 'OFF (EM BREVE)'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 3: ÁUDIO */}
+                {settingsTab === 'audio' && (
+                  <div className="flex flex-col gap-3">
+                    <div className="bg-[#12151e] border border-[#2a3040] p-3.5 flex flex-col gap-3.5">
+                      <div className="flex items-center justify-between">
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-pixel-ui text-[11px] text-[#ffcf70]">MIXAGEM DE ÁUDIO</span>
+                          <span className="font-pixel-ui text-[9px] text-[#8d94a6]">
+                            Controle independente de música e efeitos sonoros
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSettings((prev) => ({ ...prev, muted: !prev.muted }))}
+                          className={`ui-focusable px-3 py-1.5 border-2 font-pixel-display text-[9px] cursor-pointer ${
+                            settings.muted
+                              ? 'bg-[#9c2a2a] border-[#ff6b6b] text-white'
+                              : 'bg-[#18261e] border-[#2b4737] text-[#86d49c]'
+                          }`}
+                        >
+                          {settings.muted ? 'SOM: MUDO' : 'SOM: ATIVO'}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5 bg-[#161a26] border border-[#283044] p-3">
+                        <div className="flex items-center justify-between">
+                          <span className="font-pixel-ui text-[10px] text-[#ded6c3]">MÚSICA DO JOGO</span>
+                          <span className="font-pixel-display text-[10px] text-[#ffcf70]">
+                            {Math.round(settings.musicVolume * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={Math.round(settings.musicVolume * 100)}
+                          onChange={(e) =>
+                            setSettings((prev) => ({
+                              ...prev,
+                              musicVolume: Number(e.target.value) / 100,
+                              muted: false,
+                            }))
+                          }
+                          className="ui-focusable w-full accent-[#d9531e] cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="flex flex-col gap-1.5 bg-[#161a26] border border-[#283044] p-3">
+                        <div className="flex items-center justify-between">
+                          <span className="font-pixel-ui text-[10px] text-[#ded6c3]">EFEITOS SONOROS</span>
+                          <span className="font-pixel-display text-[10px] text-[#ffcf70]">
+                            {Math.round(settings.sfxVolume * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={Math.round(settings.sfxVolume * 100)}
+                          onChange={(e) =>
+                            setSettings((prev) => ({
+                              ...prev,
+                              sfxVolume: Number(e.target.value) / 100,
+                              muted: false,
+                            }))
+                          }
+                          className="ui-focusable w-full accent-[#d9531e] cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 4: CONTROLES (Teclado + Controle + Prévia Visual Somente Leitura) */}
+                {settingsTab === 'controls' && (
+                  <div className="flex flex-col gap-2.5">
+                    {/* Connected Gamepads & Quick Multi-Device Presets */}
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <span className="font-pixel-ui text-[10px] text-[#86d49c]">
+                          {connectedGamepads.length > 0
+                            ? `${connectedGamepads.length} CONTROLE(S) CONECTADO(S)`
+                            : 'NENHUM CONTROLE DETECTADO (APERTE UM BOTÃO NO CONTROLE)'}
+                        </span>
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSettings((prev) => ({
+                                ...prev,
+                                playerInputTypes: ['keyboard', 'gamepad', 'gamepad', 'gamepad'],
+                                gamepadIndices: [0, 0, 1, 2],
+                              }))
+                            }
+                            className="ui-focusable px-2 py-1 bg-[#182230] border border-[#3a4b69] text-[#c7d6ff] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
+                            title="P1 no teclado + P2..P4 nos controles conectados"
+                          >
+                            TECLADO + CONTROLES
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSettings((prev) => ({
+                                ...prev,
+                                playerInputTypes: ['gamepad', 'gamepad', 'gamepad', 'gamepad'],
+                                gamepadIndices: [0, 1, 2, 3],
+                              }))
+                            }
+                            className="ui-focusable px-2 py-1 bg-[#18261e] border border-[#2b4737] text-[#9ef0bc] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
+                            title="Todos os jogadores usando controles separados"
+                          >
+                            SÓ CONTROLES
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSettings((prev) => ({
+                                ...prev,
+                                playerInputTypes: ['auto', 'auto', 'auto', 'auto'],
+                                gamepadIndices: [0, 1, 2, 3],
+                              }))
+                            }
+                            className="ui-focusable px-2 py-1 bg-[#1b202e] border border-[#32384b] text-[#cfc8b8] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
+                            title="Teclado e controles funcionam juntos"
+                          >
+                            AMBOS (AUTO)
+                          </button>
+                        </div>
+                      </div>
+
+                      {connectedGamepads.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {connectedGamepads.map((gp) => (
+                            <span
+                              key={gp.index}
+                              className="px-2 py-0.5 bg-[#18261e] border border-[#2b4737] font-pixel-ui text-[8px] text-[#9ef0bc]"
+                            >
+                              C{gp.index + 1}: {gp.shortName} (
+                              {gp.family === 'xbox'
+                                ? 'Xbox'
+                                : gp.family === 'playstation'
+                                  ? 'PlayStation'
+                                  : 'Genérico'}
+                              )
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Player Selector Cards (P1..P4) with Color & Current Input Mode */}
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[0, 1, 2, 3].map((idx) => {
+                        const charId = matchSetup.coopCharacters[idx] ?? CHARACTER_LIST[idx].id;
+                        const charMeta = PLAYER_COLORS[charId] ?? PLAYER_COLORS.red;
+                        const mode = settings.playerInputTypes[idx] ?? 'auto';
+                        const port = (settings.gamepadIndices[idx] ?? idx) + 1;
+                        const isSel = selectedConfigPlayer === idx;
+                        const modeLabel =
+                          mode === 'keyboard'
+                            ? 'TECLADO'
+                            : mode === 'gamepad'
+                              ? `CONTR. C${port}`
+                              : `AMBOS · C${port}`;
+
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => {
+                              setListeningKey(null);
+                              setKeyConflictMsg(null);
+                              setListeningGamepad(null);
+                              setGamepadConflictMsg(null);
+                              setSelectedConfigPlayer(idx);
+                            }}
+                            className={`ui-focusable py-1.5 px-2 border-2 flex flex-col items-center gap-0.5 cursor-pointer ${
+                              isSel
+                                ? 'bg-[#23293a] text-white'
+                                : 'bg-[#12151e] border-[#2c3345] text-[#9fa6b8] hover:text-white'
+                            }`}
+                            style={{
+                              borderColor: isSel ? charMeta.uiHex : undefined,
+                            }}
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className="inline-block w-2.5 h-2.5 border border-black/40"
+                                style={{ backgroundColor: charMeta.uiHex }}
+                              />
+                              <span className="font-pixel-display text-[9px]">P{idx + 1}</span>
+                            </div>
+                            <span className="font-pixel-ui text-[8px] opacity-85 truncate max-w-full">
+                              {modeLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Selected Player Device & Port + Sub-tab Switch (Teclado / Controle) */}
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="flex flex-col gap-1">
+                          <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                            DISPOSITIVO DO P{selectedConfigPlayer + 1}
+                          </span>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(
+                              [
+                                { id: 'auto', label: 'AMBOS' },
+                                { id: 'keyboard', label: 'TECLADO' },
+                                { id: 'gamepad', label: 'CONTROLE' },
+                              ] as Array<{ id: PlayerInputMode; label: string }>
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  setSettings((prev) => {
+                                    const next = [...prev.playerInputTypes];
+                                    next[selectedConfigPlayer] = opt.id;
+                                    return { ...prev, playerInputTypes: next };
+                                  });
+                                  if (opt.id === 'keyboard') setControlsSubTab('keyboard');
+                                  if (opt.id === 'gamepad') setControlsSubTab('gamepad');
+                                }}
+                                className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                                  (settings.playerInputTypes[selectedConfigPlayer] ?? 'auto') === opt.id
+                                    ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                    : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                            PORTA DO CONTROLE P{selectedConfigPlayer + 1}
+                          </span>
+                          <div className="grid grid-cols-4 gap-1">
+                            {[0, 1, 2, 3].map((slot) => {
+                              const assigned =
+                                (settings.gamepadIndices[selectedConfigPlayer] ?? selectedConfigPlayer) ===
+                                slot;
+                              const isOnline = connectedGamepads.some((g) => g.index === slot);
+                              return (
+                                <button
+                                  key={slot}
+                                  type="button"
+                                  onClick={() =>
+                                    setSettings((prev) => {
+                                      const next = [...prev.gamepadIndices];
+                                      next[selectedConfigPlayer] = slot;
+                                      return { ...prev, gamepadIndices: next };
+                                    })
+                                  }
+                                  className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                                    assigned
+                                      ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                                      : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                  }`}
+                                >
+                                  C{slot + 1}
+                                  {isOnline ? '●' : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Sub-tabs: Remapear Teclado vs Remapear Controle */}
+                      <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[#222838]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setListeningGamepad(null);
+                            setGamepadConflictMsg(null);
+                            setControlsSubTab('keyboard');
+                          }}
+                          className={`ui-focusable py-1.5 font-pixel-display text-[9px] border cursor-pointer ${
+                            controlsSubTab === 'keyboard'
+                              ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
+                              : 'bg-[#161a24] border-[#2d3346] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          TECLAS (TECLADO)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setListeningKey(null);
+                            setKeyConflictMsg(null);
+                            setControlsSubTab('gamepad');
+                          }}
+                          className={`ui-focusable py-1.5 font-pixel-display text-[9px] border cursor-pointer ${
+                            controlsSubTab === 'gamepad'
+                              ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
+                              : 'bg-[#161a24] border-[#2d3346] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          BOTÕES (CONTROLE)
+                        </button>
+                      </div>
+
+                      {/* SUB-TAB A: KEYBOARD REMAPPING + READ-ONLY KEYBOARD DIAGRAM */}
+                      {controlsSubTab === 'keyboard' && (
+                        <div className="flex flex-col gap-2">
+                          <div className="flex items-center justify-between">
+                            <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                              CLIQUE PARA REMAPEAR P{selectedConfigPlayer + 1} (SEM TECLAS REPETIDAS)
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 sm:grid-cols-9 gap-1.5">
+                            {KEY_ACTION_LABELS.map(({ field, label }) => {
+                              const isListening =
+                                listeningKey?.playerIndex === selectedConfigPlayer &&
+                                listeningKey?.field === field;
+                              const code = activePlayerKeys[field];
+                              return (
+                                <button
+                                  key={field}
+                                  type="button"
+                                  onClick={() => {
+                                    setListeningGamepad(null);
+                                    setGamepadConflictMsg(null);
+                                    setKeyConflictMsg(null);
+                                    setListeningKey({ playerIndex: selectedConfigPlayer, field });
+                                  }}
+                                  className={`ui-focusable py-2 px-1 flex flex-col items-center gap-1 border-2 cursor-pointer ${
+                                    isListening
+                                      ? 'bg-[#d9531e] border-[#ffd480] text-white'
+                                      : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
+                                  }`}
+                                >
+                                  <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate max-w-full">
+                                    {label}
+                                  </span>
+                                  <span className="font-pixel-display text-[8px] leading-none truncate max-w-full">
+                                    {isListening ? '...' : formatKeyCode(code)}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {listeningKey && (
+                            <p className="font-pixel-ui text-[10px] text-[#ffcf70] text-center">
+                              Pressione uma tecla livre no teclado (ESC cancela)
+                            </p>
+                          )}
+                          {keyConflictMsg && (
+                            <p className="font-pixel-ui text-[10px] text-[#ff7070] text-center">
+                              {keyConflictMsg}
+                            </p>
+                          )}
+
+                          <KeyboardDiagram
+                            playerKeys={settings.playerKeys}
+                            selectedPlayer={selectedConfigPlayer}
+                            playerColors={matchSetup.coopCharacters}
+                          />
+                        </div>
+                      )}
+
+                      {/* SUB-TAB B: GAMEPAD REMAPPING + READ-ONLY CONTROLLER DIAGRAM */}
+                      {controlsSubTab === 'gamepad' && (
+                        <div className="flex flex-col gap-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="flex flex-col gap-1">
+                              <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                                PADRÃO DE ÍCONES
+                              </span>
+                              <div className="grid grid-cols-4 gap-1">
+                                {(
+                                  [
+                                    { id: 'auto', label: 'AUTO' },
+                                    { id: 'xbox', label: 'XBOX' },
+                                    { id: 'playstation', label: 'PS' },
+                                    { id: 'generic', label: 'GEN' },
+                                  ] as Array<{ id: GamepadProfile; label: string }>
+                                ).map((prof) => (
+                                  <button
+                                    key={prof.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setSettings((prev) => ({ ...prev, gamepadProfile: prof.id }))
+                                    }
+                                    className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                                      settings.gamepadProfile === prof.id
+                                        ? 'bg-[#262c3d] border-[#ffcf70] text-white'
+                                        : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                    }`}
+                                  >
+                                    {prof.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col gap-1">
+                              <div className="flex items-center justify-between">
+                                <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                                  ZONA MORTA ANALÓGICO
+                                </span>
+                                <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                                  {Math.round((settings.gamepadDeadzone ?? 0.2) * 100)}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={8}
+                                max={42}
+                                value={Math.round((settings.gamepadDeadzone ?? 0.2) * 100)}
+                                onChange={(e) =>
+                                  setSettings((prev) => ({
+                                    ...prev,
+                                    gamepadDeadzone: Number(e.target.value) / 100,
+                                  }))
+                                }
+                                className="ui-focusable w-full accent-[#d9531e] cursor-pointer"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                            {GAMEPAD_ACTION_FIELDS.map(({ field, label }) => {
+                              const gpSlot =
+                                settings.gamepadIndices[selectedConfigPlayer] ?? selectedConfigPlayer;
+                              const gpInfo =
+                                connectedGamepads.find((g) => g.index === gpSlot) ??
+                                connectedGamepads[0];
+                              const activeFamily = gpInfo?.family ?? 'xbox';
+                              const gpBindings =
+                                settings.gamepadBindings[selectedConfigPlayer] ??
+                                settings.gamepadBindings[0];
+                              const btnIdx = gpBindings?.[field] ?? 0;
+                              const isListeningGp =
+                                listeningGamepad?.playerIndex === selectedConfigPlayer &&
+                                listeningGamepad?.field === field;
+
+                              return (
+                                <button
+                                  key={field}
+                                  type="button"
+                                  onClick={() => {
+                                    setListeningKey(null);
+                                    setKeyConflictMsg(null);
+                                    setGamepadConflictMsg(null);
+                                    setListeningGamepad({
+                                      playerIndex: selectedConfigPlayer,
+                                      field,
+                                    });
+                                  }}
+                                  className={`ui-focusable py-1.5 px-1 flex flex-col items-center gap-0.5 border cursor-pointer ${
+                                    isListeningGp
+                                      ? 'bg-[#d9531e] border-[#ffd480] text-white'
+                                      : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
+                                  }`}
+                                >
+                                  <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate max-w-full">
+                                    {label}
+                                  </span>
+                                  <span className="font-pixel-display text-[9px] leading-none truncate max-w-full">
+                                    {isListeningGp
+                                      ? '...'
+                                      : getGamepadButtonLabel(
+                                          btnIdx,
+                                          activeFamily,
+                                          settings.gamepadProfile
+                                        )}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {listeningGamepad && (
+                            <p className="font-pixel-ui text-[9px] text-[#ffcf70] text-center">
+                              Pressione um botão no controle (ESC cancela)
+                            </p>
+                          )}
+                          {gamepadConflictMsg && (
+                            <p className="font-pixel-ui text-[9px] text-[#ff7070] text-center">
+                              {gamepadConflictMsg}
+                            </p>
+                          )}
+
+                          {(() => {
+                            const gpSlot =
+                              settings.gamepadIndices[selectedConfigPlayer] ?? selectedConfigPlayer;
+                            const gpInfo =
+                              connectedGamepads.find((g) => g.index === gpSlot) ??
+                              connectedGamepads[0];
+                            const activeFamily = gpInfo?.family ?? 'xbox';
+                            const gpBindings =
+                              settings.gamepadBindings[selectedConfigPlayer] ??
+                              settings.gamepadBindings[0];
+                            const charId =
+                              matchSetup.coopCharacters[selectedConfigPlayer] ??
+                              CHARACTER_LIST[selectedConfigPlayer]?.id ??
+                              'red';
+                            return (
+                              <ControllerDiagram
+                                bindings={gpBindings}
+                                selectedPlayer={selectedConfigPlayer}
+                                playerColorId={charId}
+                                family={activeFamily}
+                                profile={settings.gamepadProfile}
+                              />
+                            );
+                          })()}
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
 
+              {/* Footer Done Button */}
               <button
                 type="button"
                 data-default-focus="true"
                 onClick={() => {
                   setListeningKey(null);
+                  setKeyConflictMsg(null);
+                  setListeningGamepad(null);
+                  setGamepadConflictMsg(null);
                   setShowSettings(false);
                 }}
-                className="ui-focusable mt-1 w-full py-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
+                className="ui-focusable shrink-0 w-full py-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
               >
                 PRONTO
               </button>
@@ -2208,106 +3144,185 @@ export default function App() {
           </div>
         )}
 
-        {/* Round Clear (06:00) & Delayed Slide-Up Game Over Screen */}
+        {/* Round Clear (06:00) & Delayed Slide-Up Game Over Screen — Visual Summary for Solo & Multiplayer */}
         {showEndOverlay && (
           <div
             data-nav-scope="active"
             className="animate-darken-backdrop absolute inset-0 flex items-center justify-center px-4 py-4 z-30 overflow-y-auto"
           >
-            <div className="animate-slide-up bg-[#181c26] px-6 sm:px-8 py-6 pixel-box flex flex-col items-center text-center w-full max-w-[540px] max-h-[92vh] overflow-y-auto">
-              {hud.status === 'ROUND_CLEAR' ? (
-                <>
-                  <h2 className="font-pixel-display text-[20px] text-[#ffd466]">
-                    06:00 · AMANHECEU!
-                  </h2>
-                  <p className="mt-2 font-pixel-ui text-[13px] text-[#ded6c3]">
-                    {isCoop ? 'O grupo sobreviveu à noite' : 'Você sobreviveu à noite'}
-                  </p>
-                </>
-              ) : (
-                <>
-                  <h2 className="font-pixel-display text-[18px] text-[#e05248]">FIM DE JOGO</h2>
-                  <p className="mt-2 font-pixel-ui text-[13px] text-[#ded6c3]">
-                    {hud.gameOverReason === 'darkness'
-                      ? `A escuridão venceu às ${hud.clockText}`
-                      : `Caiu às ${hud.clockText}`}
-                  </p>
-                </>
-              )}
+            <div className="animate-slide-up bg-[#181c26] px-6 sm:px-9 py-6 sm:py-7 pixel-box flex flex-col items-center text-center w-full max-w-[660px] max-h-[93vh] overflow-y-auto">
+              {/* Visual Hero Header */}
+              <div className="flex flex-col items-center gap-2">
+                <div
+                  className={`p-3 border-2 ${
+                    hud.status === 'ROUND_CLEAR'
+                      ? 'bg-[#2b2010] border-[#ffcf70] shadow-[0_0_24px_rgba(255,207,112,0.28)]'
+                      : 'bg-[#291215] border-[#e05248] shadow-[0_0_24px_rgba(224,82,72,0.28)]'
+                  }`}
+                >
+                  {hud.status === 'ROUND_CLEAR' ? (
+                    <PixelFlame level={6} size={34} />
+                  ) : (
+                    <PixelSkullIcon size={34} />
+                  )}
+                </div>
 
-              <div className="mt-2 font-pixel-ui text-[11px] text-[#9fa6b8]">
-                {hud.kills} zumbis · {hud.itemsCollected} itens · {hud.completedHordes} hordas
+                {hud.status === 'ROUND_CLEAR' ? (
+                  <>
+                    <h2 className="font-pixel-display text-[22px] sm:text-[26px] text-[#ffd466] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)]">
+                      06:00 · AMANHECEU!
+                    </h2>
+                    <p className="font-pixel-ui text-[14px] sm:text-[15px] text-[#ded6c3]">
+                      {isCoop ? 'O grupo sobreviveu até o amanhecer!' : 'Você sobreviveu até o amanhecer!'}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h2 className="font-pixel-display text-[22px] sm:text-[26px] text-[#e05248] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)]">
+                      FIM DE JOGO
+                    </h2>
+                    <p className="font-pixel-ui text-[14px] sm:text-[15px] text-[#ded6c3]">
+                      {hud.gameOverReason === 'darkness'
+                        ? `A escuridão venceu às ${hud.clockText}`
+                        : `Caiu às ${hud.clockText}`}
+                    </p>
+                  </>
+                )}
               </div>
 
-              {/* Active Map Seed + Copy Button */}
-              {hud.activeSeed && (
-                <div className="mt-3 w-full max-w-[340px] bg-[#12151e] border border-[#2a3040] px-3 py-2 flex items-center justify-between gap-2">
-                  <span className="font-pixel-ui text-[10px] text-[#ded6c3] truncate">
-                    SEED: <span className="text-[#ffcf70]">{hud.activeSeed}</span>
+              {/* 4 Big Visual Match Stat Tiles */}
+              <div className="mt-4 w-full grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2.5 flex flex-col items-center gap-1">
+                  <PixelSkullIcon size={20} />
+                  <span className="font-pixel-display text-[16px] sm:text-[18px] text-[#f5efe0]">
+                    {hud.kills}
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleCopyDeathSeed}
-                    className={`ui-focusable px-2.5 py-1 border font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1 shrink-0 ${
-                      seedCopied
-                        ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                        : 'bg-[#1c2230] border-[#3a435c] text-[#ded6c3] hover:text-white'
-                    }`}
-                  >
-                    <PixelCopyIcon size={11} />
-                    <span>{seedCopied ? 'COPIADA!' : 'COPIAR'}</span>
-                  </button>
+                  <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">ZUMBIS</span>
                 </div>
-              )}
+                <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2.5 flex flex-col items-center gap-1">
+                  <PixelLogIcon size={22} />
+                  <span className="font-pixel-display text-[16px] sm:text-[18px] text-[#f2d08a]">
+                    {hud.itemsCollected}
+                  </span>
+                  <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">ITENS</span>
+                </div>
+                <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2.5 flex flex-col items-center gap-1">
+                  <PixelFlame level={5} size={20} />
+                  <span className="font-pixel-display text-[16px] sm:text-[18px] text-[#ffaa33]">
+                    {hud.completedHordes}
+                  </span>
+                  <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">HORDAS</span>
+                </div>
+                <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2.5 flex flex-col items-center gap-1">
+                  <PixelTorchIcon size={15} />
+                  <span className="font-pixel-display text-[16px] sm:text-[18px] text-[#7ce0ff]">
+                    {hud.clockText}
+                  </span>
+                  <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">HORÁRIO</span>
+                </div>
+              </div>
 
-              {/* Co-op Individual Scoreboard & Awards (Pixel Icons Only — Zero Emojis) */}
+              {/* Solo Player Visual Card */}
+              {hud.lastMatchSummary && !isCoop && hud.lastMatchSummary.players[0] && (() => {
+                const soloPl = hud.lastMatchSummary.players[0];
+                const theme = PLAYER_COLORS[soloPl.colorId] ?? PLAYER_COLORS.red;
+                return (
+                  <div className="mt-3.5 w-full bg-[#12151e] border-2 border-[#2e3548] px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="bg-[#181c26] border-2 border-[#2a3040] p-1">
+                        <CharacterPortrait colorId={soloPl.colorId} />
+                      </div>
+                      <div className="flex flex-col items-start text-left gap-0.5">
+                        <span
+                          className="font-pixel-display text-[13px]"
+                          style={{ color: theme.uiHex }}
+                        >
+                          {theme.name}
+                        </span>
+                        <span className="font-pixel-ui text-[11px] text-[#9fa6b8]">
+                          {theme.archetype}
+                        </span>
+                        <span className="font-pixel-display text-[15px] text-[#ffd466] mt-0.5">
+                          {soloPl.score} PTS
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-4 font-pixel-ui text-[12px]">
+                      <div className="flex flex-col items-center gap-1">
+                        <PixelLogIcon size={18} />
+                        <span className="text-[#f2d08a]">{soloPl.fuelDelivered} lenha</span>
+                      </div>
+                      <div className="flex flex-col items-center gap-1">
+                        <PixelEmberIcon size={16} />
+                        <span className="text-[#ffae42]">{soloPl.rekindles} reac.</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Co-op Individual Scoreboard & Awards with Portraits and Bigger Icons */}
               {hud.lastMatchSummary && isCoop && (
                 <div className="mt-4 w-full flex flex-col gap-3 text-left">
-                  <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1.5">
-                    <span className="font-pixel-ui text-[10px] text-[#ffcf70]">PLACAR CO-OP</span>
+                  <div className="bg-[#12151e] border-2 border-[#2a3040] p-3 flex flex-col gap-2">
+                    <span className="font-pixel-display text-[11px] text-[#ffcf70]">PLACAR CO-OP</span>
                     {[...hud.lastMatchSummary.players]
                       .sort((a, b) => b.score - a.score)
-                      .map((pl) => {
+                      .map((pl, rankIdx) => {
                         const theme = PLAYER_COLORS[pl.colorId] ?? PLAYER_COLORS.red;
                         return (
                           <div
                             key={pl.id}
-                            className="flex items-center justify-between gap-2 font-pixel-ui text-[10px] border-b border-[#1d2230] last:border-b-0 pb-1 last:pb-0"
+                            className="bg-[#181c26] border border-[#2a3040] px-3 py-2 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap"
                           >
-                            <span
-                              style={{ color: theme.uiHex }}
-                              className="font-pixel-display text-[9px]"
-                            >
-                              P{pl.id}
-                            </span>
-                            <span className="text-[#9fa6b8] flex items-center gap-2">
-                              <span className="inline-flex items-center gap-1">
-                                <PixelSkullIcon />
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="font-pixel-display text-[11px] text-[#9fa6b8] w-6">
+                                #{rankIdx + 1}
+                              </span>
+                              <div className="w-9 h-10 overflow-hidden bg-[#12151e] border border-[#2e3548] flex items-center justify-center shrink-0">
+                                <div className="scale-[0.58] origin-center">
+                                  <CharacterPortrait colorId={pl.colorId} />
+                                </div>
+                              </div>
+                              <div className="flex flex-col">
+                                <span
+                                  style={{ color: theme.uiHex }}
+                                  className="font-pixel-display text-[11px]"
+                                >
+                                  P{pl.id} · {theme.name}
+                                </span>
+                                <span className="font-pixel-display text-[12px] text-[#ffd466]">
+                                  {pl.score} PTS
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-3.5 font-pixel-ui text-[12px] text-[#ded6c3]">
+                              <span className="inline-flex items-center gap-1.5" title="Zumbis eliminados">
+                                <PixelSkullIcon size={16} />
                                 {pl.kills}
                               </span>
-                              <span className="inline-flex items-center gap-1">
-                                <PixelLogIcon small />
+                              <span className="inline-flex items-center gap-1.5" title="Lenha entregue">
+                                <PixelLogIcon size={18} />
                                 {pl.fuelDelivered}
                               </span>
-                              <span className="inline-flex items-center gap-1">
-                                <PixelHeart small filled />
+                              <span className="inline-flex items-center gap-1.5" title="Aliados revividos">
+                                <PixelHeart size={16} filled />
                                 {pl.revives}
                               </span>
-                            </span>
-                            <span className="text-[#ffd466] font-pixel-display text-[9px]">
-                              {pl.score} PTS
-                            </span>
+                            </div>
                           </div>
                         );
                       })}
                   </div>
 
                   {hud.lastMatchSummary.awards.length > 0 && (
-                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1.5">
-                      <span className="font-pixel-ui text-[10px] text-[#ffcf70]">
+                    <div className="bg-[#12151e] border-2 border-[#2a3040] p-3 flex flex-col gap-2">
+                      <span className="font-pixel-display text-[11px] text-[#ffcf70]">
                         PREMIAÇÕES DA PARTIDA
                       </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {hud.lastMatchSummary.awards.map((aw) => {
                           const pInfo = hud.lastMatchSummary?.players.find(
                             (p) => p.id === aw.playerId
@@ -2316,18 +3331,18 @@ export default function App() {
                           return (
                             <div
                               key={aw.id}
-                              className="bg-[#181c26] border border-[#2c3345] px-2 py-1 flex items-center justify-between gap-2"
+                              className="bg-[#181c26] border border-[#2c3345] px-3 py-2 flex items-center justify-between gap-2"
                             >
                               <div className="flex flex-col">
-                                <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                                <span className="font-pixel-display text-[10px] text-[#ffcf70]">
                                   {aw.label}
                                 </span>
-                                <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">
+                                <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">
                                   {aw.detail}
                                 </span>
                               </div>
                               <span
-                                className="font-pixel-display text-[9px]"
+                                className="font-pixel-display text-[11px] shrink-0"
                                 style={{ color: theme.uiHex }}
                               >
                                 P{aw.playerId}
@@ -2341,19 +3356,40 @@ export default function App() {
                 </div>
               )}
 
-              <div className="mt-5 flex flex-col gap-2.5 w-full max-w-[260px]">
+              {/* Active Map Seed + Copy Button */}
+              {hud.activeSeed && (
+                <div className="mt-3.5 w-full max-w-[380px] bg-[#12151e] border border-[#2a3040] px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="font-pixel-ui text-[11px] text-[#ded6c3] truncate">
+                    SEED: <span className="text-[#ffcf70]">{hud.activeSeed}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyDeathSeed}
+                    className={`ui-focusable px-3 py-1.5 border font-pixel-ui text-[10px] cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                      seedCopied
+                        ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                        : 'bg-[#1c2230] border-[#3a435c] text-[#ded6c3] hover:text-white'
+                    }`}
+                  >
+                    <PixelCopyIcon size={12} />
+                    <span>{seedCopied ? 'COPIADA!' : 'COPIAR'}</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="mt-5 flex flex-col sm:flex-row gap-3 w-full max-w-[420px]">
                 <button
                   type="button"
                   data-default-focus="true"
                   onClick={() => engineRef.current?.restartCurrentMode()}
-                  className="ui-focusable px-7 py-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
+                  className="ui-focusable flex-1 px-6 py-3.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[13px] pixel-btn cursor-pointer whitespace-nowrap"
                 >
                   JOGAR NOVAMENTE
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.returnToTitle()}
-                  className="ui-focusable px-6 py-2 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-ui text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+                  className="ui-focusable flex-1 px-6 py-3 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-display text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
                 >
                   MENU INICIAL
                 </button>

@@ -12,6 +12,13 @@ class SoundEngine {
   private interactionBound = false;
   private boundHandler: (() => void) | null = null;
 
+  constructor() {
+    if (typeof window !== 'undefined') {
+      // Begin preloading title music immediately at module startup before React mounts
+      this.ensureTitleAudio();
+    }
+  }
+
   private ensureContext(): AudioContext | null {
     if (this.muted || this.sfxVolume <= 0.001) return null;
     if (!this.ctx && typeof window !== 'undefined') {
@@ -63,6 +70,12 @@ class SoundEngine {
       const el = new Audio(TITLE_MUSIC_SRC);
       el.loop = true;
       el.preload = 'auto';
+      el.addEventListener('canplay', () => {
+        if (this.titleMusicWanted && el.paused) {
+          this.tryPlayTitleAudio();
+        }
+      });
+      el.load();
       this.titleAudio = el;
     }
     return this.titleAudio;
@@ -76,7 +89,7 @@ class SoundEngine {
 
   private unbindGestureUnlock() {
     if (!this.interactionBound || !this.boundHandler || typeof window === 'undefined') return;
-    const events = ['click', 'pointerup', 'mousedown', 'keydown', 'touchend'] as const;
+    const events = ['pointerdown', 'touchstart', 'keydown', 'click', 'pointerup', 'mousedown', 'touchend'] as const;
     for (const ev of events) {
       window.removeEventListener(ev, this.boundHandler, true);
     }
@@ -96,7 +109,7 @@ class SoundEngine {
       }
     };
     this.boundHandler = tryStart;
-    const events = ['click', 'pointerup', 'mousedown', 'keydown', 'touchend'] as const;
+    const events = ['pointerdown', 'touchstart', 'keydown', 'click', 'pointerup', 'mousedown', 'touchend'] as const;
     for (const ev of events) {
       window.addEventListener(ev, tryStart, { capture: true, passive: true });
     }

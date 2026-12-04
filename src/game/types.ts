@@ -110,6 +110,20 @@ export interface PlayerKeybinds {
   dropItem: string;
 }
 
+export type HudDisplayMode = 'minimal' | 'full' | 'clean';
+export type PlayerInputMode = 'auto' | 'keyboard' | 'gamepad';
+export type GamepadFamily = 'xbox' | 'playstation' | 'generic';
+export type GamepadProfile = 'auto' | GamepadFamily;
+
+export interface GamepadBindings {
+  shoot: number;
+  action: number;
+  useEmber: number;
+  useTorch: number;
+  dropItem: number;
+  pause: number;
+}
+
 export interface GameSettings {
   aimMode: AimMode;
   fullscreen: boolean;
@@ -119,12 +133,16 @@ export interface GameSettings {
   screenShake: boolean;
   showFps: boolean;
   showFullHud: boolean;
+  hudDisplayMode: HudDisplayMode;
   pixelOutline: boolean; // prepared option
   vsync: boolean; // prepared option
-  vibration: boolean; // prepared option
+  vibration: boolean;
   playerKeys: PlayerKeybinds[]; // P1..P4 keybinds
-  playerInputTypes: Array<'keyboard' | 'gamepad'>; // P1..P4 input device type
+  playerInputTypes: PlayerInputMode[]; // P1..P4 input device type
   gamepadIndices: number[]; // P1..P4 connected gamepad index
+  gamepadBindings: GamepadBindings[]; // P1..P4 gamepad button mappings
+  gamepadProfile: GamepadProfile;
+  gamepadDeadzone: number;
 }
 
 export interface MatchSetupConfig {
@@ -291,6 +309,22 @@ export interface Particle {
   kind: ParticleKind;
 }
 
+export type BonePieceKind = 'skull' | 'thorax' | 'arm' | 'leg' | 'splinter';
+
+export interface BoneDebris {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rot: number;
+  vrot: number;
+  kind: BonePieceKind;
+  life: number;
+  maxLife: number;
+}
+
 export type ObstacleKind = 'pine' | 'rock' | 'stump' | 'bush';
 
 export interface Obstacle {
@@ -303,6 +337,8 @@ export interface Obstacle {
   shakeTimer?: number;
 }
 
+export type FloatingIconKind = DropKind | 'fire';
+
 export interface FloatingText {
   x: number;
   y: number;
@@ -310,6 +346,7 @@ export interface FloatingText {
   color: string;
   life: number;
   maxLife: number;
+  icon?: FloatingIconKind;
 }
 
 export interface HudPlayerState {
@@ -341,6 +378,7 @@ export interface HudSnapshot {
   darknessSecondsLeft: number | null;
   hasWoodpile: boolean;
   woodpileFuel: number;
+  woodpileMaxFuel: number;
   gameOverReason: 'fallen' | 'darkness' | null;
   showGameOverOverlay: boolean;
   clockText: string;

@@ -1,4 +1,5 @@
 import { soundEngine } from './audio';
+import { NormalizedGamepadState, readNormalizedGamepad, triggerGamepadRumble } from './gamepad';
 import {
   generateRandomSeed,
   getDefaultMatchSetup,
@@ -8,11 +9,13 @@ import {
 } from './settings';
 import {
   buildGroundCanvas,
+  drawBoneDebris,
   drawBullet,
   drawCampfire,
   drawCampfireFeedBar,
   drawCrosshair,
   drawDropItem,
+  drawFloatingIcon,
   drawLightPulses,
   drawObstacle,
   drawParticle,
@@ -25,6 +28,8 @@ import { recordMatchData } from './storage';
 import {
   ArenaPreset,
   ArenaPresetLayout,
+  BoneDebris,
+  BonePieceKind,
   Bullet,
   DropItem,
   DropKind,
@@ -65,7 +70,8 @@ const MAX_BRANCHES = 3;
 
 const TREE_CHOP_DURATION = 2.5;
 const CHOP_HIT_INTERVAL = 0.5;
-const TRUNK_SPEED_PENALTY = 0.7;
+const TRUNK_SPEED_PENALTY = 0.23; // ~40.5 px/s: slightly slower than a 44-74 px/s zombie
+const RESCUE_CARRY_SPEED_FACTOR = 0.7;
 
 const EMBER_PULSE_RADIUS = 240;
 const EMBER_BURN_DURATION = 3.0;
@@ -73,7 +79,7 @@ const EMBER_REPEL_DURATION = 4.0;
 const BLUE_FLAME_DURATION = 15.0;
 
 const TORCH_DURATION = 45.0;
-const TORCH_LIGHT_RADIUS = 60;
+const TORCH_LIGHT_RADIUS = 120; // Increased by +60px from 60px
 const LIT_FIRE_PLAYER_RADIUS = 44;
 const DARK_UNLIT_PLAYER_RADIUS = 28;
 const AUTO_TORCH_DELAY = 0.7;
@@ -143,9 +149,23 @@ function createSeededRng(seed: number) {
   };
 }
 
+function getCardinalSpawnsAround(
+  cx: number,
+  cy: number,
+  dist = 64
+): Array<{ id: number; x: number; y: number }> {
+  return [
+    { id: 1, x: cx, y: cy - dist }, // Norte
+    { id: 2, x: cx, y: cy + dist }, // Sul
+    { id: 3, x: cx + dist, y: cy }, // Este
+    { id: 4, x: cx - dist, y: cy }, // Oeste
+  ];
+}
+
 interface EditorSnapshot {
   campfire: { x: number; y: number };
-  woodpile: { x: number; y: number } | null;
+  woodpiles: Array<{ x: number; y: number }>;
+  woodpile?: { x: number; y: number } | null;
   playerSpawns: Array<{ id: number; x: number; y: number }>;
   zombieSpawns: Array<{ x: number; y: number }>;
   gnawers: Array<{ x: number; y: number }>;
@@ -171,6 +191,7 @@ export class GameEngine {
   private bullets: Bullet[] = [];
   private items: DropItem[] = [];
   private particles: Particle[] = [];
+  private boneDebris: BoneDebris[] = [];
   private obstacles: Obstacle[] = [];
   private floatingTexts: FloatingText[] = [];
   private lightPulses: LightPulse[] = [];
@@ -185,7 +206,7 @@ export class GameEngine {
   private dawnFactor = 0;
 
   private fireFuel = MAX_FIRE_FUEL;
-  private woodpileFuel = 0;
+  private matchWoodpiles: Array<{ x: number; y: number; fuel: number }> = [];
   private blueFlameTimer = 0;
   private extinguishedTimer = 0;
   private darknessDefeatTimer = 0;
@@ -222,10 +243,11 @@ export class GameEngine {
 
   // Level Editor / Map Layout State
   public editorCampfire = { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 };
-  public editorWoodpile: { x: number; y: number } | null = null;
-  public editorPlayerSpawns: Array<{ id: number; x: number; y: number }> = [
-    { id: 1, x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 + 60 },
-  ];
+  public editorWoodpiles: Array<{ x: number; y: number }> = [{ x: ARENA_WIDTH / 2 + 54, y: ARENA_HEIGHT / 2 - 48 }];
+  public editorPlayerSpawns: Array<{ id: number; x: number; y: number }> = getCardinalSpawnsAround(
+    ARENA_WIDTH / 2,
+    ARENA_HEIGHT / 2
+  );
   public editorZombieSpawns: Array<{ x: number; y: number }> = [];
   public editorGnawers: Array<{ x: number; y: number }> = [];
   public editorObstacles: Obstacle[] = [];
@@ -246,6 +268,8 @@ export class GameEngine {
   // Input state
   private keys = new Set<string>();
   private prevActionDown = new Map<number, boolean>();
+  private prevGamepadButtons = new Map<number, boolean[]>();
+  private activeGamepadStates: Array<NormalizedGamepadState | null> = [null, null, null, null];
   private virtualMoveX = 0;
   private virtualMoveY = 0;
   private virtualActionDown = false;
@@ -254,6 +278,8 @@ export class GameEngine {
   public mouseY = ARENA_HEIGHT / 2;
   public mouseDown = false;
   public rightMouseDown = false;
+  public activeEditorTool: EditorTool = 'select';
+  public editorPointerOver = false;
 
   private onHudUpdate: (hud: HudSnapshot) => void;
   private lastHudPush = 0;
@@ -305,10 +331,14 @@ export class GameEngine {
     this.pushHud(true);
   }
 
+  public setMatchSetup(setup: MatchSetupConfig) {
+    this.lastMatchSetup = { ...setup, coopCharacters: [...setup.coopCharacters] };
+  }
+
   private captureEditorSnapshot(): EditorSnapshot {
     return {
       campfire: { ...this.editorCampfire },
-      woodpile: this.editorWoodpile ? { ...this.editorWoodpile } : null,
+      woodpiles: this.editorWoodpiles.map((w) => ({ ...w })),
       playerSpawns: this.editorPlayerSpawns.map((p) => ({ ...p })),
       zombieSpawns: this.editorZombieSpawns.map((z) => ({ ...z })),
       gnawers: this.editorGnawers.map((g) => ({ ...g })),
@@ -321,7 +351,11 @@ export class GameEngine {
 
   private restoreEditorSnapshot(snap: EditorSnapshot) {
     this.editorCampfire = { ...snap.campfire };
-    this.editorWoodpile = snap.woodpile ? { ...snap.woodpile } : null;
+    this.editorWoodpiles = snap.woodpiles
+      ? snap.woodpiles.map((w) => ({ ...w }))
+      : snap.woodpile
+        ? [{ ...snap.woodpile }]
+        : [];
     this.editorPlayerSpawns = snap.playerSpawns.map((p) => ({ ...p }));
     this.editorZombieSpawns = snap.zombieSpawns.map((z) => ({ ...z }));
     this.editorGnawers = snap.gnawers.map((g) => ({ ...g }));
@@ -374,11 +408,15 @@ export class GameEngine {
     this.pushHud(true);
   }
 
+  private getTotalWoodpileFuel(): number {
+    return this.matchWoodpiles.reduce((sum, w) => sum + w.fuel, 0);
+  }
+
   public exportPresetLayout(): ArenaPresetLayout {
     return {
       campfire: { ...this.editorCampfire },
-      woodpiles: this.editorWoodpile ? [this.editorWoodpile] : [],
-      woodpile: this.editorWoodpile ? { ...this.editorWoodpile } : null,
+      woodpiles: this.editorWoodpiles.map((w) => ({ ...w })),
+      woodpile: this.editorWoodpiles[0] ? { ...this.editorWoodpiles[0] } : null,
       playerSpawns: this.editorPlayerSpawns.map((p) => ({ ...p })),
       zombieSpawns: this.editorZombieSpawns.map((z) => ({ ...z })),
       gnawers: this.editorGnawers.map((g) => ({ ...g })),
@@ -398,11 +436,15 @@ export class GameEngine {
     this.activePresetId = preset.id;
     this.activeArenaName = preset.name;
     this.editorCampfire = { x: l.campfire.x * scale, y: l.campfire.y * scale };
-    this.editorWoodpile = l.woodpile ? { x: l.woodpile.x * scale, y: l.woodpile.y * scale } : null;
+    this.editorWoodpiles = Array.isArray(l.woodpiles)
+      ? l.woodpiles.map((w) => ({ x: w.x * scale, y: w.y * scale }))
+      : l.woodpile
+        ? [{ x: l.woodpile.x * scale, y: l.woodpile.y * scale }]
+        : [];
     this.editorPlayerSpawns =
       l.playerSpawns.length > 0
         ? l.playerSpawns.map((p) => ({ id: p.id, x: p.x * scale, y: p.y * scale }))
-        : [{ id: 1, x: this.width / 2, y: this.height / 2 + 60 }];
+        : getCardinalSpawnsAround(this.editorCampfire.x, this.editorCampfire.y);
     this.editorZombieSpawns = (l.zombieSpawns || []).map((z) => ({ x: z.x * scale, y: z.y * scale }));
     this.editorGnawers = (l.gnawers || []).map((g) => ({ x: g.x * scale, y: g.y * scale }));
     this.editorObstacles = (l.obstacles || []).map((o) => ({
@@ -517,13 +559,8 @@ export class GameEngine {
     });
 
     this.editorCampfire = { x: cx, y: cy };
-    this.editorWoodpile = { x: cx + 52, y: cy + 8 };
-    this.editorPlayerSpawns = [
-      { id: 1, x: cx, y: cy + 64 },
-      { id: 2, x: cx - 56, y: cy + 64 },
-      { id: 3, x: cx + 56, y: cy + 64 },
-      { id: 4, x: cx, y: cy + 112 },
-    ];
+    this.editorWoodpiles = [{ x: cx + 54, y: cy - 48 }];
+    this.editorPlayerSpawns = getCardinalSpawnsAround(cx, cy);
     this.editorZombieSpawns = [
       { x: 64, y: 64 },
       { x: this.width - 64, y: 64 },
@@ -534,23 +571,34 @@ export class GameEngine {
     this.editorObstacles = obs;
 
     const proceduralItems: Array<{ kind: DropKind; x: number; y: number }> = [];
-    const desiredItems: Array<{ kind: DropKind; minR: number; maxR: number }> = [
-      { kind: 'branch', minR: 96, maxR: 184 },
-      { kind: 'branch', minR: 108, maxR: 210 },
-      { kind: 'trunk', minR: 210, maxR: 310 },
-      { kind: 'trunk', minR: 220, maxR: 330 },
-      { kind: 'ember', minR: 150, maxR: 240 },
-    ];
-    for (const spec of desiredItems) {
-      for (let attempt = 0; attempt < 25; attempt++) {
-        const ang = rng() * Math.PI * 2;
-        const dist = spec.minR + rng() * (spec.maxR - spec.minR);
-        const ix = Math.max(56, Math.min(this.width - 56, Math.round(cx + Math.cos(ang) * dist)));
-        const iy = Math.max(56, Math.min(this.height - 56, Math.round(cy + Math.sin(ang) * dist)));
-        const blocked = obs.some((o) => Math.hypot(ix - o.x, iy - o.y) < o.radius + 16);
-        if (!blocked) {
-          proceduralItems.push({ kind: spec.kind, x: ix, y: iy });
-          break;
+    if (this.lastMatchSetup.itemGeneration) {
+      const desiredItems: Array<{ kind: DropKind; minR: number; maxR: number }> = [];
+      if (this.lastMatchSetup.spawnBranches) {
+        desiredItems.push(
+          { kind: 'branch', minR: 96, maxR: 184 },
+          { kind: 'branch', minR: 108, maxR: 210 }
+        );
+      }
+      if (this.lastMatchSetup.spawnTrunks) {
+        desiredItems.push(
+          { kind: 'trunk', minR: 210, maxR: 310 },
+          { kind: 'trunk', minR: 220, maxR: 330 }
+        );
+      }
+      if (this.lastMatchSetup.spawnEmbers) {
+        desiredItems.push({ kind: 'ember', minR: 150, maxR: 240 });
+      }
+      for (const spec of desiredItems) {
+        for (let attempt = 0; attempt < 25; attempt++) {
+          const ang = rng() * Math.PI * 2;
+          const dist = spec.minR + rng() * (spec.maxR - spec.minR);
+          const ix = Math.max(56, Math.min(this.width - 56, Math.round(cx + Math.cos(ang) * dist)));
+          const iy = Math.max(56, Math.min(this.height - 56, Math.round(cy + Math.sin(ang) * dist)));
+          const blocked = obs.some((o) => Math.hypot(ix - o.x, iy - o.y) < o.radius + 16);
+          if (!blocked) {
+            proceduralItems.push({ kind: spec.kind, x: ix, y: iy });
+            break;
+          }
         }
       }
     }
@@ -567,8 +615,8 @@ export class GameEngine {
     const cx = this.width / 2;
     const cy = this.height / 2;
     this.editorCampfire = { x: cx, y: cy };
-    this.editorWoodpile = null;
-    this.editorPlayerSpawns = [{ id: 1, x: cx, y: cy + 60 }];
+    this.editorWoodpiles = [];
+    this.editorPlayerSpawns = getCardinalSpawnsAround(cx, cy);
     this.editorZombieSpawns = [];
     this.editorGnawers = [];
     this.editorObstacles = [];
@@ -586,7 +634,7 @@ export class GameEngine {
     if (tool === 'campfire') {
       this.editorCampfire = { x: nx, y: ny };
     } else if (tool === 'woodpile') {
-      this.editorWoodpile = { x: nx, y: ny };
+      this.editorWoodpiles.push({ x: nx, y: ny });
     } else if (tool === 'player') {
       const nextId = this.editorPlayerSpawns.length + 1;
       if (nextId <= 4) {
@@ -618,9 +666,11 @@ export class GameEngine {
   }
 
   public removeEditorEntityAt(x: number, y: number) {
-    if (this.editorWoodpile && Math.hypot(this.editorWoodpile.x - x, this.editorWoodpile.y - y) < 40) {
+    const woodIdx = this.editorWoodpiles.findIndex((w) => Math.hypot(w.x - x, w.y - y) < 40);
+    if (woodIdx >= 0) {
       this.pushEditorUndoSnapshot();
-      this.editorWoodpile = null;
+      this.editorWoodpiles.splice(woodIdx, 1);
+      this.buildArenaFromEditor();
       this.pushHud(true);
       return;
     }
@@ -677,8 +727,11 @@ export class GameEngine {
     if (Math.hypot(this.editorCampfire.x - x, this.editorCampfire.y - y) < 44) {
       return pick('campfire', 0);
     }
-    if (this.editorWoodpile && Math.hypot(this.editorWoodpile.x - x, this.editorWoodpile.y - y) < 40) {
-      return pick('woodpile', 0);
+    for (let i = 0; i < this.editorWoodpiles.length; i++) {
+      const w = this.editorWoodpiles[i];
+      if (Math.hypot(w.x - x, w.y - y) < 40) {
+        return pick('woodpile', i);
+      }
     }
     for (let i = 0; i < this.editorPlayerSpawns.length; i++) {
       const ps = this.editorPlayerSpawns[i];
@@ -726,8 +779,12 @@ export class GameEngine {
         this.lastCampfireBakeTime = now;
         this.buildArenaFromEditor();
       }
-    } else if (this.draggedEntity.type === 'woodpile' && this.editorWoodpile) {
-      this.editorWoodpile = { x: nx, y: ny };
+    } else if (this.draggedEntity.type === 'woodpile') {
+      const w = this.editorWoodpiles[this.draggedEntity.index];
+      if (w) {
+        w.x = nx;
+        w.y = ny;
+      }
     } else if (this.draggedEntity.type === 'player') {
       const ps = this.editorPlayerSpawns[this.draggedEntity.index];
       if (ps) {
@@ -781,6 +838,9 @@ export class GameEngine {
     }
     if (this.editorPlayerSpawns.length === 0) {
       return { valid: false, error: 'O nível precisa ter pelo menos 1 posição de jogador!' };
+    }
+    if (this.editorZombieSpawns.length === 0) {
+      return { valid: false, error: 'O nível precisa ter pelo menos 1 spawn de zumbi!' };
     }
     return { valid: true };
   }
@@ -890,11 +950,12 @@ export class GameEngine {
     this.status = 'PLAYING';
     this.gameOverReason = null;
 
+    const fallbackSpawns = getCardinalSpawnsAround(this.editorCampfire.x, this.editorCampfire.y);
     const list: Player[] = [];
     for (let i = 0; i < playerCount; i++) {
       const charId = characterIds[i] ?? (['red', 'blue', 'green', 'gold'][i] as PlayerColorId);
-      const spawn = this.editorPlayerSpawns[i] ?? this.editorPlayerSpawns[0] ?? { x: this.width / 2, y: this.height / 2 };
-      list.push(this.createPlayerInstance(i + 1, charId, spawn.x + i * 16, spawn.y));
+      const spawn = this.editorPlayerSpawns[i] ?? fallbackSpawns[i] ?? { x: this.editorCampfire.x, y: this.editorCampfire.y - 64 };
+      list.push(this.createPlayerInstance(i + 1, charId, spawn.x, spawn.y));
     }
     this.players = list;
     this.prevActionDown.clear();
@@ -926,6 +987,7 @@ export class GameEngine {
 
     this.bullets = [];
     this.particles = [];
+    this.boneDebris = [];
     this.floatingTexts = [];
     this.lightPulses = [];
 
@@ -941,7 +1003,7 @@ export class GameEngine {
     this.roundElapsed = 0;
     this.dawnFactor = 0;
     this.fireFuel = MAX_FIRE_FUEL;
-    this.woodpileFuel = this.editorWoodpile ? 16 : 0;
+    this.matchWoodpiles = this.editorWoodpiles.map((w) => ({ x: w.x, y: w.y, fuel: 16 }));
     this.blueFlameTimer = 0;
     this.extinguishedTimer = 0;
     this.darknessDefeatTimer = 0;
@@ -1035,11 +1097,11 @@ export class GameEngine {
   }
 
   private createInitialPlayers(chars: PlayerColorId[]): Player[] {
-    const cx = this.width / 2;
-    const cy = this.height / 2;
-    return chars.map((charId, i) =>
-      this.createPlayerInstance(i + 1, charId, cx + (i === 0 ? 0 : i === 1 ? -48 : 48), cy + 60)
-    );
+    const spawns = getCardinalSpawnsAround(this.width / 2, this.height / 2);
+    return chars.map((charId, i) => {
+      const sp = spawns[i] ?? spawns[0];
+      return this.createPlayerInstance(i + 1, charId, sp.x, sp.y);
+    });
   }
 
   public returnToTitle() {
@@ -1159,11 +1221,120 @@ export class GameEngine {
   public clearInputs() {
     this.keys.clear();
     this.prevActionDown.clear();
+    this.prevGamepadButtons.clear();
+    this.activeGamepadStates = [null, null, null, null];
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
     this.virtualActionDown = false;
     this.mouseDown = false;
     this.rightMouseDown = false;
+  }
+
+  private rumblePlayerSlot(slotIdx: number, durationMs: number, weak: number, strong: number) {
+    if (!this.settings.vibration) return;
+    const gpState = this.activeGamepadStates[slotIdx];
+    if (gpState) {
+      triggerGamepadRumble(gpState.index, durationMs, weak, strong);
+    }
+  }
+
+  private pollGamepads() {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) {
+      this.activeGamepadStates = [null, null, null, null];
+      return;
+    }
+    let pads: (Gamepad | null)[] = [];
+    try {
+      pads = Array.from(navigator.getGamepads());
+    } catch {
+      this.activeGamepadStates = [null, null, null, null];
+      return;
+    }
+
+    const isCoop = this.isCoopSession();
+    const deadzone = this.settings.gamepadDeadzone ?? 0.2;
+    const profile = this.settings.gamepadProfile ?? 'auto';
+    const activeSlotCount = this.status === 'PLAYING' ? Math.max(1, this.players.length) : 4;
+
+    // Resolve physical gamepad index per player slot:
+    // 1. Honor explicit connected ports for non-keyboard slots without duplicating a pad.
+    // 2. Any remaining non-keyboard slot falls back to the first unclaimed connected pad
+    //    (so P1=Keyboard + P2=Controller works immediately even if only 1 controller is plugged in).
+    const resolvedPadBySlot: Array<Gamepad | null> = [null, null, null, null];
+    const claimedPadIndices = new Set<number>();
+
+    for (let i = 0; i < activeSlotCount; i++) {
+      const inputType = this.settings.playerInputTypes[i] ?? 'auto';
+      if (inputType === 'keyboard') continue;
+      const assignedIdx = this.settings.gamepadIndices[i] ?? i;
+      const candidate = pads[assignedIdx] ?? null;
+      if (candidate && candidate.connected && !claimedPadIndices.has(candidate.index)) {
+        resolvedPadBySlot[i] = candidate;
+        claimedPadIndices.add(candidate.index);
+      }
+    }
+
+    for (let i = 0; i < activeSlotCount; i++) {
+      const inputType = this.settings.playerInputTypes[i] ?? 'auto';
+      if (inputType === 'keyboard' || resolvedPadBySlot[i]) continue;
+      if (!isCoop && i > 0) continue;
+      const unclaimed = pads.find((pad) => Boolean(pad && pad.connected && !claimedPadIndices.has(pad.index))) ?? null;
+      if (unclaimed) {
+        resolvedPadBySlot[i] = unclaimed;
+        claimedPadIndices.add(unclaimed.index);
+      }
+    }
+
+    for (let i = 0; i < 4; i++) {
+      const inputType = this.settings.playerInputTypes[i] ?? 'auto';
+      if (inputType === 'keyboard') {
+        this.activeGamepadStates[i] = null;
+        this.prevGamepadButtons.delete(i);
+        continue;
+      }
+
+      const gp = resolvedPadBySlot[i] ?? null;
+
+      if (!gp || !gp.connected) {
+        this.activeGamepadStates[i] = null;
+        this.prevGamepadButtons.delete(i);
+        continue;
+      }
+
+      const state = readNormalizedGamepad(gp, deadzone, profile);
+      this.activeGamepadStates[i] = state;
+
+      const prevBtns = this.prevGamepadButtons.get(i) ?? [];
+      const gpBind = this.settings.gamepadBindings[i] ?? this.settings.gamepadBindings[0];
+
+      if (gpBind) {
+        const justPressed = (btnIdx: number) =>
+          Boolean(state.buttons[btnIdx]) && !Boolean(prevBtns[btnIdx]);
+
+        if (this.status === 'PLAYING' && justPressed(gpBind.pause)) {
+          this.prevGamepadButtons.set(i, [...state.buttons]);
+          this.togglePause();
+          return;
+        }
+
+        if (this.status === 'PLAYING') {
+          const p = this.players[i];
+          if (p && p.alive && p.stunTimer <= 0) {
+            if (justPressed(gpBind.useEmber) && p.pocketEmbers > 0) {
+              this.activatePocketEmber(p);
+            }
+            if (justPressed(gpBind.useTorch)) {
+              this.togglePlayerTorch(p);
+            }
+            if (justPressed(gpBind.dropItem)) {
+              this.dropOrPassItem(p);
+            }
+          }
+        }
+      }
+
+      this.prevGamepadButtons.set(i, [...state.buttons]);
+    }
   }
 
   public setVirtualMove(dx: number, dy: number) {
@@ -1218,8 +1389,12 @@ export class GameEngine {
       blueFlameSeconds: Math.ceil(this.blueFlameTimer),
       darknessSecondsLeft:
         this.fireFuel <= 0 ? Math.max(0, Math.ceil(DARKNESS_DEFEAT_LIMIT - this.darknessDefeatTimer)) : null,
-      hasWoodpile: this.editorWoodpile !== null,
-      woodpileFuel: Math.round(this.woodpileFuel),
+      hasWoodpile: this.editorWoodpiles.length > 0,
+      woodpileFuel: Math.round(this.getTotalWoodpileFuel()),
+      woodpileMaxFuel:
+        (this.status === 'EDITOR' || this.status === 'TITLE'
+          ? this.editorWoodpiles.length
+          : this.matchWoodpiles.length) * WOODPILE_MAX,
       gameOverReason: this.gameOverReason,
       showGameOverOverlay: this.showGameOverOverlay,
       clockText: this.formatClockText(),
@@ -1251,6 +1426,7 @@ export class GameEngine {
       }
       this.defeatDelayTimer += clampedDt;
       this.updateParticles(slowDt);
+      this.updateBoneDebris(slowDt);
       this.updateFloatingTexts(slowDt);
       this.updateLightPulses(slowDt);
       this.updateZombiesAfterDeath(slowDt);
@@ -1298,6 +1474,7 @@ export class GameEngine {
       this.dawnFactor = Math.min(1, this.dawnFactor + slowDt * 0.85);
       this.defeatDelayTimer += clampedDt;
       this.updateParticles(slowDt);
+      this.updateBoneDebris(slowDt);
       this.updateFloatingTexts(slowDt);
       this.updateLightPulses(slowDt);
       for (const z of this.zombies) {
@@ -1311,6 +1488,11 @@ export class GameEngine {
     }
 
     if (this.status !== 'PLAYING') {
+      return;
+    }
+
+    this.pollGamepads();
+    if ((this.status as GameStatus) !== 'PLAYING') {
       return;
     }
 
@@ -1408,6 +1590,7 @@ export class GameEngine {
     this.updateItems(clampedDt);
     this.updateLightPulses(clampedDt);
     this.updateParticles(clampedDt);
+    this.updateBoneDebris(clampedDt);
     this.updateFloatingTexts(clampedDt);
 
     this.pushHud(false);
@@ -1553,6 +1736,15 @@ export class GameEngine {
 
   private triggerGameOver(reason: 'fallen' | 'darkness') {
     if (this.status === 'GAME_OVER') return;
+    if (reason === 'fallen') {
+      for (const pl of this.players) {
+        if (!pl.alive && !pl.eliminated) {
+          pl.downed = false;
+          pl.eliminated = true;
+          this.spawnPlayerDeathBones(pl);
+        }
+      }
+    }
     this.status = 'GAME_OVER';
     this.gameOverReason = reason;
     this.defeatDelayTimer = 0;
@@ -1698,19 +1890,32 @@ export class GameEngine {
         continue;
       }
 
+      const inputType = this.settings.playerInputTypes[i] ?? 'auto';
+      const allowKeyboard = inputType !== 'gamepad';
+      const gpState = inputType !== 'keyboard' ? this.activeGamepadStates[i] : null;
+      const gpBind = this.settings.gamepadBindings[i] ?? this.settings.gamepadBindings[0];
+
       let ix = i === 0 ? this.virtualMoveX : 0;
       let iy = i === 0 ? this.virtualMoveY : 0;
 
-      if (this.keys.has(keysCfg.up)) iy -= 1;
-      if (this.keys.has(keysCfg.down)) iy += 1;
-      if (this.keys.has(keysCfg.left)) ix -= 1;
-      if (this.keys.has(keysCfg.right)) ix += 1;
+      if (allowKeyboard) {
+        if (this.keys.has(keysCfg.up)) iy -= 1;
+        if (this.keys.has(keysCfg.down)) iy += 1;
+        if (this.keys.has(keysCfg.left)) ix -= 1;
+        if (this.keys.has(keysCfg.right)) ix += 1;
 
-      if (!isCoop && i === 0) {
-        if (this.keys.has('ArrowUp')) iy -= 1;
-        if (this.keys.has('ArrowDown')) iy += 1;
-        if (this.keys.has('ArrowLeft')) ix -= 1;
-        if (this.keys.has('ArrowRight')) ix += 1;
+        if (!isCoop && i === 0) {
+          const boundSet = new Set(Object.values(keysCfg));
+          if (!boundSet.has('ArrowUp') && this.keys.has('ArrowUp')) iy -= 1;
+          if (!boundSet.has('ArrowDown') && this.keys.has('ArrowDown')) iy += 1;
+          if (!boundSet.has('ArrowLeft') && this.keys.has('ArrowLeft')) ix -= 1;
+          if (!boundSet.has('ArrowRight') && this.keys.has('ArrowRight')) ix += 1;
+        }
+      }
+
+      if (gpState) {
+        ix += gpState.moveX;
+        iy += gpState.moveY;
       }
 
       const inputMag = Math.hypot(ix, iy);
@@ -1720,7 +1925,12 @@ export class GameEngine {
       }
 
       const isCarryingHeavy = p.carriedTrunks > 0 || p.carryingPlayerId !== null;
-      const carryFactor = isCarryingHeavy ? TRUNK_SPEED_PENALTY : 1.0;
+      const carryFactor =
+        p.carriedTrunks > 0
+          ? TRUNK_SPEED_PENALTY
+          : p.carryingPlayerId !== null
+            ? RESCUE_CARRY_SPEED_FACTOR
+            : 1.0;
       const speed = baseSpeed * carryFactor;
       p.vx = ix * speed;
       p.vy = iy * speed;
@@ -1756,8 +1966,23 @@ export class GameEngine {
         }
       }
 
-      const useMouseAim = this.settings.aimMode === 'mouse' && i === 0 && !isCoop;
-      if (useMouseAim) {
+      const otherPlayersNeedKeyboard =
+        isCoop &&
+        this.players.some(
+          (pl, idx) =>
+            idx !== i &&
+            pl.alive &&
+            (this.settings.playerInputTypes[idx] ?? 'auto') !== 'gamepad' &&
+            !this.activeGamepadStates[idx]
+        );
+      const useMouseAim =
+        this.settings.aimMode === 'mouse' &&
+        i === 0 &&
+        allowKeyboard &&
+        (!isCoop || !otherPlayersNeedKeyboard);
+      if (gpState && Math.hypot(gpState.aimX, gpState.aimY) > 0.15) {
+        p.aimAngle = Math.atan2(gpState.aimY, gpState.aimX);
+      } else if (useMouseAim) {
         p.aimAngle = Math.atan2(this.mouseY - (p.y - 14), this.mouseX - p.x);
       } else {
         const nearest = this.findNearestZombieInRange(p.x, p.y - 12, SHOOT_MAX_RANGE);
@@ -1768,10 +1993,12 @@ export class GameEngine {
         }
       }
 
+      const gpActionDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.action]);
       const wantAction =
-        useMouseAim && !this.isTouchMode
+        gpActionDown ||
+        (allowKeyboard && useMouseAim && !this.isTouchMode
           ? this.rightMouseDown || this.keys.has(keysCfg.action)
-          : this.keys.has(keysCfg.action) || (i === 0 && this.virtualActionDown);
+          : (allowKeyboard && this.keys.has(keysCfg.action)) || (i === 0 && this.virtualActionDown));
       const wasAction = this.prevActionDown.get(p.id) ?? false;
       const actionJustPressed = wantAction && !wasAction;
       this.prevActionDown.set(p.id, wantAction);
@@ -1900,9 +2127,11 @@ export class GameEngine {
         p.chopTickTimer = 0.08;
       }
 
+      const gpShootDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.shoot]);
       const wantShoot =
-        this.keys.has(keysCfg.shoot) ||
-        (i === 0 && this.mouseDown && (!isCoop || this.isTouchMode));
+        gpShootDown ||
+        (allowKeyboard && this.keys.has(keysCfg.shoot)) ||
+        (i === 0 && allowKeyboard && this.mouseDown && (!isCoop || !otherPlayersNeedKeyboard || this.isTouchMode));
 
       if (
         wantShoot &&
@@ -2068,14 +2297,16 @@ export class GameEngine {
         this.editorCampfire.y
       );
 
-      this.items.push({
-        id: this.nextEntityId++,
-        x: Math.max(48, Math.min(this.width - 48, pine.x + (this.matchRng() - 0.5) * 16)),
-        y: Math.max(48, Math.min(this.height - 48, pine.y + 16)),
-        kind: 'trunk',
-        bobPhase: this.matchRng() * Math.PI * 2,
-        life: 60,
-      });
+      if (this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: Math.max(48, Math.min(this.width - 48, pine.x + (this.matchRng() - 0.5) * 16)),
+          y: Math.max(48, Math.min(this.height - 48, pine.y + 16)),
+          kind: 'trunk',
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: 60,
+        });
+      }
     }
   }
 
@@ -2101,6 +2332,10 @@ export class GameEngine {
     soundEngine.playEmberPulse();
     if (this.settings.screenShake) {
       this.screenShake = Math.max(this.screenShake, multiplier === 2 ? 18.0 : 10.0);
+    }
+    if (actorPlayerId !== null) {
+      const idx = this.players.findIndex((pl) => pl.id === actorPlayerId);
+      if (idx >= 0) this.rumblePlayerSlot(idx, 200, 0.55, 0.75);
     }
 
     const pulseRadius = EMBER_PULSE_RADIUS * multiplier;
@@ -2194,6 +2429,8 @@ export class GameEngine {
 
     p.reloadTimer = p.reloadDuration;
     p.recoilOffset = 6.4;
+    const pSlotIdx = this.players.indexOf(p);
+    if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 55, 0.22, 0.12);
     if (this.settings.screenShake) {
       this.screenShake = Math.max(this.screenShake, 4.0);
     }
@@ -2391,7 +2628,17 @@ export class GameEngine {
     let sy = 0;
     let emergeFromGround = false;
 
-    if (this.fireFuel <= 0) {
+    if (this.activeMatchMode === 'custom') {
+      // Build / Custom maps must strictly spawn ONLY at placed zombie spawns
+      if (this.editorZombieSpawns.length === 0) {
+        return;
+      }
+      const idx = this.activeZombieSpawnIndex++ % this.editorZombieSpawns.length;
+      const node = this.editorZombieSpawns[idx];
+      sx = node.x + (this.matchRng() - 0.5) * 24;
+      sy = node.y + (this.matchRng() - 0.5) * 24;
+      emergeFromGround = this.fireFuel <= 0;
+    } else if (this.fireFuel <= 0) {
       emergeFromGround = true;
       const living = this.players.filter((p) => p.alive);
       const anchor = living[Math.floor(this.matchRng() * Math.max(1, living.length))] ?? {
@@ -2551,41 +2798,53 @@ export class GameEngine {
           if (z.x < -28 || z.x > this.width + 28 || z.y < -28 || z.y > this.height + 28) {
             continue;
           }
-        } else if (this.editorWoodpile && this.woodpileFuel >= BRANCH_FUEL) {
-          const dx = this.editorWoodpile.x - z.x;
-          const dy = this.editorWoodpile.y - z.y;
-          const d = Math.hypot(dx, dy) || 1;
-          if (d <= 30) {
-            const take = Math.min(this.woodpileFuel, BRANCH_FUEL);
-            this.woodpileFuel -= take;
-            z.stolenFuel = take;
-            this.pushHud(true);
-          } else {
-            z.vx = (dx / d) * z.speed;
-            z.vy = (dy / d) * z.speed;
-          }
         } else {
-          const fuelIdx = this.items.findIndex((it) => it.kind === 'branch' || it.kind === 'trunk');
-          if (fuelIdx >= 0) {
-            const targetItem = this.items[fuelIdx];
-            const dx = targetItem.x - z.x;
-            const dy = targetItem.y - z.y;
+          let targetWoodpile: { x: number; y: number; fuel: number } | null = null;
+          let bestWoodDist = Infinity;
+          for (const wp of this.matchWoodpiles) {
+            if (wp.fuel < BRANCH_FUEL) continue;
+            const wd = Math.hypot(wp.x - z.x, wp.y - z.y);
+            if (wd < bestWoodDist) {
+              bestWoodDist = wd;
+              targetWoodpile = wp;
+            }
+          }
+          if (targetWoodpile) {
+            const dx = targetWoodpile.x - z.x;
+            const dy = targetWoodpile.y - z.y;
             const d = Math.hypot(dx, dy) || 1;
-            if (d <= 24) {
-              this.items.splice(fuelIdx, 1);
-              z.stolenFuel = targetItem.kind === 'trunk' ? TRUNK_FUEL : BRANCH_FUEL;
+            if (d <= 30) {
+              const take = Math.min(targetWoodpile.fuel, BRANCH_FUEL);
+              targetWoodpile.fuel -= take;
+              z.stolenFuel = take;
+              this.pushHud(true);
             } else {
               z.vx = (dx / d) * z.speed;
               z.vy = (dy / d) * z.speed;
             }
           } else {
-            const target = this.findNearestLivingPlayer(z.x, z.y);
-            if (target) {
-              const dx = target.x - z.x;
-              const dy = target.y - z.y;
+            const fuelIdx = this.items.findIndex((it) => it.kind === 'branch' || it.kind === 'trunk');
+            if (fuelIdx >= 0) {
+              const targetItem = this.items[fuelIdx];
+              const dx = targetItem.x - z.x;
+              const dy = targetItem.y - z.y;
               const d = Math.hypot(dx, dy) || 1;
-              z.vx = (dx / d) * z.speed;
-              z.vy = (dy / d) * z.speed;
+              if (d <= 24) {
+                this.items.splice(fuelIdx, 1);
+                z.stolenFuel = targetItem.kind === 'trunk' ? TRUNK_FUEL : BRANCH_FUEL;
+              } else {
+                z.vx = (dx / d) * z.speed;
+                z.vy = (dy / d) * z.speed;
+              }
+            } else {
+              const target = this.findNearestLivingPlayer(z.x, z.y);
+              if (target) {
+                const dx = target.x - z.x;
+                const dy = target.y - z.y;
+                const d = Math.hypot(dx, dy) || 1;
+                z.vx = (dx / d) * z.speed;
+                z.vy = (dy / d) * z.speed;
+              }
             }
           }
         }
@@ -2670,6 +2929,8 @@ export class GameEngine {
       });
     }
 
+    if (!this.lastMatchSetup.zombieDrops) return;
+
     const ix = Math.max(44, Math.min(this.width - 44, z.x));
     const iy = Math.max(48, Math.min(this.height - 44, z.y));
 
@@ -2685,16 +2946,20 @@ export class GameEngine {
       return;
     }
 
+    if (!this.lastMatchSetup.itemGeneration) return;
+
     const roll = this.matchRng();
     if (roll < 0.08) {
-      this.items.push({
-        id: this.nextEntityId++,
-        x: ix,
-        y: iy,
-        kind: 'ember',
-        bobPhase: this.matchRng() * Math.PI * 2,
-        life: 40,
-      });
+      if (this.lastMatchSetup.spawnEmbers) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: ix,
+          y: iy,
+          kind: 'ember',
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: 40,
+        });
+      }
     } else if (roll < 0.14) {
       this.items.push({
         id: this.nextEntityId++,
@@ -2705,14 +2970,16 @@ export class GameEngine {
         life: 40,
       });
     } else if (roll < 0.44) {
-      this.items.push({
-        id: this.nextEntityId++,
-        x: ix,
-        y: iy,
-        kind: 'drop',
-        bobPhase: this.matchRng() * Math.PI * 2,
-        life: 30,
-      });
+      if (this.lastMatchSetup.spawnZombieRemnants) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: ix,
+          y: iy,
+          kind: 'drop',
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: 30,
+        });
+      }
     }
   }
 
@@ -2725,6 +2992,8 @@ export class GameEngine {
   ) {
     p.hp = Math.max(0, p.hp - amount);
     p.invulnTimer = 1.1;
+    const hurtIdx = this.players.indexOf(p);
+    if (hurtIdx >= 0) this.rumblePlayerSlot(hurtIdx, 160, 0.5, 0.7);
     if (this.settings.screenShake) {
       this.screenShake = 9.0;
     }
@@ -2800,6 +3069,7 @@ export class GameEngine {
         }
       } else {
         p.eliminated = true;
+        this.spawnPlayerDeathBones(p);
         this.triggerGameOver('fallen');
         return;
       }
@@ -2825,19 +3095,33 @@ export class GameEngine {
   }
 
   private giveKindToPlayer(p: Player, kind: DropKind) {
+    let feedbackText = '+1';
     if (kind === 'trunk') {
       p.carriedTrunks += 1;
       soundEngine.playPickup(2);
+      feedbackText = `+1 (${p.carriedTrunks}/1)`;
     } else if (kind === 'ember') {
       p.pocketEmbers += 1;
       soundEngine.playFireLevelUp();
+      feedbackText = `+1`;
     } else if (kind === 'torch') {
       p.pocketTorches += 1;
       soundEngine.playPickup(1);
+      feedbackText = `+1 (${p.pocketTorches}/2)`;
     } else {
       p.carriedBranches = Math.min(MAX_BRANCHES, p.carriedBranches + 1);
       soundEngine.playPickup(p.carriedBranches - 1);
+      feedbackText = `+1 (${p.carriedBranches}/${MAX_BRANCHES})`;
     }
+    this.floatingTexts.push({
+      x: p.x,
+      y: p.y - 24,
+      text: feedbackText,
+      color: kind === 'ember' ? '#ffae42' : kind === 'torch' ? '#ffe066' : '#52e07c',
+      life: 0.9,
+      maxLife: 0.9,
+      icon: kind,
+    });
   }
 
   private dropOrPassItem(p: Player) {
@@ -2909,28 +3193,34 @@ export class GameEngine {
   }
 
   private updateItems(dt: number) {
-    this.branchSpawnTimer -= dt;
-    const groundBranches = this.items.filter((i) => i.kind === 'branch').length;
-    if (this.branchSpawnTimer <= 0 && groundBranches < MAX_GROUND_BRANCHES) {
-      this.branchSpawnTimer = BRANCH_SPAWN_INTERVAL;
-      this.spawnRandomItem('branch');
-    }
-
-    this.rareEmberTimer -= dt;
-    if (this.rareEmberTimer <= 0) {
-      this.rareEmberTimer = RARE_EMBER_SPAWN_INTERVAL;
-      const hasEmberOnGround = this.items.some((i) => i.kind === 'ember');
-      if (!hasEmberOnGround) {
-        this.spawnRandomItem('ember');
+    if (this.lastMatchSetup.itemGeneration) {
+      if (this.lastMatchSetup.spawnBranches) {
+        this.branchSpawnTimer -= dt;
+        const groundBranches = this.items.filter((i) => i.kind === 'branch').length;
+        if (this.branchSpawnTimer <= 0 && groundBranches < MAX_GROUND_BRANCHES) {
+          this.branchSpawnTimer = BRANCH_SPAWN_INTERVAL;
+          this.spawnRandomItem('branch');
+        }
       }
-    }
 
-    this.torchSpawnTimer -= dt;
-    if (this.torchSpawnTimer <= 0) {
-      this.torchSpawnTimer = TORCH_SPAWN_INTERVAL;
-      const hasTorchOnGround = this.items.some((i) => i.kind === 'torch');
-      if (!hasTorchOnGround) {
-        this.spawnRandomItem('torch');
+      if (this.lastMatchSetup.spawnEmbers) {
+        this.rareEmberTimer -= dt;
+        if (this.rareEmberTimer <= 0) {
+          this.rareEmberTimer = RARE_EMBER_SPAWN_INTERVAL;
+          const hasEmberOnGround = this.items.some((i) => i.kind === 'ember');
+          if (!hasEmberOnGround) {
+            this.spawnRandomItem('ember');
+          }
+        }
+      }
+
+      this.torchSpawnTimer -= dt;
+      if (this.torchSpawnTimer <= 0) {
+        this.torchSpawnTimer = TORCH_SPAWN_INTERVAL;
+        const hasTorchOnGround = this.items.some((i) => i.kind === 'torch');
+        if (!hasTorchOnGround) {
+          this.spawnRandomItem('torch');
+        }
       }
     }
 
@@ -3037,31 +3327,40 @@ export class GameEngine {
         continue;
       }
 
-      if (this.editorWoodpile) {
-        const wx = this.editorWoodpile.x;
-        const wy = this.editorWoodpile.y;
-        const nearWoodpile = Math.hypot(p.x - wx, p.y - wy) <= 40;
+      for (const wp of this.matchWoodpiles) {
+        const nearWoodpile = Math.hypot(p.x - wp.x, p.y - wp.y) <= 40;
         if (nearWoodpile && p.woodpileCooldown <= 0) {
           if (p.carriedTrunks > 0 || p.carriedBranches > 0) {
-            if (this.woodpileFuel < WOODPILE_MAX) {
+            if (wp.fuel < WOODPILE_MAX) {
               if (p.carriedTrunks > 0) {
                 p.carriedTrunks -= 1;
-                this.woodpileFuel = Math.min(WOODPILE_MAX, this.woodpileFuel + TRUNK_FUEL);
+                wp.fuel = Math.min(WOODPILE_MAX, wp.fuel + TRUNK_FUEL);
               } else if (p.carriedBranches > 0) {
                 p.carriedBranches -= 1;
-                this.woodpileFuel = Math.min(WOODPILE_MAX, this.woodpileFuel + BRANCH_FUEL);
+                wp.fuel = Math.min(WOODPILE_MAX, wp.fuel + BRANCH_FUEL);
               }
               p.woodpileCooldown = 0.45;
               soundEngine.playPickup(1);
               this.pushHud(true);
+              break;
             }
-          } else if (this.woodpileFuel > 0 && p.carriedBranches < MAX_BRANCHES) {
-            const take = Math.min(BRANCH_FUEL, this.woodpileFuel);
-            this.woodpileFuel -= take;
+          } else if (wp.fuel > 0 && p.carriedBranches < MAX_BRANCHES) {
+            const take = Math.min(BRANCH_FUEL, wp.fuel);
+            wp.fuel -= take;
             p.carriedBranches = Math.min(MAX_BRANCHES, p.carriedBranches + 1);
             p.woodpileCooldown = 0.5;
             soundEngine.playPickup(0);
+            this.floatingTexts.push({
+              x: p.x,
+              y: p.y - 24,
+              text: `+1 (${p.carriedBranches}/${MAX_BRANCHES})`,
+              color: '#52e07c',
+              life: 0.9,
+              maxLife: 0.9,
+              icon: 'branch',
+            });
             this.pushHud(true);
+            break;
           }
         }
       }
@@ -3109,6 +3408,18 @@ export class GameEngine {
     const wasExtinguished = prevFuel <= 0;
     this.fireFuel = Math.min(MAX_FIRE_FUEL, prevFuel + amount);
     const nextStage = getFireStage(this.fireFuel);
+    const reachedMax = this.fireFuel >= MAX_FIRE_FUEL;
+    const added = Math.max(0, Math.round(this.fireFuel - prevFuel));
+
+    this.floatingTexts.push({
+      x: cx,
+      y: cy - 28,
+      text: reachedMax ? 'MAX' : `+${added > 0 ? added : amount}`,
+      color: reachedMax ? '#ffcf70' : '#ff9c33',
+      life: 0.95,
+      maxLife: 0.95,
+      icon: 'fire',
+    });
 
     if (actorPlayerId !== null) {
       const actor = this.players.find((pl) => pl.id === actorPlayerId);
@@ -3162,18 +3473,16 @@ export class GameEngine {
     }
 
     if (includeObstacles) {
-      if (this.editorWoodpile) {
-        const wx = this.editorWoodpile.x;
-        const wy = this.editorWoodpile.y;
+      for (const wp of this.editorWoodpiles) {
         const woodR = 18;
-        dx = entity.x - wx;
-        dy = entity.y - wy;
+        dx = entity.x - wp.x;
+        dy = entity.y - wp.y;
         d2 = dx * dx + dy * dy;
         const minW = woodR + radius;
         if (d2 < minW * minW && d2 > 0.001) {
           const d = Math.sqrt(d2);
-          entity.x = wx + (dx / d) * minW;
-          entity.y = wy + (dy / d) * minW;
+          entity.x = wp.x + (dx / d) * minW;
+          entity.y = wp.y + (dy / d) * minW;
         }
       }
 
@@ -3232,6 +3541,73 @@ export class GameEngine {
     this.lightPulses = active;
   }
 
+  private spawnPlayerDeathBones(p: Player) {
+    const pieces: Array<{ kind: BonePieceKind; minSpd: number; maxSpd: number; vz: number }> = [
+      { kind: 'skull', minSpd: 65, maxSpd: 120, vz: 95 },
+      { kind: 'thorax', minSpd: 45, maxSpd: 90, vz: 75 },
+      { kind: 'arm', minSpd: 85, maxSpd: 155, vz: 85 },
+      { kind: 'arm', minSpd: 85, maxSpd: 155, vz: 85 },
+      { kind: 'leg', minSpd: 70, maxSpd: 140, vz: 80 },
+      { kind: 'leg', minSpd: 70, maxSpd: 140, vz: 80 },
+      { kind: 'splinter', minSpd: 100, maxSpd: 185, vz: 105 },
+      { kind: 'splinter', minSpd: 100, maxSpd: 185, vz: 105 },
+      { kind: 'splinter', minSpd: 100, maxSpd: 185, vz: 105 },
+      { kind: 'splinter', minSpd: 100, maxSpd: 185, vz: 105 },
+      { kind: 'splinter', minSpd: 100, maxSpd: 185, vz: 105 },
+    ];
+
+    const baseAng = Math.random() * Math.PI * 2;
+    pieces.forEach((spec, idx) => {
+      const ang = baseAng + (idx / pieces.length) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+      const spd = spec.minSpd + Math.random() * (spec.maxSpd - spec.minSpd);
+      this.boneDebris.push({
+        x: p.x + Math.cos(ang) * 4,
+        y: p.y - 6 + Math.sin(ang) * 4,
+        z: 6 + Math.random() * 6,
+        vx: Math.cos(ang) * spd + p.knockVx * 0.35,
+        vy: Math.sin(ang) * spd + p.knockVy * 0.35,
+        vz: spec.vz + Math.random() * 28,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 14,
+        kind: spec.kind,
+        life: 32,
+        maxLife: 32,
+      });
+    });
+  }
+
+  private updateBoneDebris(dt: number) {
+    const alive: BoneDebris[] = [];
+    for (const b of this.boneDebris) {
+      b.life -= dt;
+      if (b.life <= 0) continue;
+      b.x = Math.max(24, Math.min(this.width - 24, b.x + b.vx * dt));
+      b.y = Math.max(28, Math.min(this.height - 24, b.y + b.vy * dt));
+      b.rot += b.vrot * dt;
+
+      if (b.z > 0 || b.vz > 0) {
+        b.z += b.vz * dt;
+        b.vz -= 260 * dt;
+        if (b.z <= 0) {
+          b.z = 0;
+          if (Math.abs(b.vz) > 34) {
+            b.vz = -b.vz * 0.32;
+          } else {
+            b.vz = 0;
+          }
+        }
+      } else {
+        // Smooth ground sliding friction
+        b.vx *= Math.pow(0.035, dt);
+        b.vy *= Math.pow(0.035, dt);
+        b.vrot *= Math.pow(0.02, dt);
+      }
+
+      alive.push(b);
+    }
+    this.boneDebris = alive;
+  }
+
   private updateParticles(dt: number) {
     const alive: Particle[] = [];
     for (const p of this.particles) {
@@ -3255,7 +3631,7 @@ export class GameEngine {
     for (const ft of this.floatingTexts) {
       ft.life -= dt;
       if (ft.life <= 0) continue;
-      ft.y -= 24 * dt;
+      ft.y -= 18 * dt;
       alive.push(ft);
     }
     this.floatingTexts = alive;
@@ -3292,6 +3668,10 @@ export class GameEngine {
       drawDropItem(ctx, item, this.time);
     }
 
+    for (const bone of this.boneDebris) {
+      drawBoneDebris(ctx, bone);
+    }
+
     if (this.status === 'EDITOR') {
       for (const it of this.editorItems) {
         drawDropItem(
@@ -3323,13 +3703,14 @@ export class GameEngine {
         ),
     });
 
-    if (this.editorWoodpile) {
-      const wx = this.editorWoodpile.x;
-      const wy = this.editorWoodpile.y;
+    const woodpilesToDraw =
+      this.status === 'EDITOR' || this.status === 'TITLE'
+        ? this.editorWoodpiles.map((w) => ({ x: w.x, y: w.y, fuel: 36 }))
+        : this.matchWoodpiles;
+    for (const wp of woodpilesToDraw) {
       drawList.push({
-        y: wy,
-        draw: () =>
-          drawWoodpile(ctx, wx, wy, this.status === 'EDITOR' ? 36 : this.woodpileFuel),
+        y: wp.y,
+        draw: () => drawWoodpile(ctx, wp.x, wp.y, wp.fuel),
       });
     }
 
@@ -3441,7 +3822,7 @@ export class GameEngine {
       this.status === 'EDITOR'
         ? [
             { x: cx, y: cy, radius: 120 },
-            ...(this.editorWoodpile ? [{ x: this.editorWoodpile.x, y: this.editorWoodpile.y, radius: 68 }] : []),
+            ...this.editorWoodpiles.map((w) => ({ x: w.x, y: w.y, radius: 68 })),
             ...this.editorPlayerSpawns.map((p) => ({ x: p.x, y: p.y, radius: 72 })),
             ...this.editorZombieSpawns.map((z) => ({ x: z.x, y: z.y, radius: 60 })),
             ...this.editorGnawers.map((g) => ({ x: g.x, y: g.y, radius: 52 })),
@@ -3488,13 +3869,6 @@ export class GameEngine {
       ctx.beginPath();
       ctx.arc(cx, cy, 32, 0, Math.PI * 2);
       ctx.stroke();
-
-      for (const it of this.editorItems) {
-        ctx.fillStyle = 'rgba(255, 209, 112, 0.45)';
-        ctx.beginPath();
-        ctx.arc(it.x, it.y, 20, 0, Math.PI * 2);
-        ctx.fill();
-      }
       ctx.restore();
     }
 
@@ -3514,16 +3888,51 @@ export class GameEngine {
       drawCampfireFeedBar(ctx, cx, cy, activeFeedProgress, activeHasItems);
     }
 
-    ctx.font = 'bold 11px "Press Start 2P", monospace';
-    ctx.textAlign = 'center';
-    for (const ft of this.floatingTexts) {
-      const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = '#090b10';
-      ctx.fillText(ft.text, Math.round(ft.x) + 2, Math.round(ft.y) + 2);
-      ctx.fillStyle = ft.color;
-      ctx.fillText(ft.text, Math.round(ft.x), Math.round(ft.y));
-      ctx.globalAlpha = 1;
+    if (this.settings.hudDisplayMode !== 'clean') {
+      ctx.font = 'bold 10px "Press Start 2P", monospace';
+      ctx.textBaseline = 'middle';
+      for (const ft of this.floatingTexts) {
+        const progress = 1 - Math.max(0, Math.min(1, ft.life / ft.maxLife));
+        // Quick full-opacity appear (first 15%), smooth fade out afterwards
+        const alpha = progress < 0.15 ? 1 : Math.max(0, 1 - (progress - 0.15) / 0.85);
+        ctx.globalAlpha = alpha;
+        const rx = Math.round(ft.x);
+        const ry = Math.round(ft.y);
+        if (ft.icon) {
+          const textW = ctx.measureText(ft.text).width;
+          const iconSize = 14;
+          const gap = 4;
+          const totalW = iconSize + gap + textW;
+          const startX = Math.round(rx - totalW / 2);
+          drawFloatingIcon(ctx, ft.icon, startX + iconSize / 2, ry - 1);
+          ctx.textAlign = 'left';
+          const tx = startX + iconSize + gap;
+          ctx.fillStyle = '#090b10';
+          ctx.fillText(ft.text, tx + 2, ry + 2);
+          ctx.fillText(ft.text, tx - 1, ry);
+          ctx.fillText(ft.text, tx + 1, ry);
+          ctx.fillText(ft.text, tx, ry - 1);
+          ctx.fillText(ft.text, tx, ry + 1);
+          ctx.fillStyle = ft.color;
+          ctx.fillText(ft.text, tx, ry);
+        } else {
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#090b10';
+          ctx.fillText(ft.text, rx + 2, ry + 2);
+          ctx.fillStyle = ft.color;
+          ctx.fillText(ft.text, rx, ry);
+        }
+        ctx.globalAlpha = 1;
+      }
+      ctx.textBaseline = 'alphabetic';
+    }
+
+    if (
+      this.status === 'EDITOR' &&
+      this.activeEditorTool !== 'select' &&
+      this.editorPointerOver
+    ) {
+      this.drawEditorCursorPreview(ctx, this.activeEditorTool, this.mouseX, this.mouseY);
     }
 
     if (
@@ -3536,6 +3945,91 @@ export class GameEngine {
       if (p1 && p1.alive && p1.carriedTrunks === 0) {
         drawCrosshair(ctx, this.mouseX, this.mouseY, p1.reloadTimer, p1.reloadDuration);
       }
+    }
+
+    ctx.restore();
+  }
+
+  private drawEditorCursorPreview(
+    ctx: CanvasRenderingContext2D,
+    tool: EditorTool,
+    x: number,
+    y: number
+  ) {
+    const mx = Math.round(x);
+    const my = Math.round(y);
+    ctx.save();
+
+    // Subtle placement reticle under the held element so exact spot is clear
+    ctx.strokeStyle = 'rgba(255, 207, 112, 0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(mx, my, 7, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.86;
+    if (tool === 'campfire') {
+      drawCampfire(ctx, mx, my, MAX_FIRE_FUEL, this.time, false);
+    } else if (tool === 'woodpile') {
+      drawWoodpile(ctx, mx, my, 36);
+    } else if (tool === 'player') {
+      ctx.fillStyle = '#ffaa33';
+      ctx.fillRect(mx - 10, my - 10, 20, 20);
+      ctx.strokeStyle = '#12151e';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(mx - 10, my - 10, 20, 20);
+      ctx.font = 'bold 10px "Press Start 2P", monospace';
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.fillText('P', mx, my - 14);
+    } else if (tool === 'zombie_spawn') {
+      ctx.fillStyle = '#e05248';
+      ctx.fillRect(mx - 12, my - 12, 24, 24);
+      ctx.strokeStyle = '#12151e';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(mx - 12, my - 12, 24, 24);
+      ctx.font = 'bold 11px "Press Start 2P", monospace';
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.fillText('Z', mx, my - 16);
+    } else if (tool === 'gnawer') {
+      drawZombie(
+        ctx,
+        {
+          id: 0,
+          kind: 'gnawer',
+          x: mx,
+          y: my,
+          vx: 1,
+          vy: 0,
+          hp: 2,
+          speed: 76,
+          walkPhase: this.time * 4,
+          hitFlash: 0,
+          knockX: 0,
+          knockY: 0,
+          variant: 0,
+          burnTimer: 0,
+          burnTickTimer: 0,
+          burnDamage: 1,
+          repelTimer: 0,
+          repelOriginX: 0,
+          repelOriginY: 0,
+          stolenFuel: 0,
+          emergeTimer: 0,
+          lastHitByPlayerId: null,
+        },
+        this.time
+      );
+    } else if (tool === 'pine' || tool === 'rock' || tool === 'stump' || tool === 'bush') {
+      const r = tool === 'pine' ? 18 : tool === 'rock' ? 14 : tool === 'bush' ? 12 : 10;
+      drawObstacle(ctx, { x: mx, y: my, radius: r, kind: tool, variant: 0 });
+    } else if (tool === 'branch' || tool === 'trunk' || tool === 'ember' || tool === 'torch') {
+      drawDropItem(
+        ctx,
+        { id: 0, x: mx, y: my, kind: tool, bobPhase: 0, life: 99 },
+        this.time
+      );
     }
 
     ctx.restore();
