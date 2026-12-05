@@ -156,26 +156,28 @@ function PlayerWeaponBar({
   pl: HudPlayerState;
   onSelectSlot?: (slotIdx: number) => void;
 }) {
+  if (!pl) return null;
   return (
     <div className="flex items-center gap-1.5 bg-[#0e1118]/90 p-1.5 border border-[#2a3040] shadow-md mt-1.5 pointer-events-auto">
-      {[0, 1, 2].map((slotIdx) => {
+      {[0, 1, 2, 3].map((slotIdx) => {
         const isActive = pl.activeWeaponSlot === slotIdx;
+        const slotWeaponId = pl.slots?.[slotIdx] ?? 'starter';
         let name = '';
         let detail = '';
         let iconElem = null;
-        if (slotIdx === 0) {
+        if (slotWeaponId === 'axe') {
           name = 'MACHADO';
           detail = 'Melee';
           iconElem = <WeaponIconPreview weaponId="axe" size={20} />;
-        } else if (slotIdx === 1) {
+        } else if (slotWeaponId === 'torch') {
           name = 'TOCHA';
           detail = pl.torchActive ? 'ACESA' : 'APAGADA';
           iconElem = <PixelTorchIcon size={20} />;
         } else {
-          const secDef = getWeaponDefinition(pl.secondaryWeapon ?? 'starter');
-          name = secDef.name.toUpperCase();
-          detail = secDef.category.toUpperCase();
-          iconElem = <WeaponIconPreview weaponId={secDef.id} size={20} />;
+          const def = getWeaponDefinition(slotWeaponId);
+          name = def.name.toUpperCase();
+          detail = def.category.toUpperCase();
+          iconElem = <WeaponIconPreview weaponId={def.id} size={20} />;
         }
 
         return (
@@ -241,6 +243,7 @@ export default function App() {
   const [selectedEditorSpawnKinds, setSelectedEditorSpawnKinds] = useState<EnemyKind[]>([]);
   const [selectedEditorWeaponId, setSelectedEditorWeaponId] = useState<WeaponId>('starter');
   const [showWeaponPicker, setShowWeaponPicker] = useState(false);
+  const [selectedLoadoutSlotIdx, setSelectedLoadoutSlotIdx] = useState<number>(2);
   const implementedBuildZombies = useMemo(() => getImplementedBuildZombies(), []);
   const implementedBuildWeapons = useMemo(() => getImplementedBuildWeapons(), []);
   const readyArmoryWeapons = useMemo(() => getReadyArmoryWeapons(), []);
@@ -311,6 +314,7 @@ export default function App() {
         activeWeaponSlot: 2,
         secondaryWeapon: 'starter',
         shootHoldProgress: 0,
+        slots: ['axe', 'torch', 'starter', 'shotgun'],
       },
     ],
     fireFuel: 100,
@@ -1056,6 +1060,50 @@ export default function App() {
     });
   };
 
+  const handleSelectSlotWeapon = (slotIdx: number, weaponId: WeaponId) => {
+    if (matchSetup.mode === 'solo') {
+      setMatchSetup((prev) => {
+        const slots: [WeaponId, WeaponId, WeaponId, WeaponId] = [
+          ...(prev.soloSlots ?? ['axe', 'torch', 'starter', 'shotgun']),
+        ];
+        const existingIdx = slots.findIndex((w, idx) => idx !== slotIdx && w === weaponId);
+        if (existingIdx >= 0) {
+          const old = slots[slotIdx];
+          slots[slotIdx] = weaponId;
+          slots[existingIdx] = old;
+        } else {
+          slots[slotIdx] = weaponId;
+        }
+        return { ...prev, soloSlots: slots, soloWeapon: slots[2] ?? weaponId };
+      });
+    } else {
+      setMatchSetup((prev) => {
+        const coopSlots: [[WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId]] = prev.coopSlots
+          ? (prev.coopSlots.map((s) => [...s]) as [[WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId]])
+          : [
+              ['axe', 'torch', 'starter', 'shotgun'],
+              ['axe', 'torch', 'bow', 'spear'],
+              ['axe', 'torch', 'crossbow', 'flaregun'],
+              ['axe', 'torch', 'pan', 'dynamite'],
+            ];
+        const playerSlots = coopSlots[activeCoopSlot];
+        const existingIdx = playerSlots.findIndex((w, idx) => idx !== slotIdx && w === weaponId);
+        if (existingIdx >= 0) {
+          const old = playerSlots[slotIdx];
+          playerSlots[slotIdx] = weaponId;
+          playerSlots[existingIdx] = old;
+        } else {
+          playerSlots[slotIdx] = weaponId;
+        }
+        const coopWeapons: [WeaponId, WeaponId, WeaponId, WeaponId] = prev.coopWeapons
+          ? ([...prev.coopWeapons] as [WeaponId, WeaponId, WeaponId, WeaponId])
+          : ['starter', 'starter', 'starter', 'starter'];
+        coopWeapons[activeCoopSlot] = playerSlots[2] ?? weaponId;
+        return { ...prev, coopSlots, coopWeapons };
+      });
+    }
+  };
+
   const handleSelectCharacter = (charId: PlayerColorId) => {
     if (matchSetup.mode === 'solo') {
       setMatchSetup((prev) => ({ ...prev, soloCharacter: charId }));
@@ -1709,6 +1757,10 @@ export default function App() {
                     </div>
                   )}
                 </div>
+                <PlayerWeaponBar
+                  pl={hud.players[0]}
+                  onSelectSlot={(sIdx) => engineRef.current?.selectPlayerWeaponSlot(hud.players[0].id, sIdx)}
+                />
               </div>
             )}
 
@@ -1755,6 +1807,10 @@ export default function App() {
                           </div>
                         )}
                       </div>
+                      <PlayerWeaponBar
+                        pl={pl}
+                        onSelectSlot={(sIdx) => engineRef.current?.selectPlayerWeaponSlot(pl.id, sIdx)}
+                      />
                     </div>
                   );
                 })}
@@ -2261,13 +2317,13 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 3-Slot Weapon Loadout Bar in Match Setup */}
+              {/* 4-Slot Weapon Loadout Bar in Match Setup */}
               {(() => {
-                const activeWeaponId: WeaponId =
+                const currentSlots: [WeaponId, WeaponId, WeaponId, WeaponId] =
                   matchSetup.mode === 'coop'
-                    ? matchSetup.coopWeapons?.[activeCoopSlot] ?? 'starter'
-                    : matchSetup.soloWeapon ?? 'starter';
-                const activeWeaponDef = getWeaponDefinition(activeWeaponId);
+                    ? matchSetup.coopSlots?.[activeCoopSlot] ?? ['axe', 'torch', 'starter', 'shotgun']
+                    : matchSetup.soloSlots ?? ['axe', 'torch', 'starter', 'shotgun'];
+                const selectedSlotWeaponId = currentSlots[selectedLoadoutSlotIdx] ?? 'starter';
 
                 return (
                   <div className="flex flex-col gap-1.5">
@@ -2275,94 +2331,90 @@ export default function App() {
                       <span className="font-pixel-ui text-[10px] text-[#ffcf70]">
                         {matchSetup.mode === 'coop'
                           ? `SLOTS DE EQUIPAMENTO (P${activeCoopSlot + 1})`
-                          : 'SLOTS DE EQUIPAMENTO (3 ESPAÇOS)'}
+                          : 'SLOTS DE EQUIPAMENTO (4 ESPAÇOS)'}
                       </span>
                       <span className="font-pixel-ui text-[8px] text-[#8d94a6]">
-                        Slot 3: Clique para trocar arma
+                        Clique em qualquer slot para configurar
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1.5 bg-[#0e1017] p-1.5 border-2 border-[#2a3040]">
-                      {/* Slot 1: Machado */}
-                      <div className="flex flex-col items-center justify-between p-1 bg-[#141822] border border-[#32384b] relative h-[72px]">
-                        <span className="absolute top-0.5 left-1 font-pixel-ui text-[6px] text-[#8c96af]">#1</span>
-                        <div className="my-auto">
-                          <WeaponIconPreview weaponId="axe" size={36} />
-                        </div>
-                        <span className="font-pixel-ui text-[6px] text-[#ded6c3] truncate w-full text-center">MACHADO</span>
-                      </div>
+                    <div className="grid grid-cols-4 gap-1.5 bg-[#0e1017] p-1.5 border-2 border-[#2a3040]">
+                      {[0, 1, 2, 3].map((slotIdx) => {
+                        const sWid = currentSlots[slotIdx];
+                        const isSelected = selectedLoadoutSlotIdx === slotIdx;
+                        let iconElem = null;
+                        let sName = '';
+                        if (sWid === 'axe') {
+                          sName = 'MACHADO';
+                          iconElem = <WeaponIconPreview weaponId="axe" size={30} />;
+                        } else if (sWid === 'torch') {
+                          sName = 'TOCHA';
+                          iconElem = <PixelTorchIcon size={30} />;
+                        } else {
+                          const wDef = getWeaponDefinition(sWid);
+                          sName = wDef.name;
+                          iconElem = <WeaponIconPreview weaponId={wDef.id} size={30} />;
+                        }
 
-                      {/* Slot 2: Tocha */}
-                      <div className="flex flex-col items-center justify-between p-1 bg-[#141822] border border-[#32384b] relative h-[72px]">
-                        <span className="absolute top-0.5 left-1 font-pixel-ui text-[6px] text-[#8c96af]">#2</span>
-                        <div className="my-auto">
-                          <PixelTorchIcon size={36} />
-                        </div>
-                        <span className="font-pixel-ui text-[6px] text-[#ded6c3] truncate w-full text-center">TOCHA</span>
-                      </div>
-
-                      {/* Slot 3: Arma da Preferência (Clicável para trocar) */}
-                      <button
-                        type="button"
-                        onClick={() => setShowWeaponPicker((prev) => !prev)}
-                        className={`ui-focusable flex flex-col items-center justify-between p-1 border cursor-pointer transition-all h-[72px] ${
-                          showWeaponPicker
-                            ? 'bg-[#202638] border-[#ffcf70]'
-                            : 'bg-[#141822] border-[#32384b] hover:border-[#ffaa5e]'
-                        } relative`}
-                      >
-                        <span className="absolute top-0.5 left-1 font-pixel-ui text-[6px] text-[#ffcf70]">#3</span>
-                        <div className="my-auto">
-                          <WeaponIconPreview weaponId={activeWeaponId} size={36} />
-                        </div>
-                        <span className="font-pixel-ui text-[6px] text-[#ffcf70] truncate w-full text-center">
-                          {activeWeaponDef.name}
-                        </span>
-                      </button>
+                        return (
+                          <button
+                            key={slotIdx}
+                            type="button"
+                            onClick={() => {
+                              setSelectedLoadoutSlotIdx(slotIdx);
+                              setShowWeaponPicker(true);
+                            }}
+                            className={`ui-focusable flex flex-col items-center justify-between p-1 border cursor-pointer transition-all h-[76px] ${
+                              showWeaponPicker && isSelected
+                                ? 'bg-[#202638] border-[#ffcf70]'
+                                : isSelected
+                                  ? 'bg-[#1b2230] border-[#ffaa5e]'
+                                  : 'bg-[#141822] border-[#32384b] hover:border-[#ffaa5e]'
+                            } relative`}
+                          >
+                            <span className="absolute top-0.5 left-1 font-pixel-ui text-[6px] text-[#ffcf70]">
+                              #{slotIdx + 1}
+                            </span>
+                            <div className="my-auto">{iconElem}</div>
+                            <span className="font-pixel-ui text-[6px] text-[#ded6c3] truncate w-full text-center">
+                              {sName}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
 
                     {showWeaponPicker && (
                       <div className="bg-[#0e1017] border-2 border-[#2a3040] p-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5 mt-1">
                         {readyArmoryWeapons.map((w) => {
-                          const selected = activeWeaponId === w.id;
-                          const activeCount = matchSetup.coopPlayerCount;
-                          const coopWeapons = matchSetup.coopWeapons ?? ['starter', 'starter', 'starter', 'starter'];
-                          const takenBySlot = matchSetup.mode === 'coop' && w.id !== 'starter'
-                            ? coopWeapons.slice(0, activeCount).findIndex((wid, sIdx) => sIdx !== activeCoopSlot && wid === w.id)
-                            : -1;
-                          const isTaken = takenBySlot !== -1;
-
+                          const isCurrentInSlot = selectedSlotWeaponId === w.id;
                           return (
                             <button
                               key={w.id}
                               type="button"
-                              disabled={isTaken}
                               onClick={() => {
-                                if (isTaken) return;
-                                handleSelectWeapon(w.id);
+                                handleSelectSlotWeapon(selectedLoadoutSlotIdx, w.id);
                                 setShowWeaponPicker(false);
                               }}
-                              className={`ui-focusable p-1.5 border-2 flex items-center gap-2 text-left transition-colors ${
-                                isTaken
-                                  ? 'opacity-40 bg-[#12141c] border-[#222838] cursor-not-allowed'
-                                  : 'cursor-pointer'
-                              } ${
-                                selected
+                              className={`ui-focusable p-1.5 border-2 flex items-center gap-2 text-left transition-colors cursor-pointer ${
+                                isCurrentInSlot
                                   ? 'bg-[#381d14] border-[#ffaa5e] text-white'
-                                  : isTaken
-                                    ? ''
-                                    : 'bg-[#141822] border-[#2c3345] text-[#cfc8b8] hover:border-[#6e7ba0] hover:text-white'
+                                  : 'bg-[#141822] border-[#2c3345] text-[#cfc8b8] hover:border-[#6e7ba0] hover:text-white'
                               }`}
                             >
                               <div className="w-8 h-6 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
-                                <WeaponIconPreview weaponId={w.id} size={28} />
+                                {w.id === 'torch' ? (
+                                  <PixelTorchIcon size={24} />
+                                ) : (
+                                  <WeaponIconPreview weaponId={w.id} size={28} />
+                                )}
                               </div>
                               <div className="flex flex-col min-w-0">
                                 <span className="font-pixel-display text-[7px] truncate">
                                   {w.name}
                                 </span>
                                 <span className="font-pixel-ui text-[6px] text-[#8d94a6] truncate">
-                                  {isTaken ? `EM USO (P${takenBySlot + 1})` : `${w.damage}D · ${w.reloadSeconds.toFixed(1)}s`}
+                                  {w.id === 'axe' || w.id === 'torch' ? 'Ferramenta / Passivo' : `${w.damage}D · ${w.reloadSeconds.toFixed(1)}s`}
                                 </span>
                               </div>
                             </button>

@@ -1231,10 +1231,10 @@ export class GameEngine {
   ): Player {
     const maxHp = PLAYER_MAX_HP;
     const slotIdx = Math.max(0, id - 1);
-    const slots: [WeaponId, WeaponId, WeaponId] =
+    const slots: [WeaponId, WeaponId, WeaponId, WeaponId] =
       this.activePlayerCount > 1
-        ? this.lastMatchSetup.coopSlots?.[slotIdx] ?? ['axe', 'torch', 'starter']
-        : this.lastMatchSetup.soloSlots ?? ['axe', 'torch', 'starter'];
+        ? this.lastMatchSetup.coopSlots?.[slotIdx] ?? ['axe', 'torch', 'starter', 'shotgun']
+        : this.lastMatchSetup.soloSlots ?? ['axe', 'torch', 'starter', 'shotgun'];
     const secondaryWeapons = slots.filter((w) => w !== 'axe' && w !== 'torch');
     const chosenWeapon: WeaponId | null =
       this.isMeleeOnlyModifierActive() && secondaryWeapons[0] && getWeaponDefinition(secondaryWeapons[0]).removedByMeleeOnly
@@ -1326,10 +1326,18 @@ export class GameEngine {
     const p = this.players.find((pl) => pl.id === playerId);
     if (!p || !p.alive || p.downed || p.eliminated) return;
     const hasNoTorches = this.lastMatchSetup.modifiers?.includes('no_torches');
-    if (hasNoTorches && slotIndex === 1) return;
-    if (slotIndex >= 0 && slotIndex <= 2) {
+    if (slotIndex >= 0 && slotIndex <= 3) {
       p.activeWeaponSlot = slotIndex;
-      p.torchActive = p.activeWeaponSlot === 1;
+      const slotWeapon = p.slots[slotIndex];
+      if (slotWeapon === 'torch') {
+        if (!hasNoTorches) p.torchActive = true;
+      } else if (slotWeapon !== 'axe') {
+        const secIdx = p.slots.filter((w) => w !== 'axe' && w !== 'torch').indexOf(slotWeapon);
+        if (secIdx >= 0) {
+          p.activeSecondaryIndex = secIdx;
+          p.secondaryWeapon = slotWeapon;
+        }
+      }
       soundEngine.playReloadReady();
     }
   }
@@ -1611,6 +1619,7 @@ export class GameEngine {
         activeWeaponSlot: p.activeWeaponSlot,
         secondaryWeapon: p.secondaryWeapon,
         shootHoldProgress: Math.min(1, p.shootHoldTimer / 0.6),
+        slots: [...p.slots],
       })),
       fireFuel: Math.ceil(this.fireFuel),
       fireStageId: stage.id,

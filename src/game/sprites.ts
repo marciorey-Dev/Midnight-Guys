@@ -3150,7 +3150,7 @@ export function drawCharacterPreview(
     activeWeaponSlot: 2,
     shootHoldTimer: 0,
     shootSwitchTriggered: false,
-    slots: ['axe', 'torch', 'starter'],
+    slots: ['axe', 'torch', 'starter', 'shotgun'],
     activeSecondaryIndex: 0,
   };
   drawPlayer(ctx, mockPlayer, 0, false);

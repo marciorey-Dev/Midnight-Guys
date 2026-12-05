@@ -207,12 +207,12 @@ export function getDefaultMatchSetup(): MatchSetupConfig {
     modifiers: [],
     soloWeapon: 'starter',
     coopWeapons: ['starter', 'starter', 'starter', 'starter'],
-    soloSlots: ['axe', 'torch', 'starter'],
+    soloSlots: ['axe', 'torch', 'starter', 'shotgun'],
     coopSlots: [
-      ['axe', 'torch', 'starter'],
-      ['axe', 'torch', 'starter'],
-      ['axe', 'torch', 'starter'],
-      ['axe', 'torch', 'starter'],
+      ['axe', 'torch', 'starter', 'shotgun'],
+      ['axe', 'torch', 'bow', 'spear'],
+      ['axe', 'torch', 'crossbow', 'flaregun'],
+      ['axe', 'torch', 'pan', 'dynamite'],
     ],
   };
 }
@@ -346,19 +346,19 @@ function isValidCharId(val: unknown): val is PlayerColorId {
   return val === 'red' || val === 'blue' || val === 'green' || val === 'gold';
 }
 
-function normalizeSlots(raw: unknown, defaultSlots: [WeaponId, WeaponId, WeaponId]): [WeaponId, WeaponId, WeaponId] {
+function normalizeSlots(raw: unknown, defaultSlots: [WeaponId, WeaponId, WeaponId, WeaponId]): [WeaponId, WeaponId, WeaponId, WeaponId] {
   if (!Array.isArray(raw)) return [...defaultSlots];
-  const slots: [WeaponId, WeaponId, WeaponId] = [...defaultSlots];
+  const slots: [WeaponId, WeaponId, WeaponId, WeaponId] = [...defaultSlots];
   const seen = new Set<WeaponId>();
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     const w = raw[i];
     if (isValidWeaponId(w) && !seen.has(w)) {
       slots[i] = w;
       seen.add(w);
     }
   }
-  const fallbacks: WeaponId[] = ['axe', 'torch', 'starter', 'shotgun', 'bow'];
-  for (let i = 0; i < 3; i++) {
+  const fallbacks: WeaponId[] = ['axe', 'torch', 'starter', 'shotgun', 'bow', 'spear', 'pan', 'slingshot', 'crossbow', 'flaregun', 'dynamite', 'chainsaw', 'nailgun'];
+  for (let i = 0; i < 4; i++) {
     if (!slots[i] || (i > 0 && slots.slice(0, i).includes(slots[i]))) {
       for (const f of fallbacks) {
         if (!slots.slice(0, i).includes(f) && !slots.slice(i + 1).includes(f)) {
@@ -448,7 +448,7 @@ export function loadMatchSetup(): MatchSetupConfig {
       coopSlots: Array.isArray(parsed.coopSlots)
         ? ([0, 1, 2, 3].map((idx) =>
             normalizeSlots(parsed.coopSlots?.[idx], defaults.coopSlots![idx])
-          ) as [[WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId]])
+          ) as [[WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId]])
         : defaults.coopSlots!,
     };
   } catch {

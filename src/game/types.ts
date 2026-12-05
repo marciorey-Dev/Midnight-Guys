@@ -194,8 +194,8 @@ export interface MatchSetupConfig {
   modifiers?: MatchModifierId[];
   soloWeapon?: WeaponId;
   coopWeapons?: [WeaponId, WeaponId, WeaponId, WeaponId];
-  soloSlots?: [WeaponId, WeaponId, WeaponId];
-  coopSlots?: [[WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId]];
+  soloSlots?: [WeaponId, WeaponId, WeaponId, WeaponId];
+  coopSlots?: [[WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId]];
 }
 
 export interface PersistedGameData {
@@ -269,7 +269,7 @@ export interface Player {
   activeWeaponSlot: number;
   shootHoldTimer: number;
   shootSwitchTriggered: boolean;
-  slots: [WeaponId, WeaponId, WeaponId];
+  slots: [WeaponId, WeaponId, WeaponId, WeaponId];
   activeSecondaryIndex: number;
 }
 
@@ -527,6 +527,7 @@ export interface HudPlayerState {
   activeWeaponSlot: number;
   secondaryWeapon: WeaponId | null;
   shootHoldProgress: number;
+  slots: [WeaponId, WeaponId, WeaponId, WeaponId];
 }
 
 export interface HudSnapshot {
