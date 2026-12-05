@@ -136,10 +136,14 @@ export function KeyboardDiagram({
   playerKeys,
   selectedPlayer,
   playerColors,
+  soloMovementProfile,
+  isSolo,
 }: {
   playerKeys: PlayerKeybinds[];
   selectedPlayer: number;
   playerColors: PlayerColorId[];
+  soloMovementProfile?: 'wasd' | 'arrows';
+  isSolo?: boolean;
 }) {
   const getThemeHex = (idx: number) =>
     (PLAYER_COLORS[playerColors[idx]] ?? Object.values(PLAYER_COLORS)[idx] ?? PLAYER_COLORS.red).uiHex;
@@ -170,9 +174,11 @@ export function KeyboardDiagram({
   const activeActionCodeSet = new Set<string>(
     ACTION_CALLOUT_META.map((m) => activeKeys[m.field]).filter(Boolean)
   );
-  const activeMoveCodeSet = new Set<string>(
-    [activeKeys.up, activeKeys.down, activeKeys.left, activeKeys.right].filter(Boolean)
-  );
+  const useArrowsSolo = Boolean(isSolo && selectedPlayer === 0 && soloMovementProfile === 'arrows');
+  const moveCodes = useArrowsSolo
+    ? ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
+    : [activeKeys.up, activeKeys.down, activeKeys.left, activeKeys.right];
+  const activeMoveCodeSet = new Set<string>(moveCodes.filter(Boolean));
 
   // Build callouts strictly keeping row <= 1 on TOP and row >= 2 on BOTTOM
   const rawCallouts = ACTION_CALLOUT_META.map((meta) => {
@@ -423,8 +429,7 @@ export function KeyboardDiagram({
       {/* Movement summary + any off-board keys (like Numpad) */}
       <div className="flex items-center justify-between flex-wrap gap-2 text-[9px] font-pixel-ui">
         <span style={{ color: moveHex }}>
-          P{selectedPlayer + 1} MOVER: {formatKeyCode(activeKeys.up)} / {formatKeyCode(activeKeys.left)} /{' '}
-          {formatKeyCode(activeKeys.down)} / {formatKeyCode(activeKeys.right)}
+          P{selectedPlayer + 1} MOVER: {useArrowsSolo ? '▲ / ◀ / ▼ / ▶ (SETAS)' : `${formatKeyCode(activeKeys.up)} / ${formatKeyCode(activeKeys.left)} / ${formatKeyCode(activeKeys.down)} / ${formatKeyCode(activeKeys.right)}`}
         </span>
         {unmappedOffBoard.length > 0 && (
           <span className="text-[#9fa6b8]">

@@ -88,7 +88,7 @@ export const ZOMBIE_SCORE_VALUES: Record<EnemyKind, number> = {
 
 export const DURATION_OPTIONS = [3, 6, 9, 12, 15];
 
-const SETTINGS_STORAGE_KEY = 'midnight_guys_settings_v8';
+const SETTINGS_STORAGE_KEY = 'midnight_guys_settings_v9';
 const MATCH_SETUP_STORAGE_KEY = 'midnight_guys_match_setup_v1';
 
 export function generateRandomSeed(): string {
@@ -118,43 +118,43 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       left: 'KeyA',
       right: 'KeyD',
       shoot: 'KeyF',
-      action: 'KeyE',
-      useEmber: 'KeyQ',
-      useTorch: 'KeyR',
-      dropItem: 'KeyC',
+      action: 'KeyG',
+      useEmber: 'KeyR',
+      useTorch: 'KeyE',
+      dropItem: 'KeyT',
     },
     {
       up: 'ArrowUp',
       down: 'ArrowDown',
       left: 'ArrowLeft',
       right: 'ArrowRight',
-      shoot: 'Enter',
-      action: 'ShiftRight',
-      useEmber: 'ControlRight',
-      useTorch: 'Period',
-      dropItem: 'Comma',
+      shoot: 'Numpad1',
+      action: 'Numpad2',
+      useEmber: 'Numpad3',
+      useTorch: 'NumpadDecimal',
+      dropItem: 'Numpad0',
     },
     {
-      up: 'KeyY',
-      down: 'KeyH',
-      left: 'KeyG',
-      right: 'KeyJ',
+      up: 'KeyI',
+      down: 'KeyK',
+      left: 'KeyJ',
+      right: 'KeyL',
       shoot: 'KeyU',
-      action: 'KeyT',
-      useEmber: 'KeyB',
-      useTorch: 'KeyN',
-      dropItem: 'KeyM',
+      action: 'KeyO',
+      useEmber: 'KeyP',
+      useTorch: 'KeyY',
+      dropItem: 'BracketLeft',
     },
     {
-      up: 'KeyO',
-      down: 'KeyL',
-      left: 'KeyK',
-      right: 'Semicolon',
-      shoot: 'KeyI',
-      action: 'KeyP',
-      useEmber: 'Digit8',
-      useTorch: 'Digit9',
-      dropItem: 'Digit0',
+      up: 'Numpad8',
+      down: 'Numpad5',
+      left: 'Numpad4',
+      right: 'Numpad6',
+      shoot: 'Numpad7',
+      action: 'Numpad9',
+      useEmber: 'NumpadAdd',
+      useTorch: 'NumpadMultiply',
+      dropItem: 'NumpadEnter',
     },
   ];
 }
@@ -185,6 +185,7 @@ export function getDefaultSettings(): GameSettings {
     pixelOutline: false,
     vsync: true,
     vibration: true,
+    soloMovementProfile: 'wasd',
     playerKeys: getDefaultPlayerKeybinds(),
     playerInputTypes: ['auto', 'auto', 'auto', 'auto'],
     gamepadIndices: [0, 1, 2, 3],
@@ -317,6 +318,10 @@ export function loadSettings(): GameSettings {
       pixelOutline: typeof parsed.pixelOutline === 'boolean' ? parsed.pixelOutline : defaults.pixelOutline,
       vsync: typeof parsed.vsync === 'boolean' ? parsed.vsync : defaults.vsync,
       vibration: typeof parsed.vibration === 'boolean' ? parsed.vibration : defaults.vibration,
+      soloMovementProfile:
+        parsed.soloMovementProfile === 'wasd' || parsed.soloMovementProfile === 'arrows'
+          ? parsed.soloMovementProfile
+          : defaults.soloMovementProfile,
       playerKeys,
       playerInputTypes,
       gamepadIndices,

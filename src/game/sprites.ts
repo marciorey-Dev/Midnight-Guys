@@ -399,13 +399,17 @@ export function drawCampfire(
   cy: number,
   fireFuel: number,
   time: number,
-  blueFlame = false
+  blueFlame = false,
+  bounceTimer = 0
 ) {
   const x = Math.round(cx);
   const y = Math.round(cy);
 
   const isOut = fireFuel <= 0;
   const intensity = isOut ? 0 : Math.max(1, Math.min(6, Math.ceil((fireFuel / 100) * 6)));
+  const bounceScale = bounceTimer > 0 
+    ? 1 + Math.sin(bounceTimer * Math.PI * 4) * (bounceTimer / 0.45) * 0.28 
+    : 1;
 
   // Warm (or blue) circular ground glow ring directly under stones
   if (!isOut) {
@@ -461,7 +465,7 @@ export function drawCampfire(
 
   // Animated multi-layer voxel flames scaled by fuel (1..100)
   const flicker = Math.sin(time * 13) * 1.1 + Math.cos(time * 21) * 0.9;
-  const flameH = 5 + intensity * 2.8 + flicker * (0.9 + intensity * 0.25) + (blueFlame ? 4 : 0);
+  const flameH = (5 + intensity * 2.8 + flicker * (0.9 + intensity * 0.25) + (blueFlame ? 4 : 0)) * bounceScale;
   const flameW = Math.min(18, 5 + Math.floor(intensity * 1.8) + (blueFlame ? 2 : 0));
 
   const f1 = Math.max(4, Math.round(flameH));

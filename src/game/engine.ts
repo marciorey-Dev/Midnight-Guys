@@ -267,6 +267,9 @@ export class GameEngine {
   private dawnFactor = 0;
 
   private fireFuel = MAX_FIRE_FUEL;
+  private visualFireFuel = MAX_FIRE_FUEL;
+  private fireBounceTimer = 0;
+  private prevFireStageId = 'large';
   private matchWoodpiles: Array<{ x: number; y: number; fuel: number }> = [];
   private blueFlameTimer = 0;
   private extinguishedTimer = 0;
@@ -1742,6 +1745,16 @@ export class GameEngine {
       this.blueFlameTimer = Math.max(0, this.blueFlameTimer - clampedDt);
     }
 
+    const curStageId = getFireStage(this.fireFuel).id;
+    if (curStageId !== this.prevFireStageId) {
+      this.fireBounceTimer = 0.45;
+      this.prevFireStageId = curStageId;
+    }
+    if (this.fireBounceTimer > 0) {
+      this.fireBounceTimer = Math.max(0, this.fireBounceTimer - clampedDt);
+    }
+    this.visualFireFuel += (this.fireFuel - this.visualFireFuel) * Math.min(1, clampedDt * 10);
+
     const progress = Math.max(0, Math.min(1, this.roundElapsed / this.roundDurationSeconds));
     const prevStage = getFireStage(this.fireFuel).id;
     const prevFuel = this.fireFuel;
@@ -2181,12 +2194,18 @@ export class GameEngine {
       let iy = i === 0 ? this.virtualMoveY : 0;
 
       if (allowKeyboard) {
-        if (this.keys.has(keysCfg.up)) iy -= 1;
-        if (this.keys.has(keysCfg.down)) iy += 1;
-        if (this.keys.has(keysCfg.left)) ix -= 1;
-        if (this.keys.has(keysCfg.right)) ix += 1;
+        const useArrowsSolo = !isCoop && i === 0 && this.settings.soloMovementProfile === 'arrows';
+        const upKey = useArrowsSolo ? 'ArrowUp' : keysCfg.up;
+        const downKey = useArrowsSolo ? 'ArrowDown' : keysCfg.down;
+        const leftKey = useArrowsSolo ? 'ArrowLeft' : keysCfg.left;
+        const rightKey = useArrowsSolo ? 'ArrowRight' : keysCfg.right;
 
-        if (!isCoop && i === 0) {
+        if (this.keys.has(upKey)) iy -= 1;
+        if (this.keys.has(downKey)) iy += 1;
+        if (this.keys.has(leftKey)) ix -= 1;
+        if (this.keys.has(rightKey)) ix += 1;
+
+        if (!isCoop && i === 0 && this.settings.soloMovementProfile !== 'arrows') {
           const boundSet = new Set(Object.values(keysCfg));
           if (!boundSet.has('ArrowUp') && this.keys.has('ArrowUp')) iy -= 1;
           if (!boundSet.has('ArrowDown') && this.keys.has('ArrowDown')) iy += 1;
@@ -6138,6 +6157,10 @@ export class GameEngine {
       }
     }
 
+    if (nextStage.id !== prevStage.id) {
+      this.fireBounceTimer = 0.45;
+      this.prevFireStageId = nextStage.id;
+    }
     if (nextStage.id !== prevStage.id && this.fireFuel > prevFuel) {
       soundEngine.playFireLevelUp();
     } else {
@@ -6417,9 +6440,10 @@ export class GameEngine {
           ctx,
           cx,
           cy,
-          this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.fireFuel,
+          this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.visualFireFuel,
           this.time,
-          isBlueFlame
+          isBlueFlame,
+          this.fireBounceTimer
         ),
     });
 

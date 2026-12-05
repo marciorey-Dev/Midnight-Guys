@@ -163,6 +163,7 @@ export interface GameSettings {
   pixelOutline: boolean; // prepared option
   vsync: boolean; // prepared option
   vibration: boolean;
+  soloMovementProfile?: 'wasd' | 'arrows';
   playerKeys: PlayerKeybinds[]; // P1..P4 keybinds
   playerInputTypes: PlayerInputMode[]; // P1..P4 input device type
   gamepadIndices: number[]; // P1..P4 connected gamepad index

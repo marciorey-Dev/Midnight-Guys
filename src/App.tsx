@@ -182,6 +182,27 @@ export default function App() {
   const implementedBuildWeapons = useMemo(() => getImplementedBuildWeapons(), []);
   const readyArmoryWeapons = useMemo(() => getReadyArmoryWeapons(), []);
 
+  const duplicateCodes = useMemo(() => {
+    const counts = new Map<string, number>();
+    const activeCount = matchSetup.mode === 'solo' ? 1 : matchSetup.coopPlayerCount;
+    const fields: Array<keyof PlayerKeybinds> = [
+      'up', 'down', 'left', 'right', 'shoot', 'action', 'useEmber', 'useTorch', 'dropItem'
+    ];
+    for (let p = 0; p < activeCount; p++) {
+      const pk = settings.playerKeys[p];
+      if (!pk) continue;
+      for (const f of fields) {
+        const c = pk[f];
+        if (c) counts.set(c, (counts.get(c) || 0) + 1);
+      }
+    }
+    const dup = new Set<string>();
+    for (const [c, cnt] of counts.entries()) {
+      if (cnt > 1) dup.add(c);
+    }
+    return dup;
+  }, [settings.playerKeys, matchSetup.mode, matchSetup.coopPlayerCount]);
+
   const [seedCopied, setSeedCopied] = useState(false);
   const [setupSeedNote, setSetupSeedNote] = useState<string | null>(null);
   const [fpsValue, setFpsValue] = useState(60);
@@ -3141,9 +3162,45 @@ export default function App() {
                       {/* SUB-TAB A: KEYBOARD REMAPPING + READ-ONLY KEYBOARD DIAGRAM */}
                       {controlsSubTab === 'keyboard' && (
                         <div className="flex flex-col gap-2">
+                          {matchSetup.mode === 'solo' && selectedConfigPlayer === 0 && (
+                            <div className="flex flex-col gap-1 bg-[#12151e] border border-[#2a3040] p-2">
+                              <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                                MOVIMENTAÇÃO P1 (MODO SOLO)
+                              </span>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSettings((prev) => ({ ...prev, soloMovementProfile: 'wasd' }));
+                                  }}
+                                  className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                                    (settings.soloMovementProfile ?? 'wasd') === 'wasd'
+                                      ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                      : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                  }`}
+                                >
+                                  WASD (W, A, S, D)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSettings((prev) => ({ ...prev, soloMovementProfile: 'arrows' }));
+                                  }}
+                                  className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                                    (settings.soloMovementProfile ?? 'wasd') === 'arrows'
+                                      ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                      : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                  }`}
+                                >
+                                  SETAS (↑, ←, ↓, →)
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
                           <div className="flex items-center justify-between">
                             <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                              CLIQUE PARA REMAPEAR P{selectedConfigPlayer + 1} (SEM TECLAS REPETIDAS)
+                              CLIQUE PARA REMAPEAR P{selectedConfigPlayer + 1} (DUPLICADAS EM VERMELHO)
                             </span>
                           </div>
                           <div className="grid grid-cols-3 sm:grid-cols-9 gap-1.5">
@@ -3152,6 +3209,9 @@ export default function App() {
                                 listeningKey?.playerIndex === selectedConfigPlayer &&
                                 listeningKey?.field === field;
                               const code = activePlayerKeys[field];
+                              const isDup = code ? duplicateCodes.has(code) : false;
+                              const isUnassigned = !code;
+
                               return (
                                 <button
                                   key={field}
@@ -3165,14 +3225,16 @@ export default function App() {
                                   className={`ui-focusable py-2 px-1 flex flex-col items-center gap-1 border-2 cursor-pointer ${
                                     isListening
                                       ? 'bg-[#d9531e] border-[#ffd480] text-white'
-                                      : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
+                                      : isDup || isUnassigned
+                                        ? 'bg-[#3d1616] border-[#ff5252] text-[#ffb0b0]'
+                                        : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
                                   }`}
                                 >
                                   <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate max-w-full">
                                     {label}
                                   </span>
                                   <span className="font-pixel-display text-[8px] leading-none truncate max-w-full">
-                                    {isListening ? '...' : formatKeyCode(code)}
+                                    {isListening ? '...' : isUnassigned ? 'POR DEFINIR' : formatKeyCode(code)}
                                   </span>
                                 </button>
                               );
@@ -3180,11 +3242,11 @@ export default function App() {
                           </div>
                           {listeningKey && (
                             <p className="font-pixel-ui text-[10px] text-[#ffcf70] text-center">
-                              Pressione uma tecla livre no teclado (ESC cancela)
+                              Pressione uma tecla no teclado (ESC cancela)
                             </p>
                           )}
                           {keyConflictMsg && (
-                            <p className="font-pixel-ui text-[10px] text-[#ff7070] text-center">
+                            <p className="font-pixel-ui text-[10px] text-[#ff7070] text-center font-bold">
                               {keyConflictMsg}
                             </p>
                           )}
@@ -3193,6 +3255,8 @@ export default function App() {
                             playerKeys={settings.playerKeys}
                             selectedPlayer={selectedConfigPlayer}
                             playerColors={matchSetup.coopCharacters}
+                            soloMovementProfile={settings.soloMovementProfile}
+                            isSolo={matchSetup.mode === 'solo'}
                           />
                         </div>
                       )}
@@ -3355,6 +3419,35 @@ export default function App() {
                 type="button"
                 data-default-focus="true"
                 onClick={() => {
+                  const fields: Array<keyof PlayerKeybinds> = [
+                    'up', 'down', 'left', 'right', 'shoot', 'action', 'useEmber', 'useTorch', 'dropItem'
+                  ];
+                  const activeCount = matchSetup.mode === 'solo' ? 1 : matchSetup.coopPlayerCount;
+                  let unassignedFound = false;
+                  for (let p = 0; p < activeCount; p++) {
+                    const pk = settings.playerKeys[p];
+                    if (!pk) continue;
+                    for (const f of fields) {
+                      if (!pk[f]) {
+                        unassignedFound = true;
+                        break;
+                      }
+                    }
+                    if (unassignedFound) break;
+                  }
+
+                  if (unassignedFound) {
+                    setKeyConflictMsg('Existem ações sem tecla (Por definir). Atribua todas antes de concluir!');
+                    setSettingsTab('controls');
+                    return;
+                  }
+
+                  if (duplicateCodes.size > 0) {
+                    setKeyConflictMsg('Existem conflitos de teclas duplicadas (em vermelho). Resolva antes de concluir!');
+                    setSettingsTab('controls');
+                    return;
+                  }
+
                   setListeningKey(null);
                   setKeyConflictMsg(null);
                   setListeningGamepad(null);
