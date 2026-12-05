@@ -11,7 +11,28 @@
     overflow: hidden;
     background-color: #05070a;
     font-family: 'Silkscreen', 'Courier New', monospace;
+    scrollbar-width: thin;
+    scrollbar-color: #3b445e #0d1017;
   }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0d1017;
+  border-left: 2px solid #1a202c;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3b445e;
+  border: 1px solid #141822;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #ffaa5e;
 }
 
 .font-pixel-display {

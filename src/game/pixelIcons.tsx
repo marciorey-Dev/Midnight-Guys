@@ -6,13 +6,34 @@ export function PixelHeart({
   filled,
   small = false,
   size,
+  colorId = 'red',
 }: {
   filled: boolean;
   small?: boolean;
   size?: number;
+  colorId?: PlayerColorId;
 }) {
   const w = size ?? (small ? 16 : 22);
   const h = size ? Math.round((size * 8) / 9) : small ? 14 : 20;
+
+  const fillHex =
+    colorId === 'blue'
+      ? '#4f94f0'
+      : colorId === 'green'
+        ? '#47bd6b'
+        : colorId === 'gold'
+          ? '#f2c238'
+          : '#e0533c';
+
+  const hiHex =
+    colorId === 'blue'
+      ? '#9bc5ff'
+      : colorId === 'green'
+        ? '#9af2b4'
+        : colorId === 'gold'
+          ? '#ffeb99'
+          : '#ff9494';
+
   return (
     <svg
       width={w}
@@ -28,8 +49,8 @@ export function PixelHeart({
       />
       {filled ? (
         <>
-          <path d="M1 1h2v1h1v1h1V2h1V1h2v3H7v1H6v1H5v1H4V6H3V5H2V4H1V1z" fill="#d9383a" />
-          <rect x="2" y="2" width="1" height="1" fill="#ff9494" />
+          <path d="M1 1h2v1h1v1h1V2h1V1h2v3H7v1H6v1H5v1H4V6H3V5H2V4H1V1z" fill={fillHex} />
+          <rect x="2" y="2" width="1" height="1" fill={hiHex} />
         </>
       ) : (
         <path d="M1 1h2v1h1v1h1V2h1V1h2v3H7v1H6v1H5v1H4V6H3V5H2V4H1V1z" fill="#2a3040" />

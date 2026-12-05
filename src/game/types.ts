@@ -134,7 +134,6 @@ export interface PlayerKeybinds {
   dropItem: string;
 }
 
-export type HudDisplayMode = 'minimal' | 'full' | 'clean';
 export type PlayerInputMode = 'auto' | 'keyboard' | 'gamepad';
 export type GamepadFamily = 'xbox' | 'playstation' | 'generic';
 export type GamepadProfile = 'auto' | GamepadFamily;
@@ -156,7 +155,6 @@ export interface GameSettings {
   screenShake: boolean;
   showFps: boolean;
   showFullHud: boolean;
-  hudDisplayMode: HudDisplayMode;
   pixelOutline: boolean; // prepared option
   vsync: boolean; // prepared option
   vibration: boolean;
@@ -523,6 +521,7 @@ export interface HudPlayerState {
 
 export interface HudSnapshot {
   status: GameStatus;
+  activeMatchMode: 'solo' | 'coop' | 'custom';
   players: HudPlayerState[];
   fireFuel: number;
   fireStageId: FireStageId;

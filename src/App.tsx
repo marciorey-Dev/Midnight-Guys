@@ -52,7 +52,6 @@ import {
   GamepadBindings,
   GamepadProfile,
   GameSettings,
-  HudDisplayMode,
   HudSnapshot,
   MatchSetupConfig,
   PlayerColorId,
@@ -226,6 +225,7 @@ export default function App() {
 
   const [hud, setHud] = useState<HudSnapshot>({
     status: 'TITLE',
+    activeMatchMode: 'solo',
     players: [
       {
         id: 1,
@@ -972,6 +972,12 @@ export default function App() {
       setMatchSetup((prev) => ({ ...prev, soloWeapon: weaponId }));
       return;
     }
+    if (weaponId !== 'starter') {
+      const activeCount = matchSetup.coopPlayerCount;
+      const coopWeapons = matchSetup.coopWeapons ?? ['starter', 'starter', 'starter', 'starter'];
+      const alreadyTaken = coopWeapons.slice(0, activeCount).some((wid, idx) => idx !== activeCoopSlot && wid === weaponId);
+      if (alreadyTaken) return;
+    }
     setMatchSetup((prev) => {
       const base: [WeaponId, WeaponId, WeaponId, WeaponId] = prev.coopWeapons
         ? [...prev.coopWeapons]
@@ -1592,175 +1598,98 @@ export default function App() {
           }`}
         />
 
-        {/* Top-Left HUD (by default only hearts; extra info when hudDisplayMode === 'full') */}
+        {/* Top-Left HUD (Icon + Quantity only: Campfire level, Hearts, Embers, Branches, Trunks) */}
         {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
-          <div className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2">
+          <div className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2.5">
+            {/* Campfire Level: Icon + Quantity */}
+            <div className="flex items-center gap-1.5 bg-[#0e1118]/85 px-2 py-1 border border-[#2a3040] w-max">
+              <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} size={18} />
+              <span className="font-pixel-ui text-[11px] text-[#ffcf70] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                {Math.round(hud.fireFuel)}%
+              </span>
+            </div>
+
+            {/* Solo Player HUD */}
             {!isCoop && hud.players[0] && (
-              <div
-                className="flex items-center gap-1.5"
-                aria-label={`Vida ${hud.players[0].hp} de ${hud.players[0].maxHp}`}
-              >
-                {Array.from({ length: hud.players[0].maxHp }).map((_, i) => (
-                  <PixelHeart key={i} filled={i < hud.players[0].hp} />
-                ))}
+              <div className="flex flex-col gap-1 items-start">
+                <div
+                  className="flex items-center gap-1.5"
+                  aria-label={`Vida ${hud.players[0].hp} de ${hud.players[0].maxHp}`}
+                >
+                  {Array.from({ length: hud.players[0].maxHp }).map((_, i) => (
+                    <PixelHeart key={i} filled={i < hud.players[0].hp} colorId={hud.players[0].colorId} />
+                  ))}
+                </div>
+                <div className="flex items-center gap-2.5 font-pixel-ui text-[10px] text-[#f5efe0] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] mt-0.5">
+                  {hud.players[0].pocketEmbers > 0 && (
+                    <div className="flex items-center gap-1 text-[#ffae42]">
+                      <PixelEmberIcon size={14} />
+                      <span>{hud.players[0].pocketEmbers}</span>
+                    </div>
+                  )}
+                  {hud.players[0].carriedBranches > 0 && (
+                    <div className="flex items-center gap-1 text-[#f2d08a]">
+                      <PixelLogIcon size={16} />
+                      <span>{hud.players[0].carriedBranches}</span>
+                    </div>
+                  )}
+                  {hud.players[0].carriedTrunks > 0 && (
+                    <div className="flex items-center gap-1 text-[#e8bd82]">
+                      <PixelLogIcon size={18} />
+                      <span>{hud.players[0].carriedTrunks}</span>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
+            {/* Co-op Players HUD */}
             {isCoop && (
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-2">
                 {hud.players.map((pl) => {
                   const theme = PLAYER_COLORS[pl.colorId] ?? PLAYER_COLORS.red;
                   return (
                     <div
                       key={pl.id}
-                      className={`flex items-center gap-1.5 ${pl.alive ? '' : 'opacity-55'}`}
+                      className={`flex flex-col gap-0.5 ${pl.alive ? '' : 'opacity-55'}`}
                     >
-                      <span
-                        className="font-pixel-display text-[10px] leading-none drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]"
-                        style={{ color: theme.uiHex }}
-                      >
-                        P{pl.id}
-                      </span>
-                      <div className="flex items-center gap-0.5">
-                        {Array.from({ length: pl.maxHp }).map((_, i) => (
-                          <PixelHeart key={i} filled={i < pl.hp} small />
-                        ))}
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="font-pixel-display text-[10px] leading-none drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]"
+                          style={{ color: theme.uiHex }}
+                        >
+                          P{pl.id}
+                        </span>
+                        <div className="flex items-center gap-0.5">
+                          {Array.from({ length: pl.maxHp }).map((_, i) => (
+                            <PixelHeart key={i} filled={i < pl.hp} small colorId={pl.colorId} />
+                          ))}
+                        </div>
                       </div>
-                      {settings.hudDisplayMode === 'full' && (
-                        <>
-                          <span className="font-pixel-ui text-[9px] leading-none text-[#c4d0e6] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                            {pl.score}p
-                          </span>
-                          {pl.stunned && pl.alive && (
-                            <span className="font-pixel-ui text-[9px] leading-none text-[#fff275] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                              TONTO
-                            </span>
-                          )}
-                          {pl.downed && !pl.eliminated && (
-                            <span className="font-pixel-ui text-[9px] leading-none text-[#ff6655] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                              CAÍDO
-                            </span>
-                          )}
-                          {pl.eliminated && (
-                            <span className="font-pixel-ui text-[9px] leading-none text-[#8b919e] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                              ELIM
-                            </span>
-                          )}
-                          {pl.alive && pl.carriedBranches > 0 && (
-                            <span className="font-pixel-ui text-[10px] leading-none text-[#f2d08a] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ml-1">
-                              {pl.carriedBranches}/3
-                            </span>
-                          )}
-                          {pl.alive && pl.carriedTrunks > 0 && (
-                            <span className="font-pixel-ui text-[9px] leading-none text-[#e8bd82] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                              {pl.carriedTrunks > 1 ? `TRONCOS ${pl.carriedTrunks}/2` : 'TRONCO'}
-                            </span>
-                          )}
-                          {pl.alive && pl.carryingPlayerId !== null && (
-                            <span className="font-pixel-ui text-[9px] leading-none text-[#ffd480] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                              CARREG. P{pl.carryingPlayerId}
-                            </span>
-                          )}
-                          {pl.alive && pl.pocketEmbers > 0 && (
-                            <span className="inline-flex items-center gap-0.5 font-pixel-ui text-[9px] leading-none text-[#ffae42] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                              <PixelEmberIcon />
-                              {pl.pocketEmbers}
-                            </span>
-                          )}
-                          {pl.alive && pl.torchActive && (
-                            <span className="inline-flex items-center gap-0.5 font-pixel-ui text-[9px] leading-none text-[#ffe066] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                              <PixelTorchIcon />
-                              TOCHA
-                            </span>
-                          )}
-                        </>
-                      )}
+                      <div className="flex items-center gap-2 font-pixel-ui text-[9px] text-[#f5efe0] ml-4 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                        {pl.pocketEmbers > 0 && (
+                          <div className="flex items-center gap-0.5 text-[#ffae42]">
+                            <PixelEmberIcon size={12} />
+                            <span>{pl.pocketEmbers}</span>
+                          </div>
+                        )}
+                        {pl.carriedBranches > 0 && (
+                          <div className="flex items-center gap-0.5 text-[#f2d08a]">
+                            <PixelLogIcon size={14} />
+                            <span>{pl.carriedBranches}</span>
+                          </div>
+                        )}
+                        {pl.carriedTrunks > 0 && (
+                          <div className="flex items-center gap-0.5 text-[#e8bd82]">
+                            <PixelLogIcon size={16} />
+                            <span>{pl.carriedTrunks}</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
               </div>
-            )}
-
-            {/* Fuel 0..100 + Stage (+ Woodpile & Darkness countdown) — visible only in 'full' HUD mode */}
-            {settings.hudDisplayMode === 'full' && (
-              <>
-                <div className="flex items-center gap-2.5 mt-0.5">
-                  <div className="flex items-center gap-1.5" aria-label={`Fogueira ${hud.fireFuel} de 100`}>
-                    <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} />
-                    <div className="flex flex-col gap-0.5">
-                      <div className="w-[74px] h-2.5 bg-[#12151f] border border-[#32384b] p-[1px] shadow-[0_2px_0_rgba(0,0,0,0.85)]">
-                        <div
-                          className={`h-full transition-all duration-150 ${
-                            hud.blueFlameSeconds > 0
-                              ? 'bg-[#47c8ff]'
-                              : hud.fireFuel > 70
-                                ? 'bg-[#ffaa33]'
-                                : hud.fireFuel > 40
-                                  ? 'bg-[#e07022]'
-                                  : hud.fireFuel > 0
-                                    ? 'bg-[#c9331c]'
-                                    : 'bg-[#333]'
-                          }`}
-                          style={{ width: `${Math.max(0, Math.min(100, hud.fireFuel))}%` }}
-                        />
-                      </div>
-                      <span
-                        className={`font-pixel-ui text-[8px] leading-none drop-shadow-[0_1px_0_rgba(0,0,0,0.95)] ${
-                          hud.blueFlameSeconds > 0 ? 'text-[#7ce0ff]' : 'text-[#ffcf70]'
-                        }`}
-                      >
-                        {hud.blueFlameSeconds > 0
-                          ? `CHAMA AZUL ${hud.blueFlameSeconds}s`
-                          : `${hud.fireFuel}% · ${hud.fireStageLabel}`}
-                      </span>
-                    </div>
-                  </div>
-
-                  {hud.hasWoodpile && (
-                    <div
-                      className="flex items-center gap-1"
-                      title={`Reserva na Pilha de Lenha (máx ${hud.woodpileMaxFuel})`}
-                    >
-                      <PixelLogIcon />
-                      <span className="font-pixel-ui text-[10px] leading-none text-[#d9b882] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                        {hud.woodpileFuel}/{hud.woodpileMaxFuel}
-                      </span>
-                    </div>
-                  )}
-
-                  {hud.darknessSecondsLeft !== null && (
-                    <span className="font-pixel-ui text-[9px] leading-none text-[#ff5c5c] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                      ESCURIDÃO {hud.darknessSecondsLeft}s
-                    </span>
-                  )}
-                </div>
-
-                {!isCoop && hud.players[0] && (
-                  <div className="flex items-center flex-wrap gap-2.5 font-pixel-ui text-[10px] leading-none drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                    {hud.players[0].carriedBranches > 0 && (
-                      <span className="text-[#f2d08a]">GALHO {hud.players[0].carriedBranches}/3</span>
-                    )}
-                    {hud.players[0].carriedTrunks > 0 && (
-                      <span className="text-[#e8bd82]">
-                        {hud.players[0].carriedTrunks > 1
-                          ? `TRONCOS ${hud.players[0].carriedTrunks}/2 (LENTO)`
-                          : 'TRONCO (-30% VEL)'}
-                      </span>
-                    )}
-                    {hud.players[0].pocketEmbers > 0 && (
-                      <span className="text-[#ffae42]">
-                        BRASA ×{hud.players[0].pocketEmbers} [
-                        {formatKeyCode(settings.playerKeys[0]?.useEmber ?? 'KeyQ')}]
-                      </span>
-                    )}
-                    {hud.players[0].torchActive && (
-                      <span className="text-[#ffe066]">
-                        TOCHA ATIVA
-                      </span>
-                    )}
-                  </div>
-                )}
-              </>
             )}
           </div>
         )}
@@ -1794,8 +1723,8 @@ export default function App() {
           )}
         </div>
 
-        {/* Wave-break Horde Counter (Full HUD mode) */}
-        {isPlaying && settings.hudDisplayMode === 'full' && (
+        {/* Wave-break Horde Counter */}
+        {isPlaying && (
           <div
             className={`pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-700 ${
               hud.waveBreakActive && hud.completedHordes > 0 ? 'opacity-100' : 'opacity-0'
@@ -2317,18 +2246,33 @@ export default function App() {
                       <div className="bg-[#0e1017] border-2 border-[#2a3040] p-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                         {readyArmoryWeapons.map((w) => {
                           const selected = activeWeaponId === w.id;
+                          const activeCount = matchSetup.coopPlayerCount;
+                          const coopWeapons = matchSetup.coopWeapons ?? ['starter', 'starter', 'starter', 'starter'];
+                          const takenBySlot = matchSetup.mode === 'coop' && w.id !== 'starter'
+                            ? coopWeapons.slice(0, activeCount).findIndex((wid, sIdx) => sIdx !== activeCoopSlot && wid === w.id)
+                            : -1;
+                          const isTaken = takenBySlot !== -1;
+
                           return (
                             <button
                               key={w.id}
                               type="button"
+                              disabled={isTaken}
                               onClick={() => {
+                                if (isTaken) return;
                                 handleSelectWeapon(w.id);
                                 setShowWeaponPicker(false);
                               }}
-                              className={`ui-focusable p-2 border-2 flex items-center gap-2 cursor-pointer text-left transition-colors ${
+                              className={`ui-focusable p-2 border-2 flex items-center gap-2 text-left transition-colors ${
+                                isTaken
+                                  ? 'opacity-40 bg-[#12141c] border-[#222838] cursor-not-allowed'
+                                  : 'cursor-pointer'
+                              } ${
                                 selected
                                   ? 'bg-[#381d14] border-[#ffaa5e] text-white'
-                                  : 'bg-[#141822] border-[#2c3345] text-[#cfc8b8] hover:border-[#6e7ba0] hover:text-white'
+                                  : isTaken
+                                    ? ''
+                                    : 'bg-[#141822] border-[#2c3345] text-[#cfc8b8] hover:border-[#6e7ba0] hover:text-white'
                               }`}
                             >
                               <div className="w-9 h-6 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
@@ -2339,7 +2283,7 @@ export default function App() {
                                   {w.name}
                                 </span>
                                 <span className="font-pixel-ui text-[7px] text-[#8d94a6] truncate">
-                                  {w.damage}D · {w.reloadSeconds.toFixed(1)}s
+                                  {isTaken ? `EM USO (P${takenBySlot + 1})` : `${w.damage}D · ${w.reloadSeconds.toFixed(1)}s`}
                                 </span>
                               </div>
                             </button>
@@ -2600,58 +2544,7 @@ export default function App() {
                 {/* TAB 1: GERAL */}
                 {settingsTab === 'general' && (
                   <div className="flex flex-col gap-3">
-                    {/* HUD Display Mode */}
-                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2">
-                      <div className="flex items-center justify-between flex-wrap gap-1">
-                        <span className="font-pixel-ui text-[11px] text-[#ffcf70]">HUD NA TELA</span>
-                        <span className="font-pixel-ui text-[9px] text-[#8d94a6]">
-                          Define quantas informações aparecem durante a partida
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        {(
-                          [
-                            {
-                              mode: 'minimal',
-                              label: 'PADRÃO',
-                              sub: 'Corações, relógio e aviso de coleta',
-                            },
-                            {
-                              mode: 'full',
-                              label: 'COMPLETO',
-                              sub: 'Mostra fogueira, lenha, itens e placar',
-                            },
-                            {
-                              mode: 'clean',
-                              label: 'MÍNIMO',
-                              sub: 'Apenas corações dos jogadores e hora',
-                            },
-                          ] as Array<{ mode: HudDisplayMode; label: string; sub: string }>
-                        ).map((opt) => (
-                          <button
-                            key={opt.mode}
-                            type="button"
-                            onClick={() =>
-                              setSettings((prev) => ({
-                                ...prev,
-                                hudDisplayMode: opt.mode,
-                                showFullHud: opt.mode === 'full',
-                              }))
-                            }
-                            className={`ui-focusable py-2.5 px-2.5 font-pixel-ui text-[10px] border-2 cursor-pointer flex flex-col items-center gap-1 ${
-                              settings.hudDisplayMode === opt.mode
-                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                            }`}
-                          >
-                            <span className="font-pixel-display text-[10px]">{opt.label}</span>
-                            <span className="text-[9px] opacity-85 text-center leading-snug">
-                              {opt.sub}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+
 
                     {/* Aim Mode */}
                     <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2">
@@ -3470,7 +3363,7 @@ export default function App() {
                   onClick={() => engineRef.current?.returnToTitle()}
                   className="ui-focusable w-full px-6 py-2 bg-[#141720] text-[#9fa6b8] hover:text-white font-pixel-ui text-[11px] border-2 border-[#2a3040] cursor-pointer whitespace-nowrap"
                 >
-                  MENU INICIAL
+                  {hud.activeMatchMode === 'custom' ? 'VOLTAR AO EDITOR' : 'MENU INICIAL'}
                 </button>
               </div>
             </div>
@@ -3724,7 +3617,7 @@ export default function App() {
                   onClick={() => engineRef.current?.returnToTitle()}
                   className="ui-focusable flex-1 px-6 py-3 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-display text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
                 >
-                  MENU INICIAL
+                  {hud.activeMatchMode === 'custom' ? 'VOLTAR AO EDITOR' : 'MENU INICIAL'}
                 </button>
               </div>
             </div>

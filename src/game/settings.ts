@@ -2,7 +2,6 @@ import {
   EnemyKind,
   GamepadBindings,
   GameSettings,
-  HudDisplayMode,
   MatchModifierId,
   MatchSetupConfig,
   PlayerColorId,
@@ -176,7 +175,6 @@ export function getDefaultSettings(): GameSettings {
     screenShake: true,
     showFps: false,
     showFullHud: false,
-    hudDisplayMode: 'minimal',
     pixelOutline: false,
     vsync: true,
     vibration: true,
@@ -297,17 +295,7 @@ export function loadSettings(): GameSettings {
       screenShake: typeof parsed.screenShake === 'boolean' ? parsed.screenShake : defaults.screenShake,
       showFps: typeof parsed.showFps === 'boolean' ? parsed.showFps : defaults.showFps,
       showFullHud: typeof parsed.showFullHud === 'boolean' ? parsed.showFullHud : defaults.showFullHud,
-      hudDisplayMode: ((): HudDisplayMode => {
-        if (
-          parsed.hudDisplayMode === 'minimal' ||
-          parsed.hudDisplayMode === 'full' ||
-          parsed.hudDisplayMode === 'clean'
-        ) {
-          return parsed.hudDisplayMode;
-        }
-        if (parsed.showFullHud === true) return 'full';
-        return defaults.hudDisplayMode;
-      })(),
+
       pixelOutline: typeof parsed.pixelOutline === 'boolean' ? parsed.pixelOutline : defaults.pixelOutline,
       vsync: typeof parsed.vsync === 'boolean' ? parsed.vsync : defaults.vsync,
       vibration: typeof parsed.vibration === 'boolean' ? parsed.vibration : defaults.vibration,

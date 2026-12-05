@@ -294,12 +294,6 @@ export class GameEngine {
   private spawnTimer = 1.6;
   private branchSpawnTimer = 9.0;
   private rareEmberTimer = 38.0;
-  private bowSpawnTimer = 24.0;
-  private spearSpawnTimer = 32.0;
-  private panSpawnTimer = 28.0;
-  private slingshotSpawnTimer = 22.0;
-  private flaregunSpawnTimer = 30.0;
-  private dynamiteSpawnTimer = 34.0;
   private completedHordes = 0;
   private waveBreakTimer = 0;
   private currentWaveHordeIndex = 0;
@@ -1219,12 +1213,6 @@ export class GameEngine {
     this.spawnTimer = 0.2;
     this.branchSpawnTimer = 8.0;
     this.rareEmberTimer = 36.0;
-    this.bowSpawnTimer = 24.0;
-    this.spearSpawnTimer = 32.0;
-    this.panSpawnTimer = 28.0;
-    this.slingshotSpawnTimer = 22.0;
-    this.flaregunSpawnTimer = 30.0;
-    this.dynamiteSpawnTimer = 34.0;
     this.screenShake = 0;
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
@@ -1327,6 +1315,29 @@ export class GameEngine {
   }
 
   public returnToTitle() {
+    if (this.activeMatchMode === 'custom') {
+      this.status = 'EDITOR';
+      this.clearInputs();
+      this.zombies = [];
+      this.bullets = [];
+      this.acidSpits = [];
+      this.items = [];
+      this.groundWeapons = [];
+      this.groundFireHazards = [];
+      this.thrownDynamites = [];
+      this.floatingTexts = [];
+      this.lightPulses = [];
+      this.dawnFactor = 0;
+      this.fireFuel = MAX_FIRE_FUEL;
+      this.blueFlameTimer = 0;
+      this.extinguishedTimer = 0;
+      this.darknessDefeatTimer = 0;
+      this.defeatDelayTimer = 0;
+      this.showGameOverOverlay = false;
+      this.gameOverReason = null;
+      this.pushHud(true);
+      return;
+    }
     this.status = 'TITLE';
     this.activePlayerCount = 1;
     this.zombies = [];
@@ -1561,6 +1572,7 @@ export class GameEngine {
     const hourIdx = this.getCurrentHourIndex();
     this.onHudUpdate({
       status: this.status,
+      activeMatchMode: this.activeMatchMode,
       players: this.players.map((p) => ({
         id: p.id,
         colorId: p.colorId,
@@ -4447,17 +4459,7 @@ export class GameEngine {
         }
         if (hitPlayer) continue;
 
-        if (this.fireFuel > 0) {
-          const fdx = s.x - cx;
-          const fdy = s.y - (cy - 4);
-          const fireHitR = s.targetFire ? 24 : 16;
-          if (fdx * fdx + fdy * fdy <= fireHitR * fireHitR) {
-            this.downgradeCampfireStages(1, 'acid');
-            this.spawnAcidSplash(cx, cy - 6);
-            soundEngine.playAcidSplash();
-            continue;
-          }
-        }
+
       }
 
       alive.push(s);
@@ -5767,71 +5769,7 @@ export class GameEngine {
   }
 
   private updateGroundWeapons(dt: number) {
-    if (this.lastMatchSetup.itemGeneration && !this.isMeleeOnlyModifierActive()) {
-      this.bowSpawnTimer -= dt;
-      if (this.bowSpawnTimer <= 0) {
-        this.bowSpawnTimer = 38.0;
-        const hasBowOnGround = this.groundWeapons.some((gw) => gw.weaponId === 'bow');
-        const allPlayersHaveBow = this.players.every((pl) => pl.secondaryWeapon === 'bow');
-        if (!hasBowOnGround && !allPlayersHaveBow) {
-          this.spawnRandomGroundWeapon('bow');
-        }
-      }
-    }
 
-    if (this.lastMatchSetup.itemGeneration) {
-      this.spearSpawnTimer -= dt;
-      if (this.spearSpawnTimer <= 0) {
-        this.spearSpawnTimer = 42.0;
-        const hasSpearOnGround = this.groundWeapons.some((gw) => gw.weaponId === 'spear');
-        const allPlayersHaveSpear = this.players.every((pl) => pl.secondaryWeapon === 'spear');
-        if (!hasSpearOnGround && !allPlayersHaveSpear) {
-          this.spawnRandomGroundWeapon('spear');
-        }
-      }
-
-      this.panSpawnTimer -= dt;
-      if (this.panSpawnTimer <= 0) {
-        this.panSpawnTimer = 40.0;
-        const hasPanOnGround = this.groundWeapons.some((gw) => gw.weaponId === 'pan');
-        const allPlayersHavePan = this.players.every((pl) => pl.secondaryWeapon === 'pan');
-        if (!hasPanOnGround && !allPlayersHavePan) {
-          this.spawnRandomGroundWeapon('pan');
-        }
-      }
-    }
-
-    if (this.lastMatchSetup.itemGeneration && !this.isMeleeOnlyModifierActive()) {
-      this.slingshotSpawnTimer -= dt;
-      if (this.slingshotSpawnTimer <= 0) {
-        this.slingshotSpawnTimer = 36.0;
-        const hasSlingshotOnGround = this.groundWeapons.some((gw) => gw.weaponId === 'slingshot');
-        const allPlayersHaveSlingshot = this.players.every((pl) => pl.secondaryWeapon === 'slingshot');
-        if (!hasSlingshotOnGround && !allPlayersHaveSlingshot) {
-          this.spawnRandomGroundWeapon('slingshot');
-        }
-      }
-
-      this.flaregunSpawnTimer -= dt;
-      if (this.flaregunSpawnTimer <= 0) {
-        this.flaregunSpawnTimer = 44.0;
-        const hasFlaregunOnGround = this.groundWeapons.some((gw) => gw.weaponId === 'flaregun');
-        const allPlayersHaveFlaregun = this.players.every((pl) => pl.secondaryWeapon === 'flaregun');
-        if (!hasFlaregunOnGround && !allPlayersHaveFlaregun) {
-          this.spawnRandomGroundWeapon('flaregun');
-        }
-      }
-
-      this.dynamiteSpawnTimer -= dt;
-      if (this.dynamiteSpawnTimer <= 0) {
-        this.dynamiteSpawnTimer = 46.0;
-        const hasDynamiteOnGround = this.groundWeapons.some((gw) => gw.weaponId === 'dynamite');
-        const allPlayersHaveDynamite = this.players.every((pl) => pl.secondaryWeapon === 'dynamite');
-        if (!hasDynamiteOnGround && !allPlayersHaveDynamite) {
-          this.spawnRandomGroundWeapon('dynamite');
-        }
-      }
-    }
 
     const meleeOnly = this.isMeleeOnlyModifierActive();
     const keptWeapons: GroundWeaponDrop[] = [];
@@ -6631,9 +6569,8 @@ export class GameEngine {
       drawCampfireFeedBar(ctx, cx, cy, activeFeedProgress, activeHasItems, isRekindling);
     }
 
-    if (this.settings.hudDisplayMode !== 'clean') {
-      ctx.font = 'bold 10px "Press Start 2P", monospace';
-      ctx.textBaseline = 'middle';
+    ctx.font = 'bold 10px "Press Start 2P", monospace';
+    ctx.textBaseline = 'middle';
       for (const ft of this.floatingTexts) {
         const progress = 1 - Math.max(0, Math.min(1, ft.life / ft.maxLife));
         // Quick full-opacity appear (first 15%), smooth fade out afterwards
@@ -6667,8 +6604,7 @@ export class GameEngine {
         }
         ctx.globalAlpha = 1;
       }
-      ctx.textBaseline = 'alphabetic';
-    }
+    ctx.textBaseline = 'alphabetic';
 
     if (
       this.status === 'EDITOR' &&
