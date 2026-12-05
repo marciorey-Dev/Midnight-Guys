@@ -13,7 +13,8 @@ export type WeaponId =
   | 'nailgun'
   | 'flaregun'
   | 'dynamite'
-  | 'chainsaw';
+  | 'chainsaw'
+  | 'torch';
 
 export type WeaponOrigin =
   | 'initial'
@@ -405,6 +406,26 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponDefinition> = {
     selectableInArmory: true,
     availableInBuildMode: true,
   },
+  torch: {
+    id: 'torch',
+    slotNumber: 13,
+    name: 'Tocha',
+    origin: 'initial',
+    originLabel: 'Ferramenta',
+    category: 'special',
+    damage: 1,
+    reloadSeconds: 0.5,
+    recoilTier: 'none',
+    recoilDesignPx: 0,
+    knockbackDesignPx: 10,
+    isExclusive: false,
+    neverDespawnsOnGround: false,
+    removedByMeleeOnly: false,
+    implementedInGameplay: true,
+    hasSpriteImplemented: true,
+    selectableInArmory: true,
+    availableInBuildMode: true,
+  },
 };
 
 export const WEAPON_CATALOG_ORDER: WeaponId[] = [
@@ -421,6 +442,7 @@ export const WEAPON_CATALOG_ORDER: WeaponId[] = [
   'flaregun',
   'dynamite',
   'chainsaw',
+  'torch',
 ];
 
 export function isValidWeaponId(val: unknown): val is WeaponId {

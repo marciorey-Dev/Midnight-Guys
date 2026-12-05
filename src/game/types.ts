@@ -194,6 +194,8 @@ export interface MatchSetupConfig {
   modifiers?: MatchModifierId[];
   soloWeapon?: WeaponId;
   coopWeapons?: [WeaponId, WeaponId, WeaponId, WeaponId];
+  soloSlots?: [WeaponId, WeaponId, WeaponId];
+  coopSlots?: [[WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId]];
 }
 
 export interface PersistedGameData {
@@ -264,6 +266,11 @@ export interface Player {
   chainsawActive: boolean;
   nailgunBurstRemaining: number;
   nailgunBurstTick: number;
+  activeWeaponSlot: number;
+  shootHoldTimer: number;
+  shootSwitchTriggered: boolean;
+  slots: [WeaponId, WeaponId, WeaponId];
+  activeSecondaryIndex: number;
 }
 
 export type EnemyKind =
@@ -517,6 +524,9 @@ export interface HudPlayerState {
   carriedTrunks: number;
   pocketEmbers: number;
   torchActive: boolean;
+  activeWeaponSlot: number;
+  secondaryWeapon: WeaponId | null;
+  shootHoldProgress: number;
 }
 
 export interface HudSnapshot {

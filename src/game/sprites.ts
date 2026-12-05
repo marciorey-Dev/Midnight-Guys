@@ -1163,6 +1163,7 @@ const TORCH_SPRITE_ODD: PixelSpriteMatrix = {
 const WEAPON_ICON_SPRITES: Record<WeaponId, PixelSpriteMatrix> = {
   starter: STARTER_REVOLVER_SPRITE,
   axe: AXE_SPRITE,
+  torch: STARTER_REVOLVER_SPRITE,
   bow: {
     pivotX: 11,
     pivotY: 8,
@@ -3146,6 +3147,11 @@ export function drawCharacterPreview(
     chainsawActive: false,
     nailgunBurstRemaining: 0,
     nailgunBurstTick: 0,
+    activeWeaponSlot: 2,
+    shootHoldTimer: 0,
+    shootSwitchTriggered: false,
+    slots: ['axe', 'torch', 'starter'],
+    activeSecondaryIndex: 0,
   };
   drawPlayer(ctx, mockPlayer, 0, false);
 }

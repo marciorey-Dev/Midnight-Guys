@@ -1231,17 +1231,20 @@ export class GameEngine {
   ): Player {
     const maxHp = PLAYER_MAX_HP;
     const slotIdx = Math.max(0, id - 1);
-    const requestedWeapon: WeaponId =
+    const slots: [WeaponId, WeaponId, WeaponId] =
       this.activePlayerCount > 1
-        ? this.lastMatchSetup.coopWeapons?.[slotIdx] ?? 'starter'
-        : this.lastMatchSetup.soloWeapon ?? 'starter';
+        ? this.lastMatchSetup.coopSlots?.[slotIdx] ?? ['axe', 'torch', 'starter']
+        : this.lastMatchSetup.soloSlots ?? ['axe', 'torch', 'starter'];
+    const secondaryWeapons = slots.filter((w) => w !== 'axe' && w !== 'torch');
     const chosenWeapon: WeaponId | null =
-      this.isMeleeOnlyModifierActive() && getWeaponDefinition(requestedWeapon).removedByMeleeOnly
+      this.isMeleeOnlyModifierActive() && secondaryWeapons[0] && getWeaponDefinition(secondaryWeapons[0]).removedByMeleeOnly
         ? null
-        : requestedWeapon;
+        : secondaryWeapons[0] ?? 'starter';
     const initialReload = chosenWeapon
       ? getWeaponDefinition(chosenWeapon).reloadSeconds
       : getWeaponDefinition('axe').reloadSeconds;
+    const hasNoTorches = this.lastMatchSetup.modifiers?.includes('no_torches');
+    const hasTorch = !hasNoTorches && slots.includes('torch');
 
     return {
       id,
@@ -1272,7 +1275,7 @@ export class GameEngine {
       carriedBranches: 0,
       carriedTrunks: 0,
       pocketEmbers: 0,
-      torchActive: false,
+      torchActive: hasTorch,
       torchAttackCooldown: 0,
       torchSwingTimer: 0,
       rekindleProgress: 0,
@@ -1295,6 +1298,11 @@ export class GameEngine {
       idleNearFireSeconds: 0,
       primaryWeapon: 'axe',
       secondaryWeapon: chosenWeapon,
+      activeWeaponSlot: 2,
+      shootHoldTimer: 0,
+      shootSwitchTriggered: false,
+      slots,
+      activeSecondaryIndex: 0,
       weaponChargeTimer: 0,
       spearThrustTimer: 0,
       panSwingTimer: 0,
@@ -1312,6 +1320,18 @@ export class GameEngine {
       const sp = spawns[i] ?? spawns[0];
       return this.createPlayerInstance(i + 1, charId, sp.x, sp.y);
     });
+  }
+
+  public selectPlayerWeaponSlot(playerId: number, slotIndex: number) {
+    const p = this.players.find((pl) => pl.id === playerId);
+    if (!p || !p.alive || p.downed || p.eliminated) return;
+    const hasNoTorches = this.lastMatchSetup.modifiers?.includes('no_torches');
+    if (hasNoTorches && slotIndex === 1) return;
+    if (slotIndex >= 0 && slotIndex <= 2) {
+      p.activeWeaponSlot = slotIndex;
+      p.torchActive = p.activeWeaponSlot === 1;
+      soundEngine.playReloadReady();
+    }
   }
 
   public returnToTitle() {
@@ -1588,6 +1608,9 @@ export class GameEngine {
         carriedTrunks: p.carriedTrunks,
         pocketEmbers: p.pocketEmbers,
         torchActive: p.torchActive,
+        activeWeaponSlot: p.activeWeaponSlot,
+        secondaryWeapon: p.secondaryWeapon,
+        shootHoldProgress: Math.min(1, p.shootHoldTimer / 0.6),
       })),
       fireFuel: Math.ceil(this.fireFuel),
       fireStageId: stage.id,
@@ -2394,6 +2417,38 @@ export class GameEngine {
         (allowKeyboard && this.keys.has(keysCfg.shoot)) ||
         (i === 0 && allowKeyboard && this.mouseDown && (!isCoop || !otherPlayersNeedKeyboard || this.isTouchMode));
 
+      const hasNoTorches = this.lastMatchSetup.modifiers?.includes('no_torches');
+      if (allowKeyboard) {
+        if (this.keys.has('Digit1') || this.keys.has('1')) {
+          this.selectPlayerWeaponSlot(p.id, 0);
+        } else if (this.keys.has('Digit2') || this.keys.has('2')) {
+          if (!hasNoTorches) {
+            this.selectPlayerWeaponSlot(p.id, 1);
+          }
+        } else if (this.keys.has('Digit3') || this.keys.has('3')) {
+          this.selectPlayerWeaponSlot(p.id, 2);
+        }
+      }
+
+      if (wantShoot) {
+        p.shootHoldTimer += dt;
+        if (p.shootHoldTimer >= 0.6 && !p.shootSwitchTriggered) {
+          p.shootSwitchTriggered = true;
+          p.shootHoldTimer = 0;
+          const secWeapons = p.slots.filter((w) => w !== 'axe' && w !== 'torch');
+          if (secWeapons.length > 1) {
+            p.activeSecondaryIndex = (p.activeSecondaryIndex + 1) % secWeapons.length;
+            p.secondaryWeapon = secWeapons[p.activeSecondaryIndex];
+            soundEngine.playReloadReady();
+          }
+        }
+      } else {
+        p.shootHoldTimer = 0;
+        p.shootSwitchTriggered = false;
+      }
+
+      p.torchActive = !hasNoTorches && p.slots.includes('torch');
+
       const activeSecWeapon = p.secondaryWeapon;
       const canUsePrimaryWeapon =
         !isCarryingHeavy &&
@@ -2409,28 +2464,25 @@ export class GameEngine {
 
       if (activeSecWeapon === null || activeSecWeapon === 'axe') {
         p.weaponChargeTimer = 0;
-        if (wantShoot && canUsePrimaryWeapon && p.meleeHitCooldown <= 0) {
-          this.swingAxeMelee(p);
-        }
       } else if (activeSecWeapon === 'spear') {
         p.weaponChargeTimer = 0;
-        if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
+        if (wantShoot && !p.shootSwitchTriggered && canUsePrimaryWeapon && p.reloadTimer <= 0) {
           this.triggerSpearThrust(p);
         }
       } else if (activeSecWeapon === 'pan') {
         p.weaponChargeTimer = 0;
-        if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
+        if (wantShoot && !p.shootSwitchTriggered && canUsePrimaryWeapon && p.reloadTimer <= 0) {
           this.triggerPanSwing(p);
         }
       } else if (activeSecWeapon === 'chainsaw') {
         p.weaponChargeTimer = 0;
-        if (wantShoot && canUsePrimaryWeapon && p.chainsawOverheatTimer <= 0) {
+        if (wantShoot && !p.shootSwitchTriggered && canUsePrimaryWeapon && p.chainsawOverheatTimer <= 0) {
           this.updateChainsawActiveTick(p, dt, margin);
         } else {
           p.chainsawHeatTimer = Math.max(0, p.chainsawHeatTimer - dt * 2.2);
         }
       } else if (activeSecWeapon === 'bow') {
-        if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
+        if (wantShoot && !p.shootSwitchTriggered && canUsePrimaryWeapon && p.reloadTimer <= 0) {
           const chargeNeeded = getWeaponDefinition('bow').chargeSeconds ?? 0.35;
           p.weaponChargeTimer += dt;
           if (p.weaponChargeTimer >= chargeNeeded) {
@@ -2442,7 +2494,7 @@ export class GameEngine {
         }
       } else {
         p.weaponChargeTimer = 0;
-        if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
+        if (wantShoot && !p.shootSwitchTriggered && canUsePrimaryWeapon && p.reloadTimer <= 0) {
           this.fireWeapon(p);
         }
       }

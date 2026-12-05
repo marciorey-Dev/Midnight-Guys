@@ -52,6 +52,7 @@ import {
   GamepadBindings,
   GamepadProfile,
   GameSettings,
+  HudPlayerState,
   HudSnapshot,
   MatchSetupConfig,
   PlayerColorId,
@@ -144,6 +145,71 @@ function PresetThumbnail({ preset }: { preset: ArenaPreset }) {
           className="w-full h-full object-cover pixel-canvas block"
         />
       )}
+    </div>
+  );
+}
+
+function PlayerWeaponBar({
+  pl,
+  onSelectSlot,
+}: {
+  pl: HudPlayerState;
+  onSelectSlot?: (slotIdx: number) => void;
+}) {
+  return (
+    <div className="flex items-center gap-1.5 bg-[#0e1118]/90 p-1.5 border border-[#2a3040] shadow-md mt-1.5 pointer-events-auto">
+      {[0, 1, 2].map((slotIdx) => {
+        const isActive = pl.activeWeaponSlot === slotIdx;
+        let name = '';
+        let detail = '';
+        let iconElem = null;
+        if (slotIdx === 0) {
+          name = 'MACHADO';
+          detail = 'Melee';
+          iconElem = <WeaponIconPreview weaponId="axe" size={20} />;
+        } else if (slotIdx === 1) {
+          name = 'TOCHA';
+          detail = pl.torchActive ? 'ACESA' : 'APAGADA';
+          iconElem = <PixelTorchIcon size={20} />;
+        } else {
+          const secDef = getWeaponDefinition(pl.secondaryWeapon ?? 'starter');
+          name = secDef.name.toUpperCase();
+          detail = secDef.category.toUpperCase();
+          iconElem = <WeaponIconPreview weaponId={secDef.id} size={20} />;
+        }
+
+        return (
+          <div
+            key={slotIdx}
+            onClick={() => onSelectSlot?.(slotIdx)}
+            className={`relative flex flex-col items-center justify-between w-[68px] h-[54px] p-1 border cursor-pointer hover:border-[#ffaa5e] transition-all ${
+              isActive
+                ? 'border-[#ffaa5e] bg-[#1a1f2e] shadow-[0_0_8px_rgba(255,170,94,0.45)]'
+                : 'border-[#2a3040] bg-[#090b10] opacity-85'
+            }`}
+          >
+            <div className="flex items-center justify-between w-full text-[7px] font-pixel-ui text-[#8c96af]">
+              <span>#{slotIdx + 1}</span>
+              {isActive && <span className="text-[#ffaa5e]">ATIVO</span>}
+            </div>
+            <div className="my-0.5">{iconElem}</div>
+            <div className="w-full text-center truncate font-pixel-ui text-[7px] text-[#f5efe0]">
+              {name}
+            </div>
+            <div className="w-full text-center truncate font-pixel-ui text-[6px] text-[#a0aab8]">
+              {detail}
+            </div>
+            {isActive && pl.shootHoldProgress > 0 && (
+              <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-[#2a3040] overflow-hidden">
+                <div
+                  className="h-full bg-[#ffaa5e] transition-all"
+                  style={{ width: `${Math.min(100, pl.shootHoldProgress * 100)}%` }}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -242,6 +308,9 @@ export default function App() {
         carriedTrunks: 0,
         pocketEmbers: 0,
         torchActive: false,
+        activeWeaponSlot: 2,
+        secondaryWeapon: 'starter',
+        shootHoldProgress: 0,
       },
     ],
     fireFuel: 100,
@@ -2192,58 +2261,68 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Armory Weapon Selector Button (shows crisp icon of chosen & ready weapons) */}
+              {/* 3-Slot Weapon Loadout Bar in Match Setup */}
               {(() => {
                 const activeWeaponId: WeaponId =
                   matchSetup.mode === 'coop'
                     ? matchSetup.coopWeapons?.[activeCoopSlot] ?? 'starter'
                     : matchSetup.soloWeapon ?? 'starter';
                 const activeWeaponDef = getWeaponDefinition(activeWeaponId);
+
                 return (
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-pixel-ui text-[10px] text-[#ffcf70]">
                         {matchSetup.mode === 'coop'
-                          ? `ARMA (ARMAZÉM · P${activeCoopSlot + 1})`
-                          : 'ARMA (ARMAZÉM)'}
+                          ? `SLOTS DE EQUIPAMENTO (P${activeCoopSlot + 1})`
+                          : 'SLOTS DE EQUIPAMENTO (3 ESPAÇOS)'}
                       </span>
                       <span className="font-pixel-ui text-[8px] text-[#8d94a6]">
-                        {readyArmoryWeapons.length}{' '}
-                        {readyArmoryWeapons.length === 1 ? 'pronta' : 'prontas'}
+                        Slot 3: Clique para trocar arma
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setShowWeaponPicker((prev) => !prev)}
-                      className={`ui-focusable py-2 px-3 border-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                        showWeaponPicker
-                          ? 'bg-[#202638] border-[#ffcf70] text-white'
-                          : 'bg-[#12151e] border-[#32384b] text-[#ded6c3] hover:border-[#5b6685] hover:text-white'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-10 h-7 bg-[#0b0d14] border border-[#2a3040] flex items-center justify-center shrink-0">
-                          <WeaponIconPreview weaponId={activeWeaponId} size={32} />
+                    <div className="grid grid-cols-3 gap-1.5 bg-[#0e1017] p-1.5 border-2 border-[#2a3040]">
+                      {/* Slot 1: Machado */}
+                      <div className="flex flex-col items-center justify-between p-1 bg-[#141822] border border-[#32384b] relative h-[72px]">
+                        <span className="absolute top-0.5 left-1 font-pixel-ui text-[6px] text-[#8c96af]">#1</span>
+                        <div className="my-auto">
+                          <WeaponIconPreview weaponId="axe" size={36} />
                         </div>
-                        <div className="flex flex-col items-start gap-0.5 min-w-0">
-                          <span className="font-pixel-display text-[10px] text-[#fff8e7] truncate">
-                            {activeWeaponDef.name}
-                          </span>
-                          <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate">
-                            Dano {activeWeaponDef.damageNote ?? activeWeaponDef.damage} · Recarga{' '}
-                            {activeWeaponDef.reloadSeconds.toFixed(1)}s
-                          </span>
-                        </div>
+                        <span className="font-pixel-ui text-[6px] text-[#ded6c3] truncate w-full text-center">MACHADO</span>
                       </div>
 
-                      <span className="px-2 py-1 bg-[#1b202e] border border-[#3a435c] font-pixel-ui text-[8px] text-[#ffcf70] shrink-0">
-                        {showWeaponPicker ? 'FECHAR' : 'ESCOLHER'}
-                      </span>
-                    </button>
+                      {/* Slot 2: Tocha */}
+                      <div className="flex flex-col items-center justify-between p-1 bg-[#141822] border border-[#32384b] relative h-[72px]">
+                        <span className="absolute top-0.5 left-1 font-pixel-ui text-[6px] text-[#8c96af]">#2</span>
+                        <div className="my-auto">
+                          <PixelTorchIcon size={36} />
+                        </div>
+                        <span className="font-pixel-ui text-[6px] text-[#ded6c3] truncate w-full text-center">TOCHA</span>
+                      </div>
+
+                      {/* Slot 3: Arma da Preferência (Clicável para trocar) */}
+                      <button
+                        type="button"
+                        onClick={() => setShowWeaponPicker((prev) => !prev)}
+                        className={`ui-focusable flex flex-col items-center justify-between p-1 border cursor-pointer transition-all h-[72px] ${
+                          showWeaponPicker
+                            ? 'bg-[#202638] border-[#ffcf70]'
+                            : 'bg-[#141822] border-[#32384b] hover:border-[#ffaa5e]'
+                        } relative`}
+                      >
+                        <span className="absolute top-0.5 left-1 font-pixel-ui text-[6px] text-[#ffcf70]">#3</span>
+                        <div className="my-auto">
+                          <WeaponIconPreview weaponId={activeWeaponId} size={36} />
+                        </div>
+                        <span className="font-pixel-ui text-[6px] text-[#ffcf70] truncate w-full text-center">
+                          {activeWeaponDef.name}
+                        </span>
+                      </button>
+                    </div>
 
                     {showWeaponPicker && (
-                      <div className="bg-[#0e1017] border-2 border-[#2a3040] p-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      <div className="bg-[#0e1017] border-2 border-[#2a3040] p-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5 mt-1">
                         {readyArmoryWeapons.map((w) => {
                           const selected = activeWeaponId === w.id;
                           const activeCount = matchSetup.coopPlayerCount;
@@ -2263,7 +2342,7 @@ export default function App() {
                                 handleSelectWeapon(w.id);
                                 setShowWeaponPicker(false);
                               }}
-                              className={`ui-focusable p-2 border-2 flex items-center gap-2 text-left transition-colors ${
+                              className={`ui-focusable p-1.5 border-2 flex items-center gap-2 text-left transition-colors ${
                                 isTaken
                                   ? 'opacity-40 bg-[#12141c] border-[#222838] cursor-not-allowed'
                                   : 'cursor-pointer'
@@ -2275,14 +2354,14 @@ export default function App() {
                                     : 'bg-[#141822] border-[#2c3345] text-[#cfc8b8] hover:border-[#6e7ba0] hover:text-white'
                               }`}
                             >
-                              <div className="w-9 h-6 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
+                              <div className="w-8 h-6 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
                                 <WeaponIconPreview weaponId={w.id} size={28} />
                               </div>
                               <div className="flex flex-col min-w-0">
-                                <span className="font-pixel-display text-[8px] truncate">
+                                <span className="font-pixel-display text-[7px] truncate">
                                   {w.name}
                                 </span>
-                                <span className="font-pixel-ui text-[7px] text-[#8d94a6] truncate">
+                                <span className="font-pixel-ui text-[6px] text-[#8d94a6] truncate">
                                   {isTaken ? `EM USO (P${takenBySlot + 1})` : `${w.damage}D · ${w.reloadSeconds.toFixed(1)}s`}
                                 </span>
                               </div>
