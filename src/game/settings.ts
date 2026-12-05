@@ -120,7 +120,6 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       shoot: 'KeyF',
       action: 'KeyG',
       useEmber: 'KeyR',
-      useTorch: 'KeyE',
       dropItem: 'KeyT',
     },
     {
@@ -131,7 +130,6 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       shoot: 'Numpad1',
       action: 'Numpad2',
       useEmber: 'Numpad3',
-      useTorch: 'NumpadDecimal',
       dropItem: 'Numpad0',
     },
     {
@@ -142,7 +140,6 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       shoot: 'KeyU',
       action: 'KeyO',
       useEmber: 'KeyP',
-      useTorch: 'KeyY',
       dropItem: 'BracketLeft',
     },
     {
@@ -153,7 +150,6 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       shoot: 'Numpad7',
       action: 'Numpad9',
       useEmber: 'NumpadAdd',
-      useTorch: 'NumpadMultiply',
       dropItem: 'NumpadEnter',
     },
   ];
@@ -164,7 +160,6 @@ export function getDefaultGamepadBindings(): GamepadBindings[] {
     shoot: 7,     // RT / R2
     action: 0,    // A / Cross
     useEmber: 3,  // Y / Triangle
-    useTorch: 1,  // B / Circle
     dropItem: 2,  // X / Square
     pause: 9,     // Start / Options
   });
@@ -247,7 +242,6 @@ export function loadSettings(): GameSettings {
           'shoot',
           'action',
           'useEmber',
-          'useTorch',
           'dropItem',
         ];
         const out = { ...def };
@@ -273,7 +267,6 @@ export function loadSettings(): GameSettings {
         shoot: typeof saved.shoot === 'number' ? saved.shoot : def.shoot,
         action: typeof saved.action === 'number' ? saved.action : def.action,
         useEmber: typeof saved.useEmber === 'number' ? saved.useEmber : def.useEmber,
-        useTorch: typeof saved.useTorch === 'number' ? saved.useTorch : def.useTorch,
         dropItem: typeof saved.dropItem === 'number' ? saved.dropItem : def.dropItem,
         pause: typeof saved.pause === 'number' ? saved.pause : def.pause,
       };

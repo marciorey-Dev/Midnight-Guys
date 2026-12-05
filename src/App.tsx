@@ -110,7 +110,6 @@ const KEY_ACTION_LABELS: Array<{ field: keyof PlayerKeybinds; label: string }> =
   { field: 'shoot', label: 'Atirar' },
   { field: 'action', label: 'Ação' },
   { field: 'useEmber', label: 'Brasa' },
-  { field: 'useTorch', label: 'Tocha' },
   { field: 'dropItem', label: 'Soltar' },
 ];
 
@@ -128,7 +127,6 @@ const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string 
   { tool: 'branch', shortLabel: 'Galho', label: 'Galho (+8 lenha)' },
   { tool: 'trunk', shortLabel: 'Tronco', label: 'Tronco (+30 lenha)' },
   { tool: 'ember', shortLabel: 'Brasa', label: 'Brasa Rara (+15)' },
-  { tool: 'torch', shortLabel: 'Tocha', label: 'Tocha Portátil' },
   { tool: 'weapon_drop', shortLabel: 'Armas', label: 'Colocar Arma no Chão' },
 ];
 
@@ -186,7 +184,7 @@ export default function App() {
     const counts = new Map<string, number>();
     const activeCount = matchSetup.mode === 'solo' ? 1 : matchSetup.coopPlayerCount;
     const fields: Array<keyof PlayerKeybinds> = [
-      'up', 'down', 'left', 'right', 'shoot', 'action', 'useEmber', 'useTorch', 'dropItem'
+      'up', 'down', 'left', 'right', 'shoot', 'action', 'useEmber', 'dropItem'
     ];
     for (let p = 0; p < activeCount; p++) {
       const pk = settings.playerKeys[p];
@@ -243,9 +241,7 @@ export default function App() {
         carriedBranches: 0,
         carriedTrunks: 0,
         pocketEmbers: 0,
-        pocketTorches: 1,
         torchActive: false,
-        torchSeconds: 0,
       },
     ],
     fireFuel: 100,
@@ -376,7 +372,6 @@ export default function App() {
         'shoot',
         'action',
         'useEmber',
-        'useTorch',
         'dropItem',
       ];
 
@@ -1672,10 +1667,10 @@ export default function App() {
                               {pl.pocketEmbers}
                             </span>
                           )}
-                          {pl.alive && (pl.torchActive || pl.pocketTorches > 0) && (
-                            <span className="inline-flex items-center gap-0.5 font-pixel-ui text-[9px] leading-none text-[#ffcf70] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+                          {pl.alive && pl.torchActive && (
+                            <span className="inline-flex items-center gap-0.5 font-pixel-ui text-[9px] leading-none text-[#ffe066] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
                               <PixelTorchIcon />
-                              {pl.torchActive ? `${pl.torchSeconds}s` : `×${pl.pocketTorches}`}
+                              TOCHA
                             </span>
                           )}
                         </>
@@ -1758,15 +1753,9 @@ export default function App() {
                         {formatKeyCode(settings.playerKeys[0]?.useEmber ?? 'KeyQ')}]
                       </span>
                     )}
-                    {(hud.players[0].torchActive ||
-                      hud.players[0].torchSeconds > 0 ||
-                      hud.players[0].pocketTorches > 0) && (
-                      <span className={hud.players[0].torchActive ? 'text-[#ffe066]' : 'text-[#c9b896]'}>
-                        {hud.players[0].torchActive
-                          ? `TOCHA ${hud.players[0].torchSeconds}s [${formatKeyCode(settings.playerKeys[0]?.useTorch ?? 'KeyE')}]`
-                          : hud.players[0].torchSeconds > 0
-                            ? `TOCHA ${hud.players[0].torchSeconds}s [${formatKeyCode(settings.playerKeys[0]?.useTorch ?? 'KeyE')}]`
-                            : `TOCHA ×${hud.players[0].pocketTorches} [${formatKeyCode(settings.playerKeys[0]?.useTorch ?? 'KeyE')}]`}
+                    {hud.players[0].torchActive && (
+                      <span className="text-[#ffe066]">
+                        TOCHA ATIVA
                       </span>
                     )}
                   </div>
@@ -1878,13 +1867,12 @@ export default function App() {
               {hud.players[0] &&
                 (hud.players[0].carriedTrunks > 0 ||
                   hud.players[0].carriedBranches > 0 ||
-                  hud.players[0].pocketEmbers > 0 ||
-                  hud.players[0].pocketTorches > 0) && (
+                  hud.players[0].pocketEmbers > 0) && (
                   <button
                     type="button"
                     onPointerDown={(e) => {
                       e.stopPropagation();
-                      engineRef.current?.triggerMobileDropItem();
+                      engineRef.current?.triggerMobileDrop();
                     }}
                     className="w-[52px] h-[52px] border-2 bg-[#232938]/90 border-[#6c7894] text-[#f2d08a] font-pixel-display text-[8px] touch-none select-none shadow-[0_4px_0_#10131a]"
                   >
@@ -1892,23 +1880,7 @@ export default function App() {
                   </button>
                 )}
 
-              {hud.players[0] &&
-                (hud.players[0].pocketTorches > 0 || hud.players[0].torchSeconds > 0) && (
-                  <button
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      engineRef.current?.triggerMobileTorch();
-                    }}
-                    className={`w-[54px] h-[54px] border-2 font-pixel-display text-[8px] touch-none select-none shadow-[0_4px_0_#260d04] ${
-                      hud.players[0].torchActive
-                        ? 'bg-[#e08819] border-[#fff08a] text-white'
-                        : 'bg-[#2a2f3d]/90 border-[#6c7894] text-[#ded6c3]'
-                    }`}
-                  >
-                    TOCHA
-                  </button>
-                )}
+
 
               {hud.players[0] && hud.players[0].pocketEmbers > 0 && (
                 <button
@@ -3420,7 +3392,7 @@ export default function App() {
                 data-default-focus="true"
                 onClick={() => {
                   const fields: Array<keyof PlayerKeybinds> = [
-                    'up', 'down', 'left', 'right', 'shoot', 'action', 'useEmber', 'useTorch', 'dropItem'
+                    'up', 'down', 'left', 'right', 'shoot', 'action', 'useEmber', 'dropItem'
                   ];
                   const activeCount = matchSetup.mode === 'solo' ? 1 : matchSetup.coopPlayerCount;
                   let unassignedFound = false;

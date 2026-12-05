@@ -233,7 +233,6 @@ export const GAMEPAD_ACTION_FIELDS: Array<{ field: keyof GamepadBindings; label:
   { field: 'shoot', label: 'Atirar' },
   { field: 'action', label: 'Ação' },
   { field: 'useEmber', label: 'Brasa' },
-  { field: 'useTorch', label: 'Tocha' },
   { field: 'dropItem', label: 'Soltar' },
   { field: 'pause', label: 'Pausar' },
 ];

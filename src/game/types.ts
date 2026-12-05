@@ -51,7 +51,6 @@ export type EditorTool =
   | 'branch'
   | 'trunk'
   | 'ember'
-  | 'torch'
   | 'weapon_drop';
 
 export type FireStageId =
@@ -132,7 +131,6 @@ export interface PlayerKeybinds {
   shoot: string;
   action: string;
   useEmber: string;
-  useTorch: string;
   dropItem: string;
 }
 
@@ -145,7 +143,6 @@ export interface GamepadBindings {
   shoot: number;
   action: number;
   useEmber: number;
-  useTorch: number;
   dropItem: number;
   pause: number;
 }
@@ -237,9 +234,7 @@ export interface Player {
   carriedBranches: number;
   carriedTrunks: number;
   pocketEmbers: number;
-  pocketTorches: number;
   torchActive: boolean;
-  torchTimer: number;
   torchAttackCooldown: number;
   torchSwingTimer: number;
   rekindleProgress: number;
@@ -430,7 +425,7 @@ export interface AcidSpit {
   reflectedByPlayerId: number | null;
 }
 
-export type DropKind = 'branch' | 'trunk' | 'ember' | 'drop' | 'torch';
+export type DropKind = 'branch' | 'trunk' | 'ember' | 'drop';
 
 export interface DropItem {
   id: number;
@@ -523,9 +518,7 @@ export interface HudPlayerState {
   carriedBranches: number;
   carriedTrunks: number;
   pocketEmbers: number;
-  pocketTorches: number;
   torchActive: boolean;
-  torchSeconds: number;
 }
 
 export interface HudSnapshot {

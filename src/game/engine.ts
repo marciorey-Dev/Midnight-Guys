@@ -294,7 +294,6 @@ export class GameEngine {
   private spawnTimer = 1.6;
   private branchSpawnTimer = 9.0;
   private rareEmberTimer = 38.0;
-  private torchSpawnTimer = 28.0;
   private bowSpawnTimer = 24.0;
   private spearSpawnTimer = 32.0;
   private panSpawnTimer = 28.0;
@@ -795,8 +794,6 @@ export class GameEngine {
       this.editorItems.push({ kind: 'trunk', x: nx, y: ny });
     } else if (tool === 'ember') {
       this.editorItems.push({ kind: 'ember', x: nx, y: ny });
-    } else if (tool === 'torch') {
-      this.editorItems.push({ kind: 'torch', x: nx, y: ny });
     } else if (tool === 'weapon_drop') {
       this.editorWeaponDrops.push({ weaponId: this.activeEditorWeaponId, x: nx, y: ny });
     }
@@ -1222,7 +1219,6 @@ export class GameEngine {
     this.spawnTimer = 0.2;
     this.branchSpawnTimer = 8.0;
     this.rareEmberTimer = 36.0;
-    this.torchSpawnTimer = 26.0;
     this.bowSpawnTimer = 24.0;
     this.spearSpawnTimer = 32.0;
     this.panSpawnTimer = 28.0;
@@ -1288,9 +1284,7 @@ export class GameEngine {
       carriedBranches: 0,
       carriedTrunks: 0,
       pocketEmbers: 0,
-      pocketTorches: 1,
       torchActive: false,
-      torchTimer: 0,
       torchAttackCooldown: 0,
       torchSwingTimer: 0,
       rekindleProgress: 0,
@@ -1382,40 +1376,14 @@ export class GameEngine {
     }
   }
 
-  public triggerMobileTorch() {
-    const p1 = this.players[0];
-    if (p1 && p1.alive && this.status === 'PLAYING') {
-      this.togglePlayerTorch(p1);
-    }
-  }
-
-  public triggerMobileDropItem() {
+  public triggerMobileDrop() {
     const p1 = this.players[0];
     if (p1 && p1.alive && p1.stunTimer <= 0 && this.status === 'PLAYING') {
       this.dropOrPassItem(p1);
     }
   }
 
-  private togglePlayerTorch(p: Player) {
-    if (p.torchActive) {
-      p.torchActive = false;
-      p.rekindleProgress = 0;
-      this.pushHud(true);
-      return;
-    }
 
-    if (p.torchTimer > 0) {
-      p.torchActive = true;
-      soundEngine.playPickup(1);
-      this.pushHud(true);
-    } else if (p.pocketTorches > 0) {
-      p.pocketTorches -= 1;
-      p.torchTimer = TORCH_DURATION;
-      p.torchActive = true;
-      soundEngine.playPickup(2);
-      this.pushHud(true);
-    }
-  }
 
   public setKey(code: string, down: boolean) {
     if (down) {
@@ -1435,9 +1403,7 @@ export class GameEngine {
           if (keysCfg.useEmber === code && p.pocketEmbers > 0) {
             this.activatePocketEmber(p);
           }
-          if (keysCfg.useTorch === code) {
-            this.togglePlayerTorch(p);
-          }
+
           if (keysCfg.dropItem === code) {
             this.dropOrPassItem(p);
           }
@@ -1555,9 +1521,7 @@ export class GameEngine {
             if (justPressed(gpBind.useEmber) && p.pocketEmbers > 0) {
               this.activatePocketEmber(p);
             }
-            if (justPressed(gpBind.useTorch)) {
-              this.togglePlayerTorch(p);
-            }
+
             if (justPressed(gpBind.dropItem)) {
               this.dropOrPassItem(p);
             }
@@ -1611,9 +1575,7 @@ export class GameEngine {
         carriedBranches: p.carriedBranches,
         carriedTrunks: p.carriedTrunks,
         pocketEmbers: p.pocketEmbers,
-        pocketTorches: p.pocketTorches,
         torchActive: p.torchActive,
-        torchSeconds: Math.ceil(p.torchTimer),
       })),
       fireFuel: Math.ceil(this.fireFuel),
       fireStageId: stage.id,
@@ -1729,6 +1691,16 @@ export class GameEngine {
       return;
     }
 
+    const flameLevel = this.fireFuel <= 0 ? 0 : Math.ceil((this.fireFuel / 100) * 6);
+    const autoTorch = flameLevel < 3;
+    for (const p of this.players) {
+      if (p.alive) {
+        p.torchActive = autoTorch;
+      } else {
+        p.torchActive = false;
+      }
+    }
+
     this.roundElapsed += clampedDt;
     if (this.roundElapsed >= this.roundDurationSeconds) {
       this.roundElapsed = this.roundDurationSeconds;
@@ -1785,23 +1757,8 @@ export class GameEngine {
       }
       this.extinguishedTimer = 0;
       this.darknessDefeatTimer = 0;
-      this.autoTorchTriggered = false;
     } else {
       this.extinguishedTimer += clampedDt;
-
-      if (!this.autoTorchTriggered && this.extinguishedTimer >= AUTO_TORCH_DELAY) {
-        this.autoTorchTriggered = true;
-        for (const p of this.players) {
-          if (p.alive && !p.torchActive && (p.torchTimer > 0 || p.pocketTorches > 0)) {
-            if (p.torchTimer <= 0) {
-              p.pocketTorches -= 1;
-              p.torchTimer = TORCH_DURATION;
-            }
-            p.torchActive = true;
-          }
-        }
-        this.pushHud(true);
-      }
 
       const cx = this.editorCampfire.x;
       const cy = this.editorCampfire.y;
@@ -2102,14 +2059,6 @@ export class GameEngine {
       const keysCfg = this.settings.playerKeys[i];
       if (!keysCfg) continue;
 
-      if (p.torchActive) {
-        p.torchTimer = Math.max(0, p.torchTimer - dt);
-        if (p.torchTimer <= 0) {
-          p.torchActive = false;
-          p.rekindleProgress = 0;
-        }
-      }
-
       if (p.torchAttackCooldown > 0) p.torchAttackCooldown = Math.max(0, p.torchAttackCooldown - dt);
       if (p.torchSwingTimer > 0) p.torchSwingTimer = Math.max(0, p.torchSwingTimer - dt);
       if (p.meleeHitCooldown > 0) p.meleeHitCooldown = Math.max(0, p.meleeHitCooldown - dt);
@@ -2368,7 +2317,7 @@ export class GameEngine {
       }
 
       if (this.fireFuel <= 0) {
-        if (p.torchActive && p.torchTimer > 0 && p.stunTimer <= 0 && distFire <= 56) {
+        if (p.torchActive && p.stunTimer <= 0 && distFire <= 56) {
           p.rekindleProgress += dt;
           if (Math.random() < dt * 8) {
             this.particles.push({
@@ -2404,7 +2353,7 @@ export class GameEngine {
       if (wantAction && !isCarryingHeavy) {
         const pine = this.findNearestChoppablePine(p.x, p.y);
         const nearbyEnemy =
-          p.torchActive && p.torchTimer > 0 ? this.findNearestZombieInRange(p.x, p.y - 8, 48) : null;
+          p.torchActive ? this.findNearestZombieInRange(p.x, p.y - 8, 48) : null;
 
         if (nearbyEnemy && p.torchAttackCooldown <= 0) {
           this.swingTorchAttack(p);
@@ -2416,7 +2365,7 @@ export class GameEngine {
             p.chopTickTimer = CHOP_HIT_INTERVAL;
             this.chopPineHit(pine, p);
           }
-        } else if (p.torchActive && p.torchTimer > 0 && p.torchAttackCooldown <= 0) {
+        } else if (p.torchActive && p.torchAttackCooldown <= 0) {
           this.swingTorchAttack(p);
         } else if (actionJustPressed && p.meleeHitCooldown <= 0) {
           this.swingAxeMelee(p);
@@ -5231,7 +5180,7 @@ export class GameEngine {
 
             // Desvia suavemente da luz das tochas enquanto contorna pelas sombras
             for (const p of this.players) {
-              if (!p.alive || !p.torchActive || p.torchTimer <= 0) continue;
+              if (!p.alive || !p.torchActive) continue;
               const px = z.x - p.x;
               const py = z.y - p.y;
               const pd = Math.hypot(px, py) || 1;
@@ -5517,7 +5466,7 @@ export class GameEngine {
             id: this.nextEntityId++,
             x: Math.min(this.width - 44, ix + 10),
             y: Math.min(this.height - 44, iy + 4),
-            kind: this.lastMatchSetup.spawnEmbers ? 'ember' : 'torch',
+            kind: 'ember',
             bobPhase: this.matchRng() * Math.PI * 2,
             life: rollItemDespawnSeconds(this.matchRng),
           });
@@ -5538,16 +5487,7 @@ export class GameEngine {
           life: rollItemDespawnSeconds(this.matchRng),
         });
       }
-    } else if (roll < 0.14) {
-      this.items.push({
-        id: this.nextEntityId++,
-        x: ix,
-        y: iy,
-        kind: 'torch',
-        bobPhase: this.matchRng() * Math.PI * 2,
-        life: rollItemDespawnSeconds(this.matchRng),
-      });
-    } else if (roll < 0.44) {
+    } else if (roll < 0.36) {
       if (this.lastMatchSetup.spawnZombieRemnants) {
         this.items.push({
           id: this.nextEntityId++,
@@ -5671,7 +5611,6 @@ export class GameEngine {
     if (!p.alive) return false;
     if (kind === 'branch' || kind === 'drop') return p.carriedBranches < MAX_BRANCHES;
     if (kind === 'trunk') return p.carriedTrunks < 1 && p.carryingPlayerId === null;
-    if (kind === 'torch') return p.pocketTorches < 2;
     return true;
   }
 
@@ -5685,10 +5624,6 @@ export class GameEngine {
       p.pocketEmbers += 1;
       soundEngine.playFireLevelUp();
       feedbackText = `+1`;
-    } else if (kind === 'torch') {
-      p.pocketTorches += 1;
-      soundEngine.playPickup(1);
-      feedbackText = `+1 (${p.pocketTorches}/2)`;
     } else {
       p.carriedBranches = Math.min(MAX_BRANCHES, p.carriedBranches + 1);
       soundEngine.playPickup(p.carriedBranches - 1);
@@ -5698,7 +5633,7 @@ export class GameEngine {
       x: p.x,
       y: p.y - 24,
       text: feedbackText,
-      color: kind === 'ember' ? '#ffae42' : kind === 'torch' ? '#ffe066' : '#52e07c',
+      color: kind === 'ember' ? '#ffae42' : '#52e07c',
       life: 0.9,
       maxLife: 0.9,
       icon: kind,
@@ -5716,9 +5651,6 @@ export class GameEngine {
     } else if (p.pocketEmbers > 0) {
       p.pocketEmbers -= 1;
       dropKind = 'ember';
-    } else if (p.pocketTorches > 0) {
-      p.pocketTorches -= 1;
-      dropKind = 'torch';
     }
     if (!dropKind) return;
 
@@ -5795,14 +5727,7 @@ export class GameEngine {
         }
       }
 
-      this.torchSpawnTimer -= dt;
-      if (this.torchSpawnTimer <= 0) {
-        this.torchSpawnTimer = TORCH_SPAWN_INTERVAL;
-        const hasTorchOnGround = this.items.some((i) => i.kind === 'torch');
-        if (!hasTorchOnGround) {
-          this.spawnRandomItem('torch');
-        }
-      }
+
     }
 
     const remaining: DropItem[] = [];
@@ -6006,7 +5931,7 @@ export class GameEngine {
           y: ly,
           kind,
           bobPhase: this.matchRng() * Math.PI * 2,
-          life: kind === 'ember' || kind === 'torch' ? 50 : 45,
+          life: kind === 'ember' ? 50 : 45,
         });
         return;
       }
@@ -6026,7 +5951,7 @@ export class GameEngine {
         vy: (Math.random() - 0.5) * 60,
         vz: 48 + Math.random() * 40,
         color:
-          item.kind === 'ember' || item.kind === 'torch'
+          item.kind === 'ember'
             ? '#ff9d2e'
             : item.kind === 'drop'
               ? '#96cc78'
@@ -6622,7 +6547,7 @@ export class GameEngine {
               .filter((p) => p.alive)
               .map((p) => {
                 const baseR =
-                  p.torchActive && p.torchTimer > 0
+                  p.torchActive
                     ? TORCH_LIGHT_RADIUS
                     : this.fireFuel <= 0
                       ? DARK_UNLIT_PLAYER_RADIUS
@@ -6848,7 +6773,7 @@ export class GameEngine {
     } else if (tool === 'pine' || tool === 'rock' || tool === 'stump' || tool === 'bush') {
       const r = tool === 'pine' ? 18 : tool === 'rock' ? 14 : tool === 'bush' ? 12 : 10;
       drawObstacle(ctx, { x: mx, y: my, radius: r, kind: tool, variant: 0 });
-    } else if (tool === 'branch' || tool === 'trunk' || tool === 'ember' || tool === 'torch') {
+    } else if (tool === 'branch' || tool === 'trunk' || tool === 'ember') {
       drawDropItem(
         ctx,
         { id: 0, x: mx, y: my, kind: tool, bobPhase: 0, life: 99 },

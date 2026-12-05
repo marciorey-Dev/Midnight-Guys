@@ -598,18 +598,6 @@ export function drawDropItem(ctx: CanvasRenderingContext2D, item: DropItem, time
     ctx.fillRect(x - 2, y - 8 + bob, 4, 4);
     ctx.fillStyle = '#ffe373';
     ctx.fillRect(x - 4, y - 6 + bob, 2, 2);
-  } else if (item.kind === 'torch') {
-    // Detailed portable torch item
-    drawVoxel(ctx, x - 2, y - 5 + bob, 4, 9, 3, '#854e28', '#4a2913', '#a6663a');
-    // Cloth wrap
-    drawVoxel(ctx, x - 3, y - 8 + bob, 6, 4, 3, '#c7a472', '#7a5f3b');
-    // Flame
-    ctx.fillStyle = '#ff771c';
-    ctx.fillRect(x - 4, y - 14 + bob, 8, 6);
-    ctx.fillStyle = '#ffe875';
-    ctx.fillRect(x - 2, y - 13 + bob, 4, 4);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(x - 1, y - 12 + bob, 2, 2);
   } else {
     // Shattered bones (skull, thorax, arms, legs sliding on ground)
     drawVoxel(ctx, x - 8, y - 3 + bob, 16, 6, 3, '#cfc8b0', '#8f8875', '#ebe4ce');
@@ -3127,9 +3115,7 @@ export function drawCharacterPreview(
     carriedBranches: 0,
     carriedTrunks: 0,
     pocketEmbers: 0,
-    pocketTorches: 0,
     torchActive: false,
-    torchTimer: 0,
     torchAttackCooldown: 0,
     torchSwingTimer: 0,
     rekindleProgress: 0,
@@ -3276,7 +3262,7 @@ export function drawEditorToolIcon(
     drawObstacle(ctx, { x: cx, y: cy + 7, radius: 12, kind: 'bush', variant: 0 });
     return;
   }
-  if (tool === 'branch' || tool === 'trunk' || tool === 'ember' || tool === 'torch') {
+  if (tool === 'branch' || tool === 'trunk' || tool === 'ember') {
     drawDropItem(
       ctx,
       { id: 0, x: cx, y: cy + 6, kind: tool, bobPhase: 0, life: 99 },
@@ -3424,15 +3410,6 @@ export function drawFloatingIcon(
     ctx.fillRect(x - 3, y - 4, 6, 5);
     ctx.fillStyle = '#fff5b0';
     ctx.fillRect(x - 1, y - 3, 3, 3);
-  } else if (kind === 'torch') {
-    ctx.fillStyle = '#703d1d';
-    ctx.fillRect(x - 1, y - 1, 3, 6);
-    ctx.fillStyle = '#c7a472';
-    ctx.fillRect(x - 2, y - 2, 5, 2);
-    ctx.fillStyle = '#ff771c';
-    ctx.fillRect(x - 3, y - 6, 6, 4);
-    ctx.fillStyle = '#fff18c';
-    ctx.fillRect(x - 1, y - 5, 3, 3);
   } else if (kind === 'fire') {
     ctx.fillStyle = '#d93d14';
     ctx.fillRect(x - 5, y - 3, 10, 8);

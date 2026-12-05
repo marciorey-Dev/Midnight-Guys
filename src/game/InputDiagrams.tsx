@@ -122,7 +122,6 @@ const ACTION_CALLOUT_META: Array<{ field: keyof PlayerKeybinds; label: string }>
   { field: 'shoot', label: 'ATIRAR' },
   { field: 'action', label: 'AÇÃO' },
   { field: 'useEmber', label: 'BRASA' },
-  { field: 'useTorch', label: 'TOCHA' },
   { field: 'dropItem', label: 'SOLTAR' },
 ];
 
@@ -158,7 +157,6 @@ export function KeyboardDiagram({
     'shoot',
     'action',
     'useEmber',
-    'useTorch',
     'dropItem',
   ];
   playerKeys.forEach((pk, pIdx) => {
@@ -471,7 +469,6 @@ const GAMEPAD_CALLOUT_META: Array<{ field: keyof GamepadBindings; label: string 
   { field: 'shoot', label: 'ATIRAR' },
   { field: 'action', label: 'AÇÃO' },
   { field: 'useEmber', label: 'BRASA' },
-  { field: 'useTorch', label: 'TOCHA' },
   { field: 'dropItem', label: 'SOLTAR' },
   { field: 'pause', label: 'PAUSAR' },
 ];
