@@ -1179,7 +1179,8 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
 export function drawCityStatue(
   ctx: CanvasRenderingContext2D,
   statue: CityStatueState,
-  time: number
+  time: number,
+  blueFlame = false
 ) {
   const rx = Math.round(statue.x);
   const ry = Math.round(statue.y);
@@ -1208,13 +1209,13 @@ export function drawCityStatue(
 
   ctx.save();
 
-  // Warm ground glow around burning vegetation
+  // Warm (or blue) ground glow around burning vegetation
   if (statue.lit) {
     const flicker = Math.sin(time * 11 + statue.id * 1.9) * 5;
-    const glowR = 36 + ratio * 30 + flicker;
+    const glowR = 36 + ratio * 30 + flicker + (blueFlame ? 8 : 0);
     ctx.beginPath();
     ctx.arc(rx, ry - 4, glowR, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 132, 28, 0.24)';
+    ctx.fillStyle = blueFlame ? 'rgba(48, 178, 255, 0.28)' : 'rgba(255, 132, 28, 0.24)';
     ctx.fill();
   }
 
@@ -1298,12 +1299,12 @@ export function drawCityStatue(
       const fx = rx + fp.dx;
       const fy = ry + fp.dy;
       const flick = Math.sin(time * 15 + fp.phase + statue.id) * 2.5;
-      const h = Math.max(5, Math.round(7 + ratio * 7 + flick));
-      ctx.fillStyle = '#e04819';
+      const h = Math.max(5, Math.round(7 + ratio * 7 + flick + (blueFlame ? 3 : 0)));
+      ctx.fillStyle = blueFlame ? '#1a6dff' : '#e04819';
       ctx.fillRect(fx - 4, fy - h, 8, h);
-      ctx.fillStyle = '#ffa224';
+      ctx.fillStyle = blueFlame ? '#47c8ff' : '#ffa224';
       ctx.fillRect(fx - 3, fy - Math.round(h * 0.72), 6, Math.round(h * 0.72));
-      ctx.fillStyle = '#fff39c';
+      ctx.fillStyle = blueFlame ? '#dcf8ff' : '#fff39c';
       ctx.fillRect(fx - 1, fy - Math.round(h * 0.42), 2, Math.max(2, Math.round(h * 0.42)));
     }
   } else if (statue.igniteProgress > 0) {
@@ -1837,9 +1838,6 @@ export function drawWorldMapCity(
   drawVoxel(ctx, rx + 20, ry + 12, 24, 12, 14, '#464e5c', '#292e38', '#5e697a');
   ctx.fillStyle = '#c48f38';
   ctx.fillRect(rx + 24, ry + 16, 14, 2);
-
-  // Flickering street lamp illuminating the intersection
-  drawLampPost(ctx, rx - 24, ry + 2, 28, time, false, isHover ? 0.12 : 0);
 
   // Snow patches & roof snow caps hinting at Cidade Nevada
   ctx.fillStyle = '#dcebfa';
@@ -2418,7 +2416,7 @@ export function drawPlayer(
   ) {
     const isOverheated = player.chainsawOverheatTimer > 0;
     const pct = isOverheated
-      ? Math.max(0, Math.min(1, player.chainsawOverheatTimer / Math.max(0.1, player.reloadDuration || 3.0)))
+      ? Math.max(0, Math.min(1, player.chainsawOverheatTimer / 4.0))
       : Math.max(0, Math.min(1, player.chainsawHeatTimer / 2.5));
     const barW = 24;
     const bx = x - 12;
@@ -3384,7 +3382,80 @@ export function drawZombie(ctx: CanvasRenderingContext2D, z: Zombie, time: numbe
   }
 }
 
+let zombieVariantCanvas: HTMLCanvasElement | null = null;
+let zombieVariantCtx: CanvasRenderingContext2D | null = null;
+
 function drawZombieBody(ctx: CanvasRenderingContext2D, z: Zombie, time: number) {
+  if ((z.isRed || z.isGreenGlowing) && z.hitFlash <= 0) {
+    if (!zombieVariantCanvas && typeof document !== 'undefined') {
+      zombieVariantCanvas = document.createElement('canvas');
+      zombieVariantCanvas.width = 64;
+      zombieVariantCanvas.height = 64;
+      zombieVariantCtx = zombieVariantCanvas.getContext('2d');
+    }
+    if (zombieVariantCanvas && zombieVariantCtx) {
+      const rx = Math.round(z.x);
+      const ry = Math.round(z.y);
+      const pulse = 0.5 + 0.5 * Math.sin(time * 8 + z.id * 1.3);
+
+      // Subtle glowing aura behind special variant zombies
+      if (z.isGreenGlowing) {
+        ctx.save();
+        ctx.fillStyle = `rgba(95, 255, 110, ${(0.18 + pulse * 0.14).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.ellipse(rx, ry - 10, z.kind === 'brute' ? 20 : 14, z.kind === 'brute' ? 16 : 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (z.isRed) {
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 42, 42, ${(0.16 + pulse * 0.1).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.ellipse(rx, ry - 4, z.kind === 'brute' ? 18 : 12, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      const zCtx = zombieVariantCtx;
+      zCtx.clearRect(0, 0, 64, 64);
+      drawZombieBodyCore(zCtx, { ...z, x: 32, y: 52, hitFlash: 0 }, time);
+      const img = zCtx.getImageData(0, 0, 64, 64);
+      const data = img.data;
+      const isGreen = Boolean(z.isGreenGlowing);
+      for (let i = 0; i < data.length; i += 4) {
+        const a = data[i + 3];
+        if (a < 200) continue; // Keep ground shadows & translucent steam/puddles intact
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        if (isGreen) {
+          data[i] = Math.round(Math.pow(lum, 1.45) * 175);
+          data[i + 1] = Math.min(255, Math.round(86 + Math.pow(lum, 0.58) * 169));
+          data[i + 2] = Math.round(Math.pow(lum, 1.55) * 120);
+        } else {
+          data[i] = Math.min(255, Math.round(64 + Math.pow(lum, 0.68) * 191));
+          data[i + 1] = Math.round(Math.pow(lum, 2.05) * 84);
+          data[i + 2] = Math.round(Math.pow(lum, 2.05) * 76);
+        }
+      }
+      zCtx.putImageData(img, 0, 0);
+      ctx.drawImage(zombieVariantCanvas, rx - 32, ry - 52);
+
+      // Bright pixel sparkle accent on glowing green zombies
+      if (z.isGreenGlowing && z.emergeTimer <= 0) {
+        const sparkX = rx + Math.round(Math.sin(time * 7 + z.id) * 7);
+        const sparkY = ry - 22 - Math.round(Math.cos(time * 9 + z.id * 2) * 5);
+        ctx.fillStyle = '#e8ffd1';
+        ctx.fillRect(sparkX, sparkY, 2, 2);
+      }
+      return;
+    }
+  }
+
+  drawZombieBodyCore(ctx, z, time);
+}
+
+function drawZombieBodyCore(ctx: CanvasRenderingContext2D, z: Zombie, time: number) {
   const x = Math.round(z.x);
   const y = Math.round(z.y);
 
@@ -4394,6 +4465,60 @@ export function drawLightPulses(ctx: CanvasRenderingContext2D, pulses: LightPuls
   ctx.restore();
 }
 
+export function drawDescendingStar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  time: number,
+  scale = 1,
+  redLine = false
+) {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  const pulse = 0.5 + 0.5 * Math.sin(time * 18);
+  ctx.save();
+  ctx.translate(rx, ry);
+  ctx.scale(scale, scale);
+
+  // Outer star glow
+  ctx.fillStyle = redLine
+    ? `rgba(255, 92, 92, ${(0.28 + pulse * 0.22).toFixed(2)})`
+    : `rgba(110, 224, 255, ${(0.26 + pulse * 0.2).toFixed(2)})`;
+  ctx.beginPath();
+  ctx.arc(0, 0, 14 + pulse * 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  const outer = redLine ? '#ff5959' : '#f5a623';
+  const body = redLine ? '#ffaa44' : '#ffdf5c';
+  const hi = '#fffbe0';
+
+  // Crisp 12x12 pixel star centered at (0,0)
+  const ox = -6;
+  const oy = -6;
+  ctx.fillStyle = outer;
+  ctx.fillRect(ox + 5, oy + 0, 2, 2);
+  ctx.fillRect(ox + 4, oy + 2, 4, 2);
+  ctx.fillRect(ox + 0, oy + 4, 12, 2);
+  ctx.fillRect(ox + 1, oy + 6, 10, 2);
+  ctx.fillRect(ox + 2, oy + 8, 8, 2);
+  ctx.fillRect(ox + 1, oy + 10, 3, 2);
+  ctx.fillRect(ox + 8, oy + 10, 3, 2);
+
+  ctx.fillStyle = body;
+  ctx.fillRect(ox + 5, oy + 1, 2, 2);
+  ctx.fillRect(ox + 4, oy + 3, 4, 2);
+  ctx.fillRect(ox + 1, oy + 4, 10, 2);
+  ctx.fillRect(ox + 2, oy + 6, 8, 2);
+  ctx.fillRect(ox + 3, oy + 8, 6, 1);
+  ctx.fillRect(ox + 2, oy + 9, 2, 2);
+  ctx.fillRect(ox + 8, oy + 9, 2, 2);
+
+  ctx.fillStyle = hi;
+  ctx.fillRect(ox + 5, oy + 2, 1, 2);
+  ctx.fillRect(ox + 2, oy + 4, 3, 1);
+  ctx.restore();
+}
+
 /**
  * Renders the Bayer-dithered pixel-art darkness & dynamic campfire illumination mask.
  */
@@ -4423,7 +4548,8 @@ export class PixelLightRenderer {
     time: number,
     dawnFactor: number,
     blueFlame = false,
-    extraFires: Array<{ x: number; y: number; radius: number; intensity?: number }> = []
+    extraFires: Array<{ x: number; y: number; radius: number; intensity?: number }> = [],
+    zombieLights: Array<{ x: number; y: number; radius: number; tint: 'green' | 'red' }> = []
   ) {
     const lw = Math.ceil(width / 2);
     const lh = Math.ceil(height / 2);
@@ -4479,6 +4605,17 @@ export class PixelLightRenderer {
         r2: hr * hr,
         invR2: 1 / Math.max(1, hr * hr),
         strength: Math.min(1, (pu.life / pu.maxLife) * 1.6),
+      };
+    });
+
+    const halfZombieLights = zombieLights.map((zl) => {
+      const hr = Math.max(8, zl.radius * 0.5);
+      return {
+        x: zl.x * 0.5,
+        y: (zl.y - 10) * 0.5,
+        r2: hr * hr,
+        invR2: 1 / Math.max(1, hr * hr),
+        strength: zl.tint === 'green' ? 0.78 : 0.48,
       };
     });
 
@@ -4544,6 +4681,17 @@ export class PixelLightRenderer {
           }
         }
 
+        for (let zi = 0; zi < halfZombieLights.length; zi++) {
+          const hz = halfZombieLights[zi];
+          const dxZ = x - hz.x;
+          const dyZ = (y - hz.y) * 1.12;
+          const dZ2 = dxZ * dxZ + dyZ * dyZ;
+          if (dZ2 < hz.r2) {
+            const zLight = (1 - Math.sqrt(dZ2 * hz.invR2)) * hz.strength;
+            if (zLight > light) light = zLight;
+          }
+        }
+
         const threshold = (bayerRow[x & 3] + 0.5) / 16;
         const dithered = light * 4 + (threshold - 0.5) * 0.45;
 
@@ -4567,7 +4715,7 @@ export class PixelLightRenderer {
     mainCtx.imageSmoothingEnabled = false;
     mainCtx.drawImage(this.lightCanvas, 0, 0, width, height);
 
-    if ((hasMainFire && (fireFuel > 15 || blueFlame)) || extraFires.length > 0) {
+    if ((hasMainFire && (fireFuel > 15 || blueFlame)) || extraFires.length > 0 || zombieLights.length > 0) {
       mainCtx.globalCompositeOperation = 'lighter';
       if (hasMainFire && (fireFuel > 15 || blueFlame)) {
         const intensity = Math.ceil((fireFuel / 100) * 6);
@@ -4588,6 +4736,13 @@ export class PixelLightRenderer {
           : `rgba(255, 130, 35, ${alpha})`;
         mainCtx.beginPath();
         mainCtx.arc(Math.round(ef.x), Math.round(ef.y), Math.round(ef.radius * 0.45), 0, Math.PI * 2);
+        mainCtx.fill();
+      }
+      for (const zl of zombieLights) {
+        mainCtx.fillStyle =
+          zl.tint === 'green' ? 'rgba(85, 255, 95, 0.14)' : 'rgba(255, 45, 45, 0.11)';
+        mainCtx.beginPath();
+        mainCtx.arc(Math.round(zl.x), Math.round(zl.y - 10), Math.round(zl.radius * 0.6), 0, Math.PI * 2);
         mainCtx.fill();
       }
     }

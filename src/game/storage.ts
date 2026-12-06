@@ -118,3 +118,45 @@ export function recordMatchData(won: boolean, kills: number): PersistedGameData 
   }
   return next;
 }
+
+const LAST_TITLE_ARENA_KEY = 'midnight_guys_last_title_arena_v1';
+
+export interface LastTitleArena {
+  kind: 'forest' | 'graveyard' | 'city' | 'custom';
+  seedText: string;
+  layout?: ArenaPresetLayout;
+}
+
+export function loadLastTitleArena(): LastTitleArena | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_TITLE_ARENA_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastTitleArena>;
+    if (
+      parsed.kind !== 'forest' &&
+      parsed.kind !== 'graveyard' &&
+      parsed.kind !== 'city' &&
+      parsed.kind !== 'custom'
+    ) {
+      return null;
+    }
+    return {
+      kind: parsed.kind,
+      seedText: typeof parsed.seedText === 'string' ? parsed.seedText : '',
+      layout: parsed.layout,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastTitleArena(arena: LastTitleArena): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LAST_TITLE_ARENA_KEY, JSON.stringify(arena));
+  } catch {
+    // ignore storage errors
+  }
+}
+

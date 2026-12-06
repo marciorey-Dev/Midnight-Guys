@@ -460,3 +460,47 @@ export function EditorSpritePreview({
     />
   );
 }
+
+export function PixelStarIcon({
+  filled,
+  size = 18,
+  redLine = false,
+}: {
+  filled: boolean;
+  size?: number;
+  redLine?: boolean;
+}) {
+  const outer = filled ? (redLine ? '#ff5959' : '#f5a623') : '#2a3142';
+  const body = filled ? (redLine ? '#ff9944' : '#ffdf5c') : '#181c26';
+  const hi = filled ? '#fff9cc' : '#3d465c';
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 12 12"
+      shapeRendering="crispEdges"
+      className="inline-block shrink-0"
+      aria-hidden="true"
+    >
+      {/* Pixel star outline */}
+      <rect x="5" y="0" width="2" height="2" fill={outer} />
+      <rect x="4" y="2" width="4" height="2" fill={outer} />
+      <rect x="0" y="4" width="12" height="2" fill={outer} />
+      <rect x="1" y="6" width="10" height="2" fill={outer} />
+      <rect x="2" y="8" width="8" height="2" fill={outer} />
+      <rect x="1" y="10" width="3" height="2" fill={outer} />
+      <rect x="8" y="10" width="3" height="2" fill={outer} />
+      {/* Inner fill */}
+      <rect x="5" y="1" width="2" height="2" fill={body} />
+      <rect x="4" y="3" width="4" height="2" fill={body} />
+      <rect x="1" y="4" width="10" height="2" fill={body} />
+      <rect x="2" y="6" width="8" height="2" fill={body} />
+      <rect x="3" y="8" width="6" height="1" fill={body} />
+      <rect x="2" y="9" width="2" height="2" fill={body} />
+      <rect x="8" y="9" width="2" height="2" fill={body} />
+      {/* Top-left pixel gleam */}
+      <rect x="5" y="2" width="1" height="2" fill={hi} />
+      <rect x="2" y="4" width="3" height="1" fill={hi} />
+    </svg>
+  );
+}

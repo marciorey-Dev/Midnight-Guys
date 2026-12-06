@@ -596,6 +596,7 @@ export function saveMatchSetup(setup: MatchSetupConfig): void {
 }
 
 export function formatKeyCode(code: string): string {
+  if (!code) return 'SEM TECLA';
   if (code.startsWith('Key')) return code.slice(3);
   if (code.startsWith('Digit')) return code.slice(5);
   if (code.startsWith('Numpad')) return `NUM${code.slice(6)}`;

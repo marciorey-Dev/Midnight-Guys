@@ -115,6 +115,34 @@ const KEY_LAYOUT: KeyDef[] = (() => {
   keys.push({ code: 'ArrowDown', label: '▼', x: 516, y: 162, w: 26, h, row: 4 });
   keys.push({ code: 'ArrowRight', label: '▶', x: 546, y: 162, w: 26, h, row: 4 });
 
+  // Numpad (NUM) Cluster on far right
+  const nx = 588;
+  const nw = 24;
+  const ng = 4;
+  const col = (c: number) => nx + c * (nw + ng);
+  // Row 0
+  keys.push({ code: 'NumLock', label: 'NUM', x: col(0), y: 58, w: nw, h, row: 0 });
+  keys.push({ code: 'NumpadDivide', label: 'N/', x: col(1), y: 58, w: nw, h, row: 0 });
+  keys.push({ code: 'NumpadMultiply', label: 'N*', x: col(2), y: 58, w: nw, h, row: 0 });
+  keys.push({ code: 'NumpadSubtract', label: 'N-', x: col(3), y: 58, w: nw, h, row: 0 });
+  // Row 1
+  keys.push({ code: 'Numpad7', label: 'N7', x: col(0), y: 84, w: nw, h, row: 1 });
+  keys.push({ code: 'Numpad8', label: 'N8', x: col(1), y: 84, w: nw, h, row: 1 });
+  keys.push({ code: 'Numpad9', label: 'N9', x: col(2), y: 84, w: nw, h, row: 1 });
+  keys.push({ code: 'NumpadAdd', label: 'N+', x: col(3), y: 84, w: nw, h: h * 2 + ng, row: 1 });
+  // Row 2
+  keys.push({ code: 'Numpad4', label: 'N4', x: col(0), y: 110, w: nw, h, row: 2 });
+  keys.push({ code: 'Numpad5', label: 'N5', x: col(1), y: 110, w: nw, h, row: 2 });
+  keys.push({ code: 'Numpad6', label: 'N6', x: col(2), y: 110, w: nw, h, row: 2 });
+  // Row 3
+  keys.push({ code: 'Numpad1', label: 'N1', x: col(0), y: 136, w: nw, h, row: 3 });
+  keys.push({ code: 'Numpad2', label: 'N2', x: col(1), y: 136, w: nw, h, row: 3 });
+  keys.push({ code: 'Numpad3', label: 'N3', x: col(2), y: 136, w: nw, h, row: 3 });
+  keys.push({ code: 'NumpadEnter', label: 'N-ENT', x: col(3), y: 136, w: nw, h: h * 2 + ng, row: 3 });
+  // Row 4
+  keys.push({ code: 'Numpad0', label: 'N0', x: col(0), y: 162, w: nw * 2 + ng, h, row: 4 });
+  keys.push({ code: 'NumpadDecimal', label: 'N.', x: col(2), y: 162, w: nw, h, row: 4 });
+
   return keys;
 })();
 
@@ -231,10 +259,10 @@ export function KeyboardDiagram({
             b.boxX += push;
           }
         }
-        // Clamp within SVG bounds [12 .. 578]
+        // Clamp within SVG bounds [12 .. 702]
         for (const it of tierItems) {
           const half = it.boxW / 2 + 6;
-          it.boxX = Math.max(half, Math.min(590 - half, it.boxX));
+          it.boxX = Math.max(half, Math.min(714 - half, it.boxX));
         }
       }
     }
@@ -278,7 +306,7 @@ export function KeyboardDiagram({
       </div>
 
       <svg
-        viewBox="0 0 590 252"
+        viewBox="0 0 714 252"
         className="w-full h-auto block"
         aria-label="Diagrama visual do teclado"
       >
@@ -300,12 +328,20 @@ export function KeyboardDiagram({
         <rect
           x="8"
           y={50 + KEY_OFFSET_Y}
-          width="574"
+          width="698"
           height="142"
           rx="4"
           fill="#141824"
           stroke="#2c344a"
           strokeWidth="1.5"
+        />
+        <line
+          x1="580"
+          y1={56 + KEY_OFFSET_Y}
+          x2="580"
+          y2={186 + KEY_OFFSET_Y}
+          stroke="#252c40"
+          strokeWidth="1"
         />
 
         {/* Keys */}

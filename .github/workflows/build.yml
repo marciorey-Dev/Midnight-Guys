@@ -1,4 +1,4 @@
-name: Build & Release Midnight Guys (.exe)
+name: Build & Release Midnight Guys (.exe & .apk)
 
 on:
   push:
@@ -58,9 +58,146 @@ jobs:
           name: midnight-guys-windows-exe
           path: release/win/*.exe
 
+  build-android-apk:
+    name: Build Android APK (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and Build Tools
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;27.0.12077973"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+      - name: Setup Rust toolchain (Android targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Install Tauri CLI
+        run: npm install --no-save --legacy-peer-deps @tauri-apps/cli@^2
+
+      - name: Initialize Tauri Android project
+        run: npx tauri android init --ci
+
+      - name: Configure Android landscape orientation and icons
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re
+          manifest = "src-tauri/gen/android/app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest):
+              with open(manifest, "r", encoding="utf-8") as f:
+                  xml = f.read()
+              if "screenOrientation" not in xml:
+                  xml = re.sub(
+                      r'(<activity\b)',
+                      r'\1 android:screenOrientation="sensorLandscape"',
+                      xml,
+                      count=1,
+                  )
+                  with open(manifest, "w", encoding="utf-8") as f:
+                      f.write(xml)
+          PY
+          if [ -f src-tauri/icons/128x128.png ]; then
+            npx tauri icon src-tauri/icons/128x128.png || true
+          fi
+
+      - name: Build Android APK with Tauri
+        run: npx tauri android build --apk
+
+      - name: Align, sign, and prepare Android .apk artifact
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p release/android
+          UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*universal*release*.apk" | head -n 1)
+          if [ -z "$UNSIGNED_APK" ]; then
+            UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*release*.apk" | head -n 1)
+          fi
+          if [ -z "$UNSIGNED_APK" ]; then
+            UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
+          fi
+          if [ -z "$UNSIGNED_APK" ]; then
+            echo "APK not found in src-tauri/gen/android/app/build/outputs/apk"
+            exit 1
+          fi
+          echo "Found APK: $UNSIGNED_APK"
+
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          KEYSTORE_PATH="release/android/release.keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:-midnightguys}"
+            STORE_PASS="${ANDROID_KEYSTORE_PASSWORD}"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$STORE_PASS}"
+          else
+            KEY_ALIAS="midnightguys"
+            STORE_PASS="midnightguys"
+            KEY_PASS="midnightguys"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Midnight Guys, O=Midnight Guys, C=BR"
+          fi
+
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$UNSIGNED_APK" release/android/Midnight-Guys-aligned.apk
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$STORE_PASS" \
+            --key-pass "pass:$KEY_PASS" \
+            --out release/android/Midnight-Guys-Android.apk \
+            release/android/Midnight-Guys-aligned.apk
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose release/android/Midnight-Guys-Android.apk
+          rm -f release/android/Midnight-Guys-aligned.apk "$KEYSTORE_PATH"
+          ls -lh release/android
+
+      - name: Upload Android .apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: midnight-guys-android-apk
+          path: release/android/*.apk
+
   publish-release:
     name: Publish GitHub Release
-    needs: [build-windows-exe]
+    needs: [build-windows-exe, build-android-apk]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -69,6 +206,15 @@ jobs:
         with:
           name: midnight-guys-windows-exe
           path: release-assets
+
+      - name: Download Android .apk artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: midnight-guys-android-apk
+          path: release-assets
+
+      - name: List release assets
+        run: ls -lh release-assets
 
       - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@v2
@@ -79,3 +225,4 @@ jobs:
           make_latest: true
           files: |
             release-assets/*.exe
+            release-assets/*.apk

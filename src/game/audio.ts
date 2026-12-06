@@ -937,6 +937,58 @@ class SoundEngine {
     eng.start(now + 0.05);
     eng.stop(now + 0.58);
   }
+
+  public playStarMilestone(isFinalStar = false) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    // Rattle / shaker ("chocalho") rhythmic burst
+    const shakeOffsets = [0, 0.065, 0.13, 0.195, 0.27];
+    for (let s = 0; s < shakeOffsets.length; s++) {
+      const t0 = now + shakeOffsets[s];
+      const dur = 0.052;
+      const len = Math.floor(ctx.sampleRate * dur);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const env = Math.sin((i / len) * Math.PI);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(3400 + (s % 2) * 750, t0);
+      filter.Q.setValueAtTime(2.8, t0);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.18, t0);
+      g.gain.exponentialRampToValueAtTime(0.005, t0 + dur);
+      noise.connect(filter);
+      filter.connect(g);
+      g.connect(out);
+      noise.start(t0);
+    }
+
+    // Crisp retro star chime notes
+    const notes = isFinalStar
+      ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+      : [587.33, 783.99, 1046.5];
+    notes.forEach((freq, idx) => {
+      const t = now + 0.08 + idx * 0.085;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.16, t);
+      gain.gain.exponentialRampToValueAtTime(0.004, t + (isFinalStar && idx === notes.length - 1 ? 0.55 : 0.28));
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.58);
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();

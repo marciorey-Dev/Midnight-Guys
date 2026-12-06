@@ -418,6 +418,8 @@ export interface Zombie {
   alertTargetX?: number;
   alertTargetY?: number;
   alertTimer?: number;
+  isRed?: boolean;
+  isGreenGlowing?: boolean;
 }
 
 export interface Bullet {
@@ -690,4 +692,9 @@ export interface HudSnapshot {
     players: PlayerMatchSummary[];
     awards: MatchAward[];
   } | null;
+  graveyardStarsEarned: number;
+  graveyardStarsVisible: boolean;
+  graveyardStarRattleActive: boolean;
+  graveyardStarsDismissProgress: number;
+  graveyardRedLineActive: boolean;
 }

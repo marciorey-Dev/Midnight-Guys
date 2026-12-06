@@ -13,6 +13,17 @@
     font-family: 'Silkscreen', 'Courier New', monospace;
     scrollbar-width: thin;
     scrollbar-color: #3b445e #0d1017;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-user-drag: none;
+    overscroll-behavior: none;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+    -webkit-user-select: text;
   }
 }
 
@@ -126,3 +137,30 @@ input:focus-visible {
   animation: floatMenu 3s ease-in-out infinite;
 }
 
+@keyframes starRattle {
+  0%, 100% {
+    transform: translate(0px, 0px) rotate(0deg);
+  }
+  15% {
+    transform: translate(-3px, -2px) rotate(-10deg);
+  }
+  30% {
+    transform: translate(3px, 1px) rotate(10deg);
+  }
+  45% {
+    transform: translate(-3px, 2px) rotate(-8deg);
+  }
+  60% {
+    transform: translate(3px, -1px) rotate(8deg);
+  }
+  75% {
+    transform: translate(-2px, 1px) rotate(-5deg);
+  }
+  90% {
+    transform: translate(2px, -1px) rotate(5deg);
+  }
+}
+
+.animate-star-rattle {
+  animation: starRattle 260ms steps(4) infinite;
+}

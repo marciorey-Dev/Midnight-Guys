@@ -4,7 +4,6 @@ import { ARENA_HEIGHT, ARENA_WIDTH, GameEngine } from './game/engine';
 import {
   CharacterPortrait,
   EditorSpritePreview,
-  PixelArrow,
   PixelBoneFuelIcon,
   PixelCharcoalIcon,
   PixelCopyIcon,
@@ -22,6 +21,7 @@ import {
   PixelRedoIcon,
   PixelSaveIcon,
   PixelSkullIcon,
+  PixelStarIcon,
   PixelTorchIcon,
   PixelTrashIcon,
   PixelUndoIcon,
@@ -279,66 +279,127 @@ function buildWorldMapObstacles(
   return obstacles;
 }
 
-function CutLogSliceButton({
+function StageNodeButton({
   stageNum,
+  areaType,
   unlocked,
+  defaultFocus,
   onClick,
 }: {
   stageNum: number;
+  areaType: 'graveyard' | 'campfire' | 'city';
   unlocked: boolean;
+  defaultFocus?: boolean;
   onClick: () => void;
 }) {
-  const barkCol = unlocked ? '#4e2b15' : '#32363f';
-  const barkHighlight = unlocked ? '#6e3d1e' : '#454b57';
-  const ringOuter = unlocked ? '#cfa06b' : '#737a87';
-  const ringMid = unlocked ? '#e5be8a' : '#8e95a3';
-  const ringInner = unlocked ? '#b8824d' : '#5e6470';
-  const coreCol = unlocked ? '#945f32' : '#4a4f59';
-
   return (
     <button
       type="button"
+      data-default-focus={defaultFocus ? 'true' : undefined}
       onClick={onClick}
       aria-label={unlocked ? `Nível ${stageNum}` : `Nível ${stageNum} trancado`}
       className={`ui-focusable group relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center cursor-pointer transition-transform duration-150 ${
-        unlocked ? 'hover:scale-110 active:scale-95' : 'hover:scale-105 opacity-90'
+        unlocked ? 'hover:scale-110 focus:scale-110 active:scale-95' : 'hover:scale-105 opacity-90'
       }`}
     >
-      <svg
-        viewBox="0 0 64 64"
-        className="w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)]"
-        shapeRendering="crispEdges"
-      >
-        {/* Jagged outer bark silhouette */}
-        <path
-          d="M20 4 h24 l6 4 l4 6 l4 8 v20 l-4 8 l-5 6 l-7 4 H22 l-7 -4 l-5 -6 l-4 -8 V22 l4 -8 l4 -6 z"
-          fill={barkCol}
-          stroke="#140c06"
-          strokeWidth="2.5"
-        />
-        <path
-          d="M22 7 h20 l6 5 l4 7 v22 l-4 8 l-6 5 H22 l-6 -5 l-4 -8 V19 l4 -7 z"
-          fill={barkHighlight}
-        />
-        {/* Cut wood face */}
-        <path
-          d="M22 10 h20 l6 6 l2 6 v18 l-3 7 l-5 5 H22 l-5 -5 l-3 -7 V22 l2 -6 z"
-          fill={ringOuter}
-        />
-        {/* Annual growth rings */}
-        <ellipse cx="32" cy="31" rx="16" ry="15" fill="none" stroke={ringInner} strokeWidth="1.5" />
-        <ellipse cx="32" cy="31" rx="12" ry="11.5" fill={ringMid} stroke={ringInner} strokeWidth="1.2" />
-        <ellipse cx="32" cy="31" rx="8" ry="7.5" fill="none" stroke={ringInner} strokeWidth="1.2" />
-        <circle cx="32" cy="31" r="3.5" fill={coreCol} opacity="0.55" />
-        {/* Natural wood radial check / crack */}
-        <path d="M32 31 L42 44 M32 31 L20 18" stroke={barkCol} strokeWidth="1.4" opacity="0.55" />
-      </svg>
+      {areaType === 'graveyard' ? (
+        <svg
+          viewBox="0 0 64 64"
+          className="w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)]"
+          shapeRendering="crispEdges"
+        >
+          {/* Dirt grave mound */}
+          <rect x="8" y="48" width="48" height="10" fill="#2a1f1a" stroke="#120c09" strokeWidth="2" />
+          <rect x="12" y="45" width="40" height="6" fill="#423026" />
+          <rect x="18" y="47" width="28" height="4" fill="#574033" />
+          {/* Tombstone arch */}
+          <path
+            d="M16 47 V20 L22 12 H42 L48 20 V47 Z"
+            fill={unlocked ? '#6e7787' : '#434954'}
+            stroke="#161922"
+            strokeWidth="2.5"
+          />
+          <path
+            d="M20 45 V21 L24 15 H40 L44 21 V45 Z"
+            fill={unlocked ? '#8792a6' : '#525966'}
+          />
+          <rect x="20" y="18" width="4" height="22" fill={unlocked ? '#a4b0c7' : '#636b7a'} opacity="0.55" />
+          {/* Chiseled stone border & cracks */}
+          <rect x="21" y="21" width="22" height="20" fill={unlocked ? '#555e6e' : '#3a404a'} />
+          <rect x="38" y="13" width="3" height="5" fill="#161922" opacity="0.5" />
+          <rect x="17" y="34" width="5" height="2" fill="#2d4a35" opacity="0.7" />
+        </svg>
+      ) : areaType === 'city' ? (
+        <svg
+          viewBox="0 0 64 64"
+          className="w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)]"
+          shapeRendering="crispEdges"
+        >
+          {/* Building silhouette */}
+          <rect
+            x="12"
+            y="14"
+            width="40"
+            height="44"
+            fill={unlocked ? '#394357' : '#282e3b'}
+            stroke="#11151f"
+            strokeWidth="2.5"
+          />
+          {/* Right shadow side */}
+          <rect x="44" y="15" width="7" height="42" fill={unlocked ? '#252c3b' : '#1b2029'} />
+          {/* Rooftop parapet & snow */}
+          <rect x="10" y="10" width="44" height="6" fill={unlocked ? '#505e78' : '#363e4f'} stroke="#11151f" strokeWidth="2" />
+          <rect x="11" y="8" width="42" height="4" fill={unlocked ? '#dcebfa' : '#8592a3'} />
+          {/* Upper lit windows */}
+          <rect x="17" y="19" width="6" height="6" fill={unlocked ? '#f5b951' : '#2b3240'} />
+          <rect x="29" y="19" width="6" height="6" fill={unlocked ? '#ffe082' : '#2b3240'} />
+          <rect x="41" y="19" width="2" height="6" fill={unlocked ? '#f5b951' : '#2b3240'} />
+          {/* Lower windows & door */}
+          <rect x="17" y="44" width="6" height="6" fill={unlocked ? '#ffe082' : '#2b3240'} />
+          <rect x="28" y="47" width="8" height="10" fill="#1a1e29" />
+          <rect x="41" y="44" width="2" height="6" fill={unlocked ? '#252c3b' : '#1b2029'} />
+          {/* Center number plaque */}
+          <rect x="16" y="27" width="28" height="15" fill="#141824" stroke={unlocked ? '#6ea8f0' : '#3a4254'} strokeWidth="1.5" />
+        </svg>
+      ) : (
+        <svg
+          viewBox="0 0 64 64"
+          className="w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)]"
+          shapeRendering="crispEdges"
+        >
+          {/* Jagged outer bark silhouette */}
+          <path
+            d="M20 4 h24 l6 4 l4 6 l4 8 v20 l-4 8 l-5 6 l-7 4 H22 l-7 -4 l-5 -6 l-4 -8 V22 l4 -8 l4 -6 z"
+            fill={unlocked ? '#4e2b15' : '#32363f'}
+            stroke="#140c06"
+            strokeWidth="2.5"
+          />
+          <path
+            d="M22 7 h20 l6 5 l4 7 v22 l-4 8 l-6 5 H22 l-6 -5 l-4 -8 V19 l4 -7 z"
+            fill={unlocked ? '#6e3d1e' : '#454b57'}
+          />
+          {/* Cut wood face */}
+          <path
+            d="M22 10 h20 l6 6 l2 6 v18 l-3 7 l-5 5 H22 l-5 -5 l-3 -7 V22 l2 -6 z"
+            fill={unlocked ? '#cfa06b' : '#737a87'}
+          />
+          {/* Annual growth rings */}
+          <ellipse cx="32" cy="31" rx="16" ry="15" fill="none" stroke={unlocked ? '#b8824d' : '#5e6470'} strokeWidth="1.5" />
+          <ellipse cx="32" cy="31" rx="12" ry="11.5" fill={unlocked ? '#e5be8a' : '#8e95a3'} stroke={unlocked ? '#b8824d' : '#5e6470'} strokeWidth="1.2" />
+          <ellipse cx="32" cy="31" rx="8" ry="7.5" fill="none" stroke={unlocked ? '#b8824d' : '#5e6470'} strokeWidth="1.2" />
+          <circle cx="32" cy="31" r="3.5" fill={unlocked ? '#945f32' : '#4a4f59'} opacity="0.55" />
+          {/* Natural wood radial check / crack */}
+          <path d="M32 31 L42 44 M32 31 L20 18" stroke={unlocked ? '#4e2b15' : '#32363f'} strokeWidth="1.4" opacity="0.55" />
+        </svg>
+      )}
 
       <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
         <span
           className={`font-pixel-display text-[17px] sm:text-[19px] leading-none drop-shadow-[0_2px_0_#000] ${
+            areaType === 'city' ? 'mt-0.5 ' : areaType === 'graveyard' ? '-mt-1 ' : ''
+          }${
             unlocked
-              ? 'text-[#fff7e2] group-hover:text-[#ffcf70]'
+              ? 'text-[#fff7e2] group-hover:text-[#ffcf70] group-focus:text-[#ffcf70]'
               : 'text-[#d4d8e0]'
           }`}
         >
@@ -370,17 +431,24 @@ function DirectArenaLevelSelector({
   onBack: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [hoveredNode, setHoveredNode] = useState<string | null>(null);
+  const [hoveredNode, setHoveredNode] = useState<string | null>(matchSetup.selectedAreaId ?? 'clearing_1');
   const [alertMsg, setAlertMsg] = useState<string | null>(null);
-  void matchSetup;
 
   const levelNodes = WORLD_MAP_NODES;
 
   const [selectedNodeForStages, setSelectedNodeForStages] = useState<{
     id: 'clearing_1' | 'pines_2' | 'heart_3';
+    type: 'graveyard' | 'campfire' | 'city';
     name: string;
     enabled: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      focusDefaultInActiveScope();
+    }, 25);
+    return () => window.clearTimeout(timer);
+  }, [selectedNodeForStages]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -392,6 +460,20 @@ function DirectArenaLevelSelector({
         } else {
           onBack();
         }
+        return;
+      }
+      if (e.code === 'KeyW') {
+        e.preventDefault();
+        moveSpatialFocus('up');
+      } else if (e.code === 'KeyS') {
+        e.preventDefault();
+        moveSpatialFocus('down');
+      } else if (e.code === 'KeyA') {
+        e.preventDefault();
+        moveSpatialFocus('left');
+      } else if (e.code === 'KeyD') {
+        e.preventDefault();
+        moveSpatialFocus('right');
       }
     };
     window.addEventListener('keydown', handleKeyDown, { capture: true });
@@ -506,7 +588,7 @@ function DirectArenaLevelSelector({
 
       mapScene.lightRenderer.renderMultiLights(ctx, 960, 540, lights, time, 251);
 
-      // Draw crisp area labels above each level-2 light pool
+      // Draw crisp area labels & keyboard/hover selector brackets above each level-2 light pool
       ctx.save();
       ctx.textAlign = 'center';
       for (const node of levelNodes) {
@@ -527,6 +609,27 @@ function DirectArenaLevelSelector({
             : '#ffcf70';
         ctx.fillText(node.name.toUpperCase(), sx, labelY);
 
+        if (isHover && !selectedNodeForStages) {
+          const pulse = Math.round(Math.sin(time * 5) * 2);
+          const bx = sx - 58 - pulse;
+          const bw = 116 + pulse * 2;
+          const by = sy - 64 - pulse;
+          const bh = 128 + pulse * 2;
+          ctx.fillStyle = '#ffcf70';
+          // Top-left bracket
+          ctx.fillRect(bx, by, 14, 3);
+          ctx.fillRect(bx, by, 3, 14);
+          // Top-right bracket
+          ctx.fillRect(bx + bw - 14, by, 14, 3);
+          ctx.fillRect(bx + bw - 3, by, 3, 14);
+          // Bottom-left bracket
+          ctx.fillRect(bx, by + bh - 3, 14, 3);
+          ctx.fillRect(bx, by + bh - 14, 3, 14);
+          // Bottom-right bracket
+          ctx.fillRect(bx + bw - 14, by + bh - 3, 14, 3);
+          ctx.fillRect(bx + bw - 3, by + bh - 14, 3, 14);
+        }
+
         if (!node.enabled) {
           ctx.font = '7px "Silkscreen", monospace';
           ctx.fillStyle = '#07080d';
@@ -542,7 +645,7 @@ function DirectArenaLevelSelector({
 
     render();
     return () => cancelAnimationFrame(animId);
-  }, [levelNodes, hoveredNode, mapScene]);
+  }, [levelNodes, hoveredNode, mapScene, selectedNodeForStages]);
 
   const getCanvasWorldCoords = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
@@ -561,7 +664,8 @@ function DirectArenaLevelSelector({
     for (const node of levelNodes) {
       const dist = Math.hypot(clickX - node.x, clickY - node.y);
       if (dist <= 62) {
-        setSelectedNodeForStages({ id: node.id, name: node.name, enabled: node.enabled });
+        setHoveredNode(node.id);
+        setSelectedNodeForStages({ id: node.id, type: node.type, name: node.name, enabled: node.enabled });
         return;
       }
     }
@@ -578,21 +682,23 @@ function DirectArenaLevelSelector({
         break;
       }
     }
-    setHoveredNode(found);
+    if (found) {
+      setHoveredNode(found);
+    }
   };
 
   return (
     <div
-      data-nav-scope="active"
+      data-nav-scope={!selectedNodeForStages ? 'active' : undefined}
       className="absolute inset-0 flex flex-col items-center justify-center bg-[#030508] z-50 overflow-hidden select-none"
     >
-      {/* Top-left Back to Menu Button */}
+      {/* Top-left Back Button */}
       <button
         type="button"
         onClick={onBack}
         className="ui-focusable absolute top-4 left-4 z-40 px-4 py-2.5 bg-[#1c2230] text-[#ded6c3] hover:text-white font-pixel-display text-[11px] border-2 border-[#3a435c] cursor-pointer shadow-lg flex items-center gap-2"
       >
-        <span>&larr; VOLTAR AO MENU</span>
+        <span>&larr; VOLTAR</span>
       </button>
 
       {alertMsg && (
@@ -601,9 +707,10 @@ function DirectArenaLevelSelector({
         </div>
       )}
 
-      {/* Inline Floating Cut Tree-Trunk Slice Grid (No Hub/Modal Container) */}
+      {/* Inline Floating Stage Icon Grid (Tombstones / Cut Logs / Buildings) */}
       {selectedNodeForStages && (
         <div
+          data-nav-scope="active"
           onClick={() => setSelectedNodeForStages(null)}
           className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 z-50 p-4"
         >
@@ -617,10 +724,12 @@ function DirectArenaLevelSelector({
 
             <div className="grid grid-cols-3 gap-5 sm:gap-7">
               {Array.from({ length: 6 }, (_, i) => i + 1).map((stageNum) => (
-                <CutLogSliceButton
+                <StageNodeButton
                   key={stageNum}
                   stageNum={stageNum}
+                  areaType={selectedNodeForStages.type}
                   unlocked={selectedNodeForStages.enabled}
+                  defaultFocus={stageNum === (matchSetup.selectedStage || 1)}
                   onClick={() => {
                     if (!selectedNodeForStages.enabled) {
                       setAlertMsg(`${selectedNodeForStages.name} está trancado!`);
@@ -637,15 +746,15 @@ function DirectArenaLevelSelector({
 
             <span className="font-pixel-ui text-[9px] text-[#cbd5e1] drop-shadow-[0_2px_0_#000]">
               {selectedNodeForStages.enabled
-                ? 'Escolha um nível ou clique fora para voltar'
-                : 'Área bloqueada — clique fora para fechar'}
+                ? 'Escolha um estágio ou pressione ESC para voltar'
+                : 'Área bloqueada — pressione ESC para fechar'}
             </span>
           </div>
         </div>
       )}
 
       <div
-        className={`relative w-full h-full flex items-center justify-center ${
+        className={`relative aspect-video w-full max-w-full max-h-full flex items-center justify-center ${
           hoveredNode ? 'cursor-pointer' : 'cursor-default'
         }`}
       >
@@ -657,13 +766,40 @@ function DirectArenaLevelSelector({
           onMouseMove={handleCanvasMouseMove}
           className="w-full h-full object-contain pixel-canvas block"
         />
-      </div>
 
-      {!selectedNodeForStages && (
-        <div className="absolute bottom-3 left-0 right-0 text-center font-pixel-ui text-[8px] text-[#8c96af] pointer-events-none">
-          Clique em um ponto iluminado no mapa para escolher o nível
-        </div>
-      )}
+        {/* Keyboard & Gamepad focusable targets over the 3 world map level nodes */}
+        {!selectedNodeForStages &&
+          levelNodes.map((node) => {
+            const sxPct = (((node.x - 480) * 2.0 + 480) / 960) * 100;
+            const syPct = (((node.y - 270) * 2.0 + 270) / 540) * 100;
+            const isDefault =
+              node.id === (matchSetup.selectedAreaId ?? 'clearing_1');
+            return (
+              <button
+                key={node.id}
+                type="button"
+                data-default-focus={isDefault ? 'true' : undefined}
+                aria-label={node.name}
+                style={{
+                  left: `${sxPct}%`,
+                  top: `${syPct}%`,
+                }}
+                onFocus={() => setHoveredNode(node.id)}
+                onMouseEnter={() => setHoveredNode(node.id)}
+                onClick={() => {
+                  setHoveredNode(node.id);
+                  setSelectedNodeForStages({
+                    id: node.id,
+                    type: node.type,
+                    name: node.name,
+                    enabled: node.enabled,
+                  });
+                }}
+                className="absolute -translate-x-1/2 -translate-y-1/2 w-[14%] h-[25%] bg-transparent border-0 outline-none focus:outline-none focus-visible:outline-none cursor-pointer z-20"
+              />
+            );
+          })}
+      </div>
     </div>
   );
 }
@@ -671,7 +807,8 @@ function DirectArenaLevelSelector({
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
-  const dpadRef = useRef<HTMLDivElement | null>(null);
+  const stickRef = useRef<HTMLDivElement | null>(null);
+  const stickPointerIdRef = useRef<number | null>(null);
 
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [matchSetup, setMatchSetup] = useState<MatchSetupConfig>(() => loadMatchSetup());
@@ -753,7 +890,11 @@ export default function App() {
   );
 
   const [isMobile, setIsMobile] = useState<boolean>(() => detectMobileDevice());
-  const [activeDir, setActiveDir] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const [stickState, setStickState] = useState<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    active: false,
+  });
   const [shootHeld, setShootHeld] = useState(false);
   const [actionHeld, setActionHeld] = useState(false);
 
@@ -812,6 +953,11 @@ export default function App() {
     muted: false,
     canUndoEditor: false,
     canRedoEditor: false,
+    graveyardStarsEarned: 0,
+    graveyardStarsVisible: false,
+    graveyardStarRattleActive: false,
+    graveyardStarsDismissProgress: 0,
+    graveyardRedLineActive: false,
     lastMatchSummary: null,
   });
 
@@ -862,21 +1008,88 @@ export default function App() {
   }, [hud.status, hud.showGameOverOverlay, hud.activeSeed]);
 
   useEffect(() => {
-    const preventReload = (e: KeyboardEvent) => {
-      const isCtrlOrCmdR = (e.ctrlKey || e.metaKey) && (e.code === 'KeyR' || e.key.toLowerCase() === 'r');
-      const isF5 = e.code === 'F5' || e.key === 'F5';
-      if (isCtrlOrCmdR || isF5) {
+    const preventContextMenu = (e: Event) => {
+      e.preventDefault();
+    };
+    const preventDrag = (e: Event) => {
+      e.preventDefault();
+    };
+    const preventSelect = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+      e.preventDefault();
+    };
+    const preventMiddleClick = (e: MouseEvent) => {
+      if (e.button === 1) {
+        e.preventDefault();
+      }
+    };
+    const preventZoomWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    };
+    const preventBrowserShortcuts = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTextInput =
+        (target instanceof HTMLInputElement && target.type !== 'range' && target.type !== 'checkbox') ||
+        target instanceof HTMLTextAreaElement;
+      const lower = e.key.toLowerCase();
+      const ctrlOrCmd = e.ctrlKey || e.metaKey;
+
+      const isBlockedFunctionKey =
+        e.code === 'F1' ||
+        e.code === 'F3' ||
+        e.code === 'F5' ||
+        e.code === 'F6' ||
+        e.code === 'F7' ||
+        e.code === 'F12';
+      const isBlockedCtrlShortcut =
+        ctrlOrCmd &&
+        (lower === 'r' ||
+          lower === 'p' ||
+          lower === 'u' ||
+          lower === 'f' ||
+          lower === 'g' ||
+          lower === 'h' ||
+          lower === 'j' ||
+          lower === '=' ||
+          lower === '+' ||
+          lower === '-' ||
+          lower === '0' ||
+          (lower === 's' && hud.status !== 'EDITOR') ||
+          (e.shiftKey && (lower === 'i' || lower === 'j' || lower === 'c')));
+      const isBrowserHistoryNav =
+        (e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) ||
+        (e.code === 'Backspace' && !isTextInput && hud.status !== 'EDITOR');
+
+      if (isBlockedFunctionKey || isBlockedCtrlShortcut || isBrowserHistoryNav) {
         e.preventDefault();
         e.stopPropagation();
       }
     };
-    window.addEventListener('keydown', preventReload, { capture: true });
-    document.addEventListener('keydown', preventReload, { capture: true });
+
+    window.addEventListener('contextmenu', preventContextMenu, { capture: true });
+    document.addEventListener('contextmenu', preventContextMenu, { capture: true });
+    window.addEventListener('dragstart', preventDrag, { capture: true });
+    document.addEventListener('selectstart', preventSelect, { capture: true });
+    window.addEventListener('mousedown', preventMiddleClick, { capture: true });
+    window.addEventListener('auxclick', preventMiddleClick, { capture: true });
+    window.addEventListener('wheel', preventZoomWheel, { passive: false, capture: true });
+    window.addEventListener('keydown', preventBrowserShortcuts, { capture: true });
+    document.addEventListener('keydown', preventBrowserShortcuts, { capture: true });
     return () => {
-      window.removeEventListener('keydown', preventReload, { capture: true });
-      document.removeEventListener('keydown', preventReload, { capture: true });
+      window.removeEventListener('contextmenu', preventContextMenu, { capture: true });
+      document.removeEventListener('contextmenu', preventContextMenu, { capture: true });
+      window.removeEventListener('dragstart', preventDrag, { capture: true });
+      document.removeEventListener('selectstart', preventSelect, { capture: true });
+      window.removeEventListener('mousedown', preventMiddleClick, { capture: true });
+      window.removeEventListener('auxclick', preventMiddleClick, { capture: true });
+      window.removeEventListener('wheel', preventZoomWheel, { capture: true });
+      window.removeEventListener('keydown', preventBrowserShortcuts, { capture: true });
+      document.removeEventListener('keydown', preventBrowserShortcuts, { capture: true });
     };
-  }, []);
+  }, [hud.status]);
 
   useEffect(() => {
     soundEngine.setTitleMusicActive(hud.status === 'TITLE');
@@ -896,7 +1109,7 @@ export default function App() {
     };
   }, [showSettings]);
 
-  // Capture keybind rebinding (strictly disallow duplicate keys across all players/actions)
+  // Capture keybind rebinding (steals key from previous player/action with warning, without blocking)
   useEffect(() => {
     if (!listeningKey) return;
 
@@ -921,7 +1134,7 @@ export default function App() {
         'dropItem',
       ];
 
-      let conflictOwner: { playerIdx: number; label: string } | null = null;
+      const clearedOwners: Array<{ playerIdx: number; label: string }> = [];
       for (let pIdx = 0; pIdx < settings.playerKeys.length; pIdx++) {
         const pKeys = settings.playerKeys[pIdx];
         if (!pKeys) continue;
@@ -929,30 +1142,34 @@ export default function App() {
           if (pIdx === listeningKey.playerIndex && f === listeningKey.field) continue;
           if (pKeys[f] === e.code) {
             const labelMeta = KEY_ACTION_LABELS.find((k) => k.field === f);
-            conflictOwner = { playerIdx: pIdx, label: labelMeta?.label ?? f };
-            break;
+            clearedOwners.push({ playerIdx: pIdx, label: labelMeta?.label ?? f });
           }
         }
-        if (conflictOwner) break;
       }
 
-      if (conflictOwner) {
+      if (clearedOwners.length > 0) {
+        const desc = clearedOwners
+          .map((o) => `P${o.playerIdx + 1} (${o.label})`)
+          .join(', ');
         setKeyConflictMsg(
-          `Tecla ${formatKeyCode(e.code)} já usada em P${conflictOwner.playerIdx + 1} (${conflictOwner.label}). Escolha outra!`
+          `Aviso: tecla ${formatKeyCode(e.code)} removida de ${desc} — botão ficou sem ação.`
         );
-        return;
+      } else {
+        setKeyConflictMsg(null);
       }
 
-      setKeyConflictMsg(null);
       setSettings((prev) => {
-        const nextPlayerKeys = prev.playerKeys.map((keys, idx) =>
-          idx === listeningKey.playerIndex
-            ? {
-                ...keys,
-                [listeningKey.field]: e.code,
-              }
-            : keys
-        );
+        const nextPlayerKeys = prev.playerKeys.map((keys, idx) => {
+          const updated: PlayerKeybinds = { ...keys };
+          for (const f of fields) {
+            if (idx === listeningKey.playerIndex && f === listeningKey.field) {
+              updated[f] = e.code;
+            } else if (updated[f] === e.code) {
+              updated[f] = '';
+            }
+          }
+          return updated;
+        });
         return { ...prev, playerKeys: nextPlayerKeys };
       });
       setListeningKey(null);
@@ -1108,7 +1325,8 @@ export default function App() {
 
     const handleBlur = () => {
       engine.clearInputs();
-      setActiveDir({ dx: 0, dy: 0 });
+      stickPointerIdRef.current = null;
+      setStickState({ x: 0, y: 0, active: false });
       setShootHeld(false);
       setActionHeld(false);
       engine.releaseEditorEntity();
@@ -1260,8 +1478,8 @@ export default function App() {
             if (showSandboxModal) setShowSandboxModal(false);
             else if (showSavedArenas) setShowSavedArenas(false);
             else if (showSettings) setShowSettings(false);
-            else if (setupModalMode === 'solo' || setupModalMode === 'coop') {
-              setSetupModalMode('level_map');
+            else if (setupModalMode === 'level_map') {
+              setSetupModalMode(matchSetup.mode);
             } else if (setupModalMode) {
               setSetupModalMode(null);
             }
@@ -1366,8 +1584,8 @@ export default function App() {
           setListeningGamepad(null);
           setGamepadConflictMsg(null);
           setShowSettings(false);
-        } else if (setupModalMode === 'solo' || setupModalMode === 'coop') {
-          setSetupModalMode('level_map');
+        } else if (setupModalMode === 'level_map') {
+          setSetupModalMode(matchSetup.mode);
         } else if (setupModalMode) {
           setSetupModalMode(null);
         } else if (hud.status === 'PAUSED') {
@@ -1472,28 +1690,43 @@ export default function App() {
     engine.releaseEditorEntity();
   };
 
-  const updateDpadFromPointer = (clientX: number, clientY: number) => {
-    const pad = dpadRef.current;
+  const updateStickFromPointer = (clientX: number, clientY: number) => {
+    const pad = stickRef.current;
     const engine = engineRef.current;
     if (!pad || !engine) return;
 
     const rect = pad.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const relX = (clientX - cx) / (rect.width / 2);
-    const relY = (clientY - cy) / (rect.height / 2);
+    const maxRadius = Math.max(24, rect.width * 0.34);
 
-    const deadzone = 0.22;
-    const dx = Math.abs(relX) > deadzone ? Math.sign(relX) : 0;
-    const dy = Math.abs(relY) > deadzone ? Math.sign(relY) : 0;
+    const rawX = clientX - cx;
+    const rawY = clientY - cy;
+    const dist = Math.hypot(rawX, rawY);
+    const clampedDist = Math.min(dist, maxRadius);
+    const angle = Math.atan2(rawY, rawX);
+
+    const knobX = dist > 0.001 ? Math.cos(angle) * clampedDist : 0;
+    const knobY = dist > 0.001 ? Math.sin(angle) * clampedDist : 0;
+
+    const normMag = clampedDist / maxRadius;
+    const deadzone = 0.12;
+    let dx = 0;
+    let dy = 0;
+    if (normMag > deadzone) {
+      const scaledMag = (normMag - deadzone) / (1 - deadzone);
+      dx = Math.cos(angle) * scaledMag;
+      dy = Math.sin(angle) * scaledMag;
+    }
 
     engine.setVirtualMove(dx, dy);
-    setActiveDir({ dx, dy });
+    setStickState({ x: knobX, y: knobY, active: true });
   };
 
-  const releaseDpad = () => {
+  const releaseStick = () => {
+    stickPointerIdRef.current = null;
     engineRef.current?.setVirtualMove(0, 0);
-    setActiveDir({ dx: 0, dy: 0 });
+    setStickState({ x: 0, y: 0, active: false });
   };
 
   const handleAimModeChange = (mode: AimMode) => {
@@ -1637,13 +1870,11 @@ export default function App() {
       seedText: matchSetup.seedText.trim() || generateRandomSeed(),
     };
     setMatchSetup(preparedSetup);
-    setSetupModalMode(null);
     if (setupModalMode === 'custom') {
+      setSetupModalMode(null);
       engine.startCustomMatch(preparedSetup);
-    } else if (preparedSetup.selectedAreaId === 'clearing_1') {
-      engine.startGraveyardMatch(preparedSetup);
     } else {
-      engine.startMatchFromSetup(preparedSetup);
+      setSetupModalMode('level_map');
     }
   };
 
@@ -1651,12 +1882,21 @@ export default function App() {
     areaId: 'clearing_1' | 'pines_2' | 'heart_3',
     stageNum: number
   ) => {
-    setMatchSetup((prev) => ({
-      ...prev,
+    const engine = engineRef.current;
+    const nextSetup: MatchSetupConfig = {
+      ...matchSetup,
       selectedAreaId: areaId,
       selectedStage: stageNum,
-    }));
-    openMatchSetup(matchSetup.mode);
+      seedText: matchSetup.seedText.trim() || generateRandomSeed(),
+    };
+    setMatchSetup(nextSetup);
+    setSetupModalMode(null);
+    if (!engine) return;
+    if (areaId === 'clearing_1') {
+      engine.startGraveyardMatch(nextSetup);
+    } else {
+      engine.startMatchFromSetup(nextSetup);
+    }
   };
 
   const handleLoadPresetInEditor = (preset: ArenaPreset) => {
@@ -1710,6 +1950,20 @@ export default function App() {
   };
 
   const isPlaying = hud.status === 'PLAYING';
+
+  useEffect(() => {
+    if (!isPlaying) {
+      stickPointerIdRef.current = null;
+      setStickState({ x: 0, y: 0, active: false });
+      setShootHeld(false);
+      setActionHeld(false);
+      if (engineRef.current) {
+        engineRef.current.setVirtualMove(0, 0);
+        engineRef.current.setVirtualAction(false);
+        engineRef.current.mouseDown = false;
+      }
+    }
+  }, [isPlaying]);
   const isEditor = hud.status === 'EDITOR';
   const isCoop = hud.players.length > 1;
   const activePlayerKeys = settings.playerKeys[selectedConfigPlayer] ?? settings.playerKeys[0];
@@ -2528,6 +2782,39 @@ export default function App() {
           </div>
         )}
 
+        {/* Upper-Left-Center 7-Star Milestone Counter (5m..18m in Graveyard & Endless Editor maps) */}
+        {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && hud.graveyardStarsVisible && (
+          <div
+            style={{
+              transform: `translateY(-${Math.round(hud.graveyardStarsDismissProgress * 92)}px)`,
+              opacity: Math.max(0, 1 - hud.graveyardStarsDismissProgress),
+            }}
+            className={`pointer-events-none absolute top-4 left-[200px] sm:left-[225px] z-20 flex items-center gap-1 px-2 py-1 border bg-[#0e1118]/85 shadow-[0_3px_0_rgba(0,0,0,0.85)] ${
+              hud.graveyardRedLineActive
+                ? 'border-[#ff5959] shadow-[0_0_12px_rgba(255,89,89,0.45)]'
+                : 'border-[#3a4056]'
+            } ${hud.graveyardStarRattleActive ? 'animate-star-rattle' : ''}`}
+            aria-label={`Estrelas de sobrevivência: ${hud.graveyardStarsEarned} de 7`}
+          >
+            {Array.from({ length: 7 }).map((_, idx) => {
+              const filled = idx < hud.graveyardStarsEarned;
+              const isNewest = hud.graveyardStarRattleActive && idx === hud.graveyardStarsEarned - 1;
+              return (
+                <div
+                  key={idx}
+                  className={isNewest ? 'scale-125 transition-transform duration-150' : ''}
+                >
+                  <PixelStarIcon
+                    filled={filled}
+                    size={16}
+                    redLine={filled && hud.graveyardRedLineActive}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* Top-Right Clock, Optional FPS & Mobile Pause (NO Volume button) */}
         <div className="absolute top-4 right-5 flex items-center gap-3 z-20 pointer-events-auto">
           {settings.showFps && (
@@ -2578,54 +2865,67 @@ export default function App() {
         {isMobile && isPlaying && (
           <>
             <div
-              ref={dpadRef}
+              ref={stickRef}
               onPointerDown={(e) => {
                 e.stopPropagation();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                updateDpadFromPointer(e.clientX, e.clientY);
+                if (stickPointerIdRef.current !== null && stickPointerIdRef.current !== e.pointerId) {
+                  return;
+                }
+                stickPointerIdRef.current = e.pointerId;
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {}
+                updateStickFromPointer(e.clientX, e.clientY);
               }}
               onPointerMove={(e) => {
-                if (e.buttons === 0 && e.pressure === 0) return;
-                updateDpadFromPointer(e.clientX, e.clientY);
+                if (stickPointerIdRef.current !== e.pointerId) return;
+                e.stopPropagation();
+                updateStickFromPointer(e.clientX, e.clientY);
               }}
-              onPointerUp={releaseDpad}
-              onPointerCancel={releaseDpad}
-              className="absolute bottom-5 left-5 grid grid-cols-3 grid-rows-3 gap-1 w-[142px] h-[142px] touch-none opacity-85 z-20"
-              aria-label="Controles direcionais"
+              onPointerUp={(e) => {
+                if (stickPointerIdRef.current !== null && stickPointerIdRef.current !== e.pointerId) {
+                  return;
+                }
+                e.stopPropagation();
+                releaseStick();
+              }}
+              onPointerCancel={(e) => {
+                if (stickPointerIdRef.current !== null && stickPointerIdRef.current !== e.pointerId) {
+                  return;
+                }
+                e.stopPropagation();
+                releaseStick();
+              }}
+              className={`absolute bottom-5 left-5 w-[138px] h-[138px] rounded-full border-2 flex items-center justify-center touch-none select-none z-20 transition-colors ${
+                stickState.active
+                  ? 'bg-[#151923]/85 border-[#d9531e]/80 shadow-[0_0_18px_rgba(217,83,30,0.28),0_4px_0_#0b0e14]'
+                  : 'bg-[#12161f]/75 border-[#3a4056] shadow-[0_4px_0_#0b0e14]'
+              }`}
+              aria-label="Analógico de movimento"
             >
-              <div />
+              <div className="w-[82px] h-[82px] rounded-full border border-[#2f364b]/80 pointer-events-none relative flex items-center justify-center">
+                <span className="absolute top-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
+                <span className="absolute bottom-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
+                <span className="absolute left-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
+                <span className="absolute right-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
+              </div>
+
               <div
-                className={`flex items-center justify-center border-2 border-[#3a4056] ${
-                  activeDir.dy < 0 ? 'bg-[#d9531e] text-white' : 'bg-[#181c26]/85 text-[#d6d0c0]'
+                style={{
+                  transform: `translate3d(${stickState.x.toFixed(1)}px, ${stickState.y.toFixed(1)}px, 0)`,
+                }}
+                className={`absolute w-[54px] h-[54px] rounded-full border-2 pointer-events-none flex items-center justify-center ${
+                  stickState.active
+                    ? 'bg-[#d9531e] border-[#ffcf70] shadow-[0_0_14px_rgba(255,170,94,0.45)]'
+                    : 'bg-[#252b3b]/95 border-[#6c7894] shadow-[0_3px_0_#0f1219]'
                 }`}
               >
-                <PixelArrow dir="up" />
+                <div
+                  className={`w-4 h-4 rounded-full ${
+                    stickState.active ? 'bg-[#ffe4ad]/90' : 'bg-[#46506b]'
+                  }`}
+                />
               </div>
-              <div />
-              <div
-                className={`flex items-center justify-center border-2 border-[#3a4056] ${
-                  activeDir.dx < 0 ? 'bg-[#d9531e] text-white' : 'bg-[#181c26]/85 text-[#d6d0c0]'
-                }`}
-              >
-                <PixelArrow dir="left" />
-              </div>
-              <div className="bg-[#12151e]/70 border-2 border-[#2a3040]" />
-              <div
-                className={`flex items-center justify-center border-2 border-[#3a4056] ${
-                  activeDir.dx > 0 ? 'bg-[#d9531e] text-white' : 'bg-[#181c26]/85 text-[#d6d0c0]'
-                }`}
-              >
-                <PixelArrow dir="right" />
-              </div>
-              <div />
-              <div
-                className={`flex items-center justify-center border-2 border-[#3a4056] ${
-                  activeDir.dy > 0 ? 'bg-[#d9531e] text-white' : 'bg-[#181c26]/85 text-[#d6d0c0]'
-                }`}
-              >
-                <PixelArrow dir="down" />
-              </div>
-              <div />
             </div>
 
             <div className="absolute bottom-6 right-5 flex items-end gap-2.5 z-20">
@@ -2736,14 +3036,14 @@ export default function App() {
                 <button
                   type="button"
                   data-default-focus="true"
-                  onClick={() => openLevelMap('solo')}
+                  onClick={() => openMatchSetup('solo')}
                   className="ui-focusable w-full px-8 py-4 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[14px] sm:text-[15px] tracking-wide pixel-btn cursor-pointer whitespace-nowrap"
                 >
                   JOGAR SOLO
                 </button>
                 <button
                   type="button"
-                  onClick={() => openLevelMap('coop')}
+                  onClick={() => openMatchSetup('coop')}
                   className="ui-focusable w-full px-8 py-3.5 bg-[#244c7a] text-[#fff8e7] hover:bg-[#2d5f99] font-pixel-display text-[13px] sm:text-[14px] tracking-wide border-2 border-[#6ea8f0] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#10233b]"
                 >
                   JOGAR CO-OP
@@ -2760,12 +3060,29 @@ export default function App() {
                   <button
                     type="button"
                     onClick={async () => {
-                      try {
-                        const tauri = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> } }).__TAURI_INTERNALS__;
-                        if (tauri?.invoke) {
-                          await tauri.invoke('plugin:window|close');
-                          return;
+                      const tauri = (
+                        window as unknown as {
+                          __TAURI_INTERNALS__?: {
+                            invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+                          };
                         }
+                      ).__TAURI_INTERNALS__;
+                      if (tauri?.invoke) {
+                        for (const [cmd, args] of [
+                          ['quit_app', undefined],
+                          ['plugin:window|close', { label: 'main' }],
+                          ['plugin:window|destroy', { label: 'main' }],
+                          ['plugin:app|exit', { code: 0 }],
+                        ] as const) {
+                          try {
+                            await tauri.invoke(cmd, args);
+                          } catch {
+                            // Try next shutdown mechanism
+                          }
+                        }
+                      }
+                      try {
+                        window.open('', '_self');
                       } catch {}
                       try {
                         window.close();
@@ -2810,7 +3127,7 @@ export default function App() {
           <DirectArenaLevelSelector
             matchSetup={matchSetup}
             onSelectStage={handleSelectStageForSetup}
-            onBack={() => setSetupModalMode(null)}
+            onBack={() => setSetupModalMode(matchSetup.mode)}
           />
         )}
 
@@ -2837,9 +3154,7 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() =>
-                      setSetupModalMode(setupModalMode === 'custom' ? null : 'level_map')
-                    }
+                    onClick={() => setSetupModalMode(null)}
                     className="ui-focusable px-3 py-1.5 bg-[#282e3d] border border-[#3c4459] font-pixel-ui text-[10px] text-[#ded6c3] hover:text-white cursor-pointer"
                   >
                     VOLTAR
@@ -3922,7 +4237,7 @@ export default function App() {
 
                           <div className="flex items-center justify-between">
                             <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                              CLIQUE PARA REMAPEAR P{selectedConfigPlayer + 1} (DUPLICADAS EM VERMELHO)
+                              CLIQUE PARA REMAPEAR P{selectedConfigPlayer + 1} (TECLA EM USO REMOVE DO OUTRO JOGADOR)
                             </span>
                           </div>
                           <div className="grid grid-cols-3 sm:grid-cols-9 gap-1.5">
@@ -3947,16 +4262,18 @@ export default function App() {
                                   className={`ui-focusable py-2 px-1 flex flex-col items-center gap-1 border-2 cursor-pointer ${
                                     isListening
                                       ? 'bg-[#d9531e] border-[#ffd480] text-white'
-                                      : isDup || isUnassigned
-                                        ? 'bg-[#3d1616] border-[#ff5252] text-[#ffb0b0]'
-                                        : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
+                                      : isUnassigned
+                                        ? 'bg-[#332018] border-[#d97706] text-[#ffd480]'
+                                        : isDup
+                                          ? 'bg-[#3d1616] border-[#ff5252] text-[#ffb0b0]'
+                                          : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
                                   }`}
                                 >
                                   <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate max-w-full">
                                     {label}
                                   </span>
                                   <span className="font-pixel-display text-[8px] leading-none truncate max-w-full">
-                                    {isListening ? '...' : isUnassigned ? 'POR DEFINIR' : formatKeyCode(code)}
+                                    {isListening ? '...' : isUnassigned ? 'SEM TECLA' : formatKeyCode(code)}
                                   </span>
                                 </button>
                               );
@@ -4141,35 +4458,6 @@ export default function App() {
                 type="button"
                 data-default-focus="true"
                 onClick={() => {
-                  const fields: Array<keyof PlayerKeybinds> = [
-                    'up', 'down', 'left', 'right', 'shoot', 'action', 'useEmber', 'dropItem'
-                  ];
-                  const activeCount = matchSetup.mode === 'solo' ? 1 : matchSetup.coopPlayerCount;
-                  let unassignedFound = false;
-                  for (let p = 0; p < activeCount; p++) {
-                    const pk = settings.playerKeys[p];
-                    if (!pk) continue;
-                    for (const f of fields) {
-                      if (!pk[f]) {
-                        unassignedFound = true;
-                        break;
-                      }
-                    }
-                    if (unassignedFound) break;
-                  }
-
-                  if (unassignedFound) {
-                    setKeyConflictMsg('Existem ações sem tecla (Por definir). Atribua todas antes de concluir!');
-                    setSettingsTab('controls');
-                    return;
-                  }
-
-                  if (duplicateCodes.size > 0) {
-                    setKeyConflictMsg('Existem conflitos de teclas duplicadas (em vermelho). Resolva antes de concluir!');
-                    setSettingsTab('controls');
-                    return;
-                  }
-
                   setListeningKey(null);
                   setKeyConflictMsg(null);
                   setListeningGamepad(null);
@@ -4261,8 +4549,12 @@ export default function App() {
                   </>
                 ) : (
                   <>
-                    <h2 className="font-pixel-display text-[22px] sm:text-[26px] text-[#e05248] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)]">
-                      FIM DE JOGO
+                    <h2
+                      className={`font-pixel-display text-[22px] sm:text-[26px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] ${
+                        hud.graveyardRedLineActive ? 'text-[#ffd466]' : 'text-[#e05248]'
+                      }`}
+                    >
+                      {hud.graveyardRedLineActive ? 'LINHA VERMELHA · VITORIA!' : 'FIM DE JOGO'}
                     </h2>
                     <p className="font-pixel-ui text-[14px] sm:text-[15px] text-[#ded6c3]">
                       {hud.isEndlessClock
@@ -4273,6 +4565,23 @@ export default function App() {
                           ? `A escuridão venceu às ${hud.clockText}`
                           : `Caiu às ${hud.clockText}`}
                     </p>
+                    {hud.isEndlessClock && hud.graveyardStarsEarned > 0 && (
+                      <div className="mt-1 flex items-center gap-1.5 bg-[#12151e] border border-[#3a4056] px-3 py-1.5">
+                        {Array.from({ length: 7 }).map((_, idx) => (
+                          <PixelStarIcon
+                            key={idx}
+                            filled={idx < hud.graveyardStarsEarned}
+                            size={15}
+                            redLine={idx < hud.graveyardStarsEarned && hud.graveyardRedLineActive}
+                          />
+                        ))}
+                        {hud.graveyardRedLineActive && (
+                          <span className="ml-1.5 font-pixel-display text-[10px] text-[#7dff7a]">
+                            CEMITÉRIO VENCIDO
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </>
                 )}
               </div>
@@ -4479,8 +4788,8 @@ export default function App() {
                 </div>
               )}
 
-              {/* Active Map Seed + Copy Button (hidden in non-procedural Graveyard mode) */}
-              {hud.activeSeed && hud.activeMatchMode !== 'graveyard' && (
+              {/* Active Map Seed + Copy Button */}
+              {hud.activeSeed && (
                 <div className="mt-3.5 w-full max-w-[380px] bg-[#12151e] border border-[#2a3040] px-3 py-2 flex items-center justify-between gap-2">
                   <span className="font-pixel-ui text-[11px] text-[#ded6c3] truncate">
                     SEED: <span className="text-[#ffcf70]">{hud.activeSeed}</span>
