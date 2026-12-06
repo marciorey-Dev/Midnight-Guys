@@ -155,29 +155,293 @@ function PresetThumbnail({ preset }: { preset: ArenaPreset }) {
   );
 }
 
+function drawGraveyard(ctx: CanvasRenderingContext2D, x: number, y: number, time: number, isHover: boolean) {
+  // Ethereal green/cyan pulsing light glow emitting from the cemetery
+  ctx.save();
+  const pulse = Math.sin(time * 3) * 8;
+  ctx.beginPath();
+  ctx.arc(x, y, 36 + pulse, 0, Math.PI * 2);
+  ctx.fillStyle = isHover ? 'rgba(80, 255, 180, 0.5)' : 'rgba(50, 220, 160, 0.32)';
+  ctx.fill();
+
+  // Draw voxel tombstones / crosses
+  ctx.fillStyle = '#6e7a8a';
+  ctx.fillRect(x - 6, y - 10, 12, 16);
+  ctx.fillStyle = '#4a5568';
+  ctx.fillRect(x - 6, y + 2, 12, 3);
+  ctx.fillStyle = '#2d3748';
+  ctx.fillRect(x - 2, y - 6, 4, 10);
+  ctx.fillRect(x - 5, y - 4, 10, 3);
+
+  ctx.fillStyle = '#5c6775';
+  ctx.fillRect(x - 18, y - 2, 10, 12);
+  ctx.fillStyle = '#3a4452';
+  ctx.fillRect(x - 18, y + 8, 10, 2);
+
+  ctx.fillStyle = '#5c6775';
+  ctx.fillRect(x + 10, y + 2, 9, 10);
+  ctx.fillStyle = '#3a4452';
+  ctx.fillRect(x + 10, y + 10, 9, 2);
+
+  // Floating spectral wisps ascending from graveyard
+  for (let i = 0; i < 4; i++) {
+    const tOffset = time * 2.2 + i * 1.8;
+    const wy = y - 10 - ((tOffset * 18) % 40);
+    const wx = x + Math.sin(tOffset * 2) * 14;
+    const alpha = Math.max(0, 1 - ((y - wy) / 40));
+    ctx.fillStyle = `rgba(100, 255, 200, ${alpha * 0.9})`;
+    ctx.fillRect(wx, wy, 3, 3);
+  }
+
+  ctx.restore();
+}
+
 const DENSE_ARENA_LAYOUT: ArenaPresetLayout = {
-  mapSeed: 108,
+  mapSeed: 999,
   campfire: { x: 480, y: 270 },
-  woodpiles: [{ x: 430, y: 270 }],
+  woodpiles: [{ x: 480, y: 270 }],
   obstacles: [
-    { kind: 'pine', x: 180, y: 100, radius: 28, variant: 0 },
-    { kind: 'pine', x: 780, y: 100, radius: 28, variant: 1 },
-    { kind: 'pine', x: 180, y: 440, radius: 28, variant: 2 },
-    { kind: 'pine', x: 780, y: 440, radius: 28, variant: 3 },
-    { kind: 'pine', x: 480, y: 70, radius: 30, variant: 4 },
-    { kind: 'pine', x: 480, y: 470, radius: 30, variant: 0 },
-    { kind: 'rock', x: 320, y: 150, radius: 22, variant: 1 },
-    { kind: 'rock', x: 640, y: 390, radius: 22, variant: 2 },
-    { kind: 'stump', x: 280, y: 270, radius: 18, variant: 0 },
-    { kind: 'stump', x: 680, y: 270, radius: 18, variant: 1 },
-    { kind: 'bush', x: 380, y: 120, radius: 16, variant: 0 },
-    { kind: 'bush', x: 580, y: 420, radius: 16, variant: 1 },
+    // 3x Ultra-Dense forest obstacles (fully packed canopy across all sectors)
+    { kind: 'pine', x: 30, y: 20, radius: 28, variant: 0 },
+    { kind: 'pine', x: 65, y: 35, radius: 30, variant: 1 },
+    { kind: 'pine', x: 100, y: 15, radius: 28, variant: 2 },
+    { kind: 'pine', x: 135, y: 40, radius: 28, variant: 3 },
+    { kind: 'pine', x: 170, y: 20, radius: 30, variant: 4 },
+    { kind: 'pine', x: 205, y: 45, radius: 28, variant: 0 },
+    { kind: 'pine', x: 240, y: 20, radius: 28, variant: 1 },
+    { kind: 'pine', x: 275, y: 35, radius: 30, variant: 2 },
+    { kind: 'pine', x: 310, y: 15, radius: 28, variant: 3 },
+    { kind: 'pine', x: 345, y: 40, radius: 28, variant: 4 },
+    { kind: 'pine', x: 380, y: 20, radius: 30, variant: 0 },
+    { kind: 'pine', x: 415, y: 35, radius: 28, variant: 1 },
+    { kind: 'pine', x: 450, y: 15, radius: 30, variant: 2 },
+    { kind: 'rock', x: 50, y: 85, radius: 22, variant: 1 },
+    { kind: 'bush', x: 90, y: 95, radius: 16, variant: 0 },
+    { kind: 'stump', x: 130, y: 80, radius: 18, variant: 1 },
+    { kind: 'bush', x: 170, y: 95, radius: 16, variant: 1 },
+    { kind: 'rock', x: 210, y: 85, radius: 22, variant: 2 },
+    { kind: 'stump', x: 250, y: 90, radius: 18, variant: 0 },
+    { kind: 'bush', x: 290, y: 85, radius: 16, variant: 0 },
+    { kind: 'rock', x: 340, y: 90, radius: 22, variant: 1 },
+    { kind: 'pine', x: 485, y: 20, radius: 28, variant: 3 },
+    { kind: 'pine', x: 520, y: 35, radius: 30, variant: 4 },
+    { kind: 'pine', x: 555, y: 15, radius: 28, variant: 0 },
+    { kind: 'pine', x: 590, y: 40, radius: 28, variant: 1 },
+    { kind: 'pine', x: 625, y: 20, radius: 30, variant: 2 },
+    { kind: 'pine', x: 660, y: 35, radius: 28, variant: 3 },
+    { kind: 'pine', x: 695, y: 15, radius: 28, variant: 4 },
+    { kind: 'pine', x: 730, y: 40, radius: 30, variant: 0 },
+    { kind: 'pine', x: 765, y: 20, radius: 28, variant: 1 },
+    { kind: 'pine', x: 800, y: 35, radius: 30, variant: 2 },
+    { kind: 'pine', x: 835, y: 15, radius: 28, variant: 3 },
+    { kind: 'pine', x: 870, y: 40, radius: 28, variant: 4 },
+    { kind: 'pine', x: 905, y: 20, radius: 30, variant: 0 },
+    { kind: 'pine', x: 935, y: 45, radius: 28, variant: 1 },
+    { kind: 'rock', x: 510, y: 85, radius: 22, variant: 0 },
+    { kind: 'bush', x: 560, y: 80, radius: 16, variant: 1 },
+    { kind: 'stump', x: 610, y: 90, radius: 18, variant: 0 },
+    { kind: 'rock', x: 670, y: 85, radius: 22, variant: 1 },
+    { kind: 'bush', x: 720, y: 90, radius: 16, variant: 0 },
+    { kind: 'stump', x: 780, y: 85, radius: 18, variant: 1 },
+    { kind: 'rock', x: 840, y: 90, radius: 22, variant: 2 },
+
+    // Left isolated graveyard zone (x:360, y:270) — ultra-dense framing
+    { kind: 'pine', x: 30, y: 130, radius: 28, variant: 1 },
+    { kind: 'pine', x: 70, y: 160, radius: 30, variant: 2 },
+    { kind: 'pine', x: 30, y: 200, radius: 28, variant: 3 },
+    { kind: 'pine', x: 75, y: 240, radius: 28, variant: 4 },
+    { kind: 'pine', x: 35, y: 280, radius: 30, variant: 0 },
+    { kind: 'pine', x: 80, y: 320, radius: 28, variant: 1 },
+    { kind: 'pine', x: 35, y: 360, radius: 28, variant: 2 },
+    { kind: 'pine', x: 75, y: 400, radius: 30, variant: 3 },
+    { kind: 'pine', x: 30, y: 440, radius: 28, variant: 4 },
+    { kind: 'rock', x: 60, y: 210, radius: 22, variant: 2 },
+    { kind: 'bush', x: 110, y: 190, radius: 16, variant: 0 },
+    { kind: 'stump', x: 120, y: 280, radius: 18, variant: 1 },
+    { kind: 'rock', x: 65, y: 340, radius: 22, variant: 0 },
+    { kind: 'pine', x: 120, y: 130, radius: 28, variant: 3 },
+    { kind: 'pine', x: 165, y: 160, radius: 30, variant: 4 },
+    { kind: 'pine', x: 210, y: 135, radius: 28, variant: 0 },
+    { kind: 'pine', x: 255, y: 165, radius: 28, variant: 1 },
+    { kind: 'pine', x: 160, y: 210, radius: 30, variant: 2 },
+    { kind: 'pine', x: 215, y: 235, radius: 28, variant: 3 },
+    { kind: 'rock', x: 150, y: 115, radius: 22, variant: 1 },
+    { kind: 'bush', x: 195, y: 110, radius: 16, variant: 1 },
+    { kind: 'stump', x: 255, y: 140, radius: 18, variant: 0 },
+    { kind: 'pine', x: 120, y: 350, radius: 28, variant: 3 },
+    { kind: 'pine', x: 165, y: 330, radius: 30, variant: 4 },
+    { kind: 'pine', x: 210, y: 355, radius: 28, variant: 0 },
+    { kind: 'pine', x: 255, y: 330, radius: 28, variant: 1 },
+    { kind: 'pine', x: 160, y: 395, radius: 30, variant: 2 },
+    { kind: 'pine', x: 215, y: 415, radius: 28, variant: 3 },
+    { kind: 'rock', x: 140, y: 380, radius: 22, variant: 2 },
+    { kind: 'bush', x: 195, y: 375, radius: 16, variant: 0 },
+    { kind: 'stump', x: 255, y: 360, radius: 18, variant: 1 },
+
+    // Bottom-left ultra-dense sector
+    { kind: 'pine', x: 20, y: 470, radius: 28, variant: 3 },
+    { kind: 'pine', x: 70, y: 500, radius: 30, variant: 4 },
+    { kind: 'pine', x: 120, y: 480, radius: 28, variant: 0 },
+    { kind: 'pine', x: 170, y: 510, radius: 28, variant: 1 },
+    { kind: 'pine', x: 220, y: 485, radius: 30, variant: 2 },
+    { kind: 'pine', x: 270, y: 510, radius: 28, variant: 3 },
+    { kind: 'pine', x: 320, y: 490, radius: 30, variant: 4 },
+    { kind: 'rock', x: 95, y: 445, radius: 22, variant: 1 },
+    { kind: 'bush', x: 145, y: 455, radius: 16, variant: 0 },
+    { kind: 'stump', x: 195, y: 440, radius: 18, variant: 0 },
+    { kind: 'rock', x: 245, y: 460, radius: 22, variant: 2 },
+    { kind: 'bush', x: 295, y: 450, radius: 16, variant: 1 },
+
+    // Right side upper/lower campfires zone (x:540, y:180 and x:540, y:360) — ultra-dense framing
+    { kind: 'pine', x: 870, y: 120, radius: 28, variant: 4 },
+    { kind: 'pine', x: 915, y: 165, radius: 30, variant: 0 },
+    { kind: 'pine', x: 865, y: 210, radius: 28, variant: 1 },
+    { kind: 'pine', x: 910, y: 255, radius: 28, variant: 2 },
+    { kind: 'pine', x: 865, y: 305, radius: 30, variant: 3 },
+    { kind: 'pine', x: 915, y: 350, radius: 28, variant: 4 },
+    { kind: 'pine', x: 865, y: 400, radius: 28, variant: 0 },
+    { kind: 'pine', x: 915, y: 445, radius: 30, variant: 1 },
+    { kind: 'pine', x: 865, y: 495, radius: 28, variant: 2 },
+    { kind: 'rock', x: 825, y: 155, radius: 22, variant: 0 },
+    { kind: 'bush', x: 860, y: 165, radius: 16, variant: 1 },
+    { kind: 'stump', x: 815, y: 215, radius: 18, variant: 1 },
+    { kind: 'rock', x: 820, y: 305, radius: 22, variant: 1 },
+    { kind: 'bush', x: 860, y: 295, radius: 16, variant: 0 },
+    { kind: 'stump', x: 810, y: 375, radius: 18, variant: 0 },
+    { kind: 'rock', x: 820, y: 440, radius: 22, variant: 2 },
+    { kind: 'bush', x: 860, y: 430, radius: 16, variant: 1 },
+
+    // Bottom-right ultra-dense sector
+    { kind: 'pine', x: 370, y: 500, radius: 30, variant: 4 },
+    { kind: 'pine', x: 420, y: 515, radius: 28, variant: 0 },
+    { kind: 'pine', x: 470, y: 495, radius: 28, variant: 1 },
+    { kind: 'pine', x: 520, y: 520, radius: 30, variant: 2 },
+    { kind: 'pine', x: 570, y: 500, radius: 28, variant: 3 },
+    { kind: 'pine', x: 620, y: 520, radius: 28, variant: 4 },
+    { kind: 'pine', x: 670, y: 500, radius: 30, variant: 0 },
+    { kind: 'pine', x: 720, y: 520, radius: 28, variant: 1 },
+    { kind: 'pine', x: 770, y: 505, radius: 30, variant: 2 },
+    { kind: 'rock', x: 400, y: 450, radius: 22, variant: 2 },
+    { kind: 'bush', x: 450, y: 460, radius: 16, variant: 0 },
+    { kind: 'stump', x: 500, y: 455, radius: 18, variant: 1 },
+    { kind: 'rock', x: 550, y: 470, radius: 22, variant: 0 },
+    { kind: 'bush', x: 600, y: 460, radius: 16, variant: 1 },
+    { kind: 'stump', x: 650, y: 455, radius: 18, variant: 0 },
+    { kind: 'rock', x: 700, y: 470, radius: 22, variant: 1 },
+    { kind: 'bush', x: 750, y: 460, radius: 16, variant: 0 },
+
+    // Center transitional ultra-dense forest packs
+    { kind: 'pine', x: 430, y: 110, radius: 28, variant: 2 },
+    { kind: 'pine', x: 430, y: 195, radius: 30, variant: 3 },
+    { kind: 'pine', x: 420, y: 280, radius: 28, variant: 4 },
+    { kind: 'pine', x: 430, y: 365, radius: 28, variant: 0 },
+    { kind: 'pine', x: 430, y: 445, radius: 30, variant: 1 },
+    { kind: 'rock', x: 390, y: 165, radius: 22, variant: 1 },
+    { kind: 'stump', x: 400, y: 245, radius: 18, variant: 1 },
+    { kind: 'bush', x: 390, y: 330, radius: 16, variant: 0 },
+    { kind: 'rock', x: 390, y: 410, radius: 22, variant: 2 },
+    { kind: 'pine', x: 650, y: 130, radius: 28, variant: 1 },
+    { kind: 'pine', x: 640, y: 215, radius: 30, variant: 2 },
+    { kind: 'pine', x: 650, y: 300, radius: 28, variant: 3 },
+    { kind: 'pine', x: 640, y: 385, radius: 28, variant: 4 },
+    { kind: 'rock', x: 690, y: 175, radius: 22, variant: 2 },
+    { kind: 'stump', x: 680, y: 255, radius: 18, variant: 0 },
+    { kind: 'bush', x: 690, y: 340, radius: 16, variant: 1 },
+    { kind: 'pine', x: 740, y: 115, radius: 30, variant: 0 },
+    { kind: 'pine', x: 750, y: 195, radius: 28, variant: 1 },
+    { kind: 'pine', x: 740, y: 280, radius: 28, variant: 2 },
+    { kind: 'pine', x: 750, y: 365, radius: 30, variant: 3 },
   ],
-  playerSpawns: [{ id: 1, x: 480, y: 340 }],
+  playerSpawns: [{ id: 1, x: 360, y: 340 }],
   zombieSpawns: [],
   gnawers: [],
   items: [],
 };
+
+function drawCity(ctx: CanvasRenderingContext2D, x: number, y: number, time: number, isHover: boolean) {
+  ctx.save();
+  const pulse = Math.sin(time * 3) * 6;
+  ctx.beginPath();
+  ctx.arc(x, y, 40 + pulse, 0, Math.PI * 2);
+  ctx.fillStyle = isHover ? 'rgba(120, 160, 220, 0.45)' : 'rgba(70, 100, 150, 0.28)';
+  ctx.fill();
+
+  // Draw voxel buildings & houses representing a city
+  ctx.fillStyle = '#2b313d';
+  ctx.fillRect(x - 14, y - 24, 28, 36);
+  ctx.fillStyle = '#181c24';
+  ctx.fillRect(x - 14, y + 12, 28, 4);
+
+  // Lit windows
+  ctx.fillStyle = '#ffcf70';
+  for (let wy = y - 20; wy < y + 8; wy += 8) {
+    ctx.fillRect(x - 9, wy, 5, 5);
+    ctx.fillRect(x + 4, wy, 5, 5);
+  }
+
+  // House left
+  ctx.fillStyle = '#4a3832';
+  ctx.fillRect(x - 30, y - 6, 18, 20);
+  ctx.fillStyle = '#7a3131';
+  ctx.fillRect(x - 32, y - 11, 22, 6);
+  ctx.fillStyle = '#ffd15c';
+  ctx.fillRect(x - 24, y, 5, 6);
+
+  // House right
+  ctx.fillStyle = '#3a4452';
+  ctx.fillRect(x + 12, y - 4, 18, 18);
+  ctx.fillStyle = '#222830';
+  ctx.fillRect(x + 10, y - 9, 22, 5);
+  ctx.fillStyle = '#ffd15c';
+  ctx.fillRect(x + 18, y + 2, 5, 6);
+
+  ctx.restore();
+}
+
+function drawWoodLog(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  num: number,
+  unlocked: boolean,
+  isHover: boolean
+) {
+  ctx.save();
+  const baseCol = unlocked ? (isHover ? '#a84414' : '#8f3410') : '#3a3f4a';
+  const topCol = unlocked ? (isHover ? '#ffaa5e' : '#df8030') : '#525a6b';
+  const shadowCol = unlocked ? '#4d1a08' : '#232730';
+
+  ctx.fillStyle = shadowCol;
+  ctx.fillRect(x, y + h - 4, w, 4);
+
+  ctx.fillStyle = baseCol;
+  ctx.fillRect(x, y + 2, w, h - 4);
+
+  ctx.fillStyle = topCol;
+  ctx.fillRect(x, y, w, 3);
+
+  ctx.fillStyle = unlocked ? '#d49655' : '#6b7385';
+  ctx.fillRect(x - 3, y + 2, 3, h - 4);
+  ctx.fillRect(x + w, y + 2, 3, h - 4);
+
+  ctx.font = '7px "Press Start 2P", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = unlocked ? (isHover ? '#ffffff' : '#ffcf70') : '#949ea8';
+  ctx.shadowColor = '#000';
+  ctx.shadowBlur = 3;
+  ctx.fillText(`LVL ${num}`, x + w / 2, y + h / 2);
+
+  if (!unlocked) {
+    ctx.font = '6px "Silkscreen", monospace';
+    ctx.fillStyle = '#ff7043';
+    ctx.fillText('🔒', x + 8, y + h / 2);
+  }
+
+  ctx.restore();
+}
 
 function DirectArenaLevelSelector({
   matchSetup,
@@ -190,12 +454,31 @@ function DirectArenaLevelSelector({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
+  const [hoveredLogId, setHoveredLogId] = useState<string | null>(null);
+  const [alertMsg, setAlertMsg] = useState<string | null>(null);
 
-  const campfireNodes = useMemo(() => [
-    { id: 'clearing_1', x: 260, y: 270, name: 'Fogueira Borda (Nv. 1)' },
-    { id: 'pines_2', x: 480, y: 270, name: 'Fogueira Pinhal (Nv. 2)' },
-    { id: 'heart_3', x: 700, y: 270, name: 'Fogueira Coração (Nv. 2)' },
+  const levelNodes = useMemo(() => [
+    { id: 'clearing_1', type: 'graveyard', x: 360, y: 270, name: 'Cemitério Abandonado', enabled: false },
+    { id: 'pines_2', type: 'campfire', x: 540, y: 180, name: 'Fogueira Pinhal', enabled: true },
+    { id: 'heart_3', type: 'city', x: 540, y: 360, name: 'Cidade Ruinada', enabled: false },
   ], []);
+
+  const [selectedNodeForStages, setSelectedNodeForStages] = useState<{ id: string; name: string; enabled: boolean } | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        if (selectedNodeForStages) {
+          setSelectedNodeForStages(null);
+        } else {
+          onBack();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedNodeForStages, onBack]);
 
   useEffect(() => {
     let animId: number;
@@ -213,6 +496,12 @@ function DirectArenaLevelSelector({
       time += 0.02;
       ctx.clearRect(0, 0, 960, 540);
 
+      ctx.save();
+      // Camera zoomed in 2x, centered on nodes group (camX: 480, camY: 270)
+      ctx.translate(480, 270);
+      ctx.scale(2.0, 2.0);
+      ctx.translate(-480, -270);
+
       ctx.drawImage(ground, 0, 0);
 
       const sortedObs = [...layout.obstacles].sort((a, b) => a.y - b.y);
@@ -220,65 +509,54 @@ function DirectArenaLevelSelector({
         drawObstacle(ctx, obs);
       }
 
-      for (const node of campfireNodes) {
+      for (const node of levelNodes) {
         const isHover = hoveredNode === node.id;
-        const pulse = Math.sin(time * 4) * 6;
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, 42 + pulse, 0, Math.PI * 2);
-        ctx.fillStyle = isHover ? 'rgba(255, 207, 112, 0.45)' : 'rgba(255, 170, 94, 0.28)';
-        ctx.fill();
-        ctx.restore();
-
-        drawCampfire(ctx, node.x, node.y, 100, time, false, isHover ? 0.2 : 0);
-
-        ctx.save();
-        ctx.font = '7px "Silkscreen", monospace';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = isHover ? '#ffcf70' : '#f5efe0';
-        ctx.shadowColor = '#000';
-        ctx.shadowBlur = 4;
-        ctx.fillText(node.name, node.x, node.y - 32);
-        ctx.restore();
+        if (node.type === 'graveyard') {
+          drawGraveyard(ctx, node.x, node.y, time, isHover);
+        } else if (node.type === 'city') {
+          drawCity(ctx, node.x, node.y, time, isHover);
+        } else {
+          drawCampfire(ctx, node.x, node.y, 100, time, false, isHover ? 0.2 : 0);
+        }
       }
+
+      ctx.restore(); // restore camera transform
 
       animId = requestAnimationFrame(render);
     };
 
     render();
     return () => cancelAnimationFrame(animId);
-  }, [campfireNodes, hoveredNode]);
+  }, [levelNodes, hoveredNode]);
+
+  const getCanvasWorldCoords = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const viewX = (clientX - rect.left) * (960 / rect.width);
+    const viewY = (clientY - rect.top) * (540 / rect.height);
+    const worldX = (viewX - 480) / 2.0 + 480;
+    const worldY = (viewY - 270) / 2.0 + 270;
+    return { x: worldX, y: worldY };
+  };
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = 960 / rect.width;
-    const scaleY = 540 / rect.height;
-    const clickX = (e.clientX - rect.left) * scaleX;
-    const clickY = (e.clientY - rect.top) * scaleY;
+    const { x: clickX, y: clickY } = getCanvasWorldCoords(e.clientX, e.clientY);
 
-    for (const node of campfireNodes) {
+    for (const node of levelNodes) {
       const dist = Math.hypot(clickX - node.x, clickY - node.y);
       if (dist <= 55) {
-        onSelectAndStart(node.id as any);
+        setSelectedNodeForStages({ id: node.id, name: node.name, enabled: node.enabled });
         return;
       }
     }
   };
 
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = 960 / rect.width;
-    const scaleY = 540 / rect.height;
-    const mouseX = (e.clientX - rect.left) * scaleX;
-    const mouseY = (e.clientY - rect.top) * scaleY;
+    const { x: mouseX, y: mouseY } = getCanvasWorldCoords(e.clientX, e.clientY);
 
     let found: string | null = null;
-    for (const node of campfireNodes) {
+    for (const node of levelNodes) {
       const dist = Math.hypot(mouseX - node.x, mouseY - node.y);
       if (dist <= 55) {
         found = node.id;
@@ -293,18 +571,79 @@ function DirectArenaLevelSelector({
       data-nav-scope="active"
       className="absolute inset-0 flex flex-col items-center justify-center bg-[#030508] z-50 overflow-hidden select-none"
     >
-      <div className="absolute top-4 left-0 right-0 flex items-center justify-between px-6 z-20 pointer-events-none">
-        <div className="flex items-center gap-2 bg-[#0a0d14]/90 px-3 py-1.5 border border-[#2a3040]">
-          <span className="font-pixel-display text-[9px] text-[#ffcf70]">SELECIONE UMA FOGUEIRA NA ARENA</span>
+      {/* Top-left Back to Menu Button */}
+      <button
+        type="button"
+        onClick={onBack}
+        className="ui-focusable absolute top-4 left-4 z-40 px-4 py-2.5 bg-[#1c2230] text-[#ded6c3] hover:text-white font-pixel-display text-[11px] border-2 border-[#3a435c] cursor-pointer shadow-lg flex items-center gap-2"
+      >
+        <span>&larr; VOLTAR AO MENU</span>
+      </button>
+      {alertMsg && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 bg-[#381914] border-2 border-[#ff7043] px-6 py-2.5 z-40 font-pixel-ui text-[11px] text-[#ffcf70] shadow-2xl animate-bounce">
+          {alertMsg}
         </div>
-        <button
-          type="button"
-          onClick={onBack}
-          className="ui-focusable pointer-events-auto px-4 py-1.5 bg-[#1a202c] border border-[#3b445e] font-pixel-ui text-[9px] text-[#f5efe0] hover:bg-[#283248] cursor-pointer shadow-md"
-        >
-          VOLTAR AO MENU
-        </button>
-      </div>
+      )}
+
+      {/* 6 Numbered Logs Stage Selection Modal in center of screen */}
+      {selectedNodeForStages && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#000]/80 z-50 p-4">
+          <div className="bg-[#181c26] border-2 border-[#3b445e] p-6 pixel-box max-w-md w-full flex flex-col gap-4 animate-slide-up">
+            <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-3">
+              <div className="flex flex-col">
+                <h3 className="font-pixel-display text-[12px] text-[#ffcf70]">
+                  {selectedNodeForStages.name}
+                </h3>
+                <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
+                  {selectedNodeForStages.enabled ? 'Selecione um Estágio (1 a 6)' : 'Nível Trancado'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedNodeForStages(null)}
+                className="ui-focusable px-3 py-1 bg-[#282e3d] text-[#f5efe0] font-pixel-ui text-[10px] border border-[#3c4459] cursor-pointer"
+              >
+                X
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 py-2">
+              {Array.from({ length: 6 }, (_, i) => i + 1).map((stageNum) => (
+                <button
+                  key={stageNum}
+                  type="button"
+                  onClick={() => {
+                    if (!selectedNodeForStages.enabled) {
+                      setAlertMsg(`${selectedNodeForStages.name} está trancado!`);
+                      setTimeout(() => setAlertMsg(null), 3000);
+                      return;
+                    }
+                    setSelectedNodeForStages(null);
+                    onSelectAndStart(selectedNodeForStages.id as any);
+                  }}
+                  className={`ui-focusable pixel-btn p-3 flex items-center justify-between cursor-pointer border-2 ${
+                    selectedNodeForStages.enabled
+                      ? 'bg-[#3b2214] border-[#8f3410] text-[#ffcf70] hover:bg-[#4d2d1b]'
+                      : 'bg-[#232730] border-[#3a3f4a] text-[#707c96] opacity-90'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <PixelLogIcon size={18} />
+                    <span className="font-pixel-display text-[11px]">NÍVEL {stageNum}</span>
+                  </div>
+                  {!selectedNodeForStages.enabled && (
+                    <span className="font-pixel-ui text-[10px] text-[#ff7043]">🔒 TRANCADO</span>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <div className="text-center font-pixel-ui text-[8px] text-[#8c96af] pt-2">
+              {selectedNodeForStages.enabled ? 'Escolha um estágio para iniciar' : 'Todos os níveis deste local estão trancados'}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="relative w-full h-full flex items-center justify-center cursor-pointer">
         <canvas
