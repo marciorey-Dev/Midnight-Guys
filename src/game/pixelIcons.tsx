@@ -111,6 +111,43 @@ export function PixelEmberIcon({ size = 11 }: { size?: number }) {
   );
 }
 
+export function PixelMatchIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 7 7"
+      className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      <rect x="1" y="4" width="1" height="2" fill="#c79e65" />
+      <rect x="2" y="3" width="1" height="2" fill="#e0b879" />
+      <rect x="3" y="2" width="1" height="2" fill="#c79e65" />
+      <rect x="4" y="1" width="2" height="2" fill="#e0432b" />
+      <rect x="5" y="1" width="1" height="1" fill="#ff9f59" />
+    </svg>
+  );
+}
+
+export function PixelCharcoalIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 7 6"
+      className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      <rect x="1" y="1" width="5" height="4" fill="#171921" />
+      <rect x="0" y="2" width="7" height="2" fill="#232630" />
+      <rect x="2" y="1" width="2" height="2" fill="#3a3f4e" />
+      <rect x="4" y="3" width="1" height="1" fill="#ff6b24" />
+    </svg>
+  );
+}
+
 export function PixelTorchIcon({ size = 10 }: { size?: number }) {
   return (
     <svg
@@ -319,9 +356,9 @@ export function CharacterPortrait({ colorId }: { colorId: PlayerColorId }) {
   return (
     <canvas
       ref={ref}
-      width={36}
-      height={40}
-      className="pixel-canvas w-[60px] h-[68px]"
+      width={26}
+      height={34}
+      className="pixel-canvas w-[52px] h-[68px]"
       aria-hidden="true"
     />
   );

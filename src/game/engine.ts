@@ -3,11 +3,14 @@ import { NormalizedGamepadState, readNormalizedGamepad, triggerGamepadRumble } f
 import {
   generateRandomSeed,
   getDefaultMatchSetup,
+  getDefaultSandboxRules,
   hashSeedString,
+  normalizeSandboxRules,
   PLAYER_COLORS,
   ZOMBIE_SCORE_VALUES,
 } from './settings';
 import {
+  buildGraveyardGroundCanvas,
   buildGroundCanvas,
   drawAcidSpit,
   drawBoneDebris,
@@ -19,6 +22,7 @@ import {
   drawFloatingIcon,
   drawGroundFireHazard,
   drawGroundWeapon,
+  drawLampPost,
   drawLightPulses,
   drawObstacle,
   drawParticle,
@@ -36,8 +40,10 @@ import {
   BoneDebris,
   BonePieceKind,
   Bullet,
+  CustomSandboxRules,
   DropItem,
   DropKind,
+  EditorScenario,
   EditorTool,
   EnemyKind,
   FireStageId,
@@ -48,6 +54,7 @@ import {
   GroundWeaponDrop,
   HudSnapshot,
   LightPulse,
+  LightSourceKind,
   MatchAward,
   MatchSetupConfig,
   NightPhaseId,
@@ -85,6 +92,7 @@ import {
   PLAYER_MAX_HP,
   pickSpawnerZombieKind,
   rollItemDespawnSeconds,
+  ZOMBIE_LIST,
 } from './zombies';
 
 export const ARENA_WIDTH = 960;
@@ -97,11 +105,13 @@ const FEED_FRAMES_PER_ITEM = 20;
 const WOODPILE_MAX = 60;
 const BRANCH_FUEL = 8;
 const TRUNK_FUEL = 30;
+const CHARCOAL_FUEL = 18;
 const EMBER_FUEL = 15;
 const REKINDLE_EMBER_FUEL = 25;
 const REKINDLE_TORCH_FUEL = 15;
 const SACRIFICE_FUEL = 30;
 const MAX_BRANCHES = 3;
+const MAX_CHARCOAL = 3;
 
 const TREE_CHOP_DURATION = 2.5;
 const CHOP_HIT_INTERVAL = 0.5;
@@ -230,6 +240,9 @@ interface EditorSnapshot {
   weaponDrops: PlacedWeaponDrop[];
   seedText: string;
   mapSeed: number;
+  scenario: EditorScenario;
+  lightSourceKind: LightSourceKind;
+  sandboxRules: CustomSandboxRules;
 }
 
 export class GameEngine {
@@ -241,7 +254,13 @@ export class GameEngine {
   private status: GameStatus = 'TITLE';
   private activePlayerCount: 1 | 2 | 3 | 4 = 1;
   private activeFriendlyFire = false;
-  private activeMatchMode: 'solo' | 'coop' | 'custom' = 'solo';
+  private activeMatchMode: 'solo' | 'coop' | 'custom' | 'graveyard' = 'solo';
+  private activeSandboxRules: CustomSandboxRules = getDefaultSandboxRules();
+  private customHordeNumber = 0;
+  private customSpawnQueue: EnemyKind[] = [];
+  private customExtraItemTimer = 14.0;
+  private graves: Obstacle[] = [];
+  private graveyardSpawns: Array<{ x: number; y: number; timer: number; kind: EnemyKind }> = [];
 
   private players: Player[] = [];
   private zombies: Zombie[] = [];
@@ -319,6 +338,9 @@ export class GameEngine {
   public editorObstacles: Obstacle[] = [];
   public editorItems: Array<{ kind: DropKind; x: number; y: number }> = [];
   public editorWeaponDrops: PlacedWeaponDrop[] = [];
+  public editorScenario: EditorScenario = 'forest';
+  public editorLightSourceKind: LightSourceKind = 'campfire';
+  public editorSandboxRules: CustomSandboxRules = getDefaultSandboxRules('forest');
   private activeZombieSpawnIndex = 0;
 
   private editorUndoStack: EditorSnapshot[] = [];
@@ -425,11 +447,17 @@ export class GameEngine {
       })),
       gnawers: this.editorGnawers.map((g) => ({ ...g })),
       placedZombies: this.editorPlacedZombies.map((pz) => ({ ...pz })),
-      obstacles: this.editorObstacles.map((o) => ({ ...o })),
+      obstacles: this.editorObstacles.map((o) => ({
+        ...o,
+        allowedKinds: o.allowedKinds ? [...o.allowedKinds] : undefined,
+      })),
       items: this.editorItems.map((it) => ({ ...it })),
       weaponDrops: this.editorWeaponDrops.map((wd) => ({ ...wd })),
       seedText: this.seedText,
       mapSeed: this.mapSeed,
+      scenario: this.editorScenario,
+      lightSourceKind: this.editorLightSourceKind,
+      sandboxRules: structuredClone(this.editorSandboxRules),
     };
   }
 
@@ -447,11 +475,17 @@ export class GameEngine {
     }));
     this.editorGnawers = snap.gnawers.map((g) => ({ ...g }));
     this.editorPlacedZombies = (snap.placedZombies || []).map((pz) => ({ ...pz }));
-    this.editorObstacles = snap.obstacles.map((o) => ({ ...o }));
+    this.editorObstacles = snap.obstacles.map((o) => ({
+      ...o,
+      allowedKinds: o.allowedKinds ? [...o.allowedKinds] : undefined,
+    }));
     this.editorItems = snap.items.map((it) => ({ ...it }));
     this.editorWeaponDrops = (snap.weaponDrops || []).map((wd) => ({ ...wd }));
     this.seedText = snap.seedText;
     this.mapSeed = snap.mapSeed;
+    this.editorScenario = snap.scenario ?? 'forest';
+    this.editorLightSourceKind = snap.lightSourceKind ?? 'campfire';
+    this.editorSandboxRules = normalizeSandboxRules(snap.sandboxRules, this.editorScenario);
     this.buildArenaFromEditor();
   }
 
@@ -492,8 +526,67 @@ export class GameEngine {
     if (preset) {
       this.loadPresetLayout(preset);
     } else {
+      this.editorScenario = 'forest';
+      this.editorLightSourceKind = 'campfire';
+      this.editorSandboxRules = getDefaultSandboxRules('forest');
       this.generateProceduralEditorMap(this.seedText || generateRandomSeed(), false);
     }
+    this.pushHud(true);
+  }
+
+  public getEditorSandboxRules(): CustomSandboxRules {
+    return structuredClone(this.editorSandboxRules);
+  }
+
+  public setEditorSandboxRules(nextRules: CustomSandboxRules) {
+    const normalized = normalizeSandboxRules(nextRules, nextRules.scenario);
+    this.editorSandboxRules = normalized;
+    const scenarioChanged = normalized.scenario !== this.editorScenario;
+    this.editorScenario = normalized.scenario;
+    this.editorLightSourceKind = normalized.lightSourceKind;
+    if (scenarioChanged) {
+      this.buildArenaFromEditor();
+    }
+    this.pushHud(true);
+  }
+
+  public setEditorScenario(scenario: EditorScenario, regenerateLayout = false) {
+    if (this.status === 'EDITOR') {
+      this.pushEditorUndoSnapshot();
+    }
+    this.editorScenario = scenario;
+    this.editorLightSourceKind = scenario === 'graveyard' ? 'lamp_post' : 'campfire';
+    const prevRules = this.editorSandboxRules;
+    const nextDefaults = getDefaultSandboxRules(scenario);
+    this.editorSandboxRules = {
+      ...prevRules,
+      scenario,
+      lightSourceKind: this.editorLightSourceKind,
+      endlessSurvival: scenario === 'graveyard' ? true : prevRules.endlessSurvival,
+      spawnFromGraves: scenario === 'graveyard' ? true : prevRules.spawnFromGraves,
+      spawnMatches: scenario === 'graveyard' ? true : nextDefaults.spawnMatches,
+      spawnCharcoal: scenario === 'graveyard' ? true : nextDefaults.spawnCharcoal,
+      spawnHearts: scenario === 'graveyard' ? true : nextDefaults.spawnHearts,
+      spawnBranches: scenario === 'forest' ? true : prevRules.spawnBranches,
+      spawnTrunks: scenario === 'forest' ? true : prevRules.spawnTrunks,
+    };
+    if (regenerateLayout) {
+      this.generateProceduralEditorMap(this.seedText || generateRandomSeed(), false);
+    } else {
+      this.buildArenaFromEditor();
+      this.pushHud(true);
+    }
+  }
+
+  public setEditorLightSourceKind(kind: LightSourceKind) {
+    if (this.status === 'EDITOR') {
+      this.pushEditorUndoSnapshot();
+    }
+    this.editorLightSourceKind = kind;
+    this.editorSandboxRules = {
+      ...this.editorSandboxRules,
+      lightSourceKind: kind,
+    };
     this.pushHud(true);
   }
 
@@ -513,12 +606,18 @@ export class GameEngine {
       })),
       gnawers: this.editorGnawers.map((g) => ({ ...g })),
       placedZombies: this.editorPlacedZombies.map((pz) => ({ ...pz })),
-      obstacles: this.editorObstacles.map((o) => ({ ...o })),
+      obstacles: this.editorObstacles.map((o) => ({
+        ...o,
+        allowedKinds: o.allowedKinds ? [...o.allowedKinds] : undefined,
+      })),
       items: this.editorItems.map((it) => ({ ...it })),
       weaponDrops: this.editorWeaponDrops.map((wd) => ({ ...wd })),
       mapSeed: this.mapSeed,
       seedText: this.seedText,
       arenaWidth: this.width,
+      scenario: this.editorScenario,
+      lightSourceKind: this.editorLightSourceKind,
+      sandboxRules: structuredClone(this.editorSandboxRules),
     };
   }
 
@@ -529,6 +628,21 @@ export class GameEngine {
     this.seedText = l.seedText || String(this.mapSeed);
     this.activePresetId = preset.id;
     this.activeArenaName = preset.name;
+    this.editorScenario = l.scenario ?? l.sandboxRules?.scenario ?? 'forest';
+    this.editorLightSourceKind =
+      l.lightSourceKind ??
+      l.sandboxRules?.lightSourceKind ??
+      (this.editorScenario === 'graveyard' ? 'lamp_post' : 'campfire');
+    this.editorSandboxRules = normalizeSandboxRules(
+      l.sandboxRules
+        ? {
+            ...l.sandboxRules,
+            scenario: this.editorScenario,
+            lightSourceKind: this.editorLightSourceKind,
+          }
+        : null,
+      this.editorScenario
+    );
     this.editorCampfire = { x: l.campfire.x * scale, y: l.campfire.y * scale };
     this.editorWoodpiles = Array.isArray(l.woodpiles)
       ? l.woodpiles.map((w) => ({ x: w.x * scale, y: w.y * scale }))
@@ -560,6 +674,7 @@ export class GameEngine {
       x: o.x * scale,
       y: o.y * scale,
       radius: o.radius * scale,
+      allowedKinds: o.allowedKinds?.filter((k) => isValidEnemyKind(k)),
     }));
     this.editorItems = (l.items || []).map((it) => ({ ...it, x: it.x * scale, y: it.y * scale }));
     this.editorWeaponDrops = (l.weaponDrops || [])
@@ -582,7 +697,8 @@ export class GameEngine {
       this.pushEditorUndoSnapshot();
     }
     this.activePresetId = null;
-    this.activeArenaName = 'Mapa Procedural';
+    this.activeArenaName =
+      this.editorScenario === 'graveyard' ? 'Cemitério Procedural' : 'Mapa Procedural';
     const cleanSeed = customSeed && customSeed.trim().length > 0 ? customSeed.trim() : generateRandomSeed();
     this.seedText = cleanSeed;
     this.mapSeed = hashSeedString(cleanSeed);
@@ -590,6 +706,50 @@ export class GameEngine {
     const cx = this.width / 2;
     const cy = this.height / 2;
     const rng = createSeededRng(this.mapSeed);
+
+    if (this.editorScenario === 'graveyard') {
+      const graves: Obstacle[] = [];
+      let colIdx = 0;
+      for (let gx = 135; gx <= 825; gx += 115) {
+        let rowIdx = 0;
+        for (let gy = 92; gy <= 452; gy += 90) {
+          if (Math.hypot(gx - cx, gy - cy) > 92) {
+            const variant = (colIdx * 3 + rowIdx + Math.floor(rng() * 4)) % 4;
+            const jx = Math.round((rng() - 0.5) * 14);
+            const jy = Math.round((rng() - 0.5) * 10);
+            graves.push({
+              x: gx + jx,
+              y: gy + jy,
+              radius: 15,
+              kind: 'tombstone',
+              variant,
+              shakeTimer: 0,
+              isGraveSpawner: true,
+            });
+          }
+          rowIdx++;
+        }
+        colIdx++;
+      }
+
+      this.editorCampfire = { x: cx, y: cy };
+      this.editorWoodpiles = [];
+      this.editorPlayerSpawns = getCardinalSpawnsAround(cx, cy);
+      this.editorZombieSpawns = [];
+      this.editorGnawers = [];
+      this.editorPlacedZombies = [];
+      this.editorObstacles = graves;
+      this.editorItems = [
+        { kind: 'match', x: cx - 58, y: cy - 35 },
+        { kind: 'match', x: cx + 58, y: cy + 35 },
+        { kind: 'charcoal', x: cx, y: cy - 75 },
+      ];
+      this.editorWeaponDrops = [];
+      this.buildArenaFromEditor();
+      this.pushHud(true);
+      return;
+    }
+
     const obs: Obstacle[] = [];
 
     const borderMargin = 32;
@@ -752,6 +912,12 @@ export class GameEngine {
 
     if (tool === 'campfire') {
       this.editorCampfire = { x: nx, y: ny };
+      this.editorLightSourceKind = 'campfire';
+      this.editorSandboxRules.lightSourceKind = 'campfire';
+    } else if (tool === 'lamp_post') {
+      this.editorCampfire = { x: nx, y: ny };
+      this.editorLightSourceKind = 'lamp_post';
+      this.editorSandboxRules.lightSourceKind = 'lamp_post';
     } else if (tool === 'woodpile') {
       this.editorWoodpiles.push({ x: nx, y: ny });
     } else if (tool === 'player') {
@@ -765,6 +931,26 @@ export class GameEngine {
         y: ny,
         allowedKinds:
           this.activeEditorSpawnKinds.length > 0 ? [...this.activeEditorSpawnKinds] : undefined,
+      });
+    } else if (tool === 'grave_spawn') {
+      this.editorObstacles.push({
+        x: nx,
+        y: ny,
+        radius: 15,
+        kind: 'tombstone',
+        variant: Math.floor(Math.random() * 4),
+        isGraveSpawner: true,
+        allowedKinds:
+          this.activeEditorSpawnKinds.length > 0 ? [...this.activeEditorSpawnKinds] : undefined,
+      });
+    } else if (tool === 'tombstone') {
+      this.editorObstacles.push({
+        x: nx,
+        y: ny,
+        radius: 15,
+        kind: 'tombstone',
+        variant: Math.floor(Math.random() * 4),
+        isGraveSpawner: false,
       });
     } else if (tool === 'gnawer') {
       this.editorGnawers.push({ x: nx, y: ny });
@@ -782,12 +968,15 @@ export class GameEngine {
       this.editorObstacles.push({ x: nx, y: ny, radius: 10, kind: 'stump', variant: Math.floor(Math.random() * 50) });
     } else if (tool === 'bush') {
       this.editorObstacles.push({ x: nx, y: ny, radius: 12, kind: 'bush', variant: Math.floor(Math.random() * 50) });
-    } else if (tool === 'branch') {
-      this.editorItems.push({ kind: 'branch', x: nx, y: ny });
-    } else if (tool === 'trunk') {
-      this.editorItems.push({ kind: 'trunk', x: nx, y: ny });
-    } else if (tool === 'ember') {
-      this.editorItems.push({ kind: 'ember', x: nx, y: ny });
+    } else if (
+      tool === 'branch' ||
+      tool === 'trunk' ||
+      tool === 'ember' ||
+      tool === 'match' ||
+      tool === 'charcoal' ||
+      tool === 'heart'
+    ) {
+      this.editorItems.push({ kind: tool, x: nx, y: ny });
     } else if (tool === 'weapon_drop') {
       this.editorWeaponDrops.push({ weaponId: this.activeEditorWeaponId, x: nx, y: ny });
     }
@@ -1022,13 +1211,25 @@ export class GameEngine {
 
   public canStartCustomGame(): { valid: boolean; error?: string } {
     if (!this.editorCampfire) {
-      return { valid: false, error: 'O nível precisa ter pelo menos 1 fogueira!' };
+      return { valid: false, error: 'O nível precisa ter pelo menos 1 fogueira ou poste!' };
     }
     if (this.editorPlayerSpawns.length === 0) {
       return { valid: false, error: 'O nível precisa ter pelo menos 1 posição de jogador!' };
     }
-    if (this.editorZombieSpawns.length === 0) {
-      return { valid: false, error: 'O nível precisa ter pelo menos 1 spawn de zumbi!' };
+    const hasGraveSpawners = this.editorObstacles.some(
+      (o) => o.kind === 'tombstone' && (o.isGraveSpawner || this.editorSandboxRules.spawnFromGraves)
+    );
+    const hasZombies =
+      this.editorZombieSpawns.length > 0 ||
+      hasGraveSpawners ||
+      this.editorPlacedZombies.length > 0 ||
+      this.editorGnawers.length > 0 ||
+      this.editorSandboxRules.spawnFromEdges;
+    if (!hasZombies) {
+      return {
+        valid: false,
+        error: 'Adicione Spawn de Zumbi, Spawn de Cova, Zumbi ou habilite Spawn nas Bordas!',
+      };
     }
     return { valid: true };
   }
@@ -1039,18 +1240,33 @@ export class GameEngine {
       chopProgress: 0,
       shakeTimer: 0,
     }));
-    this.groundCanvas = buildGroundCanvas(
-      this.width,
-      this.height,
-      this.obstacles,
-      this.mapSeed,
-      this.editorCampfire.x,
-      this.editorCampfire.y
-    );
+    this.groundCanvas =
+      this.editorScenario === 'graveyard'
+        ? buildGraveyardGroundCanvas(
+            this.width,
+            this.height,
+            this.obstacles,
+            this.editorCampfire.x,
+            this.editorCampfire.y
+          )
+        : buildGroundCanvas(
+            this.width,
+            this.height,
+            this.obstacles,
+            this.mapSeed,
+            this.editorCampfire.x,
+            this.editorCampfire.y
+          );
   }
 
   public startMatchFromSetup(setup: MatchSetupConfig) {
+    if (setup.selectedAreaId === 'clearing_1') {
+      this.startGraveyardMatch(setup);
+      return;
+    }
     this.lastMatchSetup = { ...setup, coopCharacters: [...setup.coopCharacters] };
+    this.editorScenario = 'forest';
+    this.editorLightSourceKind = 'campfire';
     const cleanSeed = setup.seedText.trim() || generateRandomSeed();
     this.generateProceduralEditorMap(cleanSeed, false);
 
@@ -1087,6 +1303,144 @@ export class GameEngine {
     }
   }
 
+  public startGraveyardMatch(setup: MatchSetupConfig) {
+    this.lastMatchSetup = {
+      ...setup,
+      selectedAreaId: 'clearing_1',
+      coopCharacters: [...setup.coopCharacters],
+    };
+    this.activeMatchMode = 'graveyard';
+    this.editorScenario = 'graveyard';
+    this.editorLightSourceKind = 'lamp_post';
+    soundEngine.unlock();
+    this.activePresetId = null;
+    this.activeArenaName = 'Cemitério';
+    this.activePlayerCount = setup.mode === 'coop' ? setup.coopPlayerCount : 1;
+    this.activeFriendlyFire = setup.friendlyFire;
+    this.seedText = '';
+    this.mapSeed = 777;
+    this.matchRng = createSeededRng(777);
+
+    this.runRecorded = false;
+    this.lastMatchSummary = null;
+    this.defeatDelayTimer = 0;
+    this.showGameOverOverlay = false;
+
+    this.roundDurationSeconds = 999999;
+    this.status = 'PLAYING';
+    this.gameOverReason = null;
+    this.fireFuel = MAX_FIRE_FUEL;
+    this.visualFireFuel = MAX_FIRE_FUEL;
+    this.blueFlameTimer = 0;
+    this.extinguishedTimer = 0;
+    this.darknessDefeatTimer = 0;
+    this.roundElapsed = 0;
+    this.kills = 0;
+    this.itemsCollected = 0;
+    this.completedHordes = 0;
+    this.currentWaveHordeIndex = 1;
+    this.currentWaveTotalHordes = 999;
+    this.currentHordeRemainingToSpawn = 0;
+    this.waveBreakTimer = 0;
+    this.hordeGapTimer = 2.0;
+    this.branchSpawnTimer = 6.0;
+    this.rareEmberTimer = 22.0;
+
+    // Clear editor artifacts so woodpiles/spawns from previous sessions don't bleed in
+    this.editorWoodpiles = [];
+    this.matchWoodpiles = [];
+    this.editorZombieSpawns = [];
+    this.editorGnawers = [];
+    this.editorPlacedZombies = [];
+    this.editorItems = [];
+    this.editorWeaponDrops = [];
+
+    // Ordered rows and columns of varied graves with wide walkways between them
+    const graves: Obstacle[] = [];
+    let colIdx = 0;
+    for (let gx = 135; gx <= 825; gx += 115) {
+      let rowIdx = 0;
+      for (let gy = 92; gy <= 452; gy += 90) {
+        if (Math.hypot(gx - 480, gy - 270) > 92) {
+          const variant = (colIdx * 3 + rowIdx) % 4;
+          graves.push({ x: gx, y: gy, radius: 15, kind: 'tombstone', variant, shakeTimer: 0 });
+        }
+        rowIdx++;
+      }
+      colIdx++;
+    }
+    this.graves = graves;
+    this.obstacles = graves;
+    this.editorCampfire = { x: 480, y: 270 };
+
+    const count = this.activePlayerCount;
+    const charIds = setup.mode === 'coop' ? setup.coopCharacters.slice(0, count) : [setup.soloCharacter];
+    const spawns = getCardinalSpawnsAround(480, 270);
+    const list: Player[] = [];
+    for (let i = 0; i < count; i++) {
+      const charId = charIds[i] ?? (['red', 'blue', 'green', 'gold'][i] as PlayerColorId);
+      const sp = spawns[i] ?? { x: 480, y: 340 };
+      list.push(this.createPlayerInstance(i + 1, charId, sp.x, sp.y));
+    }
+    this.players = list;
+    this.prevActionDown.clear();
+    this.zombies = [];
+    this.graveyardSpawns = [];
+    this.bullets = [];
+    this.acidSpits = [];
+    this.particles = [];
+    this.boneDebris = [];
+    this.floatingTexts = [];
+    this.lightPulses = [];
+    this.items = [
+      { id: this.nextEntityId++, x: 422, y: 235, kind: 'match', bobPhase: 0, life: 45 },
+      { id: this.nextEntityId++, x: 538, y: 305, kind: 'match', bobPhase: 1.4, life: 45 },
+      { id: this.nextEntityId++, x: 480, y: 195, kind: 'charcoal', bobPhase: 2.3, life: 50 },
+    ];
+    this.groundWeapons = [];
+    this.groundFireHazards = [];
+    this.thrownDynamites = [];
+    this.groundCanvas = buildGraveyardGroundCanvas(
+      this.width,
+      this.height,
+      this.obstacles,
+      this.editorCampfire.x,
+      this.editorCampfire.y
+    );
+    this.pushHud(true);
+  }
+
+  private startGraveyardHorde() {
+    // Hordes grow each wave, capped at 20 (well below 50 zombies)
+    const count = Math.min(20, 5 + this.completedHordes * 2);
+    for (let i = 0; i < count; i++) {
+      const g = this.graves[Math.floor(this.matchRng() * this.graves.length)];
+      if (g) {
+        g.shakeTimer = 1.0;
+        const r = this.matchRng();
+        let kind: EnemyKind = 'normal';
+        if (this.completedHordes >= 3) {
+          if (r < 0.14) kind = 'brute';
+          else if (r < 0.28) kind = 'spitter';
+          else if (r < 0.42) kind = 'runner';
+          else if (r < 0.54) kind = 'tracker';
+          else if (r < 0.64) kind = 'extinguisher';
+        } else if (this.completedHordes >= 1) {
+          if (r < 0.22) kind = 'spitter';
+          else if (r < 0.44) kind = 'runner';
+        } else if (r < 0.22) {
+          kind = 'runner';
+        }
+        this.graveyardSpawns.push({
+          x: g.x,
+          y: Math.min(this.height - 44, g.y + 22),
+          timer: 1.0,
+          kind,
+        });
+      }
+    }
+  }
+
   public startCustomMatch(
     setup: MatchSetupConfig,
     presetId: string | null = this.activePresetId,
@@ -1094,6 +1448,14 @@ export class GameEngine {
   ) {
     this.lastMatchSetup = { ...setup, coopCharacters: [...setup.coopCharacters] };
     this.activeMatchMode = 'custom';
+    this.activeSandboxRules = normalizeSandboxRules(
+      {
+        ...this.editorSandboxRules,
+        scenario: this.editorScenario,
+        lightSourceKind: this.editorLightSourceKind,
+      },
+      this.editorScenario
+    );
     const count = setup.mode === 'coop' ? setup.coopPlayerCount : 1;
     const chars =
       setup.mode === 'coop'
@@ -1113,6 +1475,8 @@ export class GameEngine {
   public restartCurrentMode() {
     if (this.activeMatchMode === 'custom') {
       this.startCustomMatch(this.lastMatchSetup, this.activePresetId, this.activeArenaName);
+    } else if (this.activeMatchMode === 'graveyard') {
+      this.startGraveyardMatch(this.lastMatchSetup);
     } else {
       this.startMatchFromSetup(this.lastMatchSetup);
     }
@@ -1141,7 +1505,9 @@ export class GameEngine {
     this.defeatDelayTimer = 0;
     this.showGameOverOverlay = false;
 
-    this.roundDurationSeconds = Math.max(60, durationMinutes * 60);
+    const isEndlessCustom =
+      this.activeMatchMode === 'custom' && this.activeSandboxRules.endlessSurvival;
+    this.roundDurationSeconds = isEndlessCustom ? 999999 : Math.max(60, durationMinutes * 60);
     this.status = 'PLAYING';
     this.gameOverReason = null;
 
@@ -1155,6 +1521,11 @@ export class GameEngine {
     this.players = list;
     this.prevActionDown.clear();
 
+    this.graves = [];
+    this.graveyardSpawns = [];
+    this.customHordeNumber = 0;
+    this.customSpawnQueue = [];
+    this.customExtraItemTimer = 11.0;
     this.zombies = [
       ...this.editorGnawers.map((g) => this.createPreparedZombie('gnawer', g.x, g.y, false, 0)),
       ...this.editorPlacedZombies.map((pz) =>
@@ -1227,6 +1598,16 @@ export class GameEngine {
     this.activeZombieSpawnIndex = 0;
 
     this.buildArenaFromEditor();
+    if (this.activeMatchMode === 'custom') {
+      const explicitGraves = this.obstacles.filter(
+        (o) => o.kind === 'tombstone' && o.isGraveSpawner
+      );
+      if (explicitGraves.length > 0) {
+        this.graves = explicitGraves;
+      } else if (this.activeSandboxRules.spawnFromGraves) {
+        this.graves = this.obstacles.filter((o) => o.kind === 'tombstone');
+      }
+    }
     this.pushHud(true);
   }
 
@@ -1236,17 +1617,31 @@ export class GameEngine {
     x: number,
     y: number
   ): Player {
-    const maxHp = PLAYER_MAX_HP;
+    const maxHp =
+      this.activeMatchMode === 'custom'
+        ? Math.max(1, Math.min(10, Math.round(this.activeSandboxRules.playerMaxHp)))
+        : PLAYER_MAX_HP;
     const slotIdx = Math.max(0, id - 1);
-    const chosenWeaponParam: WeaponId =
+    const chosenWeapon1: WeaponId =
       this.activePlayerCount > 1
         ? this.lastMatchSetup.coopWeapons?.[slotIdx] ?? 'starter'
         : this.lastMatchSetup.soloWeapon ?? 'starter';
-    const slots: [WeaponId, WeaponId, WeaponId, WeaponId] = ['axe', 'torch', chosenWeaponParam, 'starter'];
-    const chosenWeapon: WeaponId | null =
-      this.isMeleeOnlyModifierActive() && getWeaponDefinition(chosenWeaponParam).removedByMeleeOnly
-        ? null
-        : chosenWeaponParam;
+    const chosenWeapon2: WeaponId =
+      this.activePlayerCount > 1
+        ? this.lastMatchSetup.coopWeapons2?.[slotIdx] ?? 'starter'
+        : this.lastMatchSetup.soloWeapon2 ?? 'starter';
+    const slots: [WeaponId, WeaponId, WeaponId, WeaponId] = ['axe', 'torch', chosenWeapon1, chosenWeapon2];
+    const meleeOnly = this.isMeleeOnlyModifierActive();
+    let chosenWeapon: WeaponId | null = chosenWeapon1;
+    let initialSlot = 2;
+    if (meleeOnly && getWeaponDefinition(chosenWeapon1).removedByMeleeOnly) {
+      if (!getWeaponDefinition(chosenWeapon2).removedByMeleeOnly) {
+        chosenWeapon = chosenWeapon2;
+        initialSlot = 3;
+      } else {
+        chosenWeapon = null;
+      }
+    }
     const initialReload = chosenWeapon
       ? getWeaponDefinition(chosenWeapon).reloadSeconds
       : getWeaponDefinition('axe').reloadSeconds;
@@ -1281,6 +1676,7 @@ export class GameEngine {
       recoilOffset: 0,
       carriedBranches: 0,
       carriedTrunks: 0,
+      carriedCharcoal: 0,
       pocketEmbers: 0,
       torchActive: hasTorch,
       torchAttackCooldown: 0,
@@ -1305,11 +1701,11 @@ export class GameEngine {
       idleNearFireSeconds: 0,
       primaryWeapon: 'axe',
       secondaryWeapon: chosenWeapon,
-      activeWeaponSlot: 2,
+      activeWeaponSlot: initialSlot,
       shootHoldTimer: 0,
       shootSwitchTriggered: false,
       slots,
-      activeSecondaryIndex: 0,
+      activeSecondaryIndex: initialSlot === 3 ? 1 : 0,
       weaponChargeTimer: 0,
       spearThrustTimer: 0,
       panSwingTimer: 0,
@@ -1329,23 +1725,50 @@ export class GameEngine {
     });
   }
 
+  private getSwitchableSecondarySlots(p: Player): Array<{ slotIndex: number; weaponId: WeaponId }> {
+    const meleeOnly = this.isMeleeOnlyModifierActive();
+    const out: Array<{ slotIndex: number; weaponId: WeaponId }> = [];
+    for (let idx = 2; idx <= 3; idx++) {
+      const w = p.slots[idx];
+      if (!w || w === 'axe' || w === 'torch') continue;
+      if (meleeOnly && getWeaponDefinition(w).removedByMeleeOnly) continue;
+      if (!out.some((entry) => entry.weaponId === w)) {
+        out.push({ slotIndex: idx, weaponId: w });
+      }
+    }
+    return out;
+  }
+
   public selectPlayerWeaponSlot(playerId: number, slotIndex: number) {
     const p = this.players.find((pl) => pl.id === playerId);
     if (!p || !p.alive || p.downed || p.eliminated) return;
     const hasNoTorches = this.lastMatchSetup.modifiers?.includes('no_torches');
     if (slotIndex >= 0 && slotIndex <= 3) {
-      p.activeWeaponSlot = slotIndex;
       const slotWeapon = p.slots[slotIndex];
+      if (p.secondaryWeapon === 'chainsaw' && slotWeapon !== 'chainsaw' && p.chainsawOverheatTimer <= 0) {
+        this.spawnFloatingText(p.x, p.y - 34, 'MOTOSSERRA EM USO!', '#ff6b4a');
+        soundEngine.playReloadReady();
+        return;
+      }
+      if (slotWeapon === 'chainsaw' && p.chainsawOverheatTimer > 0) {
+        this.spawnFloatingText(
+          p.x,
+          p.y - 34,
+          `RECARREGANDO (${Math.ceil(p.chainsawOverheatTimer)}s)`,
+          '#ffaa33'
+        );
+        soundEngine.playReloadReady();
+        return;
+      }
+      p.activeWeaponSlot = slotIndex;
       if (slotWeapon === 'torch') {
         if (!hasNoTorches) p.torchActive = true;
       } else if (slotWeapon !== 'axe') {
-        const secIdx = p.slots.filter((w) => w !== 'axe' && w !== 'torch').indexOf(slotWeapon);
-        if (secIdx >= 0) {
-          p.activeSecondaryIndex = secIdx;
-          p.secondaryWeapon = slotWeapon;
-        }
+        p.activeSecondaryIndex = slotIndex >= 2 ? slotIndex - 2 : 0;
+        p.secondaryWeapon = slotWeapon;
       }
       soundEngine.playReloadReady();
+      this.pushHud(true);
     }
   }
 
@@ -1353,6 +1776,9 @@ export class GameEngine {
     if (this.activeMatchMode === 'custom') {
       this.status = 'EDITOR';
       this.clearInputs();
+      this.graves = [];
+      this.graveyardSpawns = [];
+      this.customSpawnQueue = [];
       this.zombies = [];
       this.bullets = [];
       this.acidSpits = [];
@@ -1370,11 +1796,19 @@ export class GameEngine {
       this.defeatDelayTimer = 0;
       this.showGameOverOverlay = false;
       this.gameOverReason = null;
+      this.buildArenaFromEditor();
       this.pushHud(true);
       return;
     }
+    const wasGraveyard = this.activeMatchMode === 'graveyard';
     this.status = 'TITLE';
+    this.activeMatchMode = 'solo';
     this.activePlayerCount = 1;
+    this.editorScenario = 'forest';
+    this.editorLightSourceKind = 'campfire';
+    this.graves = [];
+    this.graveyardSpawns = [];
+    this.customSpawnQueue = [];
     this.zombies = [];
     this.bullets = [];
     this.acidSpits = [];
@@ -1392,6 +1826,10 @@ export class GameEngine {
     this.defeatDelayTimer = 0;
     this.showGameOverOverlay = false;
     this.gameOverReason = null;
+    if (wasGraveyard) {
+      this.seedText = generateRandomSeed();
+      this.generateProceduralEditorMap(this.seedText, false);
+    }
     this.players = this.createInitialPlayers([this.lastMatchSetup.soloCharacter]);
     this.clearInputs();
     this.pushHud(true);
@@ -1593,7 +2031,20 @@ export class GameEngine {
     return Math.min(9, Math.floor(progress * 9));
   }
 
+  private isEndlessMatch(): boolean {
+    return (
+      this.activeMatchMode === 'graveyard' ||
+      (this.activeMatchMode === 'custom' && this.activeSandboxRules.endlessSurvival)
+    );
+  }
+
   public formatClockText(): string {
+    if (this.isEndlessMatch()) {
+      const totalSec = Math.floor(this.roundElapsed);
+      const m = Math.floor(totalSec / 60);
+      const s = totalSec % 60;
+      return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+    }
     const hourOffset = this.getCurrentHourIndex();
     const hour24 = (21 + hourOffset) % 24;
     return `${hour24.toString().padStart(2, '0')}:00`;
@@ -1605,6 +2056,23 @@ export class GameEngine {
     soundEngine.setTitleMusicActive(this.status === 'TITLE');
     const stage = getFireStage(this.fireFuel);
     const hourIdx = this.getCurrentHourIndex();
+    const isEndlessClock = this.isEndlessMatch();
+    const activeScenario: EditorScenario =
+      this.status === 'EDITOR'
+        ? this.editorScenario
+        : this.activeMatchMode === 'graveyard'
+          ? 'graveyard'
+          : this.activeMatchMode === 'custom'
+            ? this.activeSandboxRules.scenario
+            : 'forest';
+    const activeLightSourceKind: LightSourceKind =
+      this.status === 'EDITOR'
+        ? this.editorLightSourceKind
+        : this.activeMatchMode === 'graveyard'
+          ? 'lamp_post'
+          : this.activeMatchMode === 'custom'
+            ? this.activeSandboxRules.lightSourceKind
+            : 'campfire';
     this.onHudUpdate({
       status: this.status,
       activeMatchMode: this.activeMatchMode,
@@ -1621,9 +2089,20 @@ export class GameEngine {
         carryingPlayerId: p.carryingPlayerId,
         carriedBranches: p.carriedBranches,
         carriedTrunks: p.carriedTrunks,
+        carriedCharcoal: p.carriedCharcoal,
         pocketEmbers: p.pocketEmbers,
         torchActive: p.torchActive,
         activeWeaponSlot: p.activeWeaponSlot,
+        activeWeaponId:
+          p.axeSwingTimer > 0
+            ? 'axe'
+            : p.torchSwingTimer > 0
+              ? 'torch'
+              : p.activeWeaponSlot === 0
+                ? 'axe'
+                : p.activeWeaponSlot === 1
+                  ? 'torch'
+                  : (p.secondaryWeapon ?? 'axe'),
         secondaryWeapon: p.secondaryWeapon,
         shootHoldProgress: Math.min(1, p.shootHoldTimer / 0.6),
         slots: [...p.slots],
@@ -1633,7 +2112,10 @@ export class GameEngine {
       fireStageLabel: stage.label,
       blueFlameSeconds: Math.ceil(this.blueFlameTimer),
       darknessSecondsLeft:
-        this.fireFuel <= 0 ? Math.max(0, Math.ceil(DARKNESS_DEFEAT_LIMIT - this.darknessDefeatTimer)) : null,
+        this.fireFuel <= 0 &&
+        !(this.activeMatchMode === 'custom' && this.activeSandboxRules.noDarknessDefeat)
+          ? Math.max(0, Math.ceil(DARKNESS_DEFEAT_LIMIT - this.darknessDefeatTimer))
+          : null,
       hasWoodpile: this.editorWoodpiles.length > 0,
       woodpileFuel: Math.round(this.getTotalWoodpileFuel()),
       woodpileMaxFuel:
@@ -1643,9 +2125,18 @@ export class GameEngine {
       gameOverReason: this.gameOverReason,
       showGameOverOverlay: this.showGameOverOverlay,
       clockText: this.formatClockText(),
+      isEndlessClock,
+      activeScenario,
+      activeLightSourceKind,
+      editorScenario: this.editorScenario,
+      editorLightSourceKind: this.editorLightSourceKind,
       nightPhase: getNightPhase(hourIdx),
       completedHordes: this.completedHordes,
-      waveBreakActive: this.waveBreakTimer > 0,
+      waveBreakActive:
+        this.waveBreakTimer > 0 ||
+        ((this.activeMatchMode === 'graveyard' || this.activeMatchMode === 'custom') &&
+          this.hordeGapTimer > 0 &&
+          this.completedHordes > 0),
       friendlyFire: this.isFriendlyFireActive(),
       activeArenaName: this.activeArenaName,
       activeSeed: this.seedText,
@@ -1753,7 +2244,8 @@ export class GameEngine {
     }
 
     this.roundElapsed += clampedDt;
-    if (this.roundElapsed >= this.roundDurationSeconds) {
+    const isEndless = this.isEndlessMatch();
+    if (!isEndless && this.roundElapsed >= this.roundDurationSeconds) {
       this.roundElapsed = this.roundDurationSeconds;
       const anyAliveAtDawn = this.players.some((p) => p.alive);
       if (anyAliveAtDawn) {
@@ -1778,50 +2270,67 @@ export class GameEngine {
     }
     this.visualFireFuel += (this.fireFuel - this.visualFireFuel) * Math.min(1, clampedDt * 10);
 
-    const progress = Math.max(0, Math.min(1, this.roundElapsed / this.roundDurationSeconds));
-    const prevStage = getFireStage(this.fireFuel).id;
-    const prevFuel = this.fireFuel;
-    const timeBurnMod = 1 + progress * 0.75;
-    const playerMod = 1 + (this.activePlayerCount - 1) * 0.25;
-    const consumptionRate = BASE_FUEL_CONSUMPTION * timeBurnMod * playerMod;
+    const infiniteFire =
+      this.activeMatchMode === 'custom' && this.activeSandboxRules.infiniteFire;
+    const noDarknessDefeat =
+      this.activeMatchMode === 'custom' && this.activeSandboxRules.noDarknessDefeat;
 
-    if (this.fireFuel > 0) {
-      this.fireFuel = Math.max(0, this.fireFuel - consumptionRate * clampedDt);
-      if (prevFuel > 0 && this.fireFuel <= 0) {
-        let closestId: number | null = null;
-        let closestD2 = Infinity;
-        for (const pl of this.players) {
-          if (!pl.alive) continue;
-          const d2 = (pl.x - this.editorCampfire.x) ** 2 + (pl.y - this.editorCampfire.y) ** 2;
-          if (d2 < closestD2) {
-            closestD2 = d2;
-            closestId = pl.id;
-          }
-        }
-        this.lastFireOutBlamePlayerId = closestId;
-      }
-
-      const nextStage = getFireStage(this.fireFuel);
-      if (nextStage.id !== prevStage) {
-        soundEngine.playFireDecay();
-        this.pushHud(true);
-      }
+    if (infiniteFire) {
+      this.fireFuel = MAX_FIRE_FUEL;
       this.extinguishedTimer = 0;
       this.darknessDefeatTimer = 0;
     } else {
-      this.extinguishedTimer += clampedDt;
+      const progress = isEndless
+        ? Math.min(1, this.roundElapsed / 600)
+        : Math.max(0, Math.min(1, this.roundElapsed / this.roundDurationSeconds));
+      const prevStage = getFireStage(this.fireFuel).id;
+      const prevFuel = this.fireFuel;
+      const timeBurnMod = 1 + progress * 0.75;
+      const playerMod = 1 + (this.activePlayerCount - 1) * 0.25;
+      const consumptionRate = BASE_FUEL_CONSUMPTION * timeBurnMod * playerMod;
 
-      const cx = this.editorCampfire.x;
-      const cy = this.editorCampfire.y;
-      const anyoneNearCampfire = this.players.some(
-        (p) => p.alive && Math.hypot(p.x - cx, p.y - cy) <= CAMPFIRE_GUARD_RADIUS
-      );
+      if (this.fireFuel > 0) {
+        this.fireFuel = Math.max(0, this.fireFuel - consumptionRate * clampedDt);
+        if (prevFuel > 0 && this.fireFuel <= 0) {
+          let closestId: number | null = null;
+          let closestD2 = Infinity;
+          for (const pl of this.players) {
+            if (!pl.alive) continue;
+            const d2 = (pl.x - this.editorCampfire.x) ** 2 + (pl.y - this.editorCampfire.y) ** 2;
+            if (d2 < closestD2) {
+              closestD2 = d2;
+              closestId = pl.id;
+            }
+          }
+          this.lastFireOutBlamePlayerId = closestId;
+        }
 
-      if (!anyoneNearCampfire) {
-        this.darknessDefeatTimer += clampedDt;
-        if (this.darknessDefeatTimer >= DARKNESS_DEFEAT_LIMIT) {
-          this.triggerGameOver('darkness');
-          return;
+        const nextStage = getFireStage(this.fireFuel);
+        if (nextStage.id !== prevStage) {
+          soundEngine.playFireDecay();
+          this.pushHud(true);
+        }
+        this.extinguishedTimer = 0;
+        this.darknessDefeatTimer = 0;
+      } else {
+        this.extinguishedTimer += clampedDt;
+
+        if (!noDarknessDefeat) {
+          const cx = this.editorCampfire.x;
+          const cy = this.editorCampfire.y;
+          const anyoneNearCampfire = this.players.some(
+            (p) => p.alive && Math.hypot(p.x - cx, p.y - cy) <= CAMPFIRE_GUARD_RADIUS
+          );
+
+          if (!anyoneNearCampfire) {
+            this.darknessDefeatTimer += clampedDt;
+            if (this.darknessDefeatTimer >= DARKNESS_DEFEAT_LIMIT) {
+              this.triggerGameOver('darkness');
+              return;
+            }
+          }
+        } else {
+          this.darknessDefeatTimer = 0;
         }
       }
     }
@@ -2127,6 +2636,9 @@ export class GameEngine {
 
       if (p.chainsawOverheatTimer > 0) {
         p.chainsawOverheatTimer = Math.max(0, p.chainsawOverheatTimer - dt);
+        if (p.chainsawOverheatTimer === 0) {
+          soundEngine.playReloadReady();
+        }
         if (Math.random() < dt * 8) {
           this.particles.push({
             x: p.x + (Math.random() - 0.5) * 10,
@@ -2232,7 +2744,9 @@ export class GameEngine {
           : p.carryingPlayerId !== null
             ? RESCUE_CARRY_SPEED_FACTOR
             : 1.0;
-      const speed = baseSpeed * carryFactor;
+      const customSpeedMult =
+        this.activeMatchMode === 'custom' ? this.activeSandboxRules.playerSpeedMultiplier : 1.0;
+      const speed = baseSpeed * carryFactor * customSpeedMult;
       p.vx = ix * speed;
       p.vy = iy * speed;
 
@@ -2443,19 +2957,55 @@ export class GameEngine {
           }
         } else if (this.keys.has('Digit3') || this.keys.has('3')) {
           this.selectPlayerWeaponSlot(p.id, 2);
+        } else if (this.keys.has('Digit4') || this.keys.has('4')) {
+          this.selectPlayerWeaponSlot(p.id, 3);
         }
       }
 
-      if (wantShoot) {
+      // Chainsaw has absolute priority while active and not overheated: holding shoot will never trigger the 0.6s swap
+      const isChainsawPriority = p.secondaryWeapon === 'chainsaw' && p.chainsawOverheatTimer <= 0;
+      const switchableSlots = this.getSwitchableSecondarySlots(p);
+
+      if (p.secondaryWeapon === 'chainsaw' && p.chainsawOverheatTimer > 0 && wantShoot && switchableSlots.length > 1) {
+        const other = switchableSlots.find((s) => s.weaponId !== 'chainsaw');
+        if (other) {
+          p.activeWeaponSlot = other.slotIndex;
+          p.activeSecondaryIndex = other.slotIndex - 2;
+          p.secondaryWeapon = other.weaponId;
+          p.reloadTimer = 0;
+          p.reloadDuration = getWeaponDefinition(other.weaponId).reloadSeconds;
+          p.shootHoldTimer = 0;
+          p.shootSwitchTriggered = false;
+          soundEngine.playReloadReady();
+          this.pushHud(true);
+        }
+      } else if (isChainsawPriority) {
+        p.shootHoldTimer = 0;
+        p.shootSwitchTriggered = false;
+      } else if (wantShoot) {
         p.shootHoldTimer += dt;
         if (p.shootHoldTimer >= 0.6 && !p.shootSwitchTriggered) {
           p.shootSwitchTriggered = true;
           p.shootHoldTimer = 0;
-          const secWeapons = p.slots.filter((w) => w !== 'axe' && w !== 'torch');
-          if (secWeapons.length > 1) {
-            p.activeSecondaryIndex = (p.activeSecondaryIndex + 1) % secWeapons.length;
-            p.secondaryWeapon = secWeapons[p.activeSecondaryIndex];
-            soundEngine.playReloadReady();
+          if (switchableSlots.length > 1) {
+            const curPos = switchableSlots.findIndex((s) => s.slotIndex === p.activeWeaponSlot);
+            const nextPos = curPos >= 0 ? (curPos + 1) % switchableSlots.length : 0;
+            const nextSlot = switchableSlots[nextPos];
+            if (nextSlot.weaponId === 'chainsaw' && p.chainsawOverheatTimer > 0) {
+              this.spawnFloatingText(
+                p.x,
+                p.y - 34,
+                `RECARREGANDO (${Math.ceil(p.chainsawOverheatTimer)}s)`,
+                '#ffaa33'
+              );
+              soundEngine.playReloadReady();
+            } else {
+              p.activeWeaponSlot = nextSlot.slotIndex;
+              p.activeSecondaryIndex = nextSlot.slotIndex - 2;
+              p.secondaryWeapon = nextSlot.weaponId;
+              soundEngine.playReloadReady();
+              this.pushHud(true);
+            }
           }
         }
       } else {
@@ -2492,7 +3042,7 @@ export class GameEngine {
         }
       } else if (activeSecWeapon === 'chainsaw') {
         p.weaponChargeTimer = 0;
-        if (wantShoot && !p.shootSwitchTriggered && canUsePrimaryWeapon && p.chainsawOverheatTimer <= 0) {
+        if (wantShoot && canUsePrimaryWeapon && p.chainsawOverheatTimer <= 0) {
           this.updateChainsawActiveTick(p, dt, margin);
         } else {
           p.chainsawHeatTimer = Math.max(0, p.chainsawHeatTimer - dt * 2.2);
@@ -2575,16 +3125,30 @@ export class GameEngine {
         pine.shakeTimer = 0;
         p.treesChopped += 1;
         soundEngine.playChop();
-        this.groundCanvas = buildGroundCanvas(
-          this.width,
-          this.height,
-          this.obstacles,
-          this.mapSeed,
-          this.editorCampfire.x,
-          this.editorCampfire.y
-        );
+        this.groundCanvas =
+          this.activeMatchMode === 'graveyard' ||
+          (this.activeMatchMode === 'custom' && this.activeSandboxRules.scenario === 'graveyard')
+            ? buildGraveyardGroundCanvas(
+                this.width,
+                this.height,
+                this.obstacles,
+                this.editorCampfire.x,
+                this.editorCampfire.y
+              )
+            : buildGroundCanvas(
+                this.width,
+                this.height,
+                this.obstacles,
+                this.mapSeed,
+                this.editorCampfire.x,
+                this.editorCampfire.y
+              );
 
-        if (this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops) {
+        const allowTreeDrop =
+          this.activeMatchMode === 'custom'
+            ? this.activeSandboxRules.itemGeneration && this.activeSandboxRules.spawnTreeDrops
+            : this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops;
+        if (allowTreeDrop) {
           this.items.push({
             id: this.nextEntityId++,
             x: Math.max(48, Math.min(this.width - 48, pine.x + (this.matchRng() - 0.5) * 16)),
@@ -2646,17 +3210,33 @@ export class GameEngine {
       }
     }
 
-    // Overheats after 4s continuous use
-    const overheatLimit = def.overheatSeconds ?? 4.0;
+    // Overheats after 5s continuous use without releasing shoot button, enters 4s recharge
+    const overheatLimit = def.overheatSeconds ?? 5.0;
+    const rechargeSeconds = def.reloadSeconds ?? 4.0;
     p.chainsawHeatTimer += dt;
     if (p.chainsawHeatTimer >= overheatLimit) {
       p.chainsawHeatTimer = 0;
-      p.chainsawOverheatTimer = def.reloadSeconds;
-      p.reloadDuration = def.reloadSeconds;
-      p.reloadTimer = def.reloadSeconds;
+      p.chainsawOverheatTimer = rechargeSeconds;
       p.chainsawActive = false;
       soundEngine.playChainsawOverheat();
       this.spawnFloatingText(p.x, p.y - 34, 'SOBREAQUECEU!', '#ff6b4a');
+
+      // Because shoot is still held when it enters the 4s recharge interval, swap to the other weapon
+      const switchableSlots = this.getSwitchableSecondarySlots(p);
+      const other = switchableSlots.find((s) => s.weaponId !== 'chainsaw');
+      if (other) {
+        p.activeWeaponSlot = other.slotIndex;
+        p.activeSecondaryIndex = other.slotIndex - 2;
+        p.secondaryWeapon = other.weaponId;
+        p.reloadTimer = 0;
+        p.reloadDuration = getWeaponDefinition(other.weaponId).reloadSeconds;
+        p.shootHoldTimer = 0;
+        p.shootSwitchTriggered = false;
+        this.pushHud(true);
+      } else {
+        p.reloadDuration = rechargeSeconds;
+        p.reloadTimer = rechargeSeconds;
+      }
       for (let s = 0; s < 10; s++) {
         this.particles.push({
           x: p.x + (Math.random() - 0.5) * 14,
@@ -2848,16 +3428,30 @@ export class GameEngine {
       pine.chopProgress = 0;
       pine.shakeTimer = 0;
       chopper.treesChopped += 1;
-      this.groundCanvas = buildGroundCanvas(
-        this.width,
-        this.height,
-        this.obstacles,
-        this.mapSeed,
-        this.editorCampfire.x,
-        this.editorCampfire.y
-      );
+      this.groundCanvas =
+        this.activeMatchMode === 'graveyard' ||
+        (this.activeMatchMode === 'custom' && this.activeSandboxRules.scenario === 'graveyard')
+          ? buildGraveyardGroundCanvas(
+              this.width,
+              this.height,
+              this.obstacles,
+              this.editorCampfire.x,
+              this.editorCampfire.y
+            )
+          : buildGroundCanvas(
+              this.width,
+              this.height,
+              this.obstacles,
+              this.mapSeed,
+              this.editorCampfire.x,
+              this.editorCampfire.y
+            );
 
-      if (this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops) {
+      const allowTreeDrop =
+        this.activeMatchMode === 'custom'
+          ? this.activeSandboxRules.itemGeneration && this.activeSandboxRules.spawnTreeDrops
+          : this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops;
+      if (allowTreeDrop) {
         this.items.push({
           id: this.nextEntityId++,
           x: Math.max(48, Math.min(this.width - 48, pine.x + (this.matchRng() - 0.5) * 16)),
@@ -2876,7 +3470,14 @@ export class GameEngine {
 
     const distFire = Math.hypot(p.x - this.editorCampfire.x, p.y - this.editorCampfire.y);
     if (distFire <= 64) {
-      const baseAmount = this.fireFuel <= 0 ? REKINDLE_EMBER_FUEL : EMBER_FUEL;
+      const isLampPost =
+        this.activeMatchMode === 'graveyard' ||
+        (this.activeMatchMode === 'custom' && this.activeSandboxRules.lightSourceKind === 'lamp_post');
+      const baseAmount = isLampPost
+        ? TRUNK_FUEL
+        : this.fireFuel <= 0
+          ? REKINDLE_EMBER_FUEL
+          : EMBER_FUEL;
       this.addFuelToCampfire(baseAmount, this.editorCampfire.x, this.editorCampfire.y, p.id);
       this.extinguishedTimer = 0;
       this.darknessDefeatTimer = 0;
@@ -2937,22 +3538,32 @@ export class GameEngine {
       const dy = z.y - oy;
       if (dx * dx + dy * dy <= r2) {
         if (actorPlayerId !== null) z.lastHitByPlayerId = actorPlayerId;
+        const isFullImpact = z.kind === 'normal' || z.kind === 'brute';
+        const impactScale = isFullImpact ? 1.0 : 0.35;
+        const isReducedDamage = z.kind === 'runner' || z.kind === 'tracker';
+
         if (multiplier === 2) {
-          z.hp -= 2;
+          z.hp -= isReducedDamage ? 1 : 2;
           z.hitFlash = 0.1;
         }
-        z.burnTimer = EMBER_BURN_DURATION;
-        z.burnTickTimer = z.kind === 'extinguisher' && multiplier === 1 ? 1.05 : 0.2;
-        z.burnDamage = multiplier;
-        z.repelTimer = EMBER_REPEL_DURATION * multiplier;
+        if (isReducedDamage) {
+          z.burnTimer = multiplier === 2 ? 2.0 : 1.1;
+          z.burnTickTimer = 0.9;
+          z.burnDamage = 1;
+        } else {
+          z.burnTimer = EMBER_BURN_DURATION;
+          z.burnTickTimer = z.kind === 'extinguisher' && multiplier === 1 ? 1.05 : 0.2;
+          z.burnDamage = multiplier;
+        }
+        z.repelTimer = EMBER_REPEL_DURATION * multiplier * impactScale;
         z.repelOriginX = ox;
         z.repelOriginY = oy;
         if (z.kind === 'extinguisher') {
           z.specialTimer = 0;
         }
         const dist = Math.hypot(dx, dy) || 1;
-        z.knockX = (dx / dist) * 250 * multiplier;
-        z.knockY = (dy / dist) * 250 * multiplier;
+        z.knockX = (dx / dist) * 250 * multiplier * impactScale;
+        z.knockY = (dy / dist) * 250 * multiplier * impactScale;
       }
     }
   }
@@ -3476,7 +4087,15 @@ export class GameEngine {
         const dy = b.y - obs.y;
         if (dx * dx + dy * dy <= hitR * hitR) {
           hitSolid = true;
-          this.spawnHitSparks(b.x, b.y, isFlare ? '#ff9d24' : obs.kind === 'rock' ? '#b0bac9' : '#855836');
+          this.spawnHitSparks(
+            b.x,
+            b.y,
+            isFlare
+              ? '#ff9d24'
+              : obs.kind === 'rock' || obs.kind === 'tombstone'
+                ? '#b0bac9'
+                : '#855836'
+          );
           break;
         }
       }
@@ -3787,7 +4406,7 @@ export class GameEngine {
       }
 
       for (const obs of this.obstacles) {
-        if (obs.kind !== 'pine' && obs.kind !== 'rock') continue;
+        if (obs.kind !== 'pine' && obs.kind !== 'rock' && obs.kind !== 'tombstone') continue;
         const dx = d.x - obs.x;
         const dy = d.y - obs.y;
         const minD = obs.radius + 7;
@@ -4036,8 +4655,18 @@ export class GameEngine {
     if (!player.alive || player.carriedTrunks > 0 || player.carryingPlayerId !== null) return false;
     if (drop.ignorePlayerId === player.id && (drop.ignoreTimer ?? 0) > 0) return false;
 
+    if (player.secondaryWeapon === 'chainsaw' && player.chainsawOverheatTimer <= 0) {
+      this.spawnFloatingText(player.x, player.y - 34, 'MOTOSSERRA EM USO!', '#ff6b4a');
+      soundEngine.playReloadReady();
+      return false;
+    }
+
     const oldWeapon = player.secondaryWeapon;
+    const slotToReplace = player.activeWeaponSlot >= 2 ? player.activeWeaponSlot : 2;
     player.secondaryWeapon = drop.weaponId;
+    player.slots[slotToReplace] = drop.weaponId;
+    player.activeWeaponSlot = slotToReplace;
+    player.activeSecondaryIndex = slotToReplace - 2;
     if (oldWeapon) {
       const oldDef = getWeaponDefinition(oldWeapon);
       this.groundWeapons.push({
@@ -4051,6 +4680,7 @@ export class GameEngine {
         ignoreTimer: WEAPON_DROP_RECOLLECT_DELAY_SECONDS,
       });
     }
+    this.pushHud(true);
     return true;
   }
 
@@ -4179,7 +4809,7 @@ export class GameEngine {
     const maxDist = maxDistDesignPx * ARENA_RENDER_SCALE;
 
     for (const obs of this.obstacles) {
-      if (obs.kind !== 'pine' && obs.kind !== 'rock') continue;
+      if (obs.kind !== 'pine' && obs.kind !== 'rock' && obs.kind !== 'tombstone') continue;
       const dx = obs.x - z.x;
       const dy = obs.y - z.y;
       const forwardDot = dx * nx + dy * ny;
@@ -4557,7 +5187,210 @@ export class GameEngine {
     this.spawnTimer = 0.12;
   }
 
+  private updateGraveyardPendingSpawns(dt: number) {
+    for (let i = this.graveyardSpawns.length - 1; i >= 0; i--) {
+      const gs = this.graveyardSpawns[i];
+      gs.timer -= dt;
+      if (gs.timer <= 0) {
+        this.zombies.push(this.createPreparedZombie(gs.kind, gs.x, gs.y, true, 0));
+        for (let p = 0; p < 5; p++) {
+          this.particles.push({
+            x: gs.x + (Math.random() - 0.5) * 14,
+            y: gs.y - 2,
+            z: 2,
+            vx: (Math.random() - 0.5) * 65,
+            vy: (Math.random() - 0.5) * 45,
+            vz: 42 + Math.random() * 35,
+            color: '#4d3e35',
+            size: 3,
+            life: 0.4,
+            maxLife: 0.4,
+            kind: 'wood',
+          });
+        }
+        this.graveyardSpawns.splice(i, 1);
+      }
+    }
+  }
+
+  private startCustomHorde() {
+    this.customHordeNumber += 1;
+    const rules = this.activeSandboxRules;
+    const hourIndex = rules.endlessSurvival
+      ? Math.min(8, (this.customHordeNumber - 1) * 2)
+      : this.getCurrentHourIndex();
+
+    const queue: EnemyKind[] = [];
+    const autoKinds: EnemyKind[] = [];
+    let hasAnyFixedCount = false;
+
+    for (const def of ZOMBIE_LIST) {
+      const zRule = rules.zombieRules[def.id];
+      if (!zRule || !zRule.enabled) continue;
+      const available =
+        zRule.startHorde !== null
+          ? this.customHordeNumber >= zRule.startHorde
+          : def.availableFromHour <= hourIndex;
+      if (!available) continue;
+
+      if (zRule.countPerHorde !== null) {
+        hasAnyFixedCount = true;
+        for (let i = 0; i < zRule.countPerHorde; i++) {
+          queue.push(def.id);
+        }
+      } else {
+        autoKinds.push(def.id);
+      }
+    }
+
+    if (autoKinds.length > 0) {
+      const baseAuto = Math.min(
+        20,
+        (hasAnyFixedCount ? 2 : 4) + this.completedHordes * 2 + (this.activePlayerCount - 1) * 2
+      );
+      for (let i = 0; i < baseAuto; i++) {
+        queue.push(pickSpawnerZombieKind(autoKinds, this.matchRng));
+      }
+    }
+
+    for (let i = queue.length - 1; i > 0; i--) {
+      const j = Math.floor(this.matchRng() * (i + 1));
+      const tmp = queue[i];
+      queue[i] = queue[j];
+      queue[j] = tmp;
+    }
+
+    this.customSpawnQueue = queue;
+    this.spawnTimer = 0.12;
+  }
+
+  private pickEdgeSpawnCoords(): { sx: number; sy: number } {
+    const pad = 20;
+    const side = Math.floor(this.matchRng() * 4);
+    if (side === 0) {
+      return { sx: 64 + this.matchRng() * (this.width - 128), sy: -pad };
+    }
+    if (side === 1) {
+      return { sx: 64 + this.matchRng() * (this.width - 128), sy: this.height + pad };
+    }
+    if (side === 2) {
+      return { sx: -pad, sy: 64 + this.matchRng() * (this.height - 128) };
+    }
+    return { sx: this.width + pad, sy: 64 + this.matchRng() * (this.height - 128) };
+  }
+
+  private spawnCustomQueuedZombie(kind: EnemyKind, progress: number) {
+    const matchingGraves = this.graves.filter(
+      (g) => !g.allowedKinds || g.allowedKinds.length === 0 || g.allowedKinds.includes(kind)
+    );
+    const matchingNodes = this.editorZombieSpawns.filter(
+      (n) => !n.allowedKinds || n.allowedKinds.length === 0 || n.allowedKinds.includes(kind)
+    );
+
+    const sources: Array<'grave' | 'node' | 'edge'> = [];
+    if (matchingGraves.length > 0) sources.push('grave');
+    if (matchingNodes.length > 0) sources.push('node');
+    if (this.activeSandboxRules.spawnFromEdges) sources.push('edge');
+
+    // If filters excluded everything, fall back to any available spawn point on the map
+    if (sources.length === 0) {
+      if (this.graves.length > 0) sources.push('grave');
+      if (this.editorZombieSpawns.length > 0) sources.push('node');
+    }
+    if (sources.length === 0) return;
+
+    const chosenSource = sources[Math.floor(this.matchRng() * sources.length)];
+    if (chosenSource === 'grave') {
+      const pool = matchingGraves.length > 0 ? matchingGraves : this.graves;
+      const g = pool[Math.floor(this.matchRng() * pool.length)];
+      if (g) {
+        g.shakeTimer = 1.0;
+        this.graveyardSpawns.push({
+          x: g.x,
+          y: Math.min(this.height - 44, g.y + 22),
+          timer: 1.0,
+          kind,
+        });
+      }
+      return;
+    }
+
+    if (chosenSource === 'node') {
+      const pool = matchingNodes.length > 0 ? matchingNodes : this.editorZombieSpawns;
+      const node = pool[this.activeZombieSpawnIndex++ % pool.length];
+      const sx = node.x + (this.matchRng() - 0.5) * 24;
+      const sy = node.y + (this.matchRng() - 0.5) * 24;
+      this.zombies.push(
+        this.createPreparedZombie(kind, sx, sy, this.fireFuel <= 0, progress)
+      );
+      return;
+    }
+
+    const { sx, sy } = this.pickEdgeSpawnCoords();
+    this.zombies.push(this.createPreparedZombie(kind, sx, sy, false, progress));
+  }
+
+  private updateCustomSpawner(dt: number) {
+    this.updateGraveyardPendingSpawns(dt);
+
+    const progress = this.activeSandboxRules.endlessSurvival
+      ? Math.min(1, this.roundElapsed / 600)
+      : Math.max(0, Math.min(1, this.roundElapsed / this.roundDurationSeconds));
+
+    if (this.hordeGapTimer > 0) {
+      this.hordeGapTimer = Math.max(0, this.hordeGapTimer - dt);
+      if (this.hordeGapTimer === 0) {
+        this.startCustomHorde();
+        this.pushHud(true);
+      }
+      return;
+    }
+
+    const maxCap =
+      this.activeSandboxRules.maxConcurrentZombies ?? 20 + (this.activePlayerCount - 1) * 3;
+    if (this.customSpawnQueue.length > 0) {
+      this.spawnTimer -= dt;
+      if (
+        this.spawnTimer <= 0 &&
+        this.zombies.length + this.graveyardSpawns.length < maxCap
+      ) {
+        const nextKind = this.customSpawnQueue.shift()!;
+        this.spawnCustomQueuedZombie(nextKind, progress);
+        this.spawnTimer = 0.25 + this.matchRng() * 0.35;
+      }
+      return;
+    }
+
+    if (this.zombies.length === 0 && this.graveyardSpawns.length === 0) {
+      this.completedHordes += 1;
+      this.hordeGapTimer = Math.max(1, this.activeSandboxRules.hordeIntervalSeconds);
+      this.pushHud(true);
+    }
+  }
+
   private updateSpawner(dt: number) {
+    if (this.activeMatchMode === 'graveyard') {
+      this.updateGraveyardPendingSpawns(dt);
+
+      if (this.hordeGapTimer > 0) {
+        this.hordeGapTimer = Math.max(0, this.hordeGapTimer - dt);
+        if (this.hordeGapTimer === 0) {
+          this.startGraveyardHorde();
+          this.pushHud(true);
+        }
+      } else if (this.zombies.length === 0 && this.graveyardSpawns.length === 0) {
+        this.completedHordes += 1;
+        this.hordeGapTimer = 3.5;
+        this.pushHud(true);
+      }
+      return;
+    }
+
+    if (this.activeMatchMode === 'custom') {
+      this.updateCustomSpawner(dt);
+      return;
+    }
+
     const progress = Math.max(0, Math.min(1, this.roundElapsed / this.roundDurationSeconds));
     const hourIndex = Math.min(8, Math.floor(progress * 9));
     const milestone = getNightMilestone(hourIndex);
@@ -4620,9 +5453,12 @@ export class GameEngine {
   }
 
   private getZombieSpeedMultiplier(): number {
-    return this.lastMatchSetup.modifiers?.includes('fast_zombies')
+    const modMult = this.lastMatchSetup.modifiers?.includes('fast_zombies')
       ? FAST_ZOMBIES_SPEED_MULTIPLIER
       : 1;
+    const sandboxMult =
+      this.activeMatchMode === 'custom' ? this.activeSandboxRules.zombieSpeedMultiplier : 1;
+    return modMult * sandboxMult;
   }
 
   private createPreparedZombie(
@@ -5428,7 +6264,11 @@ export class GameEngine {
       });
     }
 
-    if (!this.lastMatchSetup.zombieDrops) return;
+    const allowZombieDrops =
+      this.activeMatchMode === 'custom'
+        ? this.activeSandboxRules.zombieDrops
+        : this.lastMatchSetup.zombieDrops;
+    if (!allowZombieDrops) return;
 
     const ix = Math.max(44, Math.min(this.width - 44, z.x));
     const iy = Math.max(48, Math.min(this.height - 44, z.y));
@@ -5455,10 +6295,102 @@ export class GameEngine {
       return;
     }
 
-    if (!this.lastMatchSetup.itemGeneration) return;
+    if (
+      this.activeMatchMode === 'graveyard' ||
+      (this.activeMatchMode === 'custom' && this.activeSandboxRules.scenario === 'graveyard')
+    ) {
+      const canCharcoal =
+        this.activeMatchMode === 'graveyard' || this.activeSandboxRules.spawnCharcoal;
+      const canEmber =
+        this.activeMatchMode === 'graveyard' || this.activeSandboxRules.spawnEmbers;
+      const canHeart =
+        this.activeMatchMode === 'graveyard' || this.activeSandboxRules.spawnHearts;
+
+      if (z.kind === 'brute') {
+        if (canCharcoal) {
+          this.items.push({
+            id: this.nextEntityId++,
+            x: Math.max(44, ix - 8),
+            y: iy,
+            kind: 'charcoal',
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        }
+        if (canEmber && this.matchRng() < 0.25) {
+          this.items.push({
+            id: this.nextEntityId++,
+            x: Math.min(this.width - 44, ix + 10),
+            y: Math.min(this.height - 44, iy + 4),
+            kind: 'ember',
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        }
+        if (canHeart && this.matchRng() < 0.24) {
+          this.items.push({
+            id: this.nextEntityId++,
+            x: ix,
+            y: Math.min(this.height - 44, iy + 10),
+            kind: 'heart',
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        }
+        return;
+      }
+
+      const rollG = this.matchRng();
+      if (canHeart && rollG < 0.12) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: ix,
+          y: iy,
+          kind: 'heart',
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: rollItemDespawnSeconds(this.matchRng),
+        });
+      } else if (canEmber && rollG < 0.23) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: ix,
+          y: iy,
+          kind: 'ember',
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: rollItemDespawnSeconds(this.matchRng),
+        });
+      } else if (canCharcoal && rollG < 0.51) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: ix,
+          y: iy,
+          kind: 'charcoal',
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: rollItemDespawnSeconds(this.matchRng),
+        });
+      }
+      return;
+    }
+
+    const itemGenEnabled =
+      this.activeMatchMode === 'custom'
+        ? this.activeSandboxRules.itemGeneration
+        : this.lastMatchSetup.itemGeneration;
+    if (!itemGenEnabled) return;
+
+    const allowRemnants =
+      this.activeMatchMode === 'custom'
+        ? this.activeSandboxRules.spawnZombieRemnants
+        : this.lastMatchSetup.spawnZombieRemnants;
+    const allowEmbers =
+      this.activeMatchMode === 'custom'
+        ? this.activeSandboxRules.spawnEmbers
+        : this.lastMatchSetup.spawnEmbers;
+    const allowHearts =
+      this.activeMatchMode === 'custom' && this.activeSandboxRules.spawnHearts;
 
     if (z.kind === 'runner') {
-      if (this.lastMatchSetup.spawnZombieRemnants && this.matchRng() < 0.15) {
+      if (allowRemnants && this.matchRng() < 0.15) {
         this.items.push({
           id: this.nextEntityId++,
           x: ix,
@@ -5472,7 +6404,7 @@ export class GameEngine {
     }
 
     if (z.kind === 'spitter') {
-      if (this.lastMatchSetup.spawnZombieRemnants && this.matchRng() < 0.4) {
+      if (allowRemnants && this.matchRng() < 0.4) {
         this.items.push({
           id: this.nextEntityId++,
           x: ix,
@@ -5486,16 +6418,21 @@ export class GameEngine {
     }
 
     if (z.kind === 'tracker') {
-      // Curativo 10% (preparado para quando o item Curativo for adicionado)
-      if (this.matchRng() < 0.1) {
-        // Reservado para futuro drop 'bandage'
+      if (allowHearts && this.matchRng() < 0.2) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: ix,
+          y: iy,
+          kind: 'heart',
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: rollItemDespawnSeconds(this.matchRng),
+        });
       }
       return;
     }
 
     if (z.kind === 'extinguisher') {
-      // Brasa rara 5%
-      if (this.lastMatchSetup.spawnEmbers && this.matchRng() < 0.05) {
+      if (allowEmbers && this.matchRng() < 0.05) {
         this.items.push({
           id: this.nextEntityId++,
           x: ix,
@@ -5509,15 +6446,18 @@ export class GameEngine {
     }
 
     if (z.kind === 'brute') {
-      // Tronco 100% + item raro 20% (inclui chance de Espingarda como drop raro)
-      this.items.push({
-        id: this.nextEntityId++,
-        x: Math.max(44, ix - 8),
-        y: iy,
-        kind: 'trunk',
-        bobPhase: this.matchRng() * Math.PI * 2,
-        life: rollItemDespawnSeconds(this.matchRng),
-      });
+      const allowTrunks =
+        this.activeMatchMode !== 'custom' || this.activeSandboxRules.spawnTrunks;
+      if (allowTrunks) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: Math.max(44, ix - 8),
+          y: iy,
+          kind: 'trunk',
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: rollItemDespawnSeconds(this.matchRng),
+        });
+      }
       if (this.matchRng() < 0.2) {
         const canDropShotgun =
           !this.isMeleeOnlyModifierActive() &&
@@ -5531,7 +6471,7 @@ export class GameEngine {
             bobPhase: this.matchRng() * Math.PI * 2,
             life: rollItemDespawnSeconds(this.matchRng),
           });
-        } else {
+        } else if (allowEmbers) {
           this.items.push({
             id: this.nextEntityId++,
             x: Math.min(this.width - 44, ix + 10),
@@ -5546,8 +6486,17 @@ export class GameEngine {
     }
 
     const roll = this.matchRng();
-    if (roll < 0.08) {
-      if (this.lastMatchSetup.spawnEmbers) {
+    if (allowHearts && roll < 0.1) {
+      this.items.push({
+        id: this.nextEntityId++,
+        x: ix,
+        y: iy,
+        kind: 'heart',
+        bobPhase: this.matchRng() * Math.PI * 2,
+        life: rollItemDespawnSeconds(this.matchRng),
+      });
+    } else if (roll < 0.13) {
+      if (allowEmbers) {
         this.items.push({
           id: this.nextEntityId++,
           x: ix,
@@ -5557,8 +6506,8 @@ export class GameEngine {
           life: rollItemDespawnSeconds(this.matchRng),
         });
       }
-    } else if (roll < 0.36) {
-      if (this.lastMatchSetup.spawnZombieRemnants) {
+    } else if (roll < 0.41) {
+      if (allowRemnants) {
         this.items.push({
           id: this.nextEntityId++,
           x: ix,
@@ -5679,17 +6628,27 @@ export class GameEngine {
 
   private canPlayerCarryKind(p: Player, kind: DropKind): boolean {
     if (!p.alive) return false;
-    if (kind === 'branch' || kind === 'drop') return p.carriedBranches < MAX_BRANCHES;
+    if (kind === 'heart') return p.hp < p.maxHp;
+    if (kind === 'branch' || kind === 'drop' || kind === 'match') return p.carriedBranches < MAX_BRANCHES;
+    if (kind === 'charcoal') return p.carriedCharcoal < MAX_CHARCOAL;
     if (kind === 'trunk') return p.carriedTrunks < 1 && p.carryingPlayerId === null;
     return true;
   }
 
   private giveKindToPlayer(p: Player, kind: DropKind) {
     let feedbackText = '+1';
-    if (kind === 'trunk') {
+    if (kind === 'heart') {
+      p.hp = Math.min(p.maxHp, p.hp + 1);
+      soundEngine.playFireLevelUp();
+      feedbackText = '+1 VIDA';
+    } else if (kind === 'trunk') {
       p.carriedTrunks += 1;
       soundEngine.playPickup(2);
       feedbackText = `+1 (${p.carriedTrunks}/1)`;
+    } else if (kind === 'charcoal') {
+      p.carriedCharcoal = Math.min(MAX_CHARCOAL, p.carriedCharcoal + 1);
+      soundEngine.playPickup(1);
+      feedbackText = `+1 (${p.carriedCharcoal}/${MAX_CHARCOAL})`;
     } else if (kind === 'ember') {
       p.pocketEmbers += 1;
       soundEngine.playFireLevelUp();
@@ -5703,7 +6662,14 @@ export class GameEngine {
       x: p.x,
       y: p.y - 24,
       text: feedbackText,
-      color: kind === 'ember' ? '#ffae42' : '#52e07c',
+      color:
+        kind === 'heart'
+          ? '#ff5964'
+          : kind === 'ember'
+            ? '#ffae42'
+            : kind === 'charcoal'
+              ? '#9ca3af'
+              : '#52e07c',
       life: 0.9,
       maxLife: 0.9,
       icon: kind,
@@ -5715,9 +6681,15 @@ export class GameEngine {
     if (p.carriedTrunks > 0) {
       p.carriedTrunks -= 1;
       dropKind = 'trunk';
+    } else if (p.carriedCharcoal > 0) {
+      p.carriedCharcoal -= 1;
+      dropKind = 'charcoal';
     } else if (p.carriedBranches > 0) {
       p.carriedBranches -= 1;
-      dropKind = 'branch';
+      const isGraveyardScenario =
+        this.activeMatchMode === 'graveyard' ||
+        (this.activeMatchMode === 'custom' && this.activeSandboxRules.scenario === 'graveyard');
+      dropKind = isGraveyardScenario ? 'match' : 'branch';
     } else if (p.pocketEmbers > 0) {
       p.pocketEmbers -= 1;
       dropKind = 'ember';
@@ -5776,7 +6748,71 @@ export class GameEngine {
   }
 
   private updateItems(dt: number) {
-    if (this.lastMatchSetup.itemGeneration) {
+    if (this.activeMatchMode === 'graveyard') {
+      this.branchSpawnTimer -= dt;
+      const groundKindling = this.items.filter(
+        (i) => i.kind === 'match' || i.kind === 'charcoal'
+      ).length;
+      if (this.branchSpawnTimer <= 0 && groundKindling < MAX_GROUND_BRANCHES) {
+        this.branchSpawnTimer = 8.0;
+        this.spawnRandomItem(this.matchRng() < 0.35 ? 'charcoal' : 'match');
+      }
+
+      this.rareEmberTimer -= dt;
+      if (this.rareEmberTimer <= 0) {
+        this.rareEmberTimer = 32.0;
+        const hasEmberOnGround = this.items.some((i) => i.kind === 'ember');
+        if (!hasEmberOnGround) {
+          this.spawnRandomItem('ember');
+        }
+      }
+    } else if (this.activeMatchMode === 'custom') {
+      const r = this.activeSandboxRules;
+      if (r.itemGeneration) {
+        const fuelPool: DropKind[] = [];
+        if (r.spawnBranches) fuelPool.push('branch');
+        if (r.spawnMatches) fuelPool.push('match');
+        if (r.spawnCharcoal) fuelPool.push('charcoal');
+        if (fuelPool.length > 0) {
+          this.branchSpawnTimer -= dt;
+          const groundFuelCount = this.items.filter(
+            (i) => i.kind === 'branch' || i.kind === 'match' || i.kind === 'charcoal'
+          ).length;
+          if (this.branchSpawnTimer <= 0 && groundFuelCount < MAX_GROUND_BRANCHES) {
+            this.branchSpawnTimer = r.scenario === 'graveyard' ? 8.0 : BRANCH_SPAWN_INTERVAL;
+            this.spawnRandomItem(fuelPool[Math.floor(this.matchRng() * fuelPool.length)]);
+          }
+        }
+
+        if (r.spawnEmbers) {
+          this.rareEmberTimer -= dt;
+          if (this.rareEmberTimer <= 0) {
+            this.rareEmberTimer = r.scenario === 'graveyard' ? 32.0 : RARE_EMBER_SPAWN_INTERVAL;
+            const hasEmberOnGround = this.items.some((i) => i.kind === 'ember');
+            if (!hasEmberOnGround) {
+              this.spawnRandomItem('ember');
+            }
+          }
+        }
+
+        if (r.spawnTrunks || r.spawnHearts) {
+          this.customExtraItemTimer -= dt;
+          if (this.customExtraItemTimer <= 0) {
+            this.customExtraItemTimer = 26.0;
+            const extraPool: DropKind[] = [];
+            if (r.spawnTrunks && this.items.filter((i) => i.kind === 'trunk').length < 2) {
+              extraPool.push('trunk');
+            }
+            if (r.spawnHearts && this.items.filter((i) => i.kind === 'heart').length < 2) {
+              extraPool.push('heart');
+            }
+            if (extraPool.length > 0) {
+              this.spawnRandomItem(extraPool[Math.floor(this.matchRng() * extraPool.length)]);
+            }
+          }
+        }
+      }
+    } else if (this.lastMatchSetup.itemGeneration) {
       if (this.lastMatchSetup.spawnBranches) {
         this.branchSpawnTimer -= dt;
         const groundBranches = this.items.filter((i) => i.kind === 'branch').length;
@@ -5796,8 +6832,6 @@ export class GameEngine {
           }
         }
       }
-
-
     }
 
     const remaining: DropItem[] = [];
@@ -5957,11 +6991,13 @@ export class GameEngine {
         vy: (Math.random() - 0.5) * 60,
         vz: 48 + Math.random() * 40,
         color:
-          item.kind === 'ember'
-            ? '#ff9d2e'
-            : item.kind === 'drop'
-              ? '#96cc78'
-              : '#ffd269',
+          item.kind === 'heart'
+            ? '#ff6b78'
+            : item.kind === 'ember'
+              ? '#ff9d2e'
+              : item.kind === 'drop'
+                ? '#96cc78'
+                : '#ffd269',
         size: 2,
         life: 0.35,
         maxLife: 0.35,
@@ -6034,24 +7070,30 @@ export class GameEngine {
         continue;
       }
 
-      if (p.carriedTrunks <= 0 && p.carriedBranches <= 0) {
+      if (p.carriedTrunks <= 0 && p.carriedBranches <= 0 && p.carriedCharcoal <= 0) {
         p.feedFrames = 0;
         continue;
       }
 
       p.feedFrames += dt * 60;
-      while (p.feedFrames >= FEED_FRAMES_PER_ITEM && (p.carriedTrunks > 0 || p.carriedBranches > 0)) {
+      while (
+        p.feedFrames >= FEED_FRAMES_PER_ITEM &&
+        (p.carriedTrunks > 0 || p.carriedBranches > 0 || p.carriedCharcoal > 0)
+      ) {
         p.feedFrames -= FEED_FRAMES_PER_ITEM;
         if (p.carriedTrunks > 0) {
           p.carriedTrunks -= 1;
           this.addFuelToCampfire(TRUNK_FUEL, cx, cy, p.id);
+        } else if (p.carriedCharcoal > 0) {
+          p.carriedCharcoal -= 1;
+          this.addFuelToCampfire(CHARCOAL_FUEL, cx, cy, p.id);
         } else if (p.carriedBranches > 0) {
           p.carriedBranches -= 1;
           this.addFuelToCampfire(BRANCH_FUEL, cx, cy, p.id);
         }
       }
 
-      if (p.carriedTrunks <= 0 && p.carriedBranches <= 0) {
+      if (p.carriedTrunks <= 0 && p.carriedBranches <= 0 && p.carriedCharcoal <= 0) {
         p.feedFrames = 0;
       }
     }
@@ -6364,18 +7406,34 @@ export class GameEngine {
     type DrawEntry = { y: number; draw: () => void };
     const drawList: DrawEntry[] = [];
 
+    const useLampPost =
+      this.status === 'EDITOR'
+        ? this.editorLightSourceKind === 'lamp_post'
+        : this.activeMatchMode === 'graveyard' ||
+          (this.activeMatchMode === 'custom' && this.activeSandboxRules.lightSourceKind === 'lamp_post');
+
     drawList.push({
       y: cy,
       draw: () =>
-        drawCampfire(
-          ctx,
-          cx,
-          cy,
-          this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.visualFireFuel,
-          this.time,
-          isBlueFlame,
-          this.fireBounceTimer
-        ),
+        useLampPost
+          ? drawLampPost(
+              ctx,
+              cx,
+              cy,
+              this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.visualFireFuel,
+              this.time,
+              isBlueFlame,
+              this.fireBounceTimer
+            )
+          : drawCampfire(
+              ctx,
+              cx,
+              cy,
+              this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.visualFireFuel,
+              this.time,
+              isBlueFlame,
+              this.fireBounceTimer
+            ),
     });
 
     const woodpilesToDraw =
@@ -6392,7 +7450,26 @@ export class GameEngine {
     for (const obs of this.obstacles) {
       drawList.push({
         y: obs.y,
-        draw: () => drawObstacle(ctx, obs),
+        draw: () => {
+          drawObstacle(ctx, obs);
+          if (this.status === 'EDITOR' && obs.kind === 'tombstone' && obs.isGraveSpawner) {
+            ctx.save();
+            ctx.strokeStyle = '#6fe388';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(Math.round(obs.x), Math.round(obs.y + 4), 19, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.font = 'bold 9px "Press Start 2P", monospace';
+            ctx.fillStyle = '#6fe388';
+            ctx.textAlign = 'center';
+            const tag =
+              obs.allowedKinds && obs.allowedKinds.length > 0
+                ? `Z(${obs.allowedKinds.length})`
+                : 'Z';
+            ctx.fillText(tag, Math.round(obs.x), Math.round(obs.y) - 20);
+            ctx.restore();
+          }
+        },
       });
     }
 
@@ -6627,7 +7704,7 @@ export class GameEngine {
             activeHasItems = true;
           }
         } else if (
-          (p.carriedTrunks > 0 || p.carriedBranches > 0) &&
+          (p.carriedTrunks > 0 || p.carriedBranches > 0 || p.carriedCharcoal > 0) &&
           p.feedFrames > activeFeedProgress * FEED_FRAMES_PER_ITEM
         ) {
           activeFeedProgress = p.feedFrames / FEED_FRAMES_PER_ITEM;
@@ -6717,6 +7794,8 @@ export class GameEngine {
     ctx.globalAlpha = 0.86;
     if (tool === 'campfire') {
       drawCampfire(ctx, mx, my, MAX_FIRE_FUEL, this.time, false);
+    } else if (tool === 'lamp_post') {
+      drawLampPost(ctx, mx, my, MAX_FIRE_FUEL, this.time, false);
     } else if (tool === 'woodpile') {
       drawWoodpile(ctx, mx, my, 36);
     } else if (tool === 'player') {
@@ -6741,6 +7820,19 @@ export class GameEngine {
       const spawnTag =
         this.activeEditorSpawnKinds.length > 0 ? `Z(${this.activeEditorSpawnKinds.length})` : 'Z';
       ctx.fillText(spawnTag, mx, my - 16);
+    } else if (tool === 'grave_spawn') {
+      drawObstacle(ctx, { x: mx, y: my, radius: 15, kind: 'tombstone', variant: 0 });
+      ctx.strokeStyle = '#6fe388';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(mx, my + 4, 19, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.font = 'bold 10px "Press Start 2P", monospace';
+      ctx.fillStyle = '#6fe388';
+      ctx.textAlign = 'center';
+      const spawnTag =
+        this.activeEditorSpawnKinds.length > 0 ? `Z(${this.activeEditorSpawnKinds.length})` : 'Z';
+      ctx.fillText(spawnTag, mx, my - 20);
     } else if (tool === 'gnawer' || tool === 'zombie_unit') {
       const previewKind = tool === 'gnawer' ? 'gnawer' : this.activeEditorZombieKind;
       drawZombie(
@@ -6774,10 +7866,32 @@ export class GameEngine {
         },
         this.time
       );
-    } else if (tool === 'pine' || tool === 'rock' || tool === 'stump' || tool === 'bush') {
-      const r = tool === 'pine' ? 18 : tool === 'rock' ? 14 : tool === 'bush' ? 12 : 10;
+    } else if (
+      tool === 'pine' ||
+      tool === 'rock' ||
+      tool === 'stump' ||
+      tool === 'bush' ||
+      tool === 'tombstone'
+    ) {
+      const r =
+        tool === 'pine'
+          ? 18
+          : tool === 'tombstone'
+            ? 15
+            : tool === 'rock'
+              ? 14
+              : tool === 'bush'
+                ? 12
+                : 10;
       drawObstacle(ctx, { x: mx, y: my, radius: r, kind: tool, variant: 0 });
-    } else if (tool === 'branch' || tool === 'trunk' || tool === 'ember') {
+    } else if (
+      tool === 'branch' ||
+      tool === 'trunk' ||
+      tool === 'ember' ||
+      tool === 'match' ||
+      tool === 'charcoal' ||
+      tool === 'heart'
+    ) {
       drawDropItem(
         ctx,
         { id: 0, x: mx, y: my, kind: tool, bobPhase: 0, life: 99 },

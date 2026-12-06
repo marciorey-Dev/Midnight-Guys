@@ -220,6 +220,358 @@ export function buildGroundCanvas(
 }
 
 /**
+ * Miniature-style ground canvas for Level Selection screen with larger pixels and dense vegetation.
+ */
+export function buildLevelSelectGroundCanvas(
+  width: number,
+  height: number,
+  obstacles: Obstacle[],
+  seed = 999,
+  campfireX = Math.floor(width / 2),
+  campfireY = Math.floor(height / 2)
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+
+  const blockSize = 6; // Larger pixels for "mini" retro diorama style
+  const rcx = Math.round(campfireX);
+  const rcy = Math.round(campfireY);
+
+  const colors = [
+    '#132215', // Deep forest moss 1
+    '#19301c', // Deep forest moss 2
+    '#223d24', // Foliage green
+    '#2c4f30', // Bright moss
+    '#365e3b', // Highlight green
+    '#312218', // Rich soil dark
+    '#422e20', // Soil mid
+    '#251b14', // Ash dark
+  ];
+
+  for (let y = 0; y < height; y += blockSize) {
+    const dy = (y - rcy) * 1.1;
+    for (let x = 0; x < width; x += blockSize) {
+      const dx = x - rcx;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const n = hash2d(x / blockSize, y / blockSize, seed);
+      const n2 = hash2d((x / blockSize) + 13, (y / blockSize) + 19, seed + 42);
+
+      let colIdx = 2;
+      if (dist < 70) {
+        colIdx = n > 0.5 ? 6 : 5;
+      } else if (dist < 140) {
+        colIdx = n > 0.6 ? 3 : 2;
+      } else {
+        if (n2 > 0.75) colIdx = 4;
+        else if (n > 0.5) colIdx = 2;
+        else if (n > 0.2) colIdx = 1;
+        else colIdx = 0;
+      }
+
+      ctx.fillStyle = colors[colIdx];
+      ctx.fillRect(x, y, blockSize, blockSize);
+    }
+  }
+
+  // Baked AO shadows under obstacles
+  for (const obs of obstacles) {
+    const ox = Math.round(obs.x);
+    const oy = Math.round(obs.y);
+    const r = Math.round(obs.radius + 8);
+    ctx.fillStyle = 'rgba(2, 5, 4, 0.45)';
+    ctx.fillRect(ox - r, oy - Math.floor(r * 0.45), r * 2, Math.floor(r * 0.95));
+  }
+
+  // Dense miniature vegetation (larger grass tufts, ferns, flowers, twigs)
+  for (let y = 12; y < height - 12; y += 8) {
+    for (let x = 12; x < width - 12; x += 8) {
+      const dx = x - rcx;
+      const dy = (y - rcy) * 1.1;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const n = hash2d(x >> 3, y >> 3, seed + 109);
+
+      if (dist > 50 && n > 0.42) {
+        ctx.fillStyle = n > 0.75 ? '#539449' : '#2b5431';
+        ctx.fillRect(x, y - 4, 4, 6);
+        ctx.fillStyle = '#68b85c';
+        ctx.fillRect(x + 1, y - 7, 2, 4);
+
+        if (n > 0.8) {
+          ctx.fillStyle = n > 0.92 ? '#ffcf70' : '#e65c3b';
+          ctx.fillRect(x + 2, y - 8, 2, 2);
+        }
+      } else if (dist > 80 && n > 0.22 && n < 0.36) {
+        ctx.fillStyle = '#63442c';
+        ctx.fillRect(x, y, 6, 2);
+        ctx.fillStyle = '#3b2618';
+        ctx.fillRect(x, y + 1, 6, 1);
+      }
+    }
+  }
+
+  return canvas;
+}
+
+/**
+ * Spooky cemetery ground canvas with stone paths, plaza around the central lamp post, and grave plots.
+ */
+export function buildGraveyardGroundCanvas(
+  width: number,
+  height: number,
+  obstacles: Obstacle[],
+  lampX = Math.floor(width / 2),
+  lampY = Math.floor(height / 2)
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+
+  const imgData = ctx.createImageData(width, height);
+  const buf = new Uint32Array(imgData.data.buffer);
+
+  const cGrass1 = hexToAbgr('#111815');
+  const cGrass2 = hexToAbgr('#151e19');
+  const cGrass3 = hexToAbgr('#19241e');
+  const cMoss = hexToAbgr('#1f2d23');
+  const cPath1 = hexToAbgr('#22262e');
+  const cPath2 = hexToAbgr('#2b303a');
+  const cPath3 = hexToAbgr('#1c2026');
+
+  for (let y = 0; y < height; y += 2) {
+    const row0 = y * width;
+    const row1 = y + 1 < height ? (y + 1) * width : row0;
+    for (let x = 0; x < width; x += 2) {
+      const dx = x - lampX;
+      const dy = (y - lampY) * 1.1;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const n = hash2d(x >> 1, y >> 1, 777);
+      const n2 = hash2d((x >> 2) + 19, (y >> 2) + 29, 777);
+
+      let col = cGrass2;
+      const onCrossWalk = Math.abs(x - lampX) < 34 || Math.abs(y - lampY) < 28;
+      if (dist < 68 || onCrossWalk) {
+        if (n > 0.72) col = cPath2;
+        else if (n > 0.35) col = cPath1;
+        else col = cPath3;
+      } else {
+        if (n2 > 0.8 && n > 0.5) col = cMoss;
+        else if (n > 0.65) col = cGrass3;
+        else if (n > 0.25) col = cGrass2;
+        else col = cGrass1;
+      }
+
+      buf[row0 + x] = col;
+      if (x + 1 < width) buf[row0 + x + 1] = col;
+      if (y + 1 < height) {
+        buf[row1 + x] = col;
+        if (x + 1 < width) buf[row1 + x + 1] = col;
+      }
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  // Subtle stone plaza border and fallen leaves/pebbles
+  for (let y = 8; y < height - 8; y += 6) {
+    for (let x = 8; x < width - 8; x += 6) {
+      const n = hash2d(x >> 2, y >> 2, 888);
+      if (n > 0.94) {
+        ctx.fillStyle = '#2a3a2c';
+        ctx.fillRect(x, y, 2, 3);
+      } else if (n < 0.025) {
+        ctx.fillStyle = '#3a404d';
+        ctx.fillRect(x, y, 3, 2);
+      }
+    }
+  }
+
+  // Earthen grave mounds and stone borders under each tombstone
+  for (const obs of obstacles) {
+    if (obs.kind !== 'tombstone') continue;
+    const ox = Math.round(obs.x);
+    const oy = Math.round(obs.y);
+    // Stone grave border + dirt plot extending slightly below headstone
+    ctx.fillStyle = '#1b1f26';
+    ctx.fillRect(ox - 13, oy - 4, 26, 20);
+    ctx.fillStyle = '#2d2520';
+    ctx.fillRect(ox - 10, oy - 1, 20, 14);
+    ctx.fillStyle = '#3c312a';
+    ctx.fillRect(ox - 8, oy + 1, 16, 10);
+    ctx.fillStyle = '#241d18';
+    ctx.fillRect(ox - 6, oy + 4, 12, 5);
+  }
+
+  return canvas;
+}
+
+export function buildWorldMapGroundCanvas(
+  width: number,
+  height: number,
+  obstacles: Obstacle[],
+  cemeteryPos: { x: number; y: number },
+  campfirePos: { x: number; y: number },
+  cityPos: { x: number; y: number }
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  const imgData = ctx.createImageData(width, height);
+  const buf = new Uint32Array(imgData.data.buffer);
+
+  const cForest1 = hexToAbgr('#0b140d');
+  const cForest2 = hexToAbgr('#111f14');
+  const cForest3 = hexToAbgr('#182a1a');
+  const cMoss = hexToAbgr('#203821');
+
+  const cTrail1 = hexToAbgr('#2b241d');
+  const cTrail2 = hexToAbgr('#382e25');
+  const cTrailEdge = hexToAbgr('#21261b');
+
+  const cCampDirt1 = hexToAbgr('#332820');
+  const cCampDirt2 = hexToAbgr('#423327');
+  const cAsh = hexToAbgr('#221f22');
+
+  const cGraveStone1 = hexToAbgr('#2b303a');
+  const cGraveStone2 = hexToAbgr('#363c4a');
+  const cGraveGrass = hexToAbgr('#17261c');
+
+  const cAsphalt1 = hexToAbgr('#1e222b');
+  const cAsphalt2 = hexToAbgr('#252a36');
+  const cAsphaltCrack = hexToAbgr('#14171f');
+  const cSidewalk1 = hexToAbgr('#4a505e');
+  const cSidewalk2 = hexToAbgr('#3c414d');
+
+  const distSeg = (px: number, py: number, ax: number, ay: number, bx: number, by: number) => {
+    const abx = bx - ax;
+    const aby = by - ay;
+    const lenSq = abx * abx + aby * aby;
+    const t = lenSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq)) : 0;
+    const dx = px - (ax + abx * t);
+    const dy = py - (ay + aby * t);
+    return Math.hypot(dx, dy);
+  };
+
+  const fork = {
+    x: (cemeteryPos.x + campfirePos.x) * 0.5 - 8,
+    y: (cemeteryPos.y + (campfirePos.y + cityPos.y) * 0.5) * 0.5,
+  };
+
+  for (let y = 0; y < height; y += 2) {
+    const row0 = y * width;
+    const row1 = (y + 1) * width;
+    for (let x = 0; x < width; x += 2) {
+      const n = hash2d(x >> 1, y >> 1, 901);
+      const nMacro = hash2d((x >> 3) + 17, (y >> 3) + 41, 902);
+      const wobble = Math.sin(x * 0.045 + y * 0.035) * 4.5 + Math.cos(x * 0.025 - y * 0.05) * 3.5;
+
+      // Distance to winding trails connecting the 3 nodes
+      const dTrail =
+        Math.min(
+          distSeg(x, y, cemeteryPos.x + 28, cemeteryPos.y, fork.x, fork.y),
+          distSeg(x, y, fork.x, fork.y, campfirePos.x - 16, campfirePos.y + 8),
+          distSeg(x, y, fork.x, fork.y, cityPos.x - 28, cityPos.y - 6)
+        ) +
+        wobble * 0.38;
+
+      const dCem = Math.hypot(x - cemeteryPos.x, (y - cemeteryPos.y) * 1.15);
+      const dCamp = Math.hypot(x - campfirePos.x, (y - campfirePos.y) * 1.18);
+      const dCityX = Math.abs(x - cityPos.x);
+      const dCityY = Math.abs(y - cityPos.y);
+      const dCity = Math.hypot(x - cityPos.x, (y - cityPos.y) * 1.1);
+
+      let col = cForest2;
+
+      if (dCity < 58) {
+        // Ruined city intersection: cracked asphalt cross + concrete sidewalks
+        const onRoadH = dCityY < 16 && dCityX < 54;
+        const onRoadV = dCityX < 18 && dCityY < 46;
+        const onSidewalk =
+          (dCityY < 23 && dCityX < 55) || (dCityX < 25 && dCityY < 48);
+        if (onRoadH || onRoadV) {
+          if (n > 0.88 && nMacro > 0.55) col = cAsphaltCrack;
+          else if (n > 0.45) col = cAsphalt2;
+          else col = cAsphalt1;
+        } else if (onSidewalk) {
+          col = (x + y) % 6 === 0 || n > 0.65 ? cSidewalk2 : cSidewalk1;
+        } else {
+          col = n > 0.55 ? cForest3 : cForest2;
+        }
+      } else if (dCem < 54) {
+        // Graveyard mossy yard & stone cross walkway
+        const onCross =
+          (Math.abs(x - cemeteryPos.x) < 12 && Math.abs(y - cemeteryPos.y) < 42) ||
+          (Math.abs(y - cemeteryPos.y) < 10 && Math.abs(x - cemeteryPos.x) < 44);
+        if (onCross || dCem < 20) {
+          col = n > 0.55 ? cGraveStone2 : cGraveStone1;
+        } else {
+          col = n > 0.72 && nMacro > 0.45 ? cMoss : cGraveGrass;
+        }
+      } else if (dCamp < 46) {
+        // Warm campfire clearing with trampled earth & central ash ring
+        if (dCamp < 15) {
+          col = n > 0.48 ? cAsh : cCampDirt1;
+        } else if (dCamp < 34 + wobble * 0.3) {
+          col = n > 0.55 ? cCampDirt2 : cCampDirt1;
+        } else {
+          col = n > 0.6 ? cTrailEdge : cForest3;
+        }
+      } else if (dTrail < 7.2) {
+        col = n > 0.5 ? cTrail2 : cTrail1;
+      } else if (dTrail < 10.5) {
+        col = n > 0.45 ? cTrailEdge : cForest3;
+      } else {
+        if (nMacro > 0.76 && n > 0.42) col = cMoss;
+        else if (n > 0.62) col = cForest3;
+        else if (n > 0.24) col = cForest2;
+        else col = cForest1;
+      }
+
+      buf[row0 + x] = col;
+      if (x + 1 < width) buf[row0 + x + 1] = col;
+      if (y + 1 < height) {
+        buf[row1 + x] = col;
+        if (x + 1 < width) buf[row1 + x + 1] = col;
+      }
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+
+  // Subtle forest floor leaves, grass blades, and city street dashed lines
+  ctx.fillStyle = '#c49d35';
+  for (let lx = -38; lx <= 34; lx += 12) {
+    if (Math.abs(lx) > 10) {
+      ctx.fillRect(Math.round(cityPos.x + lx), Math.round(cityPos.y - 1), 6, 2);
+    }
+  }
+  ctx.fillStyle = '#243a25';
+  for (let y = 110; y < height - 100; y += 9) {
+    for (let x = 210; x < width - 200; x += 9) {
+      const n = hash2d(x >> 2, y >> 2, 915);
+      if (n > 0.92) {
+        ctx.fillRect(x, y, 2, 3);
+      }
+    }
+  }
+
+  // Baked dark foliage shadows under dense obstacles for extra nocturnal depth
+  ctx.fillStyle = 'rgba(4, 7, 5, 0.48)';
+  for (const obs of obstacles) {
+    const r = obs.kind === 'pine' ? 14 : obs.kind === 'rock' ? 10 : 8;
+    ctx.fillRect(Math.round(obs.x - r), Math.round(obs.y - 3), r * 2, 8);
+  }
+
+  return canvas;
+}
+
+
+
+/**
  * 32x32+ Voxel Obstacles (Pine, Rock, Bush, Stump)
  */
 export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
@@ -328,6 +680,65 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
       ctx.fillStyle = '#ff8a8a';
       ctx.fillRect(x - 5, y - 14, 1, 1);
       ctx.fillRect(x + 4, y - 10, 1, 1);
+    }
+  } else if (obs.kind === 'tombstone') {
+    const isShaking = Boolean(obs.shakeTimer && obs.shakeTimer > 0);
+    const shakeX = isShaking ? Math.round(Math.sin((obs.shakeTimer ?? 0) * 65) * 4.5) : 0;
+    const shakeY = isShaking ? Math.round(Math.cos((obs.shakeTimer ?? 0) * 52) * 1.5) : 0;
+    const tx = x + shakeX;
+    const ty = y + shakeY;
+    const v = obs.variant % 4;
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    ctx.fillRect(x - 13, y - 2, 26, 9);
+
+    if (isShaking) {
+      // Eerie warning glow & trembling dirt clods before zombie spawns
+      ctx.fillStyle = 'rgba(90, 235, 165, 0.35)';
+      ctx.fillRect(x - 14, y - 2, 28, 16);
+      ctx.fillStyle = '#5c493e';
+      ctx.fillRect(x - 10 + shakeX, y + 6, 4, 3);
+      ctx.fillRect(x + 6 - shakeX, y + 8, 4, 3);
+    }
+
+    if (v === 0) {
+      // Variant 0: Classic stone cross tombstone
+      drawVoxel(ctx, tx - 9, ty - 4, 18, 8, 4, '#5a6270', '#363b45', '#788294');
+      drawVoxel(ctx, tx - 3, ty - 20, 6, 6, 16, '#828c9c', '#4f5766', '#a4b0c2', '#353b45');
+      drawVoxel(ctx, tx - 8, ty - 16, 16, 5, 5, '#8b95a6', '#565f6e', '#adb9cc');
+    } else if (v === 1) {
+      // Variant 1: Rounded arched headstone with RIP etching + small candle
+      drawVoxel(ctx, tx - 10, ty - 3, 20, 8, 3, '#525966', '#313640', '#6d7687');
+      drawVoxel(ctx, tx - 8, ty - 16, 16, 7, 13, '#7a8391', '#4b525e', '#9ba5b5', '#343942');
+      drawVoxel(ctx, tx - 5, ty - 19, 10, 5, 4, '#8891a1', '#545c69', '#aab4c4');
+      // Chiseled text lines
+      ctx.fillStyle = '#333842';
+      ctx.fillRect(tx - 4, ty - 14, 8, 2);
+      ctx.fillRect(tx - 3, ty - 10, 6, 2);
+      // Small wax candle
+      ctx.fillStyle = '#e5dcc5';
+      ctx.fillRect(x + 8, y + 1, 3, 4);
+      ctx.fillStyle = '#ffaa33';
+      ctx.fillRect(x + 9, y - 1, 2, 2);
+    } else if (v === 2) {
+      // Variant 2: Tall weathered obelisk spire
+      drawVoxel(ctx, tx - 8, ty - 3, 16, 8, 4, '#4c5461', '#2d323b', '#697282');
+      drawVoxel(ctx, tx - 5, ty - 17, 10, 6, 14, '#6d7685', '#424954', '#8e98a8', '#2a2f38');
+      drawVoxel(ctx, tx - 3, ty - 23, 6, 4, 6, '#848e9e', '#535b69', '#a6b1c2');
+      ctx.fillStyle = '#3a4a38';
+      ctx.fillRect(tx - 4, ty - 11, 3, 4);
+    } else {
+      // Variant 3: Wide mossy double-slab / cracked stone tomb
+      drawVoxel(ctx, tx - 11, ty - 4, 22, 9, 4, '#565d69', '#323740', '#707887');
+      drawVoxel(ctx, tx - 9, ty - 13, 18, 7, 10, '#727a87', '#454c57', '#929cab', '#2e333b');
+      // Crack & moss patches
+      ctx.fillStyle = '#2d323b';
+      ctx.fillRect(tx + 1, ty - 14, 2, 7);
+      ctx.fillRect(tx + 3, ty - 10, 2, 4);
+      ctx.fillStyle = '#3d613b';
+      ctx.fillRect(tx - 8, ty - 15, 5, 3);
+      ctx.fillRect(tx - 7, ty - 8, 4, 3);
     }
   } else {
     // 32x32 Detailed Tree Stump with growth rings & bark ridges
@@ -598,6 +1009,36 @@ export function drawDropItem(ctx: CanvasRenderingContext2D, item: DropItem, time
     ctx.fillRect(x - 2, y - 8 + bob, 4, 4);
     ctx.fillStyle = '#ffe373';
     ctx.fillRect(x - 4, y - 6 + bob, 2, 2);
+  } else if (item.kind === 'match') {
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(x - 5, y, 10, 3);
+    ctx.fillStyle = '#c8b68a';
+    ctx.fillRect(x - 4, y - 2 + bob, 8, 2);
+    ctx.fillStyle = '#e63946';
+    ctx.fillRect(x + 2, y - 3 + bob, 3, 3);
+  } else if (item.kind === 'charcoal') {
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(x - 6, y, 12, 5);
+    drawVoxel(ctx, x - 5, y - 4 + bob, 10, 6, 4, '#3b3f46', '#1f232a', '#525866', '#111318');
+  } else if (item.kind === 'heart') {
+    const pulse = Math.sin(time * 7 + item.bobPhase) > 0;
+    ctx.fillStyle = 'rgba(224, 83, 60, 0.28)';
+    ctx.fillRect(x - 8, y - 9 + bob, 16, 12);
+    // Dark outline
+    ctx.fillStyle = '#38090e';
+    ctx.fillRect(x - 6, y - 8 + bob, 5, 6);
+    ctx.fillRect(x + 1, y - 8 + bob, 5, 6);
+    ctx.fillRect(x - 4, y - 6 + bob, 8, 6);
+    ctx.fillRect(x - 2, y - 1 + bob, 4, 3);
+    // Heart body
+    ctx.fillStyle = pulse ? '#ff4d4d' : '#e03c3c';
+    ctx.fillRect(x - 5, y - 7 + bob, 4, 4);
+    ctx.fillRect(x + 1, y - 7 + bob, 4, 4);
+    ctx.fillRect(x - 3, y - 5 + bob, 6, 4);
+    ctx.fillRect(x - 1, y - 1 + bob, 2, 2);
+    // Highlight
+    ctx.fillStyle = '#ffb3b3';
+    ctx.fillRect(x - 4, y - 6 + bob, 2, 2);
   } else {
     // Shattered bones (skull, thorax, arms, legs sliding on ground)
     drawVoxel(ctx, x - 8, y - 3 + bob, 16, 6, 3, '#cfc8b0', '#8f8875', '#ebe4ce');
@@ -612,26 +1053,579 @@ export function drawDropItem(ctx: CanvasRenderingContext2D, item: DropItem, time
 }
 
 /**
- * 32x32 Pixel + Voxel Player Sprite
+ * Draws the lit lantern post in the cemetery arena (replaces campfire).
+ */
+export function drawLampPost(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  fuel: number,
+  time: number,
+  isBlueFlame = false,
+  bounceTimer = 0
+) {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  ctx.save();
+  const isLit = fuel > 0;
+  const fuelRatio = Math.max(0, Math.min(1, fuel / 100));
+  const bounce = bounceTimer > 0 ? Math.sin(bounceTimer * 28) * 2 : 0;
+
+  // Ground shadow & stone pedestal
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(rx - 14, ry - 4, 28, 12);
+  drawVoxel(ctx, rx - 10, ry - 4, 20, 10, 5, '#4b5260', '#2b303a', '#687182');
+  drawVoxel(ctx, rx - 7, ry - 8, 14, 8, 4, '#363c47', '#1f232b', '#4e5666');
+
+  if (isLit) {
+    const flicker = Math.sin(time * 12) * 4;
+    const glowR = 40 + fuelRatio * 44 + flicker;
+    ctx.beginPath();
+    ctx.arc(rx, ry - 26, glowR, 0, Math.PI * 2);
+    ctx.fillStyle = isBlueFlame ? 'rgba(64, 200, 255, 0.24)' : 'rgba(255, 195, 85, 0.22)';
+    ctx.fill();
+  }
+
+  // Wrought-iron post pole
+  ctx.fillStyle = '#1f242e';
+  ctx.fillRect(rx - 3, ry - 36, 6, 32);
+  ctx.fillStyle = '#384050';
+  ctx.fillRect(rx - 2, ry - 36, 2, 32);
+
+  // Lantern housing at top
+  drawVoxel(ctx, rx - 8, ry - 38 + bounce, 16, 10, 4, '#323947', '#1a1f28', '#4c566b');
+  if (isLit) {
+    const flamePulse = Math.round(Math.sin(time * 16) * 1.5);
+    const flameH = Math.max(4, Math.round(6 + fuelRatio * 5));
+    ctx.fillStyle = isBlueFlame ? '#38b6ff' : '#ff9819';
+    ctx.fillRect(rx - 5, ry - 48 + bounce, 10, 11);
+    ctx.fillStyle = isBlueFlame ? '#a6ebff' : '#ffd24c';
+    ctx.fillRect(rx - 4, ry - 40 - flameH + 3 + flamePulse + bounce, 8, flameH);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(rx - 2, ry - 44 + flamePulse + bounce, 4, 4);
+  } else {
+    ctx.fillStyle = '#252a33';
+    ctx.fillRect(rx - 5, ry - 48, 10, 11);
+    ctx.fillStyle = '#404754';
+    ctx.fillRect(rx - 2, ry - 43, 4, 4);
+  }
+
+  // Lantern iron frame bars & pointed cap
+  ctx.fillStyle = '#1d222b';
+  ctx.fillRect(rx - 6, ry - 48 + bounce, 2, 11);
+  ctx.fillRect(rx + 4, ry - 48 + bounce, 2, 11);
+  drawVoxel(ctx, rx - 9, ry - 50 + bounce, 18, 10, 4, '#374151', '#1f2937', '#6b7280');
+  drawVoxel(ctx, rx - 4, ry - 54 + bounce, 8, 6, 4, '#4b5563', '#272e3b', '#838fa1');
+  ctx.restore();
+}
+
+export function drawWorldMapGraveyard(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  time: number,
+  isHover: boolean
+) {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  ctx.save();
+
+  // Earthen grave mounds beneath the surrounding headstones
+  const plots = [
+    { dx: -32, dy: -22, v: 0 },
+    { dx: -30, dy: 20, v: 3 },
+    { dx: 0, dy: -32, v: 2 },
+    { dx: 30, dy: -20, v: 1 },
+    { dx: 32, dy: 20, v: 0 },
+    { dx: -16, dy: 28, v: 1 },
+  ];
+  for (const p of plots) {
+    const px = rx + p.dx;
+    const py = ry + p.dy;
+    ctx.fillStyle = '#1b1e24';
+    ctx.fillRect(px - 10, py - 2, 20, 12);
+    ctx.fillStyle = '#332822';
+    ctx.fillRect(px - 7, py + 1, 14, 7);
+  }
+
+  // Wrought-iron fence segments & archway piers around perimeter
+  ctx.fillStyle = '#1d222c';
+  for (let fx = -42; fx <= 42; fx += 14) {
+    if (Math.abs(fx) > 12) {
+      ctx.fillRect(rx + fx, ry - 42, 3, 10);
+      ctx.fillRect(rx + fx, ry + 34, 3, 9);
+    }
+  }
+  ctx.fillStyle = '#2d3442';
+  ctx.fillRect(rx - 42, ry - 38, 28, 2);
+  ctx.fillRect(rx + 14, ry - 38, 28, 2);
+  ctx.fillRect(rx - 42, ry + 37, 28, 2);
+  ctx.fillRect(rx + 14, ry + 37, 28, 2);
+
+  // Dead crooked voxel tree at north-west corner
+  drawVoxel(ctx, rx - 46, ry - 8, 6, 6, 16, '#4a3d34', '#2b231d', '#615145');
+  ctx.fillStyle = '#3b3029';
+  ctx.fillRect(rx - 52, ry - 20, 7, 3);
+  ctx.fillRect(rx - 40, ry - 24, 6, 3);
+
+  // Upper tombstones (behind lamp post)
+  for (const p of plots) {
+    if (p.dy < 0) {
+      drawObstacle(ctx, { kind: 'tombstone', x: rx + p.dx, y: ry + p.dy, radius: 12, variant: p.v });
+    }
+  }
+
+  // Central level-2 lit lantern post
+  drawLampPost(ctx, rx, ry - 2, 34, time, false, isHover ? 0.14 : 0);
+
+  // Foreground tombstones
+  for (const p of plots) {
+    if (p.dy >= 0) {
+      drawObstacle(ctx, { kind: 'tombstone', x: rx + p.dx, y: ry + p.dy, radius: 12, variant: p.v });
+    }
+  }
+
+  // Drifting ghostly wisps
+  for (let i = 0; i < 4; i++) {
+    const tOff = time * 1.9 + i * 1.65;
+    const wx = rx + Math.sin(tOff * 1.8) * 26;
+    const wy = ry - 6 - ((tOff * 16) % 36);
+    const alpha = Math.max(0, 1 - (ry - 6 - wy) / 36);
+    ctx.fillStyle = `rgba(115, 255, 200, ${alpha * (isHover ? 0.95 : 0.72)})`;
+    ctx.fillRect(Math.round(wx), Math.round(wy), 2, 2);
+  }
+
+  ctx.restore();
+}
+
+export function drawWorldMapCity(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  time: number,
+  isHover: boolean
+) {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  ctx.save();
+
+  // Ground contact shadows for buildings
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(rx - 52, ry - 14, 34, 10);
+  ctx.fillRect(rx - 4, ry - 16, 40, 10);
+  ctx.fillRect(rx + 18, ry + 14, 28, 10);
+
+  // Left building: Corner brick shop with red/cream striped awning & pitched roof
+  drawVoxel(ctx, rx - 50, ry - 18, 28, 14, 22, '#694338', '#422821', '#85574a', '#261511');
+  drawVoxel(ctx, rx - 52, ry - 36, 32, 16, 6, '#7a332d', '#4a1c18', '#99433b');
+  // Striped storefront awning
+  for (let ax = 0; ax < 24; ax += 4) {
+    ctx.fillStyle = (ax / 4) % 2 === 0 ? '#b83c32' : '#d6ccb8';
+    ctx.fillRect(rx - 48 + ax, ry - 20, 4, 5);
+  }
+  ctx.fillStyle = '#f2c15a';
+  ctx.fillRect(rx - 44, ry - 30, 5, 5);
+  ctx.fillRect(rx - 33, ry - 30, 5, 5);
+  // Broken wooden boards over ground door
+  ctx.fillStyle = '#5c3c22';
+  ctx.fillRect(rx - 40, ry - 12, 8, 9);
+
+  // Main ruined 3-story apartment building (top-center/right)
+  drawVoxel(ctx, rx - 4, ry - 20, 36, 16, 32, '#3a4252', '#222733', '#525d73', '#14171f');
+  // Ruined roof parapet & rubble gap
+  drawVoxel(ctx, rx - 4, ry - 52, 22, 14, 5, '#4b5569', '#2b313d', '#687691');
+  ctx.fillStyle = '#181b24';
+  ctx.fillRect(rx + 18, ry - 52, 14, 5);
+  // Apartment windows (mix of dark shattered and dimly glowing embers)
+  const winFlicker = Math.sin(time * 7) > -0.4;
+  for (let row = 0; row < 3; row++) {
+    const wy = ry - 46 + row * 10;
+    for (let col = 0; col < 3; col++) {
+      const wx = rx + 1 + col * 10;
+      const lit = (row === 1 && col === 0) || (row === 0 && col === 2 && winFlicker) || (row === 2 && col === 1);
+      ctx.fillStyle = lit ? (isHover ? '#ffe082' : '#f5b951') : '#161a22';
+      ctx.fillRect(wx, wy, 5, 6);
+    }
+  }
+
+  // Abandoned rusted sedan & traffic barricade on the avenue
+  drawVoxel(ctx, rx - 18, ry + 12, 20, 10, 5, '#475e6e', '#283640', '#638094');
+  drawVoxel(ctx, rx - 14, ry + 7, 11, 8, 4, '#587387', '#354857', '#7aa0ba');
+  ctx.fillStyle = '#12141a';
+  ctx.fillRect(rx - 16, ry + 20, 4, 3);
+  ctx.fillRect(rx - 4, ry + 20, 4, 3);
+
+  // Small concrete bunker / garage right-foreground
+  drawVoxel(ctx, rx + 20, ry + 12, 24, 12, 14, '#464e5c', '#292e38', '#5e697a');
+  ctx.fillStyle = '#c48f38';
+  ctx.fillRect(rx + 24, ry + 16, 14, 2);
+
+  // Flickering street lamp illuminating the intersection
+  drawLampPost(ctx, rx - 24, ry + 2, 28, time, false, isHover ? 0.12 : 0);
+
+  ctx.restore();
+}
+
+interface CharacterSpritePalette {
+  hairLight: string;
+  hairMid: string;
+  hairMidDark: string;
+  hairDark: string;
+  brow: string;
+  eyeIris: string;
+  skinLight: string;
+  skinMid: string;
+  skinShade: string;
+  skinOutline: string;
+  jacketLight: string;
+  jacketMid: string;
+  jacketSleeve: string;
+  jacketDark: string;
+  jacketAccent: string;
+  jacketZip: string;
+  cuff: string;
+  pantsLight: string;
+  pantsMid: string;
+  pantsDark: string;
+  shoeLight: string;
+  shoeMid: string;
+  shoeSole: string;
+  headband?: string;
+  headbandLight?: string;
+  longHair?: boolean;
+  stubble?: boolean;
+}
+
+const CHARACTER_SPRITE_PALETTES: Record<Player['colorId'], CharacterSpritePalette> = {
+  red: {
+    // JEAN — Red varsity jacket, chestnut hair + red bandana, hazel-green eyes, slate jeans
+    hairLight: '#c46a3f',
+    hairMid: '#9c4b28',
+    hairMidDark: '#7a3519',
+    hairDark: '#4f1e0c',
+    brow: '#4a1d0b',
+    eyeIris: '#266e32',
+    skinLight: '#f7ceb0',
+    skinMid: '#e8b692',
+    skinShade: '#cc9068',
+    skinOutline: '#7d3f1f',
+    jacketLight: '#f06854',
+    jacketMid: '#cf3827',
+    jacketSleeve: '#a32418',
+    jacketDark: '#59110a',
+    jacketAccent: '#f5d469',
+    jacketZip: '#e6dcc5',
+    cuff: '#632914',
+    pantsLight: '#5a6ca3',
+    pantsMid: '#414f80',
+    pantsDark: '#1c2445',
+    shoeLight: '#d4d8e0',
+    shoeMid: '#8a92a8',
+    shoeSole: '#2b303d',
+    headband: '#d62e20',
+    headbandLight: '#ff7b6b',
+  },
+  blue: {
+    // ELLEN — Cobalt hoodie jacket, long honey-auburn hair, blue eyes, navy pants & hiking boots
+    hairLight: '#f0b667',
+    hairMid: '#cf8236',
+    hairMidDark: '#a35d20',
+    hairDark: '#69340e',
+    brow: '#61300e',
+    eyeIris: '#236ed9',
+    skinLight: '#fae0c8',
+    skinMid: '#edc2a1',
+    skinShade: '#cf9874',
+    skinOutline: '#874b27',
+    jacketLight: '#63a4f7',
+    jacketMid: '#3675cf',
+    jacketSleeve: '#24539c',
+    jacketDark: '#122c59',
+    jacketAccent: '#e8edf7',
+    jacketZip: '#d6e3f5',
+    cuff: '#3d2a20',
+    pantsLight: '#495a82',
+    pantsMid: '#313f61',
+    pantsDark: '#182036',
+    shoeLight: '#9c7858',
+    shoeMid: '#6b4a30',
+    shoeSole: '#291a10',
+    longHair: true,
+  },
+  green: {
+    // STEVE — Directly modeled on Alex reference: green varsity jacket, yellow shoulder stripes, purple-blue jeans
+    hairLight: '#c46f43',
+    hairMid: '#a35029',
+    hairMidDark: '#7a3518',
+    hairDark: '#54200c',
+    brow: '#4d1e0b',
+    eyeIris: '#087d1c',
+    skinLight: '#f5ccb0',
+    skinMid: '#e6b493',
+    skinShade: '#c98e6b',
+    skinOutline: '#7d3917',
+    jacketLight: '#76bd1c',
+    jacketMid: '#599c11',
+    jacketSleeve: '#156309',
+    jacketDark: '#0b3804',
+    jacketAccent: '#f2e229',
+    jacketZip: '#c7bd8b',
+    cuff: '#8a3513',
+    pantsLight: '#766ad4',
+    pantsMid: '#574bb0',
+    pantsDark: '#1b1161',
+    shoeLight: '#c9cfb2',
+    shoeMid: '#918ab8',
+    shoeSole: '#363b42',
+  },
+  gold: {
+    // TOBI — Golden-ochre ranger jacket, dark tousled hair + stubble, amber eyes, work trousers & boots
+    hairLight: '#495169',
+    hairMid: '#2a3040',
+    hairMidDark: '#1b1f2b',
+    hairDark: '#0e1017',
+    brow: '#12151f',
+    eyeIris: '#c77a14',
+    skinLight: '#f0c09a',
+    skinMid: '#dead83',
+    skinShade: '#bf875c',
+    skinOutline: '#733d1b',
+    jacketLight: '#f2bd46',
+    jacketMid: '#cc8d1f',
+    jacketSleeve: '#996510',
+    jacketDark: '#4f3205',
+    jacketAccent: '#f5e19d',
+    jacketZip: '#5c4128',
+    cuff: '#472c18',
+    pantsLight: '#6b5740',
+    pantsMid: '#4d3d2b',
+    pantsDark: '#241b12',
+    shoeLight: '#73573d',
+    shoeMid: '#422e1f',
+    shoeSole: '#1c140e',
+    stubble: true,
+  },
+};
+
+function drawDetailedCharacterBody(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  by: number,
+  colorId: Player['colorId'],
+  facingUp: boolean,
+  lookX: number,
+  step: number,
+  bodyBob: number
+) {
+  const pal = CHARACTER_SPRITE_PALETTES[colorId] ?? CHARACTER_SPRITE_PALETTES.red;
+  const px = (dx: number, dy: number, w: number, h: number, col: string) => {
+    ctx.fillStyle = col;
+    ctx.fillRect(cx + dx, by + dy, w, h);
+  };
+
+  // Ground shadow base (like Stardew pedestal shadow)
+  ctx.fillStyle = 'rgba(20, 24, 30, 0.58)';
+  ctx.fillRect(cx - 7, by - 3, 14, 4);
+
+  const leftLegOff = step > 0.25 ? -2 : step < -0.25 ? 1 : 0;
+  const rightLegOff = step < -0.25 ? -2 : step > 0.25 ? 1 : 0;
+  const leftArmOff = step < -0.25 ? -1 : step > 0.25 ? 1 : 0;
+  const rightArmOff = step > 0.25 ? -1 : step < -0.25 ? 1 : 0;
+
+  // --- LEGS & SNEAKERS / BOOTS (rows -9 to -1) ---
+  // Inner gap shadow between thighs
+  px(-1, -9, 2, 5, pal.pantsDark);
+
+  // Left leg
+  px(-5, -9 + leftLegOff, 1, 6, pal.pantsDark);
+  px(-4, -9 + leftLegOff, 2, 6, pal.pantsMid);
+  px(-2, -9 + leftLegOff, 1, 6, pal.pantsLight);
+  // Left shoe
+  px(-5, -4 + leftLegOff, 1, 1, pal.shoeMid);
+  px(-4, -4 + leftLegOff, 2, 1, pal.shoeLight);
+  px(-2, -4 + leftLegOff, 1, 1, pal.shoeMid);
+  px(-5, -3 + leftLegOff, 4, 1, pal.shoeMid);
+  px(-4, -3 + leftLegOff, 1, 1, pal.shoeLight);
+  px(-5, -2 + leftLegOff, 4, 1, pal.shoeSole);
+
+  // Right leg
+  px(1, -9 + rightLegOff, 1, 6, pal.pantsLight);
+  px(2, -9 + rightLegOff, 2, 6, pal.pantsMid);
+  px(4, -9 + rightLegOff, 1, 6, pal.pantsDark);
+  // Right shoe
+  px(1, -4 + rightLegOff, 1, 1, pal.shoeMid);
+  px(2, -4 + rightLegOff, 2, 1, pal.shoeLight);
+  px(4, -4 + rightLegOff, 1, 1, pal.shoeMid);
+  px(1, -3 + rightLegOff, 4, 1, pal.shoeMid);
+  px(3, -3 + rightLegOff, 1, 1, pal.shoeLight);
+  px(1, -2 + rightLegOff, 4, 1, pal.shoeSole);
+
+  // --- TORSO JACKET & ARMS (rows -18 to -10) ---
+  const ty = -bodyBob;
+  // Dark jacket hem & base silhouette
+  px(-5, -18 + ty, 10, 9, pal.jacketMid);
+  px(-5, -10 + ty, 10, 1, pal.jacketDark);
+
+  // Collar / shoulders
+  px(-5, -18 + ty, 2, 1, pal.jacketDark);
+  px(3, -18 + ty, 2, 1, pal.jacketDark);
+  px(-3, -18 + ty, 6, 1, pal.jacketLight);
+
+  if (!facingUp) {
+    // Undershirt neckline + center zipper placket (alternating dark & cream notches like reference)
+    px(-2, -17 + ty, 4, 1, pal.jacketDark);
+    for (let zy = 0; zy < 6; zy++) {
+      px(0, -16 + zy + ty, 2, 1, zy % 2 === 0 ? pal.jacketZip : pal.jacketDark);
+    }
+    // Pocket & torso side shading
+    px(-5, -13 + ty, 2, 3, pal.jacketDark);
+    px(3, -13 + ty, 2, 3, pal.jacketDark);
+    px(-4, -15 + ty, 2, 2, pal.jacketLight);
+    px(2, -15 + ty, 2, 2, pal.jacketLight);
+  } else {
+    // Jacket back + subtle backpack strap / center seam
+    px(-4, -17 + ty, 8, 6, pal.jacketMid);
+    px(-3, -16 + ty, 1, 5, pal.jacketDark);
+    px(2, -16 + ty, 1, 5, pal.jacketDark);
+    px(-2, -15 + ty, 4, 4, pal.jacketLight);
+  }
+
+  // Left arm (shoulder + sleeve + forearm skin + cuff)
+  px(-7, -17 + ty + leftArmOff, 2, 2, pal.jacketLight);
+  px(-6, -17 + ty + leftArmOff, 1, 1, pal.jacketAccent); // Shoulder stripe
+  px(-8, -15 + ty + leftArmOff, 2, 3, pal.jacketSleeve);
+  px(-7, -15 + ty + leftArmOff, 1, 3, pal.jacketMid);
+  px(-6, -15 + ty + leftArmOff, 1, 3, pal.jacketDark);
+  px(-8, -12 + ty + leftArmOff, 1, 2, pal.skinMid);
+  px(-7, -12 + ty + leftArmOff, 2, 2, pal.skinLight);
+  px(-8, -10 + ty + leftArmOff, 2, 1, pal.cuff);
+  px(-6, -11 + ty + leftArmOff, 1, 1, pal.skinShade);
+
+  // Right arm (shoulder + sleeve + forearm skin + cuff)
+  px(5, -17 + ty + rightArmOff, 2, 2, pal.jacketLight);
+  px(5, -17 + ty + rightArmOff, 1, 1, pal.jacketAccent); // Shoulder stripe
+  px(6, -15 + ty + rightArmOff, 2, 3, pal.jacketSleeve);
+  px(5, -15 + ty + rightArmOff, 1, 3, pal.jacketDark);
+  px(6, -12 + ty + rightArmOff, 2, 2, pal.skinLight);
+  px(7, -12 + ty + rightArmOff, 1, 2, pal.skinMid);
+  px(6, -10 + ty + rightArmOff, 2, 1, pal.cuff);
+  px(5, -11 + ty + rightArmOff, 1, 1, pal.skinShade);
+
+  // --- HEAD: NECK, FACE, EYES, HAIR (rows -29 to -19) ---
+  // Neck & chin
+  px(-2, -19 + ty, 4, 1, pal.skinShade);
+  px(-3, -19 + ty, 1, 1, pal.skinOutline);
+  px(2, -19 + ty, 1, 1, pal.skinOutline);
+
+  // Face jaw & cheeks
+  px(-4, -21 + ty, 8, 2, pal.skinMid);
+  px(-3, -20 + ty, 6, 1, pal.skinLight);
+  px(-5, -21 + ty, 1, 1, pal.skinOutline);
+  px(4, -21 + ty, 1, 1, pal.skinOutline);
+  px(-4, -20 + ty, 1, 1, pal.skinOutline);
+  px(3, -20 + ty, 1, 1, pal.skinOutline);
+  if (pal.stubble && !facingUp) {
+    px(-3, -21 + ty, 6, 1, pal.skinShade);
+    px(-2, -20 + ty, 4, 1, pal.skinShade);
+  }
+
+  // Upper face + ears
+  px(-5, -25 + ty, 10, 4, pal.skinLight);
+  px(-6, -24 + ty, 1, 2, pal.skinMid); // Left ear
+  px(5, -24 + ty, 1, 2, pal.skinMid);  // Right ear
+  px(-5, -22 + ty, 1, 1, pal.skinOutline);
+  px(4, -22 + ty, 1, 1, pal.skinOutline);
+
+  if (!facingUp) {
+    // Nose bridge subtle shade
+    px(-1, -22 + ty, 2, 1, pal.skinMid);
+
+    // Eyes (white outer sclera + rich colored iris + dark brow above)
+    const eyeShift = Math.max(-1, Math.min(1, lookX));
+    // Left eye (2x3)
+    px(-4, -25 + ty, 2, 1, pal.brow);
+    px(-4, -24 + ty, 1, 2, eyeShift > 0 ? pal.eyeIris : '#ffffff');
+    px(-3, -24 + ty, 1, 2, eyeShift < 0 ? '#ffffff' : pal.eyeIris);
+    px(-3, -22 + ty, 1, 1, pal.skinShade);
+
+    // Right eye (2x3)
+    px(2, -25 + ty, 2, 1, pal.brow);
+    px(2, -24 + ty, 1, 2, eyeShift > 0 ? '#ffffff' : pal.eyeIris);
+    px(3, -24 + ty, 1, 2, eyeShift < 0 ? pal.eyeIris : '#ffffff');
+    px(2, -22 + ty, 1, 1, pal.skinShade);
+  }
+
+  // Sculpted Hair Crown & Bangs (rows -29 to -24)
+  px(-4, -29 + ty, 8, 1, pal.hairDark);
+  px(-2, -29 + ty, 4, 1, pal.hairMidDark);
+  px(-5, -28 + ty, 10, 1, pal.hairMid);
+  px(-3, -28 + ty, 5, 1, pal.hairLight);
+  px(-6, -27 + ty, 12, 2, pal.hairMid);
+  px(-5, -27 + ty, 5, 1, pal.hairLight);
+  px(2, -27 + ty, 3, 1, pal.hairMidDark);
+
+  // Side hair contour & wispy tuft
+  px(-7, -26 + ty, 1, 2, pal.hairDark);
+  px(-8, -26 + ty, 1, 1, pal.hairDark); // Iconic side flick tuft (Alex silhouette)
+  px(6, -26 + ty, 1, 2, pal.hairDark);
+  px(-6, -25 + ty, 12, 1, pal.hairMidDark);
+  px(-5, -25 + ty, 3, 1, pal.hairMid);
+  // Uneven bangs dipping over forehead
+  px(-2, -25 + ty, 3, 1, pal.hairMid);
+  px(4, -25 + ty, 2, 1, pal.hairMidDark);
+  px(-6, -24 + ty, 1, 1, pal.hairDark);
+  px(5, -24 + ty, 1, 1, pal.hairDark);
+
+  // Character-specific hair / headband details
+  if (pal.headband) {
+    px(-6, -26 + ty, 12, 1, pal.headband);
+    if (pal.headbandLight) px(-3, -26 + ty, 4, 1, pal.headbandLight);
+  }
+
+  if (pal.longHair) {
+    // Flowing long side hair locks framing cheeks and shoulders (Ellen)
+    px(-7, -24 + ty, 2, 6, pal.hairDark);
+    px(-6, -24 + ty, 1, 6, pal.hairMid);
+    px(5, -24 + ty, 2, 6, pal.hairDark);
+    px(5, -24 + ty, 1, 5, pal.hairMid);
+    if (facingUp) {
+      px(-5, -25 + ty, 10, 8, pal.hairMid);
+      px(-4, -24 + ty, 8, 6, pal.hairLight);
+      px(-5, -18 + ty, 10, 2, pal.hairDark);
+    }
+  } else if (facingUp) {
+    // Full back-of-head hair silhouette when facing away
+    px(-5, -25 + ty, 10, 4, pal.hairMidDark);
+    px(-4, -24 + ty, 8, 2, pal.hairMid);
+    px(-4, -21 + ty, 8, 1, pal.hairDark);
+  }
+}
+
+/**
+ * Pixel-Art Character Sprite (Stardew-inspired head/hair/eyes/torso/arms/legs)
  */
 export function drawPlayer(
   ctx: CanvasRenderingContext2D,
   player: Player,
   time: number,
   isCoop = false,
-  carriedPlayerColorId?: Player['colorId']
+  carriedPlayerColorId?: Player['colorId'],
+  showHeldEquipment = true
 ) {
   const x = Math.round(player.x);
   const y = Math.round(player.y);
   const theme = PLAYER_COLORS[player.colorId] ?? PLAYER_COLORS.red;
+  const pal = CHARACTER_SPRITE_PALETTES[player.colorId] ?? CHARACTER_SPRITE_PALETTES.red;
 
   if (player.eliminated) {
-    // Ground stain & fallen hat beside the shattered sliding bones
     ctx.fillStyle = 'rgba(72, 12, 14, 0.52)';
     ctx.fillRect(x - 10, y - 3, 20, 7);
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(x - 6, y - 1, 12, 4);
-    drawVoxel(ctx, x - 4, y - 3, 8, 5, 2, theme.hatTop, theme.hatFront, theme.hatHighlight);
+    ctx.fillStyle = pal.jacketMid;
+    ctx.fillRect(x - 5, y - 3, 10, 4);
+    ctx.fillStyle = pal.hairMid;
+    ctx.fillRect(x - 4, y - 4, 6, 3);
     return;
   }
 
@@ -641,10 +1635,17 @@ export function drawPlayer(
     }
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(x - 12, y - 3, 24, 7);
-    // Prone camper body + head
-    drawVoxel(ctx, x - 10, y - 6, 18, 7, 4, theme.top, theme.front, theme.highlight);
-    drawVoxel(ctx, x - 12, y - 8, 8, 6, 4, '#f0c497', '#bd8b61');
-    drawVoxel(ctx, x - 13, y - 9, 8, 4, 2, theme.hatTop, theme.hatFront);
+    // Prone character (shoes/legs -> jacket -> head with hair)
+    ctx.fillStyle = pal.pantsMid;
+    ctx.fillRect(x + 2, y - 5, 8, 5);
+    ctx.fillStyle = pal.shoeMid;
+    ctx.fillRect(x + 9, y - 5, 3, 5);
+    ctx.fillStyle = pal.jacketMid;
+    ctx.fillRect(x - 5, y - 6, 8, 6);
+    ctx.fillStyle = pal.skinMid;
+    ctx.fillRect(x - 12, y - 7, 7, 6);
+    ctx.fillStyle = pal.hairMid;
+    ctx.fillRect(x - 13, y - 8, 5, 6);
 
     // Pulsing SOS indicator & revive/sacrifice bar
     const pulse = Math.sin(time * 8) > 0;
@@ -682,7 +1683,8 @@ export function drawPlayer(
   if (!player.alive) {
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(x - 10, y - 3, 20, 7);
-    drawVoxel(ctx, x - 6, y - 6, 12, 7, 4, theme.front, '#1a1d24');
+    ctx.fillStyle = pal.jacketDark;
+    ctx.fillRect(x - 6, y - 5, 12, 5);
     return;
   }
 
@@ -690,158 +1692,76 @@ export function drawPlayer(
     return;
   }
 
-  // Ground shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.42)';
-  ctx.fillRect(x - 10, y - 2, 20, 7);
-
   const isMoving = Math.abs(player.vx) > 1 || Math.abs(player.vy) > 1;
   const step = isMoving ? Math.sin(player.walkPhase) : 0;
-  const leftLegY = step > 0.25 ? -2 : 0;
-  const rightLegY = step < -0.25 ? -2 : 0;
-  const bodyBob = isMoving ? Math.round(Math.abs(Math.sin(player.walkPhase)) * 2) : 0;
+  const bodyBob = isMoving ? Math.round(Math.abs(Math.sin(player.walkPhase)) * 1.5) : 0;
+  const facingUp = Math.sin(player.aimAngle) < -0.25;
+  const lookX = Math.round(Math.cos(player.aimAngle) * 1.2);
 
-  // Boots & trouser legs (32x32 detail)
-  ctx.fillStyle = '#1b202b';
-  ctx.fillRect(x - 6, y - 6 + leftLegY, 4, 6);
-  ctx.fillRect(x + 2, y - 6 + rightLegY, 4, 6);
-  ctx.fillStyle = '#323a4d';
-  ctx.fillRect(x - 6, y - 6 + leftLegY, 4, 3);
-  ctx.fillRect(x + 2, y - 6 + rightLegY, 4, 3);
-  // Boot soles
-  ctx.fillStyle = '#12151c';
-  ctx.fillRect(x - 6, y - 1 + leftLegY, 4, 1);
-  ctx.fillRect(x + 2, y - 1 + rightLegY, 4, 1);
+  drawDetailedCharacterBody(ctx, x, y, player.colorId, facingUp, lookX, step, bodyBob);
 
-  const facingUp = Math.sin(player.aimAngle) < -0.2;
-
-  // Torso jacket (16px wide, 9px deep, 9px tall voxel)
-  drawVoxel(ctx, x - 8, y - 13 - bodyBob, 16, 9, 9, theme.top, theme.front, theme.highlight, '#181a24');
-
-  // Belt & jacket collar/zipper detail
-  ctx.fillStyle = '#2b221a';
-  ctx.fillRect(x - 8, y - 7 - bodyBob, 16, 2);
-  ctx.fillStyle = '#d9b566';
-  ctx.fillRect(x - 1, y - 7 - bodyBob, 2, 2);
-  if (!facingUp) {
-    ctx.fillStyle = theme.front;
-    ctx.fillRect(x - 1, y - 12 - bodyBob, 2, 5);
-  }
-
-  // Camper backpack with rolled sleeping pad
-  if (!facingUp) {
-    drawVoxel(ctx, x - 6, y - 19 - bodyBob, 12, 4, 3, '#6b543a', '#423322', '#876b4c');
-    ctx.fillStyle = '#c4a878';
-    ctx.fillRect(x - 5, y - 22 - bodyBob, 10, 2);
-  } else {
-    // Full visible backpack when facing north
-    drawVoxel(ctx, x - 6, y - 13 - bodyBob, 12, 6, 8, '#6b543a', '#423322', '#876b4c');
-    ctx.fillStyle = '#473623';
-    ctx.fillRect(x - 5, y - 10 - bodyBob, 10, 2);
-  }
-
-  // Head (12x9x8 voxel)
-  drawVoxel(ctx, x - 6, y - 22 - bodyBob, 12, 9, 8, '#f0c497', '#bd8b61', '#ffd9b3', '#966843');
-
-  // Ears
-  ctx.fillStyle = '#d9a679';
-  ctx.fillRect(x - 7, y - 22 - bodyBob, 1, 4);
-  ctx.fillRect(x + 6, y - 22 - bodyBob, 1, 4);
-
-  // Headgear styled per character type
-  if (theme.hatStyle === 'beanie') {
-    drawVoxel(ctx, x - 6, y - 27 - bodyBob, 12, 8, 5, theme.hatTop, theme.hatFront, theme.hatHighlight);
-    drawVoxel(ctx, x - 7, y - 24 - bodyBob, 14, 4, 2, theme.hatHighlight, theme.hatFront);
-    drawVoxel(ctx, x - 2, y - 31 - bodyBob, 4, 3, 2, theme.highlight, theme.hatTop);
-  } else if (theme.hatStyle === 'hood') {
-    drawVoxel(ctx, x - 8, y - 26 - bodyBob, 16, 10, 5, theme.hatTop, theme.hatFront, theme.hatHighlight);
-    ctx.fillStyle = theme.hatFront;
-    ctx.fillRect(x - 8, y - 22 - bodyBob, 2, 7);
-    ctx.fillRect(x + 6, y - 22 - bodyBob, 2, 7);
-  } else if (theme.hatStyle === 'ranger') {
-    drawVoxel(ctx, x - 9, y - 24 - bodyBob, 18, 10, 2, theme.hatFront, '#1b1612', theme.hatTop);
-    drawVoxel(ctx, x - 5, y - 28 - bodyBob, 10, 7, 4, theme.hatTop, theme.hatFront, theme.hatHighlight);
-  } else {
-    drawVoxel(
-      ctx,
-      x - 7,
-      y - 26 - bodyBob,
-      14,
-      9,
-      4,
-      theme.hatTop,
-      theme.hatFront,
-      theme.hatHighlight
-    );
-    if (!facingUp) {
-      drawVoxel(ctx, x - 5, y - 23 - bodyBob, 10, 3, 2, theme.hatFront, '#1b211a', theme.hatTop);
+  if (showHeldEquipment) {
+    // Carried downed teammate, heavy trunk(s), swinging torch/axe, or weapon
+    if (carriedPlayerColorId) {
+      const cPal = CHARACTER_SPRITE_PALETTES[carriedPlayerColorId] ?? CHARACTER_SPRITE_PALETTES.blue;
+      ctx.fillStyle = cPal.pantsMid;
+      ctx.fillRect(x + 2, y - 33 - bodyBob, 8, 5);
+      ctx.fillStyle = cPal.jacketMid;
+      ctx.fillRect(x - 6, y - 34 - bodyBob, 9, 6);
+      ctx.fillStyle = cPal.skinMid;
+      ctx.fillRect(x - 12, y - 35 - bodyBob, 6, 5);
+      ctx.fillStyle = cPal.hairMid;
+      ctx.fillRect(x - 13, y - 36 - bodyBob, 5, 5);
+      if (player.sacrificeProgress > 0) {
+        const pct = Math.min(1, player.sacrificeProgress / 1.5);
+        const bx = x - 16;
+        const by = y - 44 - bodyBob;
+        ctx.fillStyle = '#090b10';
+        ctx.fillRect(bx - 2, by - 2, 36, 7);
+        ctx.fillStyle = '#252a38';
+        ctx.fillRect(bx, by, 32, 3);
+        ctx.fillStyle = '#47c8ff';
+        ctx.fillRect(bx, by, Math.max(2, Math.round(32 * pct)), 3);
+      }
+    } else if (player.carriedTrunks > 0) {
+      drawVoxel(ctx, x - 12, y - 33 - bodyBob, 24, 8, 7, '#874c26', '#4a2610', '#ab683a');
+      ctx.fillStyle = '#e8bd82';
+      ctx.fillRect(x + 8, y - 38 - bodyBob, 4, 6);
+      ctx.fillStyle = '#b57c45';
+      ctx.fillRect(x + 9, y - 36 - bodyBob, 2, 2);
+      if (player.carriedTrunks >= 2) {
+        drawVoxel(ctx, x - 12, y - 42 - bodyBob, 24, 8, 7, '#99582e', '#572d14', '#bd7646');
+        ctx.fillStyle = '#f2c991';
+        ctx.fillRect(x + 8, y - 47 - bodyBob, 4, 6);
+      }
+    } else if (player.torchSwingTimer > 0) {
+      drawActiveTorch(ctx, x, y - 14 - bodyBob, player.aimAngle, time, player.torchSwingTimer);
+    } else if (player.axeSwingTimer > 0) {
+      drawAxe(ctx, x, y - 14 - bodyBob, player.aimAngle, player.axeSwingTimer);
+    } else if (player.spearThrustTimer > 0) {
+      drawSpearThrust(ctx, x, y - 14 - bodyBob, player.aimAngle, player.spearThrustTimer);
+    } else if (player.panSwingTimer > 0) {
+      drawPanSwing(ctx, x, y - 14 - bodyBob, player.aimAngle, player.panSwingTimer);
+    } else {
+      const heldWeapon: WeaponId =
+        player.secondaryWeapon ?? (player.primaryWeapon === 'axe' ? 'axe' : 'starter');
+      drawWeapon(
+        ctx,
+        x,
+        y - 14 - bodyBob,
+        player.aimAngle,
+        player.recoilOffset,
+        player.reloadTimer > 0,
+        heldWeapon,
+        player.weaponChargeTimer,
+        player.chainsawActive,
+        time
+      );
     }
-  }
-
-  // Eyes tracking aim direction
-  const lookX = Math.round(Math.cos(player.aimAngle) * 2.2);
-  if (!facingUp) {
-    ctx.fillStyle = '#1b1d24';
-    ctx.fillRect(x - 4 + lookX, y - 21 - bodyBob, 2, 3);
-    ctx.fillRect(x + 2 + lookX, y - 21 - bodyBob, 2, 3);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(x - 4 + lookX, y - 21 - bodyBob, 1, 1);
-    ctx.fillRect(x + 2 + lookX, y - 21 - bodyBob, 1, 1);
-  }
-
-  // Carried downed teammate, heavy trunk(s), swinging torch/axe, or rifle
-  if (carriedPlayerColorId) {
-    const cTheme = PLAYER_COLORS[carriedPlayerColorId] ?? PLAYER_COLORS.blue;
-    drawVoxel(ctx, x - 11, y - 32 - bodyBob, 22, 8, 6, cTheme.top, cTheme.front, cTheme.highlight);
-    drawVoxel(ctx, x - 13, y - 34 - bodyBob, 8, 6, 4, '#f0c497', '#bd8b61');
-    if (player.sacrificeProgress > 0) {
-      const pct = Math.min(1, player.sacrificeProgress / 1.5);
-      const bx = x - 16;
-      const by = y - 44 - bodyBob;
-      ctx.fillStyle = '#090b10';
-      ctx.fillRect(bx - 2, by - 2, 36, 7);
-      ctx.fillStyle = '#252a38';
-      ctx.fillRect(bx, by, 32, 3);
-      ctx.fillStyle = '#47c8ff';
-      ctx.fillRect(bx, by, Math.max(2, Math.round(32 * pct)), 3);
-    }
-  } else if (player.carriedTrunks > 0) {
-    drawVoxel(ctx, x - 12, y - 32 - bodyBob, 24, 8, 7, '#874c26', '#4a2610', '#ab683a');
-    ctx.fillStyle = '#e8bd82';
-    ctx.fillRect(x + 8, y - 37 - bodyBob, 4, 6);
-    ctx.fillStyle = '#b57c45';
-    ctx.fillRect(x + 9, y - 35 - bodyBob, 2, 2);
-    if (player.carriedTrunks >= 2) {
-      drawVoxel(ctx, x - 12, y - 41 - bodyBob, 24, 8, 7, '#99582e', '#572d14', '#bd7646');
-      ctx.fillStyle = '#f2c991';
-      ctx.fillRect(x + 8, y - 46 - bodyBob, 4, 6);
-    }
-  } else if (player.torchSwingTimer > 0) {
-    drawActiveTorch(ctx, x, y - 14 - bodyBob, player.aimAngle, time, player.torchSwingTimer);
-  } else if (player.axeSwingTimer > 0) {
-    drawAxe(ctx, x, y - 14 - bodyBob, player.aimAngle, player.axeSwingTimer);
-  } else if (player.spearThrustTimer > 0) {
-    drawSpearThrust(ctx, x, y - 14 - bodyBob, player.aimAngle, player.spearThrustTimer);
-  } else if (player.panSwingTimer > 0) {
-    drawPanSwing(ctx, x, y - 14 - bodyBob, player.aimAngle, player.panSwingTimer);
-  } else {
-    const heldWeapon: WeaponId =
-      player.secondaryWeapon ?? (player.primaryWeapon === 'axe' ? 'axe' : 'starter');
-    drawWeapon(
-      ctx,
-      x,
-      y - 14 - bodyBob,
-      player.aimAngle,
-      player.recoilOffset,
-      player.reloadTimer > 0,
-      heldWeapon,
-      player.weaponChargeTimer,
-      player.chainsawActive,
-      time
-    );
   }
 
   // Active raised portable torch held in off-hand when not swinging it
-  if (player.torchActive && player.torchSwingTimer <= 0 && !carriedPlayerColorId && player.carriedTrunks === 0) {
+  if (showHeldEquipment && player.torchActive && player.torchSwingTimer <= 0 && !carriedPlayerColorId && player.carriedTrunks === 0) {
     const tx = x + (Math.cos(player.aimAngle) >= 0 ? -11 : 7);
     const ty = y - 19 - bodyBob;
     ctx.fillStyle = '#703d1d';
@@ -912,7 +1832,7 @@ export function drawPlayer(
     const isOverheated = player.chainsawOverheatTimer > 0;
     const pct = isOverheated
       ? Math.max(0, Math.min(1, player.chainsawOverheatTimer / Math.max(0.1, player.reloadDuration || 3.0)))
-      : Math.max(0, Math.min(1, player.chainsawHeatTimer / 4.0));
+      : Math.max(0, Math.min(1, player.chainsawHeatTimer / 5.0));
     const barW = 24;
     const bx = x - 12;
     const by = y + 7;
@@ -3044,6 +3964,110 @@ export class PixelLightRenderer {
     }
     mainCtx.restore();
   }
+
+  public renderMultiLights(
+    mainCtx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    lights: Array<{
+      x: number;
+      y: number;
+      radius: number;
+      tint?: string;
+      glowAlpha?: number;
+      glowRadius?: number;
+    }>,
+    time: number,
+    darkAlpha = 250
+  ) {
+    const lw = Math.ceil(width / 2);
+    const lh = Math.ceil(height / 2);
+
+    if (lw !== this.lw || lh !== this.lh) {
+      this.lw = lw;
+      this.lh = lh;
+      this.lightCanvas.width = lw;
+      this.lightCanvas.height = lh;
+      this.imgData = this.lightCtx.createImageData(lw, lh);
+      this.buf32 = new Uint32Array(this.imgData.data.buffer);
+    }
+
+    const buf = this.buf32!;
+    const imgData = this.imgData!;
+
+    const halfLights = lights.map((lt, idx) => {
+      const flicker = Math.sin(time * 8.5 + idx * 2.1) * 3.2 + Math.cos(time * 13.7 + idx) * 1.8;
+      const hr = Math.max(12, (lt.radius + flicker) * 0.5);
+      const r2 = hr * hr;
+      return {
+        x: lt.x * 0.5,
+        y: lt.y * 0.5,
+        r2,
+        invR2: 1 / Math.max(1, r2),
+      };
+    });
+
+    const a0 = 0;
+    const a1 = Math.round(darkAlpha * 0.2);
+    const a2 = Math.round(darkAlpha * 0.52);
+    const a3 = Math.round(darkAlpha * 0.82);
+    const a4 = darkAlpha;
+
+    const c0 = (a0 << 24) | 0x090604;
+    const c1 = (a1 << 24) | 0x0a0706;
+    const c2 = (a2 << 24) | 0x0a0605;
+    const c3 = (a3 << 24) | 0x080504;
+    const c4 = (a4 << 24) | 0x060403;
+
+    let pIdx = 0;
+    for (let y = 0; y < lh; y++) {
+      const bayerRow = BAYER_4X4[y & 3];
+      for (let x = 0; x < lw; x++) {
+        let light = 0;
+        for (let li = 0; li < halfLights.length; li++) {
+          const hl = halfLights[li];
+          const dx = x - hl.x;
+          const dy = (y - hl.y) * 1.12;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < hl.r2) {
+            const v = 1 - Math.sqrt(d2 * hl.invR2);
+            if (v > light) light = v;
+          }
+        }
+
+        const threshold = (bayerRow[x & 3] + 0.5) / 16;
+        const dithered = light * 4 + (threshold - 0.5) * 0.48;
+
+        if (dithered >= 2.6) {
+          buf[pIdx++] = c0;
+        } else if (dithered >= 1.85) {
+          buf[pIdx++] = c1;
+        } else if (dithered >= 1.1) {
+          buf[pIdx++] = c2;
+        } else if (dithered >= 0.42) {
+          buf[pIdx++] = c3;
+        } else {
+          buf[pIdx++] = c4;
+        }
+      }
+    }
+
+    this.lightCtx.putImageData(imgData, 0, 0);
+
+    mainCtx.save();
+    mainCtx.imageSmoothingEnabled = false;
+    mainCtx.drawImage(this.lightCanvas, 0, 0, width, height);
+
+    mainCtx.globalCompositeOperation = 'lighter';
+    for (const lt of lights) {
+      if ((lt.glowAlpha ?? 0.08) <= 0) continue;
+      mainCtx.fillStyle = lt.tint ?? `rgba(255, 145, 45, ${lt.glowAlpha ?? 0.08})`;
+      mainCtx.beginPath();
+      mainCtx.arc(Math.round(lt.x), Math.round(lt.y), lt.glowRadius ?? 64, 0, Math.PI * 2);
+      mainCtx.fill();
+    }
+    mainCtx.restore();
+  }
 }
 
 export function drawCrosshair(
@@ -3090,8 +4114,8 @@ export function drawCharacterPreview(
   const mockPlayer: Player = {
     id: 1,
     colorId,
-    x: width / 2,
-    y: height - 8,
+    x: Math.round(width / 2),
+    y: height - 2,
     vx: 0,
     vy: 0,
     knockVx: 0,
@@ -3106,7 +4130,7 @@ export function drawCharacterPreview(
     sacrificeProgress: 0,
     carryingPlayerId: null,
     carriedByPlayerId: null,
-    aimAngle: 0.2,
+    aimAngle: Math.PI * 0.5,
     lastMoveAngle: 0,
     reloadTimer: 0,
     reloadDuration: 1,
@@ -3115,6 +4139,7 @@ export function drawCharacterPreview(
     recoilOffset: 0,
     carriedBranches: 0,
     carriedTrunks: 0,
+    carriedCharcoal: 0,
     pocketEmbers: 0,
     torchActive: false,
     torchAttackCooldown: 0,
@@ -3153,7 +4178,7 @@ export function drawCharacterPreview(
     slots: ['axe', 'torch', 'starter', 'shotgun'],
     activeSecondaryIndex: 0,
   };
-  drawPlayer(ctx, mockPlayer, 0, false);
+  drawPlayer(ctx, mockPlayer, 0, false, undefined, false);
 }
 
 /**
@@ -3193,6 +4218,14 @@ export function drawEditorToolIcon(
     drawCampfire(ctx, cx, cy + 5, 100, 0.3, false);
     return;
   }
+  if (tool === 'lamp_post') {
+    ctx.save();
+    ctx.translate(cx, cy + 16);
+    ctx.scale(0.58, 0.58);
+    drawLampPost(ctx, 0, 0, 100, 0.3, false);
+    ctx.restore();
+    return;
+  }
   if (tool === 'woodpile') {
     drawWoodpile(ctx, cx, cy + 8, 60);
     return;
@@ -3211,6 +4244,25 @@ export function drawEditorToolIcon(
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd4d4';
     ctx.fillText('Z', cx, cy + 5);
+    return;
+  }
+  if (tool === 'grave_spawn') {
+    ctx.strokeStyle = '#4be39a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy + 4, 13, 0, Math.PI * 2);
+    ctx.stroke();
+    drawObstacle(ctx, { x: cx, y: cy + 9, radius: 14, kind: 'tombstone', variant: 0 });
+    ctx.fillStyle = '#12151e';
+    ctx.fillRect(cx + 5, cy - 15, 11, 10);
+    ctx.font = 'bold 8px "Press Start 2P", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#5ef2ab';
+    ctx.fillText('Z', cx + 10, cy - 7);
+    return;
+  }
+  if (tool === 'tombstone') {
+    drawObstacle(ctx, { x: cx, y: cy + 10, radius: 14, kind: 'tombstone', variant: 1 });
     return;
   }
   if (tool === 'zombie_unit' || tool === 'gnawer') {
@@ -3276,6 +4328,18 @@ export function drawEditorToolIcon(
     );
     return;
   }
+  if (tool === 'match' || tool === 'charcoal' || tool === 'heart') {
+    ctx.save();
+    ctx.translate(cx, cy + 5);
+    ctx.scale(1.4, 1.4);
+    drawDropItem(
+      ctx,
+      { id: 0, x: 0, y: 0, kind: tool, bobPhase: 0, life: 99 },
+      0
+    );
+    ctx.restore();
+    return;
+  }
   if (tool === 'weapon_drop') {
     drawWeaponIcon(ctx, weaponId, size, size);
   }
@@ -3299,6 +4363,10 @@ export function renderArenaThumbnail(
     y: o.y * scale,
     radius: o.radius * scale,
   }));
+  const isGraveyardScenario = (layout.scenario ?? layout.sandboxRules?.scenario) === 'graveyard';
+  const useLampPost =
+    (layout.lightSourceKind ?? layout.sandboxRules?.lightSourceKind) === 'lamp_post' ||
+    (!layout.lightSourceKind && !layout.sandboxRules?.lightSourceKind && isGraveyardScenario);
 
   const fullCanvas = document.createElement('canvas');
   fullCanvas.width = arenaWidth;
@@ -3306,7 +4374,9 @@ export function renderArenaThumbnail(
   const fctx = fullCanvas.getContext('2d')!;
   fctx.imageSmoothingEnabled = false;
 
-  const ground = buildGroundCanvas(arenaWidth, arenaHeight, obstacles, layout.mapSeed || 1, cx, cy);
+  const ground = isGraveyardScenario
+    ? buildGraveyardGroundCanvas(arenaWidth, arenaHeight, obstacles, cx, cy)
+    : buildGroundCanvas(arenaWidth, arenaHeight, obstacles, layout.mapSeed || 1, cx, cy);
   fctx.drawImage(ground, 0, 0);
 
   for (const it of layout.items || []) {
@@ -3323,7 +4393,13 @@ export function renderArenaThumbnail(
 
   type Entry = { y: number; draw: () => void };
   const list: Entry[] = [
-    { y: cy, draw: () => drawCampfire(fctx, cx, cy, 100, 0.2, false) },
+    {
+      y: cy,
+      draw: () =>
+        useLampPost
+          ? drawLampPost(fctx, cx, cy, 100, 0.2, false)
+          : drawCampfire(fctx, cx, cy, 100, 0.2, false),
+    },
     ...obstacles.map((obs) => ({ y: obs.y, draw: () => drawObstacle(fctx, obs) })),
   ];
   const thumbWoodpiles =
@@ -3425,6 +4501,26 @@ export function drawFloatingIcon(
     ctx.fillRect(x - 2, y - 5, 4, 3);
     ctx.fillStyle = '#fff099';
     ctx.fillRect(x - 1, y, 2, 4);
+  } else if (kind === 'match') {
+    ctx.fillStyle = '#c8b68a';
+    ctx.fillRect(x - 5, y - 1, 9, 2);
+    ctx.fillStyle = '#e63946';
+    ctx.fillRect(x + 2, y - 2, 4, 4);
+  } else if (kind === 'charcoal') {
+    ctx.fillStyle = '#1f232a';
+    ctx.fillRect(x - 5, y - 3, 10, 7);
+    ctx.fillStyle = '#3b3f46';
+    ctx.fillRect(x - 4, y - 4, 8, 5);
+    ctx.fillStyle = '#626978';
+    ctx.fillRect(x - 3, y - 3, 3, 2);
+  } else if (kind === 'heart') {
+    ctx.fillStyle = '#e03c3c';
+    ctx.fillRect(x - 4, y - 3, 3, 3);
+    ctx.fillRect(x + 1, y - 3, 3, 3);
+    ctx.fillRect(x - 3, y - 1, 6, 3);
+    ctx.fillRect(x - 1, y + 2, 2, 2);
+    ctx.fillStyle = '#ffb3b3';
+    ctx.fillRect(x - 3, y - 2, 2, 1);
   } else {
     // 'drop' (remains)
     ctx.fillStyle = '#324a2b';

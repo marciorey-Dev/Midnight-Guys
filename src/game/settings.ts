@@ -1,4 +1,6 @@
 import {
+  CustomSandboxRules,
+  CustomZombieRule,
   EnemyKind,
   GamepadBindings,
   GameSettings,
@@ -16,54 +18,54 @@ import { ZOMBIE_CATALOG } from './zombies';
 export const PLAYER_COLORS: Record<PlayerColorId, PlayerColorTheme> = {
   red: {
     id: 'red',
-    name: 'MATEUS',
+    name: 'JEAN',
     archetype: 'GUARDA',
     hatStyle: 'cap',
     top: '#d64533',
     front: '#8c261b',
-    highlight: '#eb6752',
-    hatTop: '#4a6b3b',
-    hatFront: '#2f4725',
-    hatHighlight: '#689154',
+    highlight: '#f0715b',
+    hatTop: '#9c4b28',
+    hatFront: '#592410',
+    hatHighlight: '#c46a3f',
     uiHex: '#e0533c',
   },
   blue: {
     id: 'blue',
-    name: 'LUCAS',
+    name: 'ELLEN',
     archetype: 'VIGIA',
     hatStyle: 'beanie',
     top: '#3878d6',
     front: '#1e4685',
     highlight: '#5d9af0',
-    hatTop: '#335280',
-    hatFront: '#1e3252',
-    hatHighlight: '#4b73ad',
+    hatTop: '#c97d36',
+    hatFront: '#6e3916',
+    hatHighlight: '#ebb264',
     uiHex: '#4f94f0',
   },
   green: {
     id: 'green',
-    name: 'CLARA',
-    archetype: 'EXPLORADORA',
+    name: 'STEVE',
+    archetype: 'ATLETA',
     hatStyle: 'hood',
-    top: '#3ca35c',
-    front: '#1f6134',
-    highlight: '#5bc47b',
-    hatTop: '#6b5335',
-    hatFront: '#453420',
-    hatHighlight: '#8c6e49',
+    top: '#5ea619',
+    front: '#17660e',
+    highlight: '#ffd926',
+    hatTop: '#a6532c',
+    hatFront: '#5c2812',
+    hatHighlight: '#cc7346',
     uiHex: '#4ec472',
   },
   gold: {
     id: 'gold',
-    name: 'BRUNO',
+    name: 'TOBI',
     archetype: 'LENHADOR',
     hatStyle: 'ranger',
     top: '#d69b27',
     front: '#875c0f',
-    highlight: '#f0b848',
-    hatTop: '#544639',
-    hatFront: '#332a22',
-    hatHighlight: '#7a6653',
+    highlight: '#f2c14e',
+    hatTop: '#2a2e3b',
+    hatFront: '#14171f',
+    hatHighlight: '#474f66',
     uiHex: '#f0b848',
   },
 };
@@ -206,8 +208,150 @@ export function getDefaultMatchSetup(): MatchSetupConfig {
     spawnTreeDrops: true,
     modifiers: [],
     soloWeapon: 'starter',
+    soloWeapon2: 'starter',
     coopWeapons: ['starter', 'starter', 'starter', 'starter'],
+    coopWeapons2: ['starter', 'starter', 'starter', 'starter'],
     selectedAreaId: 'clearing_1',
+  };
+}
+
+export function getDefaultSandboxRules(
+  scenario: 'forest' | 'graveyard' = 'forest'
+): CustomSandboxRules {
+  const defaultZombieRule = (): CustomZombieRule => ({
+    enabled: true,
+    startHorde: null,
+    countPerHorde: null,
+  });
+
+  const isGraveyard = scenario === 'graveyard';
+  return {
+    scenario,
+    lightSourceKind: isGraveyard ? 'lamp_post' : 'campfire',
+    endlessSurvival: isGraveyard,
+    infiniteFire: false,
+    noDarknessDefeat: false,
+    spawnFromGraves: isGraveyard,
+    spawnFromEdges: false,
+    hordeIntervalSeconds: 4,
+    maxConcurrentZombies: null,
+    playerMaxHp: 5,
+    playerSpeedMultiplier: 1,
+    zombieSpeedMultiplier: 1,
+    zombieDrops: true,
+    itemGeneration: true,
+    spawnEmbers: true,
+    spawnZombieRemnants: !isGraveyard,
+    spawnBranches: !isGraveyard,
+    spawnTrunks: !isGraveyard,
+    spawnTreeDrops: !isGraveyard,
+    spawnMatches: isGraveyard,
+    spawnCharcoal: isGraveyard,
+    spawnHearts: isGraveyard,
+    zombieRules: {
+      normal: defaultZombieRule(),
+      runner: defaultZombieRule(),
+      gnawer: defaultZombieRule(),
+      spitter: defaultZombieRule(),
+      tracker: defaultZombieRule(),
+      brute: defaultZombieRule(),
+      extinguisher: defaultZombieRule(),
+    },
+  };
+}
+
+export function normalizeSandboxRules(
+  partial?: Partial<CustomSandboxRules> | null,
+  fallbackScenario: 'forest' | 'graveyard' = 'forest'
+): CustomSandboxRules {
+  const scenario = partial?.scenario === 'graveyard' ? 'graveyard' : partial?.scenario === 'forest' ? 'forest' : fallbackScenario;
+  const def = getDefaultSandboxRules(scenario);
+  const zombieKinds: EnemyKind[] = [
+    'normal',
+    'runner',
+    'gnawer',
+    'spitter',
+    'tracker',
+    'brute',
+    'extinguisher',
+  ];
+  const zombieRules = { ...def.zombieRules };
+  for (const kind of zombieKinds) {
+    const rawRule = partial?.zombieRules?.[kind];
+    if (rawRule) {
+      zombieRules[kind] = {
+        enabled: typeof rawRule.enabled === 'boolean' ? rawRule.enabled : true,
+        startHorde:
+          typeof rawRule.startHorde === 'number' && Number.isFinite(rawRule.startHorde)
+            ? Math.max(1, Math.min(20, Math.round(rawRule.startHorde)))
+            : null,
+        countPerHorde:
+          typeof rawRule.countPerHorde === 'number' && Number.isFinite(rawRule.countPerHorde)
+            ? Math.max(0, Math.min(30, Math.round(rawRule.countPerHorde)))
+            : null,
+      };
+    }
+  }
+
+  return {
+    scenario,
+    lightSourceKind:
+      partial?.lightSourceKind === 'lamp_post' || partial?.lightSourceKind === 'campfire'
+        ? partial.lightSourceKind
+        : def.lightSourceKind,
+    endlessSurvival:
+      typeof partial?.endlessSurvival === 'boolean' ? partial.endlessSurvival : def.endlessSurvival,
+    infiniteFire:
+      typeof partial?.infiniteFire === 'boolean' ? partial.infiniteFire : def.infiniteFire,
+    noDarknessDefeat:
+      typeof partial?.noDarknessDefeat === 'boolean' ? partial.noDarknessDefeat : def.noDarknessDefeat,
+    spawnFromGraves:
+      typeof partial?.spawnFromGraves === 'boolean' ? partial.spawnFromGraves : def.spawnFromGraves,
+    spawnFromEdges:
+      typeof partial?.spawnFromEdges === 'boolean' ? partial.spawnFromEdges : def.spawnFromEdges,
+    hordeIntervalSeconds:
+      typeof partial?.hordeIntervalSeconds === 'number' && Number.isFinite(partial.hordeIntervalSeconds)
+        ? Math.max(1, Math.min(20, Math.round(partial.hordeIntervalSeconds)))
+        : def.hordeIntervalSeconds,
+    maxConcurrentZombies:
+      typeof partial?.maxConcurrentZombies === 'number' && Number.isFinite(partial.maxConcurrentZombies)
+        ? Math.max(4, Math.min(60, Math.round(partial.maxConcurrentZombies)))
+        : null,
+    playerMaxHp:
+      typeof partial?.playerMaxHp === 'number' && Number.isFinite(partial.playerMaxHp)
+        ? Math.max(1, Math.min(10, Math.round(partial.playerMaxHp)))
+        : def.playerMaxHp,
+    playerSpeedMultiplier:
+      typeof partial?.playerSpeedMultiplier === 'number' &&
+      partial.playerSpeedMultiplier >= 0.5 &&
+      partial.playerSpeedMultiplier <= 2
+        ? partial.playerSpeedMultiplier
+        : def.playerSpeedMultiplier,
+    zombieSpeedMultiplier:
+      typeof partial?.zombieSpeedMultiplier === 'number' &&
+      partial.zombieSpeedMultiplier >= 0.5 &&
+      partial.zombieSpeedMultiplier <= 2
+        ? partial.zombieSpeedMultiplier
+        : def.zombieSpeedMultiplier,
+    zombieDrops: typeof partial?.zombieDrops === 'boolean' ? partial.zombieDrops : def.zombieDrops,
+    itemGeneration:
+      typeof partial?.itemGeneration === 'boolean' ? partial.itemGeneration : def.itemGeneration,
+    spawnEmbers: typeof partial?.spawnEmbers === 'boolean' ? partial.spawnEmbers : def.spawnEmbers,
+    spawnZombieRemnants:
+      typeof partial?.spawnZombieRemnants === 'boolean'
+        ? partial.spawnZombieRemnants
+        : def.spawnZombieRemnants,
+    spawnBranches:
+      typeof partial?.spawnBranches === 'boolean' ? partial.spawnBranches : def.spawnBranches,
+    spawnTrunks: typeof partial?.spawnTrunks === 'boolean' ? partial.spawnTrunks : def.spawnTrunks,
+    spawnTreeDrops:
+      typeof partial?.spawnTreeDrops === 'boolean' ? partial.spawnTreeDrops : def.spawnTreeDrops,
+    spawnMatches:
+      typeof partial?.spawnMatches === 'boolean' ? partial.spawnMatches : def.spawnMatches,
+    spawnCharcoal:
+      typeof partial?.spawnCharcoal === 'boolean' ? partial.spawnCharcoal : def.spawnCharcoal,
+    spawnHearts: typeof partial?.spawnHearts === 'boolean' ? partial.spawnHearts : def.spawnHearts,
+    zombieRules,
   };
 }
 
@@ -407,9 +551,15 @@ export function loadMatchSetup(): MatchSetupConfig {
           )
         : [],
       soloWeapon: isValidWeaponId(parsed.soloWeapon) ? parsed.soloWeapon : 'starter',
+      soloWeapon2: isValidWeaponId(parsed.soloWeapon2) ? parsed.soloWeapon2 : 'starter',
       coopWeapons: Array.isArray(parsed.coopWeapons)
         ? ([0, 1, 2, 3].map((idx) =>
             isValidWeaponId(parsed.coopWeapons?.[idx]) ? parsed.coopWeapons![idx] : 'starter'
+          ) as [WeaponId, WeaponId, WeaponId, WeaponId])
+        : ['starter', 'starter', 'starter', 'starter'],
+      coopWeapons2: Array.isArray(parsed.coopWeapons2)
+        ? ([0, 1, 2, 3].map((idx) =>
+            isValidWeaponId(parsed.coopWeapons2?.[idx]) ? parsed.coopWeapons2![idx] : 'starter'
           ) as [WeaponId, WeaponId, WeaponId, WeaponId])
         : ['starter', 'starter', 'starter', 'starter'],
       selectedAreaId:

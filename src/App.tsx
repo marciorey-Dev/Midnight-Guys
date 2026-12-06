@@ -5,6 +5,7 @@ import {
   CharacterPortrait,
   EditorSpritePreview,
   PixelArrow,
+  PixelCharcoalIcon,
   PixelCopyIcon,
   PixelDiceIcon,
   PixelEmberIcon,
@@ -13,6 +14,7 @@ import {
   PixelGearIcon,
   PixelHeart,
   PixelLogIcon,
+  PixelMatchIcon,
   PixelMoveIcon,
   PixelPlayIcon,
   PixelRedoIcon,
@@ -35,17 +37,24 @@ import {
   DURATION_OPTIONS,
   formatKeyCode,
   generateRandomSeed,
+  getDefaultSandboxRules,
   getDefaultSettings,
   loadMatchSetup,
   loadSettings,
+  normalizeSandboxRules,
   PLAYER_COLORS,
   saveMatchSetup,
   saveSettings,
 } from './game/settings';
 import {
   buildGroundCanvas,
+  buildWorldMapGroundCanvas,
   drawCampfire,
   drawObstacle,
+  drawWoodpile,
+  drawWorldMapCity,
+  drawWorldMapGraveyard,
+  PixelLightRenderer,
   renderArenaThumbnail,
 } from './game/sprites';
 import { deleteArenaPreset, loadArenaPresets, saveArenaPreset } from './game/storage';
@@ -53,6 +62,8 @@ import {
   AimMode,
   ArenaPreset,
   ArenaPresetLayout,
+  CustomSandboxRules,
+  EditorScenario,
   EditorTool,
   EnemyKind,
   GamepadBindings,
@@ -60,7 +71,9 @@ import {
   GameSettings,
   HudPlayerState,
   HudSnapshot,
+  LightSourceKind,
   MatchSetupConfig,
+  Obstacle,
   PlayerColorId,
   PlayerInputMode,
   PlayerKeybinds,
@@ -71,7 +84,7 @@ import {
   getReadyArmoryWeapons,
   getWeaponDefinition,
 } from './game/weapons';
-import { getImplementedBuildZombies } from './game/zombies';
+import { getImplementedBuildZombies, ZOMBIE_LIST } from './game/zombies';
 import { ControllerDiagram, KeyboardDiagram } from './game/InputDiagrams';
 import { focusDefaultInActiveScope, moveSpatialFocus } from './game/uiNav';
 
@@ -122,10 +135,13 @@ const KEY_ACTION_LABELS: Array<{ field: keyof PlayerKeybinds; label: string }> =
 const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string }> = [
   { tool: 'select', shortLabel: 'Mover', label: 'Selecionar / Mover / Apagar' },
   { tool: 'campfire', shortLabel: 'Fogueira', label: 'Fogueira' },
+  { tool: 'lamp_post', shortLabel: 'Poste', label: 'Poste com Lamparina' },
   { tool: 'woodpile', shortLabel: 'Pilha', label: 'Pilha de Lenha' },
   { tool: 'player', shortLabel: 'Jogador', label: 'Posição de Jogador' },
   { tool: 'zombie_spawn', shortLabel: 'Spawn Z', label: 'Spawn de Zumbi' },
+  { tool: 'grave_spawn', shortLabel: 'Spawn Cova', label: 'Cova com Spawn de Zumbi (1s tremor)' },
   { tool: 'zombie_unit', shortLabel: 'Zumbis', label: 'Colocar Zumbi' },
+  { tool: 'tombstone', shortLabel: 'Cova', label: 'Cova Decorativa (Lápide)' },
   { tool: 'pine', shortLabel: 'Pinheiro', label: 'Árvore (Pinheiro)' },
   { tool: 'rock', shortLabel: 'Rocha', label: 'Rocha' },
   { tool: 'stump', shortLabel: 'Toco', label: 'Toco' },
@@ -133,6 +149,9 @@ const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string 
   { tool: 'branch', shortLabel: 'Galho', label: 'Galho (+8 lenha)' },
   { tool: 'trunk', shortLabel: 'Tronco', label: 'Tronco (+30 lenha)' },
   { tool: 'ember', shortLabel: 'Brasa', label: 'Brasa Rara (+15)' },
+  { tool: 'match', shortLabel: 'Fósforo', label: 'Fósforo (+8 fogo)' },
+  { tool: 'charcoal', shortLabel: 'Carvão', label: 'Carvão (+30 fogo)' },
+  { tool: 'heart', shortLabel: 'Coração', label: 'Coração (+1 Vida)' },
   { tool: 'weapon_drop', shortLabel: 'Armas', label: 'Colocar Arma no Chão' },
 ];
 
@@ -155,320 +174,206 @@ function PresetThumbnail({ preset }: { preset: ArenaPreset }) {
   );
 }
 
-function drawGraveyard(ctx: CanvasRenderingContext2D, x: number, y: number, time: number, isHover: boolean) {
-  // Ethereal green/cyan pulsing light glow emitting from the cemetery
-  ctx.save();
-  const pulse = Math.sin(time * 3) * 8;
-  ctx.beginPath();
-  ctx.arc(x, y, 36 + pulse, 0, Math.PI * 2);
-  ctx.fillStyle = isHover ? 'rgba(80, 255, 180, 0.5)' : 'rgba(50, 220, 160, 0.32)';
-  ctx.fill();
+const WORLD_MAP_NODES = [
+  { id: 'clearing_1' as const, type: 'graveyard' as const, x: 335, y: 270, name: 'Cemitério', enabled: true },
+  { id: 'pines_2' as const, type: 'campfire' as const, x: 585, y: 195, name: 'Fogueira Pinhal', enabled: true },
+  { id: 'heart_3' as const, type: 'city' as const, x: 585, y: 345, name: 'Cidade Ruinada', enabled: false },
+];
 
-  // Draw voxel tombstones / crosses
-  ctx.fillStyle = '#6e7a8a';
-  ctx.fillRect(x - 6, y - 10, 12, 16);
-  ctx.fillStyle = '#4a5568';
-  ctx.fillRect(x - 6, y + 2, 12, 3);
-  ctx.fillStyle = '#2d3748';
-  ctx.fillRect(x - 2, y - 6, 4, 10);
-  ctx.fillRect(x - 5, y - 4, 10, 3);
-
-  ctx.fillStyle = '#5c6775';
-  ctx.fillRect(x - 18, y - 2, 10, 12);
-  ctx.fillStyle = '#3a4452';
-  ctx.fillRect(x - 18, y + 8, 10, 2);
-
-  ctx.fillStyle = '#5c6775';
-  ctx.fillRect(x + 10, y + 2, 9, 10);
-  ctx.fillStyle = '#3a4452';
-  ctx.fillRect(x + 10, y + 10, 9, 2);
-
-  // Floating spectral wisps ascending from graveyard
-  for (let i = 0; i < 4; i++) {
-    const tOffset = time * 2.2 + i * 1.8;
-    const wy = y - 10 - ((tOffset * 18) % 40);
-    const wx = x + Math.sin(tOffset * 2) * 14;
-    const alpha = Math.max(0, 1 - ((y - wy) / 40));
-    ctx.fillStyle = `rgba(100, 255, 200, ${alpha * 0.9})`;
-    ctx.fillRect(wx, wy, 3, 3);
-  }
-
-  ctx.restore();
+function worldMapHash(ix: number, iy: number, salt: number): number {
+  let n = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263) ^ Math.imul(salt, 1274126177);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
 
-const DENSE_ARENA_LAYOUT: ArenaPresetLayout = {
-  mapSeed: 999,
-  campfire: { x: 480, y: 270 },
-  woodpiles: [{ x: 480, y: 270 }],
-  obstacles: [
-    // 3x Ultra-Dense forest obstacles (fully packed canopy across all sectors)
-    { kind: 'pine', x: 30, y: 20, radius: 28, variant: 0 },
-    { kind: 'pine', x: 65, y: 35, radius: 30, variant: 1 },
-    { kind: 'pine', x: 100, y: 15, radius: 28, variant: 2 },
-    { kind: 'pine', x: 135, y: 40, radius: 28, variant: 3 },
-    { kind: 'pine', x: 170, y: 20, radius: 30, variant: 4 },
-    { kind: 'pine', x: 205, y: 45, radius: 28, variant: 0 },
-    { kind: 'pine', x: 240, y: 20, radius: 28, variant: 1 },
-    { kind: 'pine', x: 275, y: 35, radius: 30, variant: 2 },
-    { kind: 'pine', x: 310, y: 15, radius: 28, variant: 3 },
-    { kind: 'pine', x: 345, y: 40, radius: 28, variant: 4 },
-    { kind: 'pine', x: 380, y: 20, radius: 30, variant: 0 },
-    { kind: 'pine', x: 415, y: 35, radius: 28, variant: 1 },
-    { kind: 'pine', x: 450, y: 15, radius: 30, variant: 2 },
-    { kind: 'rock', x: 50, y: 85, radius: 22, variant: 1 },
-    { kind: 'bush', x: 90, y: 95, radius: 16, variant: 0 },
-    { kind: 'stump', x: 130, y: 80, radius: 18, variant: 1 },
-    { kind: 'bush', x: 170, y: 95, radius: 16, variant: 1 },
-    { kind: 'rock', x: 210, y: 85, radius: 22, variant: 2 },
-    { kind: 'stump', x: 250, y: 90, radius: 18, variant: 0 },
-    { kind: 'bush', x: 290, y: 85, radius: 16, variant: 0 },
-    { kind: 'rock', x: 340, y: 90, radius: 22, variant: 1 },
-    { kind: 'pine', x: 485, y: 20, radius: 28, variant: 3 },
-    { kind: 'pine', x: 520, y: 35, radius: 30, variant: 4 },
-    { kind: 'pine', x: 555, y: 15, radius: 28, variant: 0 },
-    { kind: 'pine', x: 590, y: 40, radius: 28, variant: 1 },
-    { kind: 'pine', x: 625, y: 20, radius: 30, variant: 2 },
-    { kind: 'pine', x: 660, y: 35, radius: 28, variant: 3 },
-    { kind: 'pine', x: 695, y: 15, radius: 28, variant: 4 },
-    { kind: 'pine', x: 730, y: 40, radius: 30, variant: 0 },
-    { kind: 'pine', x: 765, y: 20, radius: 28, variant: 1 },
-    { kind: 'pine', x: 800, y: 35, radius: 30, variant: 2 },
-    { kind: 'pine', x: 835, y: 15, radius: 28, variant: 3 },
-    { kind: 'pine', x: 870, y: 40, radius: 28, variant: 4 },
-    { kind: 'pine', x: 905, y: 20, radius: 30, variant: 0 },
-    { kind: 'pine', x: 935, y: 45, radius: 28, variant: 1 },
-    { kind: 'rock', x: 510, y: 85, radius: 22, variant: 0 },
-    { kind: 'bush', x: 560, y: 80, radius: 16, variant: 1 },
-    { kind: 'stump', x: 610, y: 90, radius: 18, variant: 0 },
-    { kind: 'rock', x: 670, y: 85, radius: 22, variant: 1 },
-    { kind: 'bush', x: 720, y: 90, radius: 16, variant: 0 },
-    { kind: 'stump', x: 780, y: 85, radius: 18, variant: 1 },
-    { kind: 'rock', x: 840, y: 90, radius: 22, variant: 2 },
+function buildWorldMapObstacles(
+  cemeteryPos: { x: number; y: number },
+  campfirePos: { x: number; y: number },
+  cityPos: { x: number; y: number }
+): Obstacle[] {
+  const obstacles: Obstacle[] = [];
+  const fork = {
+    x: (cemeteryPos.x + campfirePos.x) * 0.5 - 8,
+    y: (cemeteryPos.y + (campfirePos.y + cityPos.y) * 0.5) * 0.5,
+  };
 
-    // Left isolated graveyard zone (x:360, y:270) — ultra-dense framing
-    { kind: 'pine', x: 30, y: 130, radius: 28, variant: 1 },
-    { kind: 'pine', x: 70, y: 160, radius: 30, variant: 2 },
-    { kind: 'pine', x: 30, y: 200, radius: 28, variant: 3 },
-    { kind: 'pine', x: 75, y: 240, radius: 28, variant: 4 },
-    { kind: 'pine', x: 35, y: 280, radius: 30, variant: 0 },
-    { kind: 'pine', x: 80, y: 320, radius: 28, variant: 1 },
-    { kind: 'pine', x: 35, y: 360, radius: 28, variant: 2 },
-    { kind: 'pine', x: 75, y: 400, radius: 30, variant: 3 },
-    { kind: 'pine', x: 30, y: 440, radius: 28, variant: 4 },
-    { kind: 'rock', x: 60, y: 210, radius: 22, variant: 2 },
-    { kind: 'bush', x: 110, y: 190, radius: 16, variant: 0 },
-    { kind: 'stump', x: 120, y: 280, radius: 18, variant: 1 },
-    { kind: 'rock', x: 65, y: 340, radius: 22, variant: 0 },
-    { kind: 'pine', x: 120, y: 130, radius: 28, variant: 3 },
-    { kind: 'pine', x: 165, y: 160, radius: 30, variant: 4 },
-    { kind: 'pine', x: 210, y: 135, radius: 28, variant: 0 },
-    { kind: 'pine', x: 255, y: 165, radius: 28, variant: 1 },
-    { kind: 'pine', x: 160, y: 210, radius: 30, variant: 2 },
-    { kind: 'pine', x: 215, y: 235, radius: 28, variant: 3 },
-    { kind: 'rock', x: 150, y: 115, radius: 22, variant: 1 },
-    { kind: 'bush', x: 195, y: 110, radius: 16, variant: 1 },
-    { kind: 'stump', x: 255, y: 140, radius: 18, variant: 0 },
-    { kind: 'pine', x: 120, y: 350, radius: 28, variant: 3 },
-    { kind: 'pine', x: 165, y: 330, radius: 30, variant: 4 },
-    { kind: 'pine', x: 210, y: 355, radius: 28, variant: 0 },
-    { kind: 'pine', x: 255, y: 330, radius: 28, variant: 1 },
-    { kind: 'pine', x: 160, y: 395, radius: 30, variant: 2 },
-    { kind: 'pine', x: 215, y: 415, radius: 28, variant: 3 },
-    { kind: 'rock', x: 140, y: 380, radius: 22, variant: 2 },
-    { kind: 'bush', x: 195, y: 375, radius: 16, variant: 0 },
-    { kind: 'stump', x: 255, y: 360, radius: 18, variant: 1 },
+  const distSeg = (px: number, py: number, ax: number, ay: number, bx: number, by: number) => {
+    const abx = bx - ax;
+    const aby = by - ay;
+    const lenSq = abx * abx + aby * aby;
+    const t = lenSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq)) : 0;
+    return Math.hypot(px - (ax + abx * t), py - (ay + aby * t));
+  };
 
-    // Bottom-left ultra-dense sector
-    { kind: 'pine', x: 20, y: 470, radius: 28, variant: 3 },
-    { kind: 'pine', x: 70, y: 500, radius: 30, variant: 4 },
-    { kind: 'pine', x: 120, y: 480, radius: 28, variant: 0 },
-    { kind: 'pine', x: 170, y: 510, radius: 28, variant: 1 },
-    { kind: 'pine', x: 220, y: 485, radius: 30, variant: 2 },
-    { kind: 'pine', x: 270, y: 510, radius: 28, variant: 3 },
-    { kind: 'pine', x: 320, y: 490, radius: 30, variant: 4 },
-    { kind: 'rock', x: 95, y: 445, radius: 22, variant: 1 },
-    { kind: 'bush', x: 145, y: 455, radius: 16, variant: 0 },
-    { kind: 'stump', x: 195, y: 440, radius: 18, variant: 0 },
-    { kind: 'rock', x: 245, y: 460, radius: 22, variant: 2 },
-    { kind: 'bush', x: 295, y: 450, radius: 16, variant: 1 },
+  // Visible camera area at 2x zoom centered at (480, 270) spans x: 240..720, y: 135..405.
+  // Pack dense forest + rocks + bushes + stumps across x: 205..755, y: 112..432.
+  let idx = 0;
+  for (let gy = 114; gy <= 430; gy += 19) {
+    for (let gx = 208; gx <= 752; gx += 22) {
+      idx++;
+      const jx = (worldMapHash(gx, gy, 11) - 0.5) * 14;
+      const jy = (worldMapHash(gx, gy, 23) - 0.5) * 11;
+      const x = Math.round(gx + jx);
+      const y = Math.round(gy + jy);
 
-    // Right side upper/lower campfires zone (x:540, y:180 and x:540, y:360) — ultra-dense framing
-    { kind: 'pine', x: 870, y: 120, radius: 28, variant: 4 },
-    { kind: 'pine', x: 915, y: 165, radius: 30, variant: 0 },
-    { kind: 'pine', x: 865, y: 210, radius: 28, variant: 1 },
-    { kind: 'pine', x: 910, y: 255, radius: 28, variant: 2 },
-    { kind: 'pine', x: 865, y: 305, radius: 30, variant: 3 },
-    { kind: 'pine', x: 915, y: 350, radius: 28, variant: 4 },
-    { kind: 'pine', x: 865, y: 400, radius: 28, variant: 0 },
-    { kind: 'pine', x: 915, y: 445, radius: 30, variant: 1 },
-    { kind: 'pine', x: 865, y: 495, radius: 28, variant: 2 },
-    { kind: 'rock', x: 825, y: 155, radius: 22, variant: 0 },
-    { kind: 'bush', x: 860, y: 165, radius: 16, variant: 1 },
-    { kind: 'stump', x: 815, y: 215, radius: 18, variant: 1 },
-    { kind: 'rock', x: 820, y: 305, radius: 22, variant: 1 },
-    { kind: 'bush', x: 860, y: 295, radius: 16, variant: 0 },
-    { kind: 'stump', x: 810, y: 375, radius: 18, variant: 0 },
-    { kind: 'rock', x: 820, y: 440, radius: 22, variant: 2 },
-    { kind: 'bush', x: 860, y: 430, radius: 16, variant: 1 },
+      // Keep clearings tight around the 3 illuminated points & narrow trail breathing space
+      if (Math.hypot(x - cemeteryPos.x, (y - cemeteryPos.y) * 1.1) < 62) continue;
+      if (Math.hypot(x - campfirePos.x, (y - campfirePos.y) * 1.12) < 46) continue;
+      if (Math.hypot(x - cityPos.x, (y - cityPos.y) * 1.08) < 64) continue;
 
-    // Bottom-right ultra-dense sector
-    { kind: 'pine', x: 370, y: 500, radius: 30, variant: 4 },
-    { kind: 'pine', x: 420, y: 515, radius: 28, variant: 0 },
-    { kind: 'pine', x: 470, y: 495, radius: 28, variant: 1 },
-    { kind: 'pine', x: 520, y: 520, radius: 30, variant: 2 },
-    { kind: 'pine', x: 570, y: 500, radius: 28, variant: 3 },
-    { kind: 'pine', x: 620, y: 520, radius: 28, variant: 4 },
-    { kind: 'pine', x: 670, y: 500, radius: 30, variant: 0 },
-    { kind: 'pine', x: 720, y: 520, radius: 28, variant: 1 },
-    { kind: 'pine', x: 770, y: 505, radius: 30, variant: 2 },
-    { kind: 'rock', x: 400, y: 450, radius: 22, variant: 2 },
-    { kind: 'bush', x: 450, y: 460, radius: 16, variant: 0 },
-    { kind: 'stump', x: 500, y: 455, radius: 18, variant: 1 },
-    { kind: 'rock', x: 550, y: 470, radius: 22, variant: 0 },
-    { kind: 'bush', x: 600, y: 460, radius: 16, variant: 1 },
-    { kind: 'stump', x: 650, y: 455, radius: 18, variant: 0 },
-    { kind: 'rock', x: 700, y: 470, radius: 22, variant: 1 },
-    { kind: 'bush', x: 750, y: 460, radius: 16, variant: 0 },
+      const dTrail = Math.min(
+        distSeg(x, y, cemeteryPos.x + 28, cemeteryPos.y, fork.x, fork.y),
+        distSeg(x, y, fork.x, fork.y, campfirePos.x - 16, campfirePos.y + 8),
+        distSeg(x, y, fork.x, fork.y, cityPos.x - 28, cityPos.y - 6)
+      );
+      if (dTrail < 14) continue;
 
-    // Center transitional ultra-dense forest packs
-    { kind: 'pine', x: 430, y: 110, radius: 28, variant: 2 },
-    { kind: 'pine', x: 430, y: 195, radius: 30, variant: 3 },
-    { kind: 'pine', x: 420, y: 280, radius: 28, variant: 4 },
-    { kind: 'pine', x: 430, y: 365, radius: 28, variant: 0 },
-    { kind: 'pine', x: 430, y: 445, radius: 30, variant: 1 },
-    { kind: 'rock', x: 390, y: 165, radius: 22, variant: 1 },
-    { kind: 'stump', x: 400, y: 245, radius: 18, variant: 1 },
-    { kind: 'bush', x: 390, y: 330, radius: 16, variant: 0 },
-    { kind: 'rock', x: 390, y: 410, radius: 22, variant: 2 },
-    { kind: 'pine', x: 650, y: 130, radius: 28, variant: 1 },
-    { kind: 'pine', x: 640, y: 215, radius: 30, variant: 2 },
-    { kind: 'pine', x: 650, y: 300, radius: 28, variant: 3 },
-    { kind: 'pine', x: 640, y: 385, radius: 28, variant: 4 },
-    { kind: 'rock', x: 690, y: 175, radius: 22, variant: 2 },
-    { kind: 'stump', x: 680, y: 255, radius: 18, variant: 0 },
-    { kind: 'bush', x: 690, y: 340, radius: 16, variant: 1 },
-    { kind: 'pine', x: 740, y: 115, radius: 30, variant: 0 },
-    { kind: 'pine', x: 750, y: 195, radius: 28, variant: 1 },
-    { kind: 'pine', x: 740, y: 280, radius: 28, variant: 2 },
-    { kind: 'pine', x: 750, y: 365, radius: 30, variant: 3 },
-  ],
-  playerSpawns: [{ id: 1, x: 360, y: 340 }],
-  zombieSpawns: [],
-  gnawers: [],
-  items: [],
-};
+      const roll = worldMapHash(gx, gy, 37);
+      const variant = Math.floor(worldMapHash(gx, gy, 53) * 5);
 
-function drawCity(ctx: CanvasRenderingContext2D, x: number, y: number, time: number, isHover: boolean) {
-  ctx.save();
-  const pulse = Math.sin(time * 3) * 6;
-  ctx.beginPath();
-  ctx.arc(x, y, 40 + pulse, 0, Math.PI * 2);
-  ctx.fillStyle = isHover ? 'rgba(120, 160, 220, 0.45)' : 'rgba(70, 100, 150, 0.28)';
-  ctx.fill();
+      let kind: Obstacle['kind'];
+      let radius = 14;
+      if (roll < 0.62) {
+        kind = 'pine';
+        radius = 16;
+      } else if (roll < 0.77) {
+        kind = 'bush';
+        radius = 11;
+      } else if (roll < 0.91) {
+        kind = 'rock';
+        radius = 13;
+      } else {
+        kind = 'stump';
+        radius = 11;
+      }
 
-  // Draw voxel buildings & houses representing a city
-  ctx.fillStyle = '#2b313d';
-  ctx.fillRect(x - 14, y - 24, 28, 36);
-  ctx.fillStyle = '#181c24';
-  ctx.fillRect(x - 14, y + 12, 28, 4);
+      // Thin the outer trail edges to favor smaller bushes/rocks/stumps over giant pines
+      if (dTrail < 22 && kind === 'pine' && worldMapHash(gx, gy, 71) > 0.35) {
+        kind = idx % 2 === 0 ? 'bush' : 'stump';
+      }
 
-  // Lit windows
-  ctx.fillStyle = '#ffcf70';
-  for (let wy = y - 20; wy < y + 8; wy += 8) {
-    ctx.fillRect(x - 9, wy, 5, 5);
-    ctx.fillRect(x + 4, wy, 5, 5);
+      obstacles.push({ kind, x, y, radius, variant });
+    }
   }
 
-  // House left
-  ctx.fillStyle = '#4a3832';
-  ctx.fillRect(x - 30, y - 6, 18, 20);
-  ctx.fillStyle = '#7a3131';
-  ctx.fillRect(x - 32, y - 11, 22, 6);
-  ctx.fillStyle = '#ffd15c';
-  ctx.fillRect(x - 24, y, 5, 6);
+  // Campfire clearing detail stumps & rocks around the perimeter
+  obstacles.push(
+    { kind: 'stump', x: campfirePos.x - 24, y: campfirePos.y + 18, radius: 11, variant: 0 },
+    { kind: 'stump', x: campfirePos.x + 26, y: campfirePos.y - 16, radius: 11, variant: 1 },
+    { kind: 'rock', x: campfirePos.x - 32, y: campfirePos.y - 18, radius: 12, variant: 2 }
+  );
 
-  // House right
-  ctx.fillStyle = '#3a4452';
-  ctx.fillRect(x + 12, y - 4, 18, 18);
-  ctx.fillStyle = '#222830';
-  ctx.fillRect(x + 10, y - 9, 22, 5);
-  ctx.fillStyle = '#ffd15c';
-  ctx.fillRect(x + 18, y + 2, 5, 6);
-
-  ctx.restore();
+  return obstacles;
 }
 
-function drawWoodLog(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  num: number,
-  unlocked: boolean,
-  isHover: boolean
-) {
-  ctx.save();
-  const baseCol = unlocked ? (isHover ? '#a84414' : '#8f3410') : '#3a3f4a';
-  const topCol = unlocked ? (isHover ? '#ffaa5e' : '#df8030') : '#525a6b';
-  const shadowCol = unlocked ? '#4d1a08' : '#232730';
+function CutLogSliceButton({
+  stageNum,
+  unlocked,
+  onClick,
+}: {
+  stageNum: number;
+  unlocked: boolean;
+  onClick: () => void;
+}) {
+  const barkCol = unlocked ? '#4e2b15' : '#32363f';
+  const barkHighlight = unlocked ? '#6e3d1e' : '#454b57';
+  const ringOuter = unlocked ? '#cfa06b' : '#737a87';
+  const ringMid = unlocked ? '#e5be8a' : '#8e95a3';
+  const ringInner = unlocked ? '#b8824d' : '#5e6470';
+  const coreCol = unlocked ? '#945f32' : '#4a4f59';
 
-  ctx.fillStyle = shadowCol;
-  ctx.fillRect(x, y + h - 4, w, 4);
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={unlocked ? `Nível ${stageNum}` : `Nível ${stageNum} trancado`}
+      className={`ui-focusable group relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center cursor-pointer transition-transform duration-150 ${
+        unlocked ? 'hover:scale-110 active:scale-95' : 'hover:scale-105 opacity-90'
+      }`}
+    >
+      <svg
+        viewBox="0 0 64 64"
+        className="w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)]"
+        shapeRendering="crispEdges"
+      >
+        {/* Jagged outer bark silhouette */}
+        <path
+          d="M20 4 h24 l6 4 l4 6 l4 8 v20 l-4 8 l-5 6 l-7 4 H22 l-7 -4 l-5 -6 l-4 -8 V22 l4 -8 l4 -6 z"
+          fill={barkCol}
+          stroke="#140c06"
+          strokeWidth="2.5"
+        />
+        <path
+          d="M22 7 h20 l6 5 l4 7 v22 l-4 8 l-6 5 H22 l-6 -5 l-4 -8 V19 l4 -7 z"
+          fill={barkHighlight}
+        />
+        {/* Cut wood face */}
+        <path
+          d="M22 10 h20 l6 6 l2 6 v18 l-3 7 l-5 5 H22 l-5 -5 l-3 -7 V22 l2 -6 z"
+          fill={ringOuter}
+        />
+        {/* Annual growth rings */}
+        <ellipse cx="32" cy="31" rx="16" ry="15" fill="none" stroke={ringInner} strokeWidth="1.5" />
+        <ellipse cx="32" cy="31" rx="12" ry="11.5" fill={ringMid} stroke={ringInner} strokeWidth="1.2" />
+        <ellipse cx="32" cy="31" rx="8" ry="7.5" fill="none" stroke={ringInner} strokeWidth="1.2" />
+        <circle cx="32" cy="31" r="3.5" fill={coreCol} opacity="0.55" />
+        {/* Natural wood radial check / crack */}
+        <path d="M32 31 L42 44 M32 31 L20 18" stroke={barkCol} strokeWidth="1.4" opacity="0.55" />
+      </svg>
 
-  ctx.fillStyle = baseCol;
-  ctx.fillRect(x, y + 2, w, h - 4);
-
-  ctx.fillStyle = topCol;
-  ctx.fillRect(x, y, w, 3);
-
-  ctx.fillStyle = unlocked ? '#d49655' : '#6b7385';
-  ctx.fillRect(x - 3, y + 2, 3, h - 4);
-  ctx.fillRect(x + w, y + 2, 3, h - 4);
-
-  ctx.font = '7px "Press Start 2P", monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = unlocked ? (isHover ? '#ffffff' : '#ffcf70') : '#949ea8';
-  ctx.shadowColor = '#000';
-  ctx.shadowBlur = 3;
-  ctx.fillText(`LVL ${num}`, x + w / 2, y + h / 2);
-
-  if (!unlocked) {
-    ctx.font = '6px "Silkscreen", monospace';
-    ctx.fillStyle = '#ff7043';
-    ctx.fillText('🔒', x + 8, y + h / 2);
-  }
-
-  ctx.restore();
+      <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+        <span
+          className={`font-pixel-display text-[17px] sm:text-[19px] leading-none drop-shadow-[0_2px_0_#000] ${
+            unlocked
+              ? 'text-[#fff7e2] group-hover:text-[#ffcf70]'
+              : 'text-[#d4d8e0]'
+          }`}
+        >
+          {stageNum}
+        </span>
+        {!unlocked && (
+          <svg
+            viewBox="0 0 12 14"
+            className="w-3.5 h-3.5 mt-1 drop-shadow-[0_1px_0_#000]"
+            shapeRendering="crispEdges"
+          >
+            <path d="M3 6 V4 a3 3 0 0 1 6 0 V6" fill="none" stroke="#c8ced9" strokeWidth="1.8" />
+            <rect x="1.5" y="6" width="9" height="6.5" fill="#707885" stroke="#181c24" strokeWidth="1" />
+            <rect x="5" y="8" width="2" height="2.5" fill="#181c24" />
+          </svg>
+        )}
+      </div>
+    </button>
+  );
 }
 
 function DirectArenaLevelSelector({
   matchSetup,
-  onSelectAndStart,
+  onSelectStage,
   onBack,
 }: {
   matchSetup: MatchSetupConfig;
-  onSelectAndStart: (areaId: 'clearing_1' | 'pines_2' | 'heart_3') => void;
+  onSelectStage: (areaId: 'clearing_1' | 'pines_2' | 'heart_3', stageNum: number) => void;
   onBack: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
-  const [hoveredLogId, setHoveredLogId] = useState<string | null>(null);
   const [alertMsg, setAlertMsg] = useState<string | null>(null);
+  void matchSetup;
 
-  const levelNodes = useMemo(() => [
-    { id: 'clearing_1', type: 'graveyard', x: 360, y: 270, name: 'Cemitério Abandonado', enabled: false },
-    { id: 'pines_2', type: 'campfire', x: 540, y: 180, name: 'Fogueira Pinhal', enabled: true },
-    { id: 'heart_3', type: 'city', x: 540, y: 360, name: 'Cidade Ruinada', enabled: false },
-  ], []);
+  const levelNodes = WORLD_MAP_NODES;
 
-  const [selectedNodeForStages, setSelectedNodeForStages] = useState<{ id: string; name: string; enabled: boolean } | null>(null);
+  const [selectedNodeForStages, setSelectedNodeForStages] = useState<{
+    id: 'clearing_1' | 'pines_2' | 'heart_3';
+    name: string;
+    enabled: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         e.preventDefault();
+        e.stopImmediatePropagation();
         if (selectedNodeForStages) {
           setSelectedNodeForStages(null);
         } else {
@@ -476,9 +381,19 @@ function DirectArenaLevelSelector({
         }
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
   }, [selectedNodeForStages, onBack]);
+
+  const mapScene = useMemo(() => {
+    const cemeteryPos = levelNodes[0];
+    const campfirePos = levelNodes[1];
+    const cityPos = levelNodes[2];
+    const obstacles = buildWorldMapObstacles(cemeteryPos, campfirePos, cityPos);
+    const ground = buildWorldMapGroundCanvas(960, 540, obstacles, cemeteryPos, campfirePos, cityPos);
+    const sortedObstacles = [...obstacles].sort((a, b) => a.y - b.y);
+    return { ground, sortedObstacles, lightRenderer: new PixelLightRenderer() };
+  }, [levelNodes]);
 
   useEffect(() => {
     let animId: number;
@@ -489,45 +404,132 @@ function DirectArenaLevelSelector({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const layout = DENSE_ARENA_LAYOUT;
-    const ground = buildGroundCanvas(960, 540, layout.obstacles, layout.mapSeed, 480, 270);
-
     const render = () => {
       time += 0.02;
       ctx.clearRect(0, 0, 960, 540);
+      ctx.imageSmoothingEnabled = false;
 
       ctx.save();
-      // Camera zoomed in 2x, centered on nodes group (camX: 480, camY: 270)
+      // Camera zoomed 2.0x centered at (480, 270) -> visible world rect is x: 240..720, y: 135..405
       ctx.translate(480, 270);
       ctx.scale(2.0, 2.0);
       ctx.translate(-480, -270);
 
-      ctx.drawImage(ground, 0, 0);
+      ctx.drawImage(mapScene.ground, 0, 0);
 
-      const sortedObs = [...layout.obstacles].sort((a, b) => a.y - b.y);
-      for (const obs of sortedObs) {
-        drawObstacle(ctx, obs);
-      }
+      // Build Y-sorted draw queue combining dense trees/rocks/bushes and the 3 location scenes
+      const drawables: Array<{ sortY: number; draw: () => void }> = mapScene.sortedObstacles.map(
+        (obs) => ({
+          sortY: obs.y,
+          draw: () => drawObstacle(ctx, obs),
+        })
+      );
 
       for (const node of levelNodes) {
         const isHover = hoveredNode === node.id;
         if (node.type === 'graveyard') {
-          drawGraveyard(ctx, node.x, node.y, time, isHover);
+          drawables.push({
+            sortY: node.y,
+            draw: () => drawWorldMapGraveyard(ctx, node.x, node.y, time, isHover),
+          });
         } else if (node.type === 'city') {
-          drawCity(ctx, node.x, node.y, time, isHover);
+          drawables.push({
+            sortY: node.y,
+            draw: () => drawWorldMapCity(ctx, node.x, node.y, time, isHover),
+          });
         } else {
-          drawCampfire(ctx, node.x, node.y, 100, time, false, isHover ? 0.2 : 0);
+          drawables.push({
+            sortY: node.y,
+            draw: () => {
+              drawWoodpile(ctx, node.x + 28, node.y - 6, 48);
+              // Fuel 32 = Stage 2 fire ('small' / level 2)
+              drawCampfire(ctx, node.x, node.y, 32, time, false, isHover ? 0.16 : 0);
+            },
+          });
         }
       }
 
-      ctx.restore(); // restore camera transform
+      drawables.sort((a, b) => a.sortY - b.sortY);
+      for (const item of drawables) {
+        item.draw();
+      }
+
+      ctx.restore();
+
+      // Obscure entire viewport with pitch-dark dithered mask except 3 small Level-2 light pools
+      const lights = levelNodes.map((node) => {
+        const sx = (node.x - 480) * 2.0 + 480;
+        const sy = (node.y - 270) * 2.0 + 270;
+        const isHover = hoveredNode === node.id;
+        if (node.type === 'graveyard') {
+          return {
+            x: sx,
+            y: sy - 16,
+            radius: isHover ? 174 : 158,
+            tint: 'rgba(130, 235, 195, 0.09)',
+            glowAlpha: 0.09,
+            glowRadius: 78,
+          };
+        }
+        if (node.type === 'city') {
+          return {
+            x: sx - 10,
+            y: sy - 10,
+            radius: isHover ? 172 : 156,
+            tint: 'rgba(255, 185, 85, 0.07)',
+            glowAlpha: 0.07,
+            glowRadius: 74,
+          };
+        }
+        return {
+          x: sx,
+          y: sy - 8,
+          radius: isHover ? 178 : 162,
+          tint: 'rgba(255, 145, 45, 0.11)',
+          glowAlpha: 0.11,
+          glowRadius: 80,
+        };
+      });
+
+      mapScene.lightRenderer.renderMultiLights(ctx, 960, 540, lights, time, 251);
+
+      // Draw crisp area labels above each level-2 light pool
+      ctx.save();
+      ctx.textAlign = 'center';
+      for (const node of levelNodes) {
+        const sx = Math.round((node.x - 480) * 2.0 + 480);
+        const sy = Math.round((node.y - 270) * 2.0 + 270);
+        const isHover = hoveredNode === node.id;
+        const labelY = node.type === 'city' ? sy - 122 : sy - 104;
+
+        ctx.font = '10px "Press Start 2P", monospace';
+        ctx.fillStyle = '#07080d';
+        ctx.fillText(node.name.toUpperCase(), sx + 2, labelY + 2);
+        ctx.fillStyle = !node.enabled
+          ? isHover
+            ? '#cbd5e1'
+            : '#8d96aa'
+          : isHover
+            ? '#ffffff'
+            : '#ffcf70';
+        ctx.fillText(node.name.toUpperCase(), sx, labelY);
+
+        if (!node.enabled) {
+          ctx.font = '7px "Silkscreen", monospace';
+          ctx.fillStyle = '#07080d';
+          ctx.fillText('TRANCADO', sx + 1, labelY + 13);
+          ctx.fillStyle = '#9aa3b8';
+          ctx.fillText('TRANCADO', sx, labelY + 12);
+        }
+      }
+      ctx.restore();
 
       animId = requestAnimationFrame(render);
     };
 
     render();
     return () => cancelAnimationFrame(animId);
-  }, [levelNodes, hoveredNode]);
+  }, [levelNodes, hoveredNode, mapScene]);
 
   const getCanvasWorldCoords = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
@@ -545,7 +547,7 @@ function DirectArenaLevelSelector({
 
     for (const node of levelNodes) {
       const dist = Math.hypot(clickX - node.x, clickY - node.y);
-      if (dist <= 55) {
+      if (dist <= 62) {
         setSelectedNodeForStages({ id: node.id, name: node.name, enabled: node.enabled });
         return;
       }
@@ -558,7 +560,7 @@ function DirectArenaLevelSelector({
     let found: string | null = null;
     for (const node of levelNodes) {
       const dist = Math.hypot(mouseX - node.x, mouseY - node.y);
-      if (dist <= 55) {
+      if (dist <= 62) {
         found = node.id;
         break;
       }
@@ -579,73 +581,61 @@ function DirectArenaLevelSelector({
       >
         <span>&larr; VOLTAR AO MENU</span>
       </button>
+
       {alertMsg && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 bg-[#381914] border-2 border-[#ff7043] px-6 py-2.5 z-40 font-pixel-ui text-[11px] text-[#ffcf70] shadow-2xl animate-bounce">
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 bg-[#232730] border-2 border-[#8d96aa] px-5 py-2 z-[60] font-pixel-ui text-[11px] text-[#e2e8f0] shadow-2xl">
           {alertMsg}
         </div>
       )}
 
-      {/* 6 Numbered Logs Stage Selection Modal in center of screen */}
+      {/* Inline Floating Cut Tree-Trunk Slice Grid (No Hub/Modal Container) */}
       {selectedNodeForStages && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#000]/80 z-50 p-4">
-          <div className="bg-[#181c26] border-2 border-[#3b445e] p-6 pixel-box max-w-md w-full flex flex-col gap-4 animate-slide-up">
-            <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-3">
-              <div className="flex flex-col">
-                <h3 className="font-pixel-display text-[12px] text-[#ffcf70]">
-                  {selectedNodeForStages.name}
-                </h3>
-                <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
-                  {selectedNodeForStages.enabled ? 'Selecione um Estágio (1 a 6)' : 'Nível Trancado'}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedNodeForStages(null)}
-                className="ui-focusable px-3 py-1 bg-[#282e3d] text-[#f5efe0] font-pixel-ui text-[10px] border border-[#3c4459] cursor-pointer"
-              >
-                X
-              </button>
-            </div>
+        <div
+          onClick={() => setSelectedNodeForStages(null)}
+          className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 z-50 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex flex-col items-center gap-5 animate-slide-up"
+          >
+            <span className="font-pixel-display text-[14px] sm:text-[16px] text-[#ffcf70] drop-shadow-[0_3px_0_#000] tracking-wider uppercase">
+              {selectedNodeForStages.name}
+            </span>
 
-            <div className="grid grid-cols-2 gap-3 py-2">
+            <div className="grid grid-cols-3 gap-5 sm:gap-7">
               {Array.from({ length: 6 }, (_, i) => i + 1).map((stageNum) => (
-                <button
+                <CutLogSliceButton
                   key={stageNum}
-                  type="button"
+                  stageNum={stageNum}
+                  unlocked={selectedNodeForStages.enabled}
                   onClick={() => {
                     if (!selectedNodeForStages.enabled) {
                       setAlertMsg(`${selectedNodeForStages.name} está trancado!`);
-                      setTimeout(() => setAlertMsg(null), 3000);
+                      window.setTimeout(() => setAlertMsg(null), 2600);
                       return;
                     }
+                    const chosenId = selectedNodeForStages.id;
                     setSelectedNodeForStages(null);
-                    onSelectAndStart(selectedNodeForStages.id as any);
+                    onSelectStage(chosenId, stageNum);
                   }}
-                  className={`ui-focusable pixel-btn p-3 flex items-center justify-between cursor-pointer border-2 ${
-                    selectedNodeForStages.enabled
-                      ? 'bg-[#3b2214] border-[#8f3410] text-[#ffcf70] hover:bg-[#4d2d1b]'
-                      : 'bg-[#232730] border-[#3a3f4a] text-[#707c96] opacity-90'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <PixelLogIcon size={18} />
-                    <span className="font-pixel-display text-[11px]">NÍVEL {stageNum}</span>
-                  </div>
-                  {!selectedNodeForStages.enabled && (
-                    <span className="font-pixel-ui text-[10px] text-[#ff7043]">🔒 TRANCADO</span>
-                  )}
-                </button>
+                />
               ))}
             </div>
 
-            <div className="text-center font-pixel-ui text-[8px] text-[#8c96af] pt-2">
-              {selectedNodeForStages.enabled ? 'Escolha um estágio para iniciar' : 'Todos os níveis deste local estão trancados'}
-            </div>
+            <span className="font-pixel-ui text-[9px] text-[#cbd5e1] drop-shadow-[0_2px_0_#000]">
+              {selectedNodeForStages.enabled
+                ? 'Escolha um nível ou clique fora para voltar'
+                : 'Área bloqueada — clique fora para fechar'}
+            </span>
           </div>
         </div>
       )}
 
-      <div className="relative w-full h-full flex items-center justify-center cursor-pointer">
+      <div
+        className={`relative w-full h-full flex items-center justify-center ${
+          hoveredNode ? 'cursor-pointer' : 'cursor-default'
+        }`}
+      >
         <canvas
           ref={canvasRef}
           width={960}
@@ -656,9 +646,11 @@ function DirectArenaLevelSelector({
         />
       </div>
 
-      <div className="absolute bottom-3 left-0 right-0 text-center font-pixel-ui text-[8px] text-[#8c96af] pointer-events-none">
-        Clique em qualquer fogueira iluminada para entrar imediatamente na partida
-      </div>
+      {!selectedNodeForStages && (
+        <div className="absolute bottom-3 left-0 right-0 text-center font-pixel-ui text-[8px] text-[#8c96af] pointer-events-none">
+          Clique em um ponto iluminado no mapa para escolher o nível
+        </div>
+      )}
     </div>
   );
 }
@@ -672,12 +664,16 @@ export default function App() {
   const [matchSetup, setMatchSetup] = useState<MatchSetupConfig>(() => loadMatchSetup());
   const [setupModalMode, setSetupModalMode] = useState<'solo' | 'coop' | 'custom' | 'level_map' | null>(null);
   const [activeCoopSlot, setActiveCoopSlot] = useState<number>(0);
-  const [scenarioNotice, setScenarioNotice] = useState(false);
 
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'video' | 'audio' | 'controls'>('general');
   const [controlsSubTab, setControlsSubTab] = useState<'keyboard' | 'gamepad'>('keyboard');
   const [showSavedArenas, setShowSavedArenas] = useState(false);
+  const [showSandboxModal, setShowSandboxModal] = useState(false);
+  const [sandboxModalTab, setSandboxModalTab] = useState<'zombies' | 'rules'>('zombies');
+  const [sandboxRules, setSandboxRules] = useState<CustomSandboxRules>(() =>
+    getDefaultSandboxRules('forest')
+  );
   const [presets, setPresets] = useState<ArenaPreset[]>(() => loadArenaPresets());
   const [presetNameInput, setPresetNameInput] = useState('');
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
@@ -692,6 +688,17 @@ export default function App() {
   const implementedBuildZombies = useMemo(() => getImplementedBuildZombies(), []);
   const implementedBuildWeapons = useMemo(() => getImplementedBuildWeapons(), []);
   const readyArmoryWeapons = useMemo(() => getReadyArmoryWeapons(), []);
+
+  const updateSandboxRules = useCallback(
+    (updater: (prev: CustomSandboxRules) => CustomSandboxRules) => {
+      setSandboxRules((prev) => {
+        const next = normalizeSandboxRules(updater(prev), prev.scenario);
+        engineRef.current?.setEditorSandboxRules(next);
+        return next;
+      });
+    },
+    []
+  );
 
   const duplicateCodes = useMemo(() => {
     const counts = new Map<string, number>();
@@ -754,12 +761,14 @@ export default function App() {
         carryingPlayerId: null,
         carriedBranches: 0,
         carriedTrunks: 0,
+        carriedCharcoal: 0,
         pocketEmbers: 0,
         torchActive: false,
         activeWeaponSlot: 2,
+        activeWeaponId: 'starter',
         secondaryWeapon: 'starter',
         shootHoldProgress: 0,
-        slots: ['axe', 'torch', 'starter', 'shotgun'],
+        slots: ['axe', 'torch', 'starter', 'starter'],
       },
     ],
     fireFuel: 100,
@@ -773,6 +782,11 @@ export default function App() {
     gameOverReason: null,
     showGameOverOverlay: false,
     clockText: '21:00',
+    isEndlessClock: false,
+    activeScenario: 'forest',
+    activeLightSourceKind: 'campfire',
+    editorScenario: 'forest',
+    editorLightSourceKind: 'campfire',
     nightPhase: 'dusk',
     completedHordes: 0,
     waveBreakActive: false,
@@ -1157,6 +1171,7 @@ export default function App() {
   }, [editingPresetId, presetNameInput, presets.length]);
 
   const activeScopeKey = useMemo(() => {
+    if (showSandboxModal) return 'sandbox';
     if (showSavedArenas) return 'arenas';
     if (showSettings) return 'settings';
     if (setupModalMode) return `setup_${setupModalMode}`;
@@ -1165,7 +1180,7 @@ export default function App() {
     if (hud.status === 'GAME_OVER' && hud.showGameOverOverlay) return 'gameover';
     if (hud.status === 'TITLE') return 'title';
     return 'none';
-  }, [showSavedArenas, showSettings, setupModalMode, hud.status, hud.showGameOverOverlay]);
+  }, [showSandboxModal, showSavedArenas, showSettings, setupModalMode, hud.status, hud.showGameOverOverlay]);
 
   useEffect(() => {
     if (activeScopeKey === 'none') return;
@@ -1228,9 +1243,14 @@ export default function App() {
           }
 
           if ((backDown && !prevBack) || (startDown && !prevStart && hud.status === 'PAUSED' && !showSettings)) {
-            if (showSavedArenas) setShowSavedArenas(false);
+            if (showSandboxModal) setShowSandboxModal(false);
+            else if (showSavedArenas) setShowSavedArenas(false);
             else if (showSettings) setShowSettings(false);
-            else if (setupModalMode) setSetupModalMode(null);
+            else if (setupModalMode === 'solo' || setupModalMode === 'coop') {
+              setSetupModalMode('level_map');
+            } else if (setupModalMode) {
+              setSetupModalMode(null);
+            }
             else if (hud.status === 'PAUSED') engineRef.current?.togglePause();
           }
 
@@ -1256,6 +1276,7 @@ export default function App() {
     settings.gamepadIndices,
     settings.gamepadProfile,
     setupModalMode,
+    showSandboxModal,
     showSavedArenas,
     showSettings,
   ]);
@@ -1276,6 +1297,7 @@ export default function App() {
       // Editor shortcuts when in Editor and no modal is open
       if (
         hud.status === 'EDITOR' &&
+        !showSandboxModal &&
         !showSavedArenas &&
         !showSettings &&
         !setupModalMode
@@ -1320,7 +1342,9 @@ export default function App() {
 
       if (e.code === 'Escape') {
         e.preventDefault();
-        if (showSavedArenas) {
+        if (showSandboxModal) {
+          setShowSandboxModal(false);
+        } else if (showSavedArenas) {
           setShowSavedArenas(false);
         } else if (showSettings) {
           setListeningKey(null);
@@ -1328,6 +1352,8 @@ export default function App() {
           setListeningGamepad(null);
           setGamepadConflictMsg(null);
           setShowSettings(false);
+        } else if (setupModalMode === 'solo' || setupModalMode === 'coop') {
+          setSetupModalMode('level_map');
         } else if (setupModalMode) {
           setSetupModalMode(null);
         } else if (hud.status === 'PAUSED') {
@@ -1376,6 +1402,7 @@ export default function App() {
     hud.status,
     listeningKey,
     setupModalMode,
+    showSandboxModal,
     showSavedArenas,
     showSettings,
   ]);
@@ -1470,8 +1497,17 @@ export default function App() {
     applyFullscreenSetting(def.fullscreen);
   };
 
+  const openLevelMap = (mode: 'solo' | 'coop') => {
+    setSetupSeedNote(null);
+    setMatchSetup((prev) => ({
+      ...prev,
+      mode,
+      seedText: prev.seedText.trim() || generateRandomSeed(),
+    }));
+    setSetupModalMode('level_map');
+  };
+
   const openMatchSetup = (mode: 'solo' | 'coop' | 'custom') => {
-    setScenarioNotice(false);
     setSetupSeedNote(null);
     setActiveCoopSlot(0);
     if (mode === 'solo' || mode === 'coop') {
@@ -1484,18 +1520,49 @@ export default function App() {
     setSetupModalMode(mode);
   };
 
-  const handleSelectWeapon = (weaponId: WeaponId) => {
-    if (weaponId === 'axe' || weaponId === 'torch') return;
-    if (matchSetup.mode === 'solo') {
-      setMatchSetup((prev) => ({ ...prev, soloWeapon: weaponId }));
-      return;
+  const handlePlayAgainToSelection = () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const prevMode = hud.activeMatchMode;
+    engine.returnToTitle();
+    if (prevMode === 'custom') {
+      openMatchSetup('custom');
+    } else {
+      openLevelMap(matchSetup.mode);
     }
+  };
+
+  const handleCycleSlotWeapon = (slot: 1 | 2, delta: -1 | 1) => {
+    const armoryList = readyArmoryWeapons.filter((w) => w.id !== 'axe' && w.id !== 'torch');
+    if (armoryList.length === 0) return;
+
     setMatchSetup((prev) => {
-      const base: [WeaponId, WeaponId, WeaponId, WeaponId] = prev.coopWeapons
-        ? [...prev.coopWeapons]
+      const currentId: WeaponId =
+        prev.mode === 'solo'
+          ? (slot === 1 ? prev.soloWeapon : prev.soloWeapon2) ?? 'starter'
+          : (slot === 1 ? prev.coopWeapons?.[activeCoopSlot] : prev.coopWeapons2?.[activeCoopSlot]) ?? 'starter';
+      const curIdx = armoryList.findIndex((w) => w.id === currentId);
+      const safeIdx = curIdx >= 0 ? curIdx : 0;
+      const nextWeaponId = armoryList[(safeIdx + delta + armoryList.length) % armoryList.length].id;
+
+      if (prev.mode === 'solo') {
+        return {
+          ...prev,
+          ...(slot === 1 ? { soloWeapon: nextWeaponId } : { soloWeapon2: nextWeaponId }),
+        };
+      }
+      if (slot === 1) {
+        const base: [WeaponId, WeaponId, WeaponId, WeaponId] = prev.coopWeapons
+          ? [...prev.coopWeapons]
+          : ['starter', 'starter', 'starter', 'starter'];
+        base[activeCoopSlot] = nextWeaponId;
+        return { ...prev, coopWeapons: base };
+      }
+      const base2: [WeaponId, WeaponId, WeaponId, WeaponId] = prev.coopWeapons2
+        ? [...prev.coopWeapons2]
         : ['starter', 'starter', 'starter', 'starter'];
-      base[activeCoopSlot] = weaponId;
-      return { ...prev, coopWeapons: base };
+      base2[activeCoopSlot] = nextWeaponId;
+      return { ...prev, coopWeapons2: base2 };
     });
   };
 
@@ -1556,27 +1623,33 @@ export default function App() {
       seedText: matchSetup.seedText.trim() || generateRandomSeed(),
     };
     setMatchSetup(preparedSetup);
+    setSetupModalMode(null);
     if (setupModalMode === 'custom') {
-      setSetupModalMode(null);
       engine.startCustomMatch(preparedSetup);
+    } else if (preparedSetup.selectedAreaId === 'clearing_1') {
+      engine.startGraveyardMatch(preparedSetup);
     } else {
-      setSetupModalMode('level_map');
+      engine.startMatchFromSetup(preparedSetup);
     }
   };
 
-  const handleSelectAndStartDirectArena = (areaId: 'clearing_1' | 'pines_2' | 'heart_3') => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    setMatchSetup((prev) => {
-      const updated = { ...prev, selectedAreaId: areaId };
-      engine.startMatchFromSetup(updated);
-      return updated;
-    });
-    setSetupModalMode(null);
+  const handleSelectStageForSetup = (
+    areaId: 'clearing_1' | 'pines_2' | 'heart_3',
+    stageNum: number
+  ) => {
+    setMatchSetup((prev) => ({
+      ...prev,
+      selectedAreaId: areaId,
+      selectedStage: stageNum,
+    }));
+    openMatchSetup(matchSetup.mode);
   };
 
   const handleLoadPresetInEditor = (preset: ArenaPreset) => {
     engineRef.current?.enterEditorMode(preset);
+    if (engineRef.current) {
+      setSandboxRules(engineRef.current.getEditorSandboxRules());
+    }
     setEditingPresetId(preset.id);
     setPresetNameInput(preset.name);
     setEditorSeedInput(preset.layout.seedText || String(preset.layout.mapSeed || ''));
@@ -1664,6 +1737,87 @@ export default function App() {
               <span>ARENAS SALVAS ({presets.length})</span>
             </button>
 
+            {/* Scenario & Central Light Source Switchers */}
+            <div className="bg-[#0e1118] border border-[#262c3d] p-2 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">CENÁRIO DA ARENA</span>
+                <button
+                  type="button"
+                  title="Gerar layout base para o cenário selecionado"
+                  onClick={() => {
+                    const seed = editorSeedInput || generateRandomSeed();
+                    setEditorSeedInput(seed);
+                    engineRef.current?.generateProceduralEditorMap(seed);
+                  }}
+                  className="px-1.5 py-0.5 bg-[#1b2b22] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[7.5px] cursor-pointer"
+                >
+                  APLICAR BASE
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                {(
+                  [
+                    { id: 'forest', label: 'FLORESTA' },
+                    { id: 'graveyard', label: 'CEMITÉRIO' },
+                  ] as Array<{ id: EditorScenario; label: string }>
+                ).map((sc) => {
+                  const active = hud.editorScenario === sc.id;
+                  return (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      onClick={() => {
+                        engineRef.current?.setEditorScenario(sc.id, false);
+                        if (engineRef.current) {
+                          setSandboxRules(engineRef.current.getEditorSandboxRules());
+                        }
+                      }}
+                      className={`py-1.5 px-1 font-pixel-ui text-[8.5px] border cursor-pointer ${
+                        active
+                          ? sc.id === 'graveyard'
+                            ? 'bg-[#2c192b] border-[#d478ff] text-white'
+                            : 'bg-[#1a2e21] border-[#86d49c] text-white'
+                          : 'bg-[#151923] border-[#2c3345] text-[#858d9e] hover:text-white'
+                      }`}
+                    >
+                      {sc.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span className="font-pixel-ui text-[8px] text-[#9fa6b8] mt-0.5">LUZ CENTRAL</span>
+              <div className="grid grid-cols-2 gap-1">
+                {(
+                  [
+                    { id: 'campfire', label: 'FOGUEIRA' },
+                    { id: 'lamp_post', label: 'POSTE' },
+                  ] as Array<{ id: LightSourceKind; label: string }>
+                ).map((ls) => {
+                  const active = hud.editorLightSourceKind === ls.id;
+                  return (
+                    <button
+                      key={ls.id}
+                      type="button"
+                      onClick={() => {
+                        engineRef.current?.setEditorLightSourceKind(ls.id);
+                        if (engineRef.current) {
+                          setSandboxRules(engineRef.current.getEditorSandboxRules());
+                        }
+                      }}
+                      className={`py-1 px-1 font-pixel-ui text-[8.5px] border cursor-pointer ${
+                        active
+                          ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
+                          : 'bg-[#151923] border-[#2c3345] text-[#858d9e] hover:text-white'
+                      }`}
+                    >
+                      {ls.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="flex items-center justify-between px-0.5">
               <span className="font-pixel-ui text-[9px] text-[#858d9e]">ELEMENTOS (3 COLUNAS)</span>
             </div>
@@ -1697,11 +1851,11 @@ export default function App() {
               })}
             </div>
 
-            {activeEditorTool === 'zombie_spawn' && (
+            {(activeEditorTool === 'zombie_spawn' || activeEditorTool === 'grave_spawn') && (
               <div className="bg-[#0e1118] border border-[#3a262c] p-2 flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-1">
                   <span className="font-pixel-ui text-[8px] text-[#ff9b8e]">
-                    ZUMBIS NO SPAWN
+                    {activeEditorTool === 'grave_spawn' ? 'ZUMBIS NA COVA' : 'ZUMBIS NO SPAWN'}
                   </span>
                   <button
                     type="button"
@@ -1858,18 +2012,78 @@ export default function App() {
               </div>
             </div>
 
-            {/* Match Rules / Drops & Item Generation Checkboxes */}
+            {/* Sandbox & Match Rules Quick Controls */}
             <div className="border-t border-[#262c3d] pt-2 flex flex-col gap-1.5">
-              <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                MODOS PADRÃO NO JOGO
+              <button
+                type="button"
+                onClick={() => {
+                  setSandboxModalTab('zombies');
+                  setShowSandboxModal(true);
+                }}
+                className="py-2 px-2 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-display text-[8.5px] cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <PixelGearIcon size={12} />
+                <span>HORDAS & SANDBOX</span>
+              </button>
+
+              <span className="font-pixel-ui text-[9px] text-[#ffcf70] mt-0.5">
+                MODO SANDBOX NO NÍVEL
               </span>
 
               <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
                 <input
                   type="checkbox"
-                  checked={matchSetup.zombieDrops}
+                  checked={sandboxRules.endlessSurvival}
                   onChange={(e) =>
-                    setMatchSetup((prev) => ({ ...prev, zombieDrops: e.target.checked }))
+                    updateSandboxRules((prev) => ({ ...prev, endlessSurvival: e.target.checked }))
+                  }
+                  className="w-3.5 h-3.5 accent-[#ff5959] cursor-pointer"
+                />
+                <span>Sobrevivência infinita</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
+                <input
+                  type="checkbox"
+                  checked={sandboxRules.infiniteFire}
+                  onChange={(e) =>
+                    updateSandboxRules((prev) => ({ ...prev, infiniteFire: e.target.checked }))
+                  }
+                  className="w-3.5 h-3.5 accent-[#ffaa5e] cursor-pointer"
+                />
+                <span>Fogo infinito</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
+                <input
+                  type="checkbox"
+                  checked={sandboxRules.spawnFromGraves}
+                  onChange={(e) =>
+                    updateSandboxRules((prev) => ({ ...prev, spawnFromGraves: e.target.checked }))
+                  }
+                  className="w-3.5 h-3.5 accent-[#c084fc] cursor-pointer"
+                />
+                <span>Todas covas spawnam</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
+                <input
+                  type="checkbox"
+                  checked={sandboxRules.spawnFromEdges}
+                  onChange={(e) =>
+                    updateSandboxRules((prev) => ({ ...prev, spawnFromEdges: e.target.checked }))
+                  }
+                  className="w-3.5 h-3.5 accent-[#86d49c] cursor-pointer"
+                />
+                <span>Spawn pelas bordas</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
+                <input
+                  type="checkbox"
+                  checked={sandboxRules.zombieDrops}
+                  onChange={(e) =>
+                    updateSandboxRules((prev) => ({ ...prev, zombieDrops: e.target.checked }))
                   }
                   className="w-3.5 h-3.5 accent-[#ffaa5e] cursor-pointer"
                 />
@@ -1879,10 +2093,10 @@ export default function App() {
               <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
                 <input
                   type="checkbox"
-                  checked={matchSetup.itemGeneration}
+                  checked={sandboxRules.itemGeneration}
                   onChange={(e) => {
                     const enabled = e.target.checked;
-                    setMatchSetup((prev) => ({
+                    updateSandboxRules((prev) => ({
                       ...prev,
                       itemGeneration: enabled,
                       spawnEmbers: enabled,
@@ -1890,6 +2104,9 @@ export default function App() {
                       spawnBranches: enabled,
                       spawnTrunks: enabled,
                       spawnTreeDrops: enabled,
+                      spawnMatches: enabled,
+                      spawnCharcoal: enabled,
+                      spawnHearts: enabled,
                     }));
                   }}
                   className="w-3.5 h-3.5 accent-[#86d49c] cursor-pointer"
@@ -1905,29 +2122,35 @@ export default function App() {
                     { key: 'spawnBranches', label: 'Galho' },
                     { key: 'spawnTrunks', label: 'Tronco' },
                     { key: 'spawnTreeDrops', label: 'Drop das árvores' },
+                    { key: 'spawnMatches', label: 'Fósforos' },
+                    { key: 'spawnCharcoal', label: 'Carvão' },
+                    { key: 'spawnHearts', label: 'Corações' },
                   ] as const
                 ).map((itemFlag) => (
                   <label
                     key={itemFlag.key}
                     className={`flex items-center gap-2 cursor-pointer font-pixel-ui text-[8.5px] select-none ${
-                      matchSetup.itemGeneration
+                      sandboxRules.itemGeneration
                         ? 'text-[#b8b2a2] hover:text-white'
                         : 'text-[#6d7487] hover:text-[#9fa6b8]'
                     }`}
                   >
                     <input
                       type="checkbox"
-                      checked={matchSetup[itemFlag.key]}
+                      checked={sandboxRules[itemFlag.key]}
                       onChange={(e) => {
                         const checked = e.target.checked;
-                        setMatchSetup((prev) => {
+                        updateSandboxRules((prev) => {
                           const next = { ...prev, [itemFlag.key]: checked };
                           const anyOn =
                             next.spawnEmbers ||
                             next.spawnZombieRemnants ||
                             next.spawnBranches ||
                             next.spawnTrunks ||
-                            next.spawnTreeDrops;
+                            next.spawnTreeDrops ||
+                            next.spawnMatches ||
+                            next.spawnCharcoal ||
+                            next.spawnHearts;
                           return { ...next, itemGeneration: anyOn };
                         });
                       }}
@@ -2141,6 +2364,12 @@ export default function App() {
                   {Array.from({ length: hud.players[0].maxHp }).map((_, i) => (
                     <PixelHeart key={i} filled={i < hud.players[0].hp} colorId={hud.players[0].colorId} />
                   ))}
+                  <div
+                    className="ml-1 bg-[#0e1118]/85 border border-[#2a3040] px-1.5 py-0.5 flex items-center justify-center"
+                    title={getWeaponDefinition(hud.players[0].activeWeaponId).name}
+                  >
+                    <WeaponIconPreview weaponId={hud.players[0].activeWeaponId} size={24} />
+                  </div>
                 </div>
                 <div className="flex items-center gap-2.5 font-pixel-ui text-[10px] text-[#f5efe0] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] mt-0.5">
                   {hud.players[0].pocketEmbers > 0 && (
@@ -2151,8 +2380,18 @@ export default function App() {
                   )}
                   {hud.players[0].carriedBranches > 0 && (
                     <div className="flex items-center gap-1 text-[#f2d08a]">
-                      <PixelLogIcon size={16} />
+                      {hud.activeScenario === 'graveyard' ? (
+                        <PixelMatchIcon size={16} />
+                      ) : (
+                        <PixelLogIcon size={16} />
+                      )}
                       <span>{hud.players[0].carriedBranches}</span>
+                    </div>
+                  )}
+                  {hud.players[0].carriedCharcoal > 0 && (
+                    <div className="flex items-center gap-1 text-[#c2cad6]">
+                      <PixelCharcoalIcon size={16} />
+                      <span>{hud.players[0].carriedCharcoal}</span>
                     </div>
                   )}
                   {hud.players[0].carriedTrunks > 0 && (
@@ -2186,6 +2425,12 @@ export default function App() {
                           {Array.from({ length: pl.maxHp }).map((_, i) => (
                             <PixelHeart key={i} filled={i < pl.hp} small colorId={pl.colorId} />
                           ))}
+                          <div
+                            className="ml-1 bg-[#0e1118]/85 border border-[#2a3040] px-1 py-0.5 flex items-center justify-center"
+                            title={getWeaponDefinition(pl.activeWeaponId).name}
+                          >
+                            <WeaponIconPreview weaponId={pl.activeWeaponId} size={18} />
+                          </div>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 font-pixel-ui text-[9px] text-[#f5efe0] ml-4 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
@@ -2197,8 +2442,18 @@ export default function App() {
                         )}
                         {pl.carriedBranches > 0 && (
                           <div className="flex items-center gap-0.5 text-[#f2d08a]">
-                            <PixelLogIcon size={14} />
+                            {hud.activeScenario === 'graveyard' ? (
+                              <PixelMatchIcon size={14} />
+                            ) : (
+                              <PixelLogIcon size={14} />
+                            )}
                             <span>{pl.carriedBranches}</span>
+                          </div>
+                        )}
+                        {pl.carriedCharcoal > 0 && (
+                          <div className="flex items-center gap-0.5 text-[#c2cad6]">
+                            <PixelCharcoalIcon size={14} />
+                            <span>{pl.carriedCharcoal}</span>
                           </div>
                         )}
                         {pl.carriedTrunks > 0 && (
@@ -2226,7 +2481,9 @@ export default function App() {
 
           {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
             <div
-              className="font-pixel-display text-[15px] sm:text-[18px] tracking-wider text-[#f5efe0] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]"
+              className={`font-pixel-display text-[15px] sm:text-[18px] tracking-wider drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
+                hud.isEndlessClock ? 'text-[#ff4d4d]' : 'text-[#f5efe0]'
+              }`}
               aria-live="off"
             >
               {hud.clockText}
@@ -2318,6 +2575,7 @@ export default function App() {
               {hud.players[0] &&
                 (hud.players[0].carriedTrunks > 0 ||
                   hud.players[0].carriedBranches > 0 ||
+                  hud.players[0].carriedCharcoal > 0 ||
                   hud.players[0].pocketEmbers > 0) && (
                   <button
                     type="button"
@@ -2420,14 +2678,14 @@ export default function App() {
                 <button
                   type="button"
                   data-default-focus="true"
-                  onClick={() => openMatchSetup('solo')}
+                  onClick={() => openLevelMap('solo')}
                   className="ui-focusable w-full px-8 py-4 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[14px] sm:text-[15px] tracking-wide pixel-btn cursor-pointer whitespace-nowrap"
                 >
                   JOGAR SOLO
                 </button>
                 <button
                   type="button"
-                  onClick={() => openMatchSetup('coop')}
+                  onClick={() => openLevelMap('coop')}
                   className="ui-focusable w-full px-8 py-3.5 bg-[#244c7a] text-[#fff8e7] hover:bg-[#2d5f99] font-pixel-display text-[13px] sm:text-[14px] tracking-wide border-2 border-[#6ea8f0] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#10233b]"
                 >
                   JOGAR CO-OP
@@ -2477,6 +2735,9 @@ export default function App() {
                 setPresets(loadArenaPresets());
                 setEditorSeedInput(matchSetup.seedText);
                 engineRef.current?.enterEditorMode();
+                setSandboxRules(
+                  engineRef.current?.getEditorSandboxRules() ?? getDefaultSandboxRules('forest')
+                );
               }}
               className="ui-focusable absolute bottom-4 right-4 px-3.5 py-2 bg-[#18261e]/95 text-[#86d49c] hover:text-white hover:border-[#86d49c] font-pixel-ui text-[12px] border-2 border-[#2b4737] cursor-pointer whitespace-nowrap flex items-center gap-2 shadow-[0_3px_0_#0b140f]"
             >
@@ -2486,12 +2747,12 @@ export default function App() {
           </div>
         )}
 
-        {/* Direct Arena Level Selector with Live Campfire Nodes */}
+        {/* World Map Level Selector */}
         {setupModalMode === 'level_map' && !showSettings && !showSavedArenas && (
           <DirectArenaLevelSelector
             matchSetup={matchSetup}
-            onSelectAndStart={handleSelectAndStartDirectArena}
-            onBack={() => setSetupModalMode(matchSetup.mode)}
+            onSelectStage={handleSelectStageForSetup}
+            onBack={() => setSetupModalMode(null)}
           />
         )}
 
@@ -2499,32 +2760,29 @@ export default function App() {
         {setupModalMode && setupModalMode !== 'level_map' && !showSettings && !showSavedArenas && (
           <div
             data-nav-scope="active"
-            className="absolute inset-0 flex items-center justify-center bg-[#06080d]/88 px-4 py-4 z-50 overflow-y-auto"
+            className="absolute inset-0 flex items-center justify-center bg-[#06080d]/88 px-4 py-3 z-50 overflow-y-auto"
           >
-            <div className="bg-[#181c26] px-5 sm:px-7 py-5 pixel-box w-full max-w-[610px] max-h-[94vh] overflow-y-auto flex flex-col gap-4">
+            <div className="bg-[#181c26] px-4 sm:px-5 py-3.5 pixel-box w-full max-w-[540px] max-h-[94vh] overflow-y-auto flex flex-col gap-2.5">
               {/* Top Header with Prominent JOGAR Button */}
-              <div className="flex items-center justify-between gap-3 border-b-2 border-[#2a3040] pb-3 flex-wrap">
-                <div className="flex flex-col gap-0.5">
-                  <h2
-                    className={`font-pixel-display text-[13px] sm:text-[15px] ${
-                      matchSetup.mode === 'coop' ? 'text-[#6ea8f0]' : 'text-[#ffcf70]'
-                    }`}
-                  >
-                    {setupModalMode === 'custom'
-                      ? 'JOGAR NÍVEL PERSONALIZADO'
-                      : matchSetup.mode === 'coop'
-                        ? 'NOVA PARTIDA · CO-OP'
-                        : 'NOVA PARTIDA · SOLO'}
-                  </h2>
-                  <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
-                    Escolha seu personagem ou clique direto em JOGAR
-                  </span>
-                </div>
+              <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2.5 flex-wrap">
+                <h2
+                  className={`font-pixel-display text-[13px] sm:text-[14px] ${
+                    matchSetup.mode === 'coop' ? 'text-[#6ea8f0]' : 'text-[#ffcf70]'
+                  }`}
+                >
+                  {setupModalMode === 'custom'
+                    ? 'JOGAR NÍVEL PERSONALIZADO'
+                    : matchSetup.mode === 'coop'
+                      ? 'NOVA PARTIDA · CO-OP'
+                      : 'NOVA PARTIDA · SOLO'}
+                </h2>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setSetupModalMode(null)}
-                    className="ui-focusable px-3 py-2 bg-[#282e3d] border border-[#3c4459] font-pixel-ui text-[10px] text-[#ded6c3] hover:text-white cursor-pointer"
+                    onClick={() =>
+                      setSetupModalMode(setupModalMode === 'custom' ? null : 'level_map')
+                    }
+                    className="ui-focusable px-3 py-1.5 bg-[#282e3d] border border-[#3c4459] font-pixel-ui text-[10px] text-[#ded6c3] hover:text-white cursor-pointer"
                   >
                     VOLTAR
                   </button>
@@ -2532,7 +2790,7 @@ export default function App() {
                     type="button"
                     data-default-focus="true"
                     onClick={handleStartFromSetupModal}
-                    className="ui-focusable px-5 py-2 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer flex items-center gap-2 whitespace-nowrap"
+                    className="ui-focusable px-4 py-1.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                   >
                     <PixelPlayIcon size={10} />
                     <span>JOGAR</span>
@@ -2546,7 +2804,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setMatchSetup((prev) => ({ ...prev, mode: 'solo' }))}
-                    className={`ui-focusable py-2 font-pixel-display text-[10px] border-2 cursor-pointer ${
+                    className={`ui-focusable py-1.5 font-pixel-display text-[10px] border-2 cursor-pointer ${
                       matchSetup.mode === 'solo'
                         ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
                         : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
@@ -2557,7 +2815,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setMatchSetup((prev) => ({ ...prev, mode: 'coop' }))}
-                    className={`ui-focusable py-2 font-pixel-display text-[10px] border-2 cursor-pointer ${
+                    className={`ui-focusable py-1.5 font-pixel-display text-[10px] border-2 cursor-pointer ${
                       matchSetup.mode === 'coop'
                         ? 'bg-[#244c7a] border-[#6ea8f0] text-white'
                         : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
@@ -2570,16 +2828,16 @@ export default function App() {
 
               {/* Co-op Exclusive Row: Player Count & Friendly Fire */}
               {matchSetup.mode === 'coop' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div className="flex flex-col gap-1">
-                    <span className="font-pixel-ui text-[10px] text-[#b8b2a2]">JOGADORES</span>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">JOGADORES</span>
+                    <div className="grid grid-cols-3 gap-1">
                       {([2, 3, 4] as const).map((count) => (
                         <button
                           key={count}
                           type="button"
                           onClick={() => handleCoopPlayerCountChange(count)}
-                          className={`ui-focusable py-2 font-pixel-display text-[10px] border-2 cursor-pointer ${
+                          className={`ui-focusable py-1.5 font-pixel-display text-[10px] border-2 cursor-pointer ${
                             matchSetup.coopPlayerCount === count
                               ? 'bg-[#244c7a] border-[#6ea8f0] text-white'
                               : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
@@ -2592,13 +2850,13 @@ export default function App() {
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <span className="font-pixel-ui text-[10px] text-[#b8b2a2]">FOGO AMIGO</span>
+                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">FOGO AMIGO</span>
                     <button
                       type="button"
                       onClick={() =>
                         setMatchSetup((prev) => ({ ...prev, friendlyFire: !prev.friendlyFire }))
                       }
-                      className={`ui-focusable py-2 px-2 font-pixel-ui text-[10px] border-2 cursor-pointer ${
+                      className={`ui-focusable py-1.5 px-2 font-pixel-ui text-[9px] border-2 cursor-pointer ${
                         matchSetup.friendlyFire
                           ? 'bg-[#9c2a2a] border-[#ff6b6b] text-white'
                           : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
@@ -2611,12 +2869,12 @@ export default function App() {
               )}
 
               {/* 4 Vertical Character Bars */}
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="font-pixel-ui text-[10px] text-[#ffcf70]">
+                  <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
                     {matchSetup.mode === 'coop'
-                      ? `SELECIONAR PERSONAGEM · EDITANDO P${activeCoopSlot + 1}`
-                      : 'SELECIONAR PERSONAGEM'}
+                      ? `PERSONAGEM · EDITANDO P${activeCoopSlot + 1}`
+                      : 'PERSONAGEM'}
                   </span>
 
                   {matchSetup.mode === 'coop' && (
@@ -2629,7 +2887,7 @@ export default function App() {
                             key={idx}
                             type="button"
                             onClick={() => setActiveCoopSlot(idx)}
-                            className={`ui-focusable px-2.5 py-1 font-pixel-display text-[9px] border-2 cursor-pointer flex items-center gap-1 ${
+                            className={`ui-focusable px-2 py-0.5 font-pixel-display text-[9px] border-2 cursor-pointer flex items-center gap-1 ${
                               activeSlot
                                 ? 'bg-[#262c3d] border-[#ffcf70] text-white'
                                 : 'bg-[#12151e] border-[#2e3447] text-[#9fa6b8] hover:text-white'
@@ -2647,7 +2905,7 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-4 gap-1.5">
                   {CHARACTER_LIST.map((char) => {
                     const soloSelected =
                       matchSetup.mode === 'solo' && matchSetup.soloCharacter === char.id;
@@ -2680,7 +2938,7 @@ export default function App() {
                         type="button"
                         disabled={isLockedByOtherCoop}
                         onClick={() => handleSelectCharacter(char.id)}
-                        className={`ui-focusable relative py-3 px-1.5 border-2 flex flex-col items-center justify-between gap-2 min-h-[152px] transition-all ${
+                        className={`ui-focusable relative py-2 px-1 border-2 flex flex-col items-center justify-between gap-1 min-h-[118px] transition-all ${
                           soloSelected || isOwnedByActiveCoop
                             ? 'bg-[#202533] border-[#ffcf70] text-white cursor-pointer shadow-[0_0_0_1px_rgba(255,207,112,0.45)]'
                             : isLockedByOtherCoop
@@ -2690,10 +2948,10 @@ export default function App() {
                                 : 'bg-[#141822] border-[#32384b] text-[#ded6c3] hover:border-[#6e7ba0] cursor-pointer'
                         }`}
                       >
-                        <div className="h-5 flex items-center justify-center w-full">
+                        <div className="h-4 flex items-center justify-center w-full">
                           {badgeLabel && (
                             <span
-                              className="px-2 py-0.5 font-pixel-display text-[9px] text-[#0b0d12] border border-black"
+                              className="px-1.5 py-0.5 font-pixel-display text-[8px] leading-none text-[#0b0d12] border border-black"
                               style={{ backgroundColor: char.uiHex }}
                             >
                               {badgeLabel}
@@ -2705,7 +2963,7 @@ export default function App() {
 
                         <div className="flex flex-col items-center gap-0.5 w-full">
                           <span
-                            className="font-pixel-display text-[9px] truncate max-w-full"
+                            className="font-pixel-display text-[8px] truncate max-w-full"
                             style={{
                               color:
                                 soloSelected || coopOwnerIdx !== -1 ? char.uiHex : '#9fa6b8',
@@ -2713,7 +2971,7 @@ export default function App() {
                           >
                             {char.name}
                           </span>
-                          <span className="font-pixel-ui text-[8px] text-[#8d94a6] truncate max-w-full">
+                          <span className="font-pixel-ui text-[7px] text-[#8d94a6] truncate max-w-full">
                             {char.archetype}
                           </span>
                         </div>
@@ -2723,105 +2981,130 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Single Weapon Selection for Secondary Weapon */}
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-pixel-ui text-[10px] text-[#ffcf70]">
-                    {matchSetup.mode === 'coop'
-                      ? `ARMA ADICIONAL / SECUNDÁRIA (P${activeCoopSlot + 1})`
-                      : 'ARMA ADICIONAL / SECUNDÁRIA'}
-                  </span>
-                  <span className="font-pixel-ui text-[8px] text-[#8d94a6]">
-                    Machado e Tocha inclusos por padrão
-                  </span>
-                </div>
+              {/* Compact 2-Slot Weapon Switcher (< prev / > next) */}
+              {(() => {
+                const selectedW1: WeaponId =
+                  matchSetup.mode === 'coop'
+                    ? matchSetup.coopWeapons?.[activeCoopSlot] ?? 'starter'
+                    : matchSetup.soloWeapon ?? 'starter';
+                const selectedW2: WeaponId =
+                  matchSetup.mode === 'coop'
+                    ? matchSetup.coopWeapons2?.[activeCoopSlot] ?? 'starter'
+                    : matchSetup.soloWeapon2 ?? 'starter';
+                const activeCharId =
+                  matchSetup.mode === 'coop'
+                    ? matchSetup.coopCharacters[activeCoopSlot] ?? matchSetup.soloCharacter
+                    : matchSetup.soloCharacter;
+                const p1ColorHex = PLAYER_COLORS[activeCharId]?.uiHex ?? '#e0533c';
 
-                <div className="bg-[#0e1017] p-2 border-2 border-[#2a3040] flex items-center gap-3">
-                  <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#141822] border border-[#2a3040]">
-                    <WeaponIconPreview weaponId="axe" size={24} />
-                    <span className="font-pixel-ui text-[8px] text-[#cfc8b8]">MACHADO (Padrão)</span>
-                  </div>
-                  <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#141822] border border-[#2a3040]">
-                    <PixelTorchIcon size={24} />
-                    <span className="font-pixel-ui text-[8px] text-[#cfc8b8]">TOCHA (Padrão)</span>
-                  </div>
-                </div>
+                const slotCards: Array<{ slot: 1 | 2; weaponId: WeaponId }> = [
+                  { slot: 1, weaponId: selectedW1 },
+                  { slot: 2, weaponId: selectedW2 },
+                ];
 
-                <div className="font-pixel-ui text-[8px] text-[#9fa6b8] mt-1">
-                  Selecione 1 arma principal/especial:
-                </div>
-
-                <div className="bg-[#0e1017] border-2 border-[#2a3040] p-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                  {readyArmoryWeapons
-                    .filter((w) => w.id !== 'axe' && w.id !== 'torch')
-                    .map((w) => {
-                      const currentSelectedWeapon =
-                        matchSetup.mode === 'coop'
-                          ? matchSetup.coopWeapons?.[activeCoopSlot] ?? 'starter'
-                          : matchSetup.soloWeapon ?? 'starter';
-                      const isSelected = currentSelectedWeapon === w.id;
-
-                      return (
-                        <button
-                          key={w.id}
-                          type="button"
-                          onClick={() => handleSelectWeapon(w.id)}
-                          className={`ui-focusable p-2 border-2 flex items-center gap-2 text-left transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'bg-[#381d14] border-[#ffaa5e] text-white'
-                              : 'bg-[#141822] border-[#2c3345] text-[#cfc8b8] hover:border-[#6e7ba0] hover:text-white'
-                          }`}
-                        >
-                          <div className="w-8 h-8 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
-                            <WeaponIconPreview weaponId={w.id} size={28} />
-                          </div>
-                          <div className="flex flex-col min-w-0">
-                            <span className="font-pixel-display text-[7px] truncate">
-                              {w.name}
-                            </span>
-                            <span className="font-pixel-ui text-[6px] text-[#8d94a6] truncate">
-                              {w.damage}D · {w.reloadSeconds.toFixed(1)}s
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                </div>
-              </div>
-
-              {/* Scenario Selector (Placeholder non-functional) + Duration */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="flex flex-col gap-1">
-                  <span className="font-pixel-ui text-[10px] text-[#b8b2a2]">CENÁRIO</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setScenarioNotice(true);
-                      window.setTimeout(() => setScenarioNotice(false), 2000);
-                    }}
-                    className="ui-focusable py-2 px-2.5 bg-[#12151e] border-2 border-[#32384b] text-[#cfc8b8] hover:border-[#5b6685] font-pixel-ui text-[10px] flex items-center justify-between gap-2 cursor-pointer"
-                  >
-                    <span className="truncate">FLORESTA NOTURNA</span>
-                    <span className="px-1.5 py-0.5 bg-[#262b38] text-[#9fa6b8] text-[8px] shrink-0">
-                      EM BREVE
+                return (
+                  <div className="flex flex-col gap-1">
+                    <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                      {matchSetup.mode === 'coop'
+                        ? `ARMAS (P${activeCoopSlot + 1})`
+                        : 'ARMAS'}
                     </span>
-                  </button>
-                  {scenarioNotice && (
-                    <span className="font-pixel-ui text-[8px] text-[#ffcf70]">
-                      Novos cenários em desenvolvimento
-                    </span>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {slotCards.map(({ slot, weaponId }) => {
+                        const def = getWeaponDefinition(weaponId);
+                        return (
+                          <div
+                            key={slot}
+                            style={{
+                              borderColor: p1ColorHex,
+                              outline: `2px solid ${p1ColorHex}`,
+                              outlineOffset: '-2px',
+                            }}
+                            className="bg-[#12151e] border-2 px-1.5 py-1.5 flex items-center gap-1.5"
+                          >
+                            <span
+                              className="w-4 h-4 flex items-center justify-center font-pixel-display text-[8px] text-[#0b0d12] border border-black shrink-0"
+                              style={{ backgroundColor: p1ColorHex }}
+                            >
+                              {slot}
+                            </span>
+
+                            <button
+                              type="button"
+                              onClick={() => handleCycleSlotWeapon(slot, -1)}
+                              aria-label={`Arma anterior do slot ${slot}`}
+                              className="ui-focusable px-1.5 py-1 bg-[#1b202e] hover:bg-[#2a3247] border border-[#3a435c] text-[#ffcf70] font-pixel-display text-[10px] leading-none cursor-pointer shrink-0"
+                            >
+                              &lt;
+                            </button>
+
+                            <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                              <div className="w-7 h-7 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
+                                <WeaponIconPreview weaponId={weaponId} size={24} />
+                              </div>
+                              <div className="flex flex-col min-w-0">
+                                <span className="font-pixel-ui text-[9px] text-white truncate">
+                                  {def.name}
+                                </span>
+                                <span className="font-pixel-ui text-[7px] text-[#8d94a6] truncate">
+                                  {def.damage}D · {def.reloadSeconds.toFixed(1)}s
+                                </span>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleCycleSlotWeapon(slot, 1)}
+                              aria-label={`Próxima arma do slot ${slot}`}
+                              className="ui-focusable px-1.5 py-1 bg-[#1b202e] hover:bg-[#2a3247] border border-[#3a435c] text-[#ffcf70] font-pixel-display text-[10px] leading-none cursor-pointer shrink-0"
+                            >
+                              &gt;
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Duration Selector */}
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">DURAÇÃO</span>
+                  {setupModalMode === 'custom' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSandboxModalTab('zombies');
+                        setShowSandboxModal(true);
+                      }}
+                      className="px-2 py-0.5 bg-[#361c38] border border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
+                    >
+                      HORDAS & SANDBOX
+                    </button>
                   )}
                 </div>
-
-                <div className="flex flex-col gap-1">
-                  <span className="font-pixel-ui text-[10px] text-[#b8b2a2]">DURAÇÃO</span>
-                  <div className="grid grid-cols-5 gap-1">
+                {setupModalMode === 'custom' && sandboxRules.endlessSurvival ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSandboxRules((prev) => ({ ...prev, endlessSurvival: false }))
+                    }
+                    className="ui-focusable py-1.5 px-2.5 bg-[#38181b] border-2 border-[#ff5959] text-[#ffcf70] font-pixel-ui text-[9px] flex items-center justify-between cursor-pointer"
+                  >
+                    <span>MODO INFINITO (ATÉ MORRER)</span>
+                    <span className="text-[8px] text-[#ded6c3]">TROCAR</span>
+                  </button>
+                ) : (
+                  <div className={`grid ${setupModalMode === 'custom' ? 'grid-cols-6' : 'grid-cols-5'} gap-1`}>
                     {DURATION_OPTIONS.map((mins) => (
                       <button
                         key={mins}
                         type="button"
                         onClick={() => setMatchSetup((prev) => ({ ...prev, durationMinutes: mins }))}
-                        className={`ui-focusable py-2 font-pixel-ui text-[10px] border-2 cursor-pointer ${
+                        className={`ui-focusable py-1.5 font-pixel-ui text-[9px] border-2 cursor-pointer ${
                           matchSetup.durationMinutes === mins
                             ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
                             : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
@@ -2830,19 +3113,31 @@ export default function App() {
                         {mins}m
                       </button>
                     ))}
+                    {setupModalMode === 'custom' && (
+                      <button
+                        type="button"
+                        title="Modo Infinito (até morrer)"
+                        onClick={() =>
+                          updateSandboxRules((prev) => ({ ...prev, endlessSurvival: true }))
+                        }
+                        className="ui-focusable py-1.5 font-pixel-ui text-[9px] border-2 cursor-pointer bg-[#12151e] border-[#32384b] text-[#ff8585] hover:border-[#ff5959] hover:text-white"
+                      >
+                        ∞
+                      </button>
+                    )}
                   </div>
-                </div>
+                )}
               </div>
 
               {/* Seed Input + Paste + Generate */}
               {setupModalMode !== 'custom' && (
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-pixel-ui text-[10px] text-[#b8b2a2]">
-                      SEED DO MAPA (ELEMENTOS E ITENS PROCEDURAIS)
+                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                      SEED DO MAPA
                     </span>
                     {setupSeedNote && (
-                      <span className="font-pixel-ui text-[9px] text-[#86d49c]">
+                      <span className="font-pixel-ui text-[8px] text-[#86d49c]">
                         {setupSeedNote}
                       </span>
                     )}
@@ -2856,15 +3151,15 @@ export default function App() {
                       }
                       placeholder="Digite ou cole uma seed..."
                       maxLength={24}
-                      className="ui-focusable flex-1 min-w-0 px-3 py-2 bg-[#0e1017] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[11px] outline-none focus:border-[#ffcf70]"
+                      className="ui-focusable flex-1 min-w-0 px-2.5 py-1.5 bg-[#0e1017] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#ffcf70]"
                     />
                     <button
                       type="button"
                       onClick={handlePasteSetupSeed}
                       title="Colar seed da área de transferência"
-                      className="ui-focusable px-2.5 py-2 bg-[#1c2230] border-2 border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[10px] cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                      className="ui-focusable px-2 py-1.5 bg-[#1c2230] border-2 border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1 whitespace-nowrap"
                     >
-                      <PixelCopyIcon size={12} />
+                      <PixelCopyIcon size={11} />
                       <span>COLAR</span>
                     </button>
                     <button
@@ -2873,24 +3168,14 @@ export default function App() {
                         setMatchSetup((prev) => ({ ...prev, seedText: generateRandomSeed() }))
                       }
                       title="Gerar nova seed aleatória"
-                      className="ui-focusable px-2.5 py-2 bg-[#18261e] border-2 border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[10px] cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                      className="ui-focusable px-2 py-1.5 bg-[#18261e] border-2 border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1 whitespace-nowrap"
                     >
-                      <PixelDiceIcon size={12} />
+                      <PixelDiceIcon size={11} />
                       <span>GERAR</span>
                     </button>
                   </div>
                 </div>
               )}
-
-              {/* Bottom Highlighted Play Button */}
-              <button
-                type="button"
-                onClick={handleStartFromSetupModal}
-                className="ui-focusable w-full py-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer flex items-center justify-center gap-2"
-              >
-                <PixelPlayIcon size={11} />
-                <span>JOGAR AGORA</span>
-              </button>
             </div>
           </div>
         )}
@@ -2930,12 +3215,28 @@ export default function App() {
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <PresetThumbnail preset={pr} />
                         <div className="flex flex-col gap-1 min-w-0">
-                          <span className="font-pixel-display text-[11px] text-[#ffcf70] truncate">
-                            {pr.name}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-pixel-display text-[11px] text-[#ffcf70] truncate">
+                              {pr.name}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 font-pixel-ui text-[7.5px] border shrink-0 ${
+                                (pr.layout.scenario ?? pr.layout.sandboxRules?.scenario) === 'graveyard'
+                                  ? 'bg-[#2c192b] border-[#a85ce6] text-[#e9c8ff]'
+                                  : 'bg-[#18291f] border-[#2b4737] text-[#86d49c]'
+                              }`}
+                            >
+                              {(pr.layout.scenario ?? pr.layout.sandboxRules?.scenario) === 'graveyard'
+                                ? 'CEMITÉRIO'
+                                : 'FLORESTA'}
+                            </span>
+                          </div>
                           <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
                             {pr.layout.obstacles.length} obstáculos · {pr.layout.items.length} itens ·{' '}
-                            {pr.layout.zombieSpawns.length} spawns
+                            {pr.layout.zombieSpawns.length +
+                              pr.layout.obstacles.filter((o) => o.kind === 'tombstone' && o.isGraveSpawner)
+                                .length}{' '}
+                            spawns
                           </span>
                           <span className="font-pixel-ui text-[9px] text-[#6d7487]">
                             SEED: {pr.layout.seedText || pr.layout.mapSeed}
@@ -3902,9 +4203,13 @@ export default function App() {
                       FIM DE JOGO
                     </h2>
                     <p className="font-pixel-ui text-[14px] sm:text-[15px] text-[#ded6c3]">
-                      {hud.gameOverReason === 'darkness'
-                        ? `A escuridão venceu às ${hud.clockText}`
-                        : `Caiu às ${hud.clockText}`}
+                      {hud.isEndlessClock
+                        ? hud.gameOverReason === 'darkness'
+                          ? `A escuridão venceu após ${hud.clockText}`
+                          : `Sobreviveu por ${hud.clockText}`
+                        : hud.gameOverReason === 'darkness'
+                          ? `A escuridão venceu às ${hud.clockText}`
+                          : `Caiu às ${hud.clockText}`}
                     </p>
                   </>
                 )}
@@ -3920,7 +4225,11 @@ export default function App() {
                   <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">ZUMBIS</span>
                 </div>
                 <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2.5 flex flex-col items-center gap-1">
-                  <PixelLogIcon size={22} />
+                  {hud.activeScenario === 'graveyard' ? (
+                    <PixelCharcoalIcon size={22} />
+                  ) : (
+                    <PixelLogIcon size={22} />
+                  )}
                   <span className="font-pixel-display text-[16px] sm:text-[18px] text-[#f2d08a]">
                     {hud.itemsCollected}
                   </span>
@@ -3935,10 +4244,16 @@ export default function App() {
                 </div>
                 <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2.5 flex flex-col items-center gap-1">
                   <PixelTorchIcon size={15} />
-                  <span className="font-pixel-display text-[16px] sm:text-[18px] text-[#7ce0ff]">
+                  <span
+                    className={`font-pixel-display text-[16px] sm:text-[18px] ${
+                      hud.isEndlessClock ? 'text-[#ff5959]' : 'text-[#7ce0ff]'
+                    }`}
+                  >
                     {hud.clockText}
                   </span>
-                  <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">HORÁRIO</span>
+                  <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">
+                    {hud.isEndlessClock ? 'SOBREVIVEU' : 'HORÁRIO'}
+                  </span>
                 </div>
               </div>
 
@@ -3970,8 +4285,14 @@ export default function App() {
 
                     <div className="flex items-center gap-4 font-pixel-ui text-[12px]">
                       <div className="flex flex-col items-center gap-1">
-                        <PixelLogIcon size={18} />
-                        <span className="text-[#f2d08a]">{soloPl.fuelDelivered} lenha</span>
+                        {hud.activeScenario === 'graveyard' ? (
+                          <PixelCharcoalIcon size={18} />
+                        ) : (
+                          <PixelLogIcon size={18} />
+                        )}
+                        <span className="text-[#f2d08a]">
+                          {soloPl.fuelDelivered} {hud.activeScenario === 'graveyard' ? 'fogo' : 'lenha'}
+                        </span>
                       </div>
                       <div className="flex flex-col items-center gap-1">
                         <PixelEmberIcon size={16} />
@@ -4023,8 +4344,15 @@ export default function App() {
                                 <PixelSkullIcon size={16} />
                                 {pl.kills}
                               </span>
-                              <span className="inline-flex items-center gap-1.5" title="Lenha entregue">
-                                <PixelLogIcon size={18} />
+                              <span
+                                className="inline-flex items-center gap-1.5"
+                                title={hud.activeScenario === 'graveyard' ? 'Fogo alimentado' : 'Lenha entregue'}
+                              >
+                                {hud.activeScenario === 'graveyard' ? (
+                                  <PixelCharcoalIcon size={18} />
+                                ) : (
+                                  <PixelLogIcon size={18} />
+                                )}
                                 {pl.fuelDelivered}
                               </span>
                               <span className="inline-flex items-center gap-1.5" title="Aliados revividos">
@@ -4076,8 +4404,8 @@ export default function App() {
                 </div>
               )}
 
-              {/* Active Map Seed + Copy Button */}
-              {hud.activeSeed && (
+              {/* Active Map Seed + Copy Button (hidden in non-procedural Graveyard mode) */}
+              {hud.activeSeed && hud.activeMatchMode !== 'graveyard' && (
                 <div className="mt-3.5 w-full max-w-[380px] bg-[#12151e] border border-[#2a3040] px-3 py-2 flex items-center justify-between gap-2">
                   <span className="font-pixel-ui text-[11px] text-[#ded6c3] truncate">
                     SEED: <span className="text-[#ffcf70]">{hud.activeSeed}</span>
@@ -4101,7 +4429,7 @@ export default function App() {
                 <button
                   type="button"
                   data-default-focus="true"
-                  onClick={() => engineRef.current?.restartCurrentMode()}
+                  onClick={handlePlayAgainToSelection}
                   className="ui-focusable flex-1 px-6 py-3.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[13px] pixel-btn cursor-pointer whitespace-nowrap"
                 >
                   JOGAR NOVAMENTE
@@ -4114,6 +4442,561 @@ export default function App() {
                   {hud.activeMatchMode === 'custom' ? 'VOLTAR AO EDITOR' : 'MENU INICIAL'}
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Sandbox & Per-Zombie Horde Configurator Modal */}
+        {showSandboxModal && (
+          <div
+            data-nav-scope="active"
+            className="absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-4 z-[60] overflow-y-auto"
+          >
+            <div className="bg-[#181c26] px-4 sm:px-6 py-4 pixel-box w-full max-w-[740px] max-h-[94vh] flex flex-col gap-3">
+              <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-2.5">
+                <div className="flex flex-col gap-0.5">
+                  <h2 className="font-pixel-display text-[13px] sm:text-[15px] text-[#e9c8ff]">
+                    SANDBOX & CONTROLE DE HORDAS
+                  </h2>
+                  <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
+                    Configure exatamente quais zumbis surgem, em qual horda, quantidade e regras livres
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-default-focus="true"
+                  onClick={() => setShowSandboxModal(false)}
+                  className="ui-focusable px-3.5 py-1.5 bg-[#2d3852] border-2 border-[#566994] font-pixel-display text-[10px] text-white cursor-pointer"
+                >
+                  FECHAR
+                </button>
+              </div>
+
+              {/* Modal Tabs */}
+              <div className="grid grid-cols-2 gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSandboxModalTab('zombies')}
+                  className={`ui-focusable py-2 font-pixel-display text-[10px] border-2 cursor-pointer ${
+                    sandboxModalTab === 'zombies'
+                      ? 'bg-[#361c38] border-[#d478ff] text-white'
+                      : 'bg-[#12151e] border-[#2e354a] text-[#9fa6b8] hover:text-white'
+                  }`}
+                >
+                  ZUMBIS & HORDAS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSandboxModalTab('rules')}
+                  className={`ui-focusable py-2 font-pixel-display text-[10px] border-2 cursor-pointer ${
+                    sandboxModalTab === 'rules'
+                      ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                      : 'bg-[#12151e] border-[#2e354a] text-[#9fa6b8] hover:text-white'
+                  }`}
+                >
+                  REGRAS LIVRES & ITENS
+                </button>
+              </div>
+
+              {sandboxModalTab === 'zombies' && (
+                <div className="flex-1 overflow-y-auto flex flex-col gap-3 pr-1">
+                  {/* Quick Presets */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap bg-[#12151e] border border-[#2a3040] p-2">
+                    <span className="font-pixel-ui text-[9px] text-[#ffcf70]">ATALHOS:</span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSandboxRules((prev) => ({
+                            ...getDefaultSandboxRules(prev.scenario),
+                            scenario: prev.scenario,
+                            lightSourceKind: prev.lightSourceKind,
+                          }))
+                        }
+                        className="px-2 py-1 bg-[#1c2230] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer"
+                      >
+                        Padrão
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSandboxRules((prev) => {
+                            const nextRules = { ...prev.zombieRules };
+                            for (const def of ZOMBIE_LIST) {
+                              nextRules[def.id] = {
+                                ...nextRules[def.id],
+                                enabled: true,
+                                startHorde: 1,
+                              };
+                            }
+                            return { ...prev, zombieRules: nextRules };
+                          })
+                        }
+                        className="px-2 py-1 bg-[#2c192b] border border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer"
+                      >
+                        Todos na Horda 1
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSandboxRules((prev) => {
+                            const nextRules = { ...prev.zombieRules };
+                            for (const def of ZOMBIE_LIST) {
+                              nextRules[def.id] = {
+                                enabled: def.id === 'normal',
+                                startHorde: def.id === 'normal' ? 1 : null,
+                                countPerHorde: def.id === 'normal' ? 6 : 0,
+                              };
+                            }
+                            return { ...prev, zombieRules: nextRules };
+                          })
+                        }
+                        className="px-2 py-1 bg-[#18261e] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer"
+                      >
+                        Só Comuns
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSandboxRules((prev) => {
+                            const nextRules = { ...prev.zombieRules };
+                            for (const def of ZOMBIE_LIST) {
+                              nextRules[def.id] = {
+                                enabled: true,
+                                startHorde: 1,
+                                countPerHorde: def.id === 'normal' ? 10 : 3,
+                              };
+                            }
+                            return {
+                              ...prev,
+                              hordeIntervalSeconds: 3,
+                              maxConcurrentZombies: 50,
+                              zombieRules: nextRules,
+                            };
+                          })
+                        }
+                        className="px-2 py-1 bg-[#38181b] border border-[#ff5959] text-[#ffcf70] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer"
+                      >
+                        Caos Máximo
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Global Horde Parameters */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1">
+                      <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8]">INTERVALO HORDAS</span>
+                      <select
+                        value={sandboxRules.hordeIntervalSeconds}
+                        onChange={(e) =>
+                          updateSandboxRules((prev) => ({
+                            ...prev,
+                            hordeIntervalSeconds: Number(e.target.value),
+                          }))
+                        }
+                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1 outline-none"
+                      >
+                        {[2, 4, 6, 8, 12, 16].map((sec) => (
+                          <option key={sec} value={sec}>
+                            {sec} segundos
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1">
+                      <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8]">MÁX. SIMULTÂNEOS</span>
+                      <select
+                        value={sandboxRules.maxConcurrentZombies ?? 'auto'}
+                        onChange={(e) =>
+                          updateSandboxRules((prev) => ({
+                            ...prev,
+                            maxConcurrentZombies:
+                              e.target.value === 'auto' ? null : Number(e.target.value),
+                          }))
+                        }
+                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1 outline-none"
+                      >
+                        <option value="auto">Auto (por cenário)</option>
+                        {[8, 15, 24, 35, 50, 75].map((cap) => (
+                          <option key={cap} value={cap}>
+                            Até {cap} zumbis
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1">
+                      <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8]">VELOC. ZUMBIS</span>
+                      <select
+                        value={sandboxRules.zombieSpeedMultiplier}
+                        onChange={(e) =>
+                          updateSandboxRules((prev) => ({
+                            ...prev,
+                            zombieSpeedMultiplier: Number(e.target.value),
+                          }))
+                        }
+                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1 outline-none"
+                      >
+                        {[0.6, 0.8, 1.0, 1.25, 1.5, 2.0].map((mult) => (
+                          <option key={mult} value={mult}>
+                            {mult}x
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Per-Zombie Horde Rows */}
+                  <div className="flex flex-col gap-1.5">
+                    {ZOMBIE_LIST.map((def) => {
+                      const zRule = sandboxRules.zombieRules[def.id];
+                      return (
+                        <div
+                          key={def.id}
+                          className={`border p-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                            zRule.enabled
+                              ? 'bg-[#12151e] border-[#2e354a]'
+                              : 'bg-[#0c0e14] border-[#1f2433] opacity-60'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSandboxRules((prev) => ({
+                                  ...prev,
+                                  zombieRules: {
+                                    ...prev.zombieRules,
+                                    [def.id]: {
+                                      ...prev.zombieRules[def.id],
+                                      enabled: !prev.zombieRules[def.id].enabled,
+                                    },
+                                  },
+                                }))
+                              }
+                              className={`px-2 py-1 font-pixel-display text-[8px] border cursor-pointer shrink-0 ${
+                                zRule.enabled
+                                  ? 'bg-[#1b2b22] border-[#86d49c] text-[#86d49c]'
+                                  : 'bg-[#26181c] border-[#572e35] text-[#f08585]'
+                              }`}
+                            >
+                              {zRule.enabled ? 'ON' : 'OFF'}
+                            </button>
+                            <div className="w-7 h-7 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
+                              <EditorSpritePreview tool="zombie_unit" zombieKind={def.id} />
+                            </div>
+                            <div className="flex flex-col min-w-0">
+                              <span className="font-pixel-ui text-[10px] text-[#f5efe0] truncate">
+                                {def.name}
+                              </span>
+                              <span className="font-pixel-ui text-[8px] text-[#858d9e]">
+                                Padrão: {def.availableFromLabel} · {def.hp ?? '—'}HP
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                            <label className="flex items-center gap-1 font-pixel-ui text-[8.5px] text-[#b8b2a2]">
+                              <span>Aparece:</span>
+                              <select
+                                disabled={!zRule.enabled}
+                                value={zRule.startHorde ?? 'auto'}
+                                onChange={(e) => {
+                                  const val =
+                                    e.target.value === 'auto' ? null : Number(e.target.value);
+                                  updateSandboxRules((prev) => ({
+                                    ...prev,
+                                    zombieRules: {
+                                      ...prev.zombieRules,
+                                      [def.id]: {
+                                        ...prev.zombieRules[def.id],
+                                        startHorde: val,
+                                      },
+                                    },
+                                  }));
+                                }}
+                                className="bg-[#0a0c12] border border-[#32384b] text-[#ffcf70] font-pixel-ui text-[9px] px-1.5 py-1 outline-none"
+                              >
+                                <option value="auto">Auto (Hora)</option>
+                                {Array.from({ length: 20 }, (_, i) => i + 1).map((h) => (
+                                  <option key={h} value={h}>
+                                    Horda {h}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+
+                            <label className="flex items-center gap-1 font-pixel-ui text-[8.5px] text-[#b8b2a2]">
+                              <span>Qtd/Horda:</span>
+                              <select
+                                disabled={!zRule.enabled}
+                                value={zRule.countPerHorde ?? 'auto'}
+                                onChange={(e) => {
+                                  const val =
+                                    e.target.value === 'auto' ? null : Number(e.target.value);
+                                  updateSandboxRules((prev) => ({
+                                    ...prev,
+                                    zombieRules: {
+                                      ...prev.zombieRules,
+                                      [def.id]: {
+                                        ...prev.zombieRules[def.id],
+                                        countPerHorde: val,
+                                      },
+                                    },
+                                  }));
+                                }}
+                                className="bg-[#0a0c12] border border-[#32384b] text-[#86d49c] font-pixel-ui text-[9px] px-1.5 py-1 outline-none"
+                              >
+                                <option value="auto">Auto</option>
+                                {[0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25].map((cnt) => (
+                                  <option key={cnt} value={cnt}>
+                                    {cnt}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {sandboxModalTab === 'rules' && (
+                <div className="flex-1 overflow-y-auto flex flex-col gap-3 pr-1">
+                  {/* Scenario & Light Source */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1.5">
+                      <span className="font-pixel-ui text-[9px] text-[#ffcf70]">CENÁRIO DA ARENA</span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            engineRef.current?.setEditorScenario('forest', false);
+                            if (engineRef.current) {
+                              setSandboxRules(engineRef.current.getEditorSandboxRules());
+                            }
+                          }}
+                          className={`py-1.5 font-pixel-ui text-[9px] border cursor-pointer ${
+                            sandboxRules.scenario === 'forest'
+                              ? 'bg-[#1a2e21] border-[#86d49c] text-white'
+                              : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                          }`}
+                        >
+                          FLORESTA
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            engineRef.current?.setEditorScenario('graveyard', false);
+                            if (engineRef.current) {
+                              setSandboxRules(engineRef.current.getEditorSandboxRules());
+                            }
+                          }}
+                          className={`py-1.5 font-pixel-ui text-[9px] border cursor-pointer ${
+                            sandboxRules.scenario === 'graveyard'
+                              ? 'bg-[#2c192b] border-[#d478ff] text-white'
+                              : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                          }`}
+                        >
+                          CEMITÉRIO
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1.5">
+                      <span className="font-pixel-ui text-[9px] text-[#ffcf70]">LUZ CENTRAL</span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            engineRef.current?.setEditorLightSourceKind('campfire');
+                            if (engineRef.current) {
+                              setSandboxRules(engineRef.current.getEditorSandboxRules());
+                            }
+                          }}
+                          className={`py-1.5 font-pixel-ui text-[9px] border cursor-pointer ${
+                            sandboxRules.lightSourceKind === 'campfire'
+                              ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                              : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                          }`}
+                        >
+                          FOGUEIRA
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            engineRef.current?.setEditorLightSourceKind('lamp_post');
+                            if (engineRef.current) {
+                              setSandboxRules(engineRef.current.getEditorSandboxRules());
+                            }
+                          }}
+                          className={`py-1.5 font-pixel-ui text-[9px] border cursor-pointer ${
+                            sandboxRules.lightSourceKind === 'lamp_post'
+                              ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                              : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                          }`}
+                        >
+                          POSTE
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Player Tuning */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1">
+                      <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">VIDA INICIAL JOGADOR</span>
+                      <select
+                        value={sandboxRules.playerMaxHp}
+                        onChange={(e) =>
+                          updateSandboxRules((prev) => ({
+                            ...prev,
+                            playerMaxHp: Number(e.target.value),
+                          }))
+                        }
+                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1 outline-none"
+                      >
+                        {[1, 2, 3, 5, 7, 10].map((hp) => (
+                          <option key={hp} value={hp}>
+                            {hp} {hp === 1 ? 'Coração' : 'Corações'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1">
+                      <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">VELOCIDADE JOGADOR</span>
+                      <select
+                        value={sandboxRules.playerSpeedMultiplier}
+                        onChange={(e) =>
+                          updateSandboxRules((prev) => ({
+                            ...prev,
+                            playerSpeedMultiplier: Number(e.target.value),
+                          }))
+                        }
+                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1 outline-none"
+                      >
+                        {[0.7, 0.85, 1.0, 1.25, 1.5, 1.8].map((mult) => (
+                          <option key={mult} value={mult}>
+                            {mult}x
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Boolean Sandbox Mechanics */}
+                  <div className="bg-[#12151e] border border-[#2a3040] p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(
+                      [
+                        {
+                          key: 'endlessSurvival',
+                          label: 'Sobrevivência Infinita (relógio vermelho até morrer)',
+                        },
+                        { key: 'infiniteFire', label: 'Fogo Infinito (não consome lenha)' },
+                        { key: 'noDarknessDefeat', label: 'Sem derrota por escuridão' },
+                        {
+                          key: 'spawnFromGraves',
+                          label: 'Todas as covas spawnam zumbis (1s tremor)',
+                        },
+                        { key: 'spawnFromEdges', label: 'Zumbis também nascem nas bordas' },
+                        { key: 'zombieDrops', label: 'Drop de zumbis habilitado' },
+                      ] as const
+                    ).map((flag) => (
+                      <label
+                        key={flag.key}
+                        className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={sandboxRules[flag.key]}
+                          onChange={(e) =>
+                            updateSandboxRules((prev) => ({
+                              ...prev,
+                              [flag.key]: e.target.checked,
+                            }))
+                          }
+                          className="w-3.5 h-3.5 accent-[#ffaa5e] cursor-pointer shrink-0"
+                        />
+                        <span>{flag.label}</span>
+                      </label>
+                    ))}
+                  </div>
+
+                  {/* Item Generation Checkboxes */}
+                  <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9.5px] text-[#86d49c] select-none">
+                      <input
+                        type="checkbox"
+                        checked={sandboxRules.itemGeneration}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          updateSandboxRules((prev) => ({
+                            ...prev,
+                            itemGeneration: enabled,
+                            spawnEmbers: enabled,
+                            spawnZombieRemnants: enabled,
+                            spawnBranches: enabled,
+                            spawnTrunks: enabled,
+                            spawnTreeDrops: enabled,
+                            spawnMatches: enabled,
+                            spawnCharcoal: enabled,
+                            spawnHearts: enabled,
+                          }));
+                        }}
+                        className="w-3.5 h-3.5 accent-[#86d49c] cursor-pointer"
+                      />
+                      <span>GERAÇÃO AUTOMÁTICA DE ITENS E DROPS</span>
+                    </label>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {(
+                        [
+                          { key: 'spawnBranches', label: 'Galhos' },
+                          { key: 'spawnTrunks', label: 'Troncos' },
+                          { key: 'spawnEmbers', label: 'Brasas' },
+                          { key: 'spawnZombieRemnants', label: 'Restos Zumbi' },
+                          { key: 'spawnTreeDrops', label: 'Drop Árvores' },
+                          { key: 'spawnMatches', label: 'Fósforos' },
+                          { key: 'spawnCharcoal', label: 'Carvão' },
+                          { key: 'spawnHearts', label: 'Corações' },
+                        ] as const
+                      ).map((itemFlag) => (
+                        <label
+                          key={itemFlag.key}
+                          className="flex items-center gap-1.5 cursor-pointer font-pixel-ui text-[8.5px] text-[#cfc8b8] hover:text-white select-none"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={sandboxRules[itemFlag.key]}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              updateSandboxRules((prev) => {
+                                const next = { ...prev, [itemFlag.key]: checked };
+                                const anyOn =
+                                  next.spawnEmbers ||
+                                  next.spawnZombieRemnants ||
+                                  next.spawnBranches ||
+                                  next.spawnTrunks ||
+                                  next.spawnTreeDrops ||
+                                  next.spawnMatches ||
+                                  next.spawnCharcoal ||
+                                  next.spawnHearts;
+                                return { ...next, itemGeneration: anyOn };
+                              });
+                            }}
+                            className="w-3 h-3 accent-[#ffaa5e] cursor-pointer"
+                          />
+                          <span>{itemFlag.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

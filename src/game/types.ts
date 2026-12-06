@@ -39,11 +39,14 @@ export interface PlayerMatchSummary {
 export type EditorTool =
   | 'select'
   | 'campfire'
+  | 'lamp_post'
   | 'woodpile'
   | 'player'
   | 'zombie_spawn'
+  | 'grave_spawn'
   | 'zombie_unit'
   | 'gnawer'
+  | 'tombstone'
   | 'pine'
   | 'rock'
   | 'stump'
@@ -51,7 +54,45 @@ export type EditorTool =
   | 'branch'
   | 'trunk'
   | 'ember'
+  | 'match'
+  | 'charcoal'
+  | 'heart'
   | 'weapon_drop';
+
+export type EditorScenario = 'forest' | 'graveyard';
+export type LightSourceKind = 'campfire' | 'lamp_post';
+
+export interface CustomZombieRule {
+  enabled: boolean;
+  startHorde: number | null; // null = padrão por horário/onda; >= 1 = horda específica
+  countPerHorde: number | null; // null = automático; 0..25 = quantidade exata por horda
+}
+
+export interface CustomSandboxRules {
+  scenario: EditorScenario;
+  lightSourceKind: LightSourceKind;
+  endlessSurvival: boolean;
+  infiniteFire: boolean;
+  noDarknessDefeat: boolean;
+  spawnFromGraves: boolean;
+  spawnFromEdges: boolean;
+  hordeIntervalSeconds: number;
+  maxConcurrentZombies: number | null;
+  playerMaxHp: number;
+  playerSpeedMultiplier: number;
+  zombieSpeedMultiplier: number;
+  zombieDrops: boolean;
+  itemGeneration: boolean;
+  spawnEmbers: boolean;
+  spawnZombieRemnants: boolean;
+  spawnBranches: boolean;
+  spawnTrunks: boolean;
+  spawnTreeDrops: boolean;
+  spawnMatches: boolean;
+  spawnCharcoal: boolean;
+  spawnHearts: boolean;
+  zombieRules: Record<EnemyKind, CustomZombieRule>;
+}
 
 export type FireStageId =
   | 'extinguished'
@@ -94,6 +135,9 @@ export interface ArenaPresetLayout {
   mapSeed: number;
   seedText?: string;
   arenaWidth?: number;
+  scenario?: EditorScenario;
+  lightSourceKind?: LightSourceKind;
+  sandboxRules?: CustomSandboxRules;
 }
 
 export interface ArenaPreset {
@@ -193,8 +237,11 @@ export interface MatchSetupConfig {
   spawnTreeDrops: boolean;
   modifiers?: MatchModifierId[];
   soloWeapon?: WeaponId;
+  soloWeapon2?: WeaponId;
   coopWeapons?: [WeaponId, WeaponId, WeaponId, WeaponId];
+  coopWeapons2?: [WeaponId, WeaponId, WeaponId, WeaponId];
   selectedAreaId?: 'clearing_1' | 'pines_2' | 'heart_3';
+  selectedStage?: number;
 }
 
 export interface PersistedGameData {
@@ -232,6 +279,7 @@ export interface Player {
   recoilOffset: number;
   carriedBranches: number;
   carriedTrunks: number;
+  carriedCharcoal: number;
   pocketEmbers: number;
   torchActive: boolean;
   torchAttackCooldown: number;
@@ -429,7 +477,7 @@ export interface AcidSpit {
   reflectedByPlayerId: number | null;
 }
 
-export type DropKind = 'branch' | 'trunk' | 'ember' | 'drop';
+export type DropKind = 'branch' | 'trunk' | 'ember' | 'match' | 'charcoal' | 'drop' | 'heart';
 
 export interface DropItem {
   id: number;
@@ -484,7 +532,7 @@ export interface BoneDebris {
   maxLife: number;
 }
 
-export type ObstacleKind = 'pine' | 'rock' | 'stump' | 'bush';
+export type ObstacleKind = 'pine' | 'rock' | 'stump' | 'bush' | 'tombstone';
 
 export interface Obstacle {
   x: number;
@@ -494,6 +542,8 @@ export interface Obstacle {
   variant: number;
   chopProgress?: number;
   shakeTimer?: number;
+  isGraveSpawner?: boolean;
+  allowedKinds?: EnemyKind[];
 }
 
 export type FloatingIconKind = DropKind | 'fire';
@@ -521,9 +571,11 @@ export interface HudPlayerState {
   carryingPlayerId: number | null;
   carriedBranches: number;
   carriedTrunks: number;
+  carriedCharcoal: number;
   pocketEmbers: number;
   torchActive: boolean;
   activeWeaponSlot: number;
+  activeWeaponId: WeaponId;
   secondaryWeapon: WeaponId | null;
   shootHoldProgress: number;
   slots: [WeaponId, WeaponId, WeaponId, WeaponId];
@@ -531,7 +583,7 @@ export interface HudPlayerState {
 
 export interface HudSnapshot {
   status: GameStatus;
-  activeMatchMode: 'solo' | 'coop' | 'custom';
+  activeMatchMode: 'solo' | 'coop' | 'custom' | 'graveyard';
   players: HudPlayerState[];
   fireFuel: number;
   fireStageId: FireStageId;
@@ -544,6 +596,11 @@ export interface HudSnapshot {
   gameOverReason: 'fallen' | 'darkness' | null;
   showGameOverOverlay: boolean;
   clockText: string;
+  isEndlessClock: boolean;
+  activeScenario: EditorScenario;
+  activeLightSourceKind: LightSourceKind;
+  editorScenario: EditorScenario;
+  editorLightSourceKind: LightSourceKind;
   nightPhase: NightPhaseId;
   completedHordes: number;
   waveBreakActive: boolean;
