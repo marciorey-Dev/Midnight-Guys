@@ -833,6 +833,110 @@ class SoundEngine {
     nGain.connect(out);
     noise.start(now);
   }
+
+  public playStatueShatter() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    // Low stone crack + crumbling debris noise
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.34);
+    oscGain.gain.setValueAtTime(0.28, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.005, now + 0.36);
+    osc.connect(oscGain);
+    oscGain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.38);
+
+    const bufferSize = Math.floor(ctx.sampleRate * 0.42);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.5);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(920, now);
+    filter.Q.setValueAtTime(1.2, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.26, now);
+    nGain.gain.exponentialRampToValueAtTime(0.005, now + 0.42);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(out);
+    noise.start(now);
+  }
+
+  public playSnowstormGust() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    const bufferSize = Math.floor(ctx.sampleRate * 0.9);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const env = Math.sin((i / bufferSize) * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(420, now);
+    filter.frequency.linearRampToValueAtTime(760, now + 0.45);
+    filter.frequency.linearRampToValueAtTime(340, now + 0.9);
+    filter.Q.setValueAtTime(2.6, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.14, now);
+    nGain.gain.exponentialRampToValueAtTime(0.005, now + 0.9);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(out);
+    noise.start(now);
+  }
+
+  public playCarHorn() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    // Classic dual-tone muscle car horn + engine rumble
+    [349.23, 440].forEach((freq) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.setValueAtTime(0.08, now + 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.003, now + 0.24);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    });
+
+    const eng = ctx.createOscillator();
+    const engGain = ctx.createGain();
+    eng.type = 'sawtooth';
+    eng.frequency.setValueAtTime(68, now + 0.05);
+    eng.frequency.exponentialRampToValueAtTime(128, now + 0.52);
+    engGain.gain.setValueAtTime(0.11, now + 0.05);
+    engGain.gain.exponentialRampToValueAtTime(0.004, now + 0.56);
+    eng.connect(engGain);
+    engGain.connect(out);
+    eng.start(now + 0.05);
+    eng.stop(now + 0.58);
+  }
 }
 
 export const soundEngine = new SoundEngine();

@@ -148,6 +148,46 @@ export function PixelCharcoalIcon({ size = 14 }: { size?: number }) {
   );
 }
 
+export function PixelMotoPartIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 8 7"
+      className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      <rect x="1" y="1" width="5" height="5" fill="#465061" />
+      <rect x="2" y="0" width="3" height="7" fill="#6f7b91" />
+      <rect x="0" y="2" width="7" height="3" fill="#6f7b91" />
+      <rect x="2" y="2" width="3" height="3" fill="#1d222b" />
+      <rect x="3" y="3" width="1" height="1" fill="#d97736" />
+      <rect x="5" y="4" width="3" height="2" fill="#b45a28" />
+    </svg>
+  );
+}
+
+export function PixelBoneFuelIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 8 6"
+      className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      <rect x="0" y="0" width="2" height="2" fill="#d6d0be" />
+      <rect x="0" y="4" width="2" height="2" fill="#b8b09c" />
+      <rect x="6" y="0" width="2" height="2" fill="#d6d0be" />
+      <rect x="6" y="4" width="2" height="2" fill="#b8b09c" />
+      <rect x="1" y="2" width="6" height="2" fill="#f0ead8" />
+      <rect x="2" y="2" width="4" height="1" fill="#ffffff" />
+    </svg>
+  );
+}
+
 export function PixelTorchIcon({ size = 10 }: { size?: number }) {
   return (
     <svg

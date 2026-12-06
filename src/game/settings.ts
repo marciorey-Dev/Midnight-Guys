@@ -216,7 +216,7 @@ export function getDefaultMatchSetup(): MatchSetupConfig {
 }
 
 export function getDefaultSandboxRules(
-  scenario: 'forest' | 'graveyard' = 'forest'
+  scenario: 'forest' | 'graveyard' | 'city' = 'forest'
 ): CustomSandboxRules {
   const defaultZombieRule = (): CustomZombieRule => ({
     enabled: true,
@@ -225,6 +225,7 @@ export function getDefaultSandboxRules(
   });
 
   const isGraveyard = scenario === 'graveyard';
+  const isCity = scenario === 'city';
   return {
     scenario,
     lightSourceKind: isGraveyard ? 'lamp_post' : 'campfire',
@@ -232,7 +233,7 @@ export function getDefaultSandboxRules(
     infiniteFire: false,
     noDarknessDefeat: false,
     spawnFromGraves: isGraveyard,
-    spawnFromEdges: false,
+    spawnFromEdges: isCity,
     hordeIntervalSeconds: 4,
     maxConcurrentZombies: null,
     playerMaxHp: 5,
@@ -242,12 +243,14 @@ export function getDefaultSandboxRules(
     itemGeneration: true,
     spawnEmbers: true,
     spawnZombieRemnants: !isGraveyard,
-    spawnBranches: !isGraveyard,
-    spawnTrunks: !isGraveyard,
-    spawnTreeDrops: !isGraveyard,
+    spawnBranches: !isGraveyard && !isCity,
+    spawnTrunks: !isGraveyard && !isCity,
+    spawnTreeDrops: !isGraveyard && !isCity,
     spawnMatches: isGraveyard,
-    spawnCharcoal: isGraveyard,
+    spawnCharcoal: isGraveyard || isCity,
     spawnHearts: isGraveyard,
+    allowSnowstorm: isCity,
+    allowRedImpala: isCity,
     zombieRules: {
       normal: defaultZombieRule(),
       runner: defaultZombieRule(),
@@ -262,9 +265,16 @@ export function getDefaultSandboxRules(
 
 export function normalizeSandboxRules(
   partial?: Partial<CustomSandboxRules> | null,
-  fallbackScenario: 'forest' | 'graveyard' = 'forest'
+  fallbackScenario: 'forest' | 'graveyard' | 'city' = 'forest'
 ): CustomSandboxRules {
-  const scenario = partial?.scenario === 'graveyard' ? 'graveyard' : partial?.scenario === 'forest' ? 'forest' : fallbackScenario;
+  const scenario =
+    partial?.scenario === 'graveyard'
+      ? 'graveyard'
+      : partial?.scenario === 'city'
+        ? 'city'
+        : partial?.scenario === 'forest'
+          ? 'forest'
+          : fallbackScenario;
   const def = getDefaultSandboxRules(scenario);
   const zombieKinds: EnemyKind[] = [
     'normal',
@@ -351,6 +361,10 @@ export function normalizeSandboxRules(
     spawnCharcoal:
       typeof partial?.spawnCharcoal === 'boolean' ? partial.spawnCharcoal : def.spawnCharcoal,
     spawnHearts: typeof partial?.spawnHearts === 'boolean' ? partial.spawnHearts : def.spawnHearts,
+    allowSnowstorm:
+      typeof partial?.allowSnowstorm === 'boolean' ? partial.allowSnowstorm : def.allowSnowstorm,
+    allowRedImpala:
+      typeof partial?.allowRedImpala === 'boolean' ? partial.allowRedImpala : def.allowRedImpala,
     zombieRules,
   };
 }

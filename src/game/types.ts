@@ -56,10 +56,21 @@ export type EditorTool =
   | 'ember'
   | 'match'
   | 'charcoal'
+  | 'moto_part'
+  | 'bone_fuel'
+  | 'city_bones'
+  | 'snow_patch'
+  | 'city_statue'
   | 'heart'
+  | 'car'
+  | 'car_wreck'
+  | 'moto'
+  | 'moto_wreck'
+  | 'snowman'
+  | 'impala_spawn'
   | 'weapon_drop';
 
-export type EditorScenario = 'forest' | 'graveyard';
+export type EditorScenario = 'forest' | 'graveyard' | 'city';
 export type LightSourceKind = 'campfire' | 'lamp_post';
 
 export interface CustomZombieRule {
@@ -91,6 +102,8 @@ export interface CustomSandboxRules {
   spawnMatches: boolean;
   spawnCharcoal: boolean;
   spawnHearts: boolean;
+  allowSnowstorm?: boolean;
+  allowRedImpala?: boolean;
   zombieRules: Record<EnemyKind, CustomZombieRule>;
 }
 
@@ -138,6 +151,10 @@ export interface ArenaPresetLayout {
   scenario?: EditorScenario;
   lightSourceKind?: LightSourceKind;
   sandboxRules?: CustomSandboxRules;
+  cityStatues?: Array<{ x: number; y: number; lit?: boolean; corner?: CityStatueState['corner'] }>;
+  snowPatches?: CitySnowPatch[];
+  cityBones?: CityBoneDecal[];
+  impalaSpawns?: Array<{ y: number }>;
 }
 
 export interface ArenaPreset {
@@ -280,6 +297,7 @@ export interface Player {
   carriedBranches: number;
   carriedTrunks: number;
   carriedCharcoal: number;
+  carriedMotoParts: number;
   pocketEmbers: number;
   torchActive: boolean;
   torchAttackCooldown: number;
@@ -477,7 +495,7 @@ export interface AcidSpit {
   reflectedByPlayerId: number | null;
 }
 
-export type DropKind = 'branch' | 'trunk' | 'ember' | 'match' | 'charcoal' | 'drop' | 'heart';
+export type DropKind = 'branch' | 'trunk' | 'ember' | 'match' | 'charcoal' | 'moto_part' | 'drop' | 'heart';
 
 export interface DropItem {
   id: number;
@@ -532,7 +550,7 @@ export interface BoneDebris {
   maxLife: number;
 }
 
-export type ObstacleKind = 'pine' | 'rock' | 'stump' | 'bush' | 'tombstone';
+export type ObstacleKind = 'pine' | 'rock' | 'stump' | 'bush' | 'tombstone' | 'car' | 'moto' | 'snowman';
 
 export interface Obstacle {
   x: number;
@@ -540,10 +558,57 @@ export interface Obstacle {
   radius: number;
   kind: ObstacleKind;
   variant: number;
+  angle?: number;
+  isWreck?: boolean;
+  hp?: number;
+  hitFlash?: number;
   chopProgress?: number;
   shakeTimer?: number;
   isGraveSpawner?: boolean;
   allowedKinds?: EnemyKind[];
+  fleeTimer?: number;
+  fleeFromX?: number;
+  fleeFromY?: number;
+  fleeHitCooldown?: number;
+}
+
+export interface CitySnowPatch {
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+}
+
+export interface CityBoneDecal {
+  x: number;
+  y: number;
+  variant: number;
+}
+
+export interface CityStatueState {
+  id: number;
+  corner: 'tl' | 'tr' | 'bl' | 'br' | 'memorial' | 'custom';
+  x: number;
+  y: number;
+  lit: boolean;
+  lightFuel: number;
+  destroyed?: boolean;
+  remainingSeconds: number;
+  maxSeconds: number;
+  igniteProgress: number;
+  bounceTimer: number;
+}
+
+export interface RedImpala {
+  id: number;
+  x: number;
+  y: number;
+  dir: 1 | -1;
+  speed: number;
+  targetSpeed: number;
+  warningTimer: number;
+  hitZombieIds: number[];
+  hitPlayerIds: number[];
 }
 
 export type FloatingIconKind = DropKind | 'fire';
@@ -572,6 +637,7 @@ export interface HudPlayerState {
   carriedBranches: number;
   carriedTrunks: number;
   carriedCharcoal: number;
+  carriedMotoParts: number;
   pocketEmbers: number;
   torchActive: boolean;
   activeWeaponSlot: number;
@@ -583,13 +649,21 @@ export interface HudPlayerState {
 
 export interface HudSnapshot {
   status: GameStatus;
-  activeMatchMode: 'solo' | 'coop' | 'custom' | 'graveyard';
+  activeMatchMode: 'solo' | 'coop' | 'custom' | 'graveyard' | 'city';
   players: HudPlayerState[];
   fireFuel: number;
   fireStageId: FireStageId;
   fireStageLabel: string;
   blueFlameSeconds: number;
   darknessSecondsLeft: number | null;
+  cityStatues?: Array<{
+    id: number;
+    corner: 'tl' | 'tr' | 'bl' | 'br' | 'memorial' | 'custom';
+    lit: boolean;
+    remainingSeconds: number;
+    maxSeconds: number;
+    igniteProgress: number;
+  }>;
   hasWoodpile: boolean;
   woodpileFuel: number;
   woodpileMaxFuel: number;

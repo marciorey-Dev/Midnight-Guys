@@ -1,5 +1,5 @@
 import { PLAYER_COLORS } from './settings';
-import { AcidSpit, ArenaPresetLayout, BoneDebris, Bullet, DropItem, EditorTool, EnemyKind, FloatingIconKind, GroundFireHazard, LightPulse, Obstacle, Particle, Player, PlayerColorId, ThrownDynamite, WeaponId, Zombie } from './types';
+import { AcidSpit, ArenaPresetLayout, BoneDebris, Bullet, CityBoneDecal, CitySnowPatch, CityStatueState, DropItem, EditorTool, EnemyKind, FloatingIconKind, GroundFireHazard, LightPulse, Obstacle, Particle, Player, PlayerColorId, RedImpala, ThrownDynamite, WeaponId, Zombie } from './types';
 
 // Ordered 4x4 Bayer dithering matrix normalized 0..15
 const BAYER_4X4 = [
@@ -408,6 +408,234 @@ export function buildGraveyardGroundCanvas(
   return canvas;
 }
 
+export function drawCitySnowPatch(
+  ctx: CanvasRenderingContext2D,
+  sp: CitySnowPatch,
+  seed = 303,
+  si = 0
+) {
+  const px = Math.round(sp.x);
+  const py = Math.round(sp.y);
+  const rx = Math.max(8, Math.round(sp.rx));
+  const ry = Math.max(6, Math.round(sp.ry));
+
+  // Pixelated organic snowdrift stepped in 4px tiles
+  for (let dy = -ry; dy <= ry; dy += 4) {
+    for (let dx = -rx; dx <= rx; dx += 4) {
+      const wobble = (hash2d((px + dx) >> 2, (py + dy) >> 2, seed + 200 + si) - 0.5) * 0.28;
+      const norm = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) + wobble;
+      if (norm <= 0.96) {
+        if (norm > 0.72) {
+          ctx.fillStyle = '#9bb5cf'; // icy rim
+        } else if (norm > 0.35) {
+          ctx.fillStyle = '#cfe1f2'; // mid snow
+        } else {
+          ctx.fillStyle = '#e8f3fc'; // crisp snow highlight
+        }
+        ctx.fillRect(px + dx, py + dy, 4, 4);
+      }
+    }
+  }
+  // Subtle ice sheen streaks inside slippery patch
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(px - Math.round(rx * 0.35), py - Math.round(ry * 0.25), Math.max(4, Math.round(rx * 0.18)), 2);
+  ctx.fillRect(px + Math.round(rx * 0.12), py + Math.round(ry * 0.15), Math.max(4, Math.round(rx * 0.14)), 2);
+}
+
+export function drawCityBoneDecal(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  variant = 0
+) {
+  const bx = Math.round(x);
+  const by = Math.round(y);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(bx - 5, by + 1, 10, 3);
+  // Bone shaft & knobs
+  ctx.fillStyle = '#c4bca6';
+  ctx.fillRect(bx - 4, by - 1, 8, 2);
+  ctx.fillStyle = '#e8e0cc';
+  ctx.fillRect(bx - 5, by - 2, 2, 2);
+  ctx.fillRect(bx - 5, by + 1, 2, 2);
+  ctx.fillRect(bx + 3, by - 2, 2, 2);
+  ctx.fillRect(bx + 3, by + 1, 2, 2);
+  if (variant % 3 === 0) {
+    // Small cracked rib / skull fragment nearby
+    ctx.fillStyle = '#d6ceb8';
+    ctx.fillRect(bx + 7, by - 4, 4, 4);
+    ctx.fillStyle = '#211f1d';
+    ctx.fillRect(bx + 8, by - 3, 1, 1);
+  } else if (variant % 3 === 1) {
+    // Angled femur splinter
+    ctx.fillStyle = '#bfb7a1';
+    ctx.fillRect(bx - 8, by - 4, 3, 2);
+    ctx.fillRect(bx + 5, by + 2, 4, 2);
+  }
+}
+
+/**
+ * Snowy City street arena ground canvas:
+ * - Gray brick sidewalks along top & bottom edges with curbstones
+ * - Wide urban asphalt avenue with faded lane markings, cracks & scattered shattered human bones
+ * - Crisp snow layer patches (slippery zones) and vegetation rings around the statues
+ */
+export function buildCityGroundCanvas(
+  width: number,
+  height: number,
+  obstacles: Obstacle[],
+  snowPatches: CitySnowPatch[],
+  statues: Array<{ x: number; y: number }>,
+  seed = 303,
+  cityBones?: CityBoneDecal[]
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+
+  const imgData = ctx.createImageData(width, height);
+  const buf = new Uint32Array(imgData.data.buffer);
+
+  const cAsphalt1 = hexToAbgr('#181c24');
+  const cAsphalt2 = hexToAbgr('#1f242e');
+  const cAsphalt3 = hexToAbgr('#262c38');
+  const cAsphaltCrack = hexToAbgr('#11141b');
+
+  const cBrick1 = hexToAbgr('#434a59');
+  const cBrick2 = hexToAbgr('#4f5769');
+  const cBrick3 = hexToAbgr('#393f4d');
+  const cMortar = hexToAbgr('#272c36');
+  const cCurbLight = hexToAbgr('#677185');
+  const cCurbDark = hexToAbgr('#2d3340');
+
+  const sidewalkTop = 86;
+  const sidewalkBottom = height - 86;
+
+  for (let y = 0; y < height; y += 2) {
+    const row0 = y * width;
+    const row1 = y + 1 < height ? (y + 1) * width : row0;
+    const isTopCurb = y >= sidewalkTop - 6 && y < sidewalkTop;
+    const isBotCurb = y >= sidewalkBottom && y < sidewalkBottom + 6;
+    const isSidewalk = y < sidewalkTop - 6 || y >= sidewalkBottom + 6;
+
+    for (let x = 0; x < width; x += 2) {
+      const n = hash2d(x >> 1, y >> 1, seed);
+      const nMacro = hash2d((x >> 3) + 17, (y >> 3) + 29, seed + 13);
+      let col = cAsphalt2;
+
+      if (isTopCurb || isBotCurb) {
+        const seam = (x % 24) < 2;
+        col = seam ? cCurbDark : y % 6 < 3 ? cCurbLight : cBrick1;
+      } else if (isSidewalk) {
+        // Gray brick sidewalk grid (staggered rows)
+        const brickRow = Math.floor(y / 10);
+        const offset = (brickRow % 2) * 8;
+        const mortarH = y % 10 < 2;
+        const mortarV = (x + offset) % 16 < 2;
+        if (mortarH || mortarV) {
+          col = cMortar;
+        } else {
+          const brickHash = hash2d((x + offset) >> 4, brickRow, seed + 51);
+          col = brickHash > 0.68 ? cBrick2 : brickHash > 0.28 ? cBrick1 : cBrick3;
+        }
+      } else {
+        // Wide asphalt street
+        if (n > 0.92 && nMacro > 0.58) col = cAsphaltCrack;
+        else if (n > 0.68) col = cAsphalt3;
+        else if (n > 0.25) col = cAsphalt2;
+        else col = cAsphalt1;
+      }
+
+      buf[row0 + x] = col;
+      if (x + 1 < width) buf[row0 + x + 1] = col;
+      if (y + 1 < height) {
+        buf[row1 + x] = col;
+        if (x + 1 < width) buf[row1 + x + 1] = col;
+      }
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  // Subtle asphalt street markings (faded yellow dashed center divider + crosswalk strips)
+  const midY = Math.round(height / 2);
+  for (let x = 36; x < width - 36; x += 48) {
+    ctx.fillStyle = '#5c4d24';
+    ctx.fillRect(x, midY - 2, 24, 4);
+    ctx.fillStyle = '#7d682e';
+    ctx.fillRect(x + 2, midY - 1, 20, 2);
+  }
+  // Faded white edge lane lines
+  ctx.fillStyle = 'rgba(180, 192, 214, 0.22)';
+  ctx.fillRect(24, sidewalkTop + 14, width - 48, 2);
+  ctx.fillRect(24, sidewalkBottom - 16, width - 48, 2);
+
+  // Crosswalk stripes at left & right entrances
+  for (const cx of [175, width - 205]) {
+    for (let cy = sidewalkTop + 26; cy < sidewalkBottom - 26; cy += 22) {
+      ctx.fillStyle = 'rgba(185, 198, 218, 0.2)';
+      ctx.fillRect(cx, cy, 28, 10);
+    }
+  }
+
+  // Storm drains along the curb
+  for (const gx of [140, 380, 620, 820]) {
+    for (const gy of [sidewalkTop + 3, sidewalkBottom - 9]) {
+      ctx.fillStyle = '#101318';
+      ctx.fillRect(gx, gy, 16, 6);
+      ctx.fillStyle = '#333b4a';
+      ctx.fillRect(gx + 2, gy + 1, 2, 4);
+      ctx.fillRect(gx + 7, gy + 1, 2, 4);
+      ctx.fillRect(gx + 12, gy + 1, 2, 4);
+    }
+  }
+
+  // Slippery snow patches across road & sidewalks
+  for (let si = 0; si < snowPatches.length; si++) {
+    drawCitySnowPatch(ctx, snowPatches[si], seed, si);
+  }
+
+  // Scattered shattered human bones across the street & sidewalks
+  if (cityBones !== undefined) {
+    for (const b of cityBones) {
+      drawCityBoneDecal(ctx, b.x, b.y, b.variant);
+    }
+  } else {
+    for (let i = 0; i < 24; i++) {
+      const bx = Math.round(48 + hash2d(i, 7, seed + 333) * (width - 96));
+      const by = Math.round(36 + hash2d(i, 19, seed + 444) * (height - 72));
+      const nearStatue = statues.some((st) => Math.hypot(st.x - bx, st.y - by) < 48);
+      if (nearStatue) continue;
+      drawCityBoneDecal(ctx, bx, by, i);
+    }
+  }
+
+  // Earthen/moss pads beneath the 4 corner statues (for surrounding vegetation)
+  for (const st of statues) {
+    const sx = Math.round(st.x);
+    const sy = Math.round(st.y);
+    ctx.fillStyle = '#1b261b';
+    ctx.fillRect(sx - 28, sy - 18, 56, 36);
+    ctx.fillStyle = '#243622';
+    ctx.fillRect(sx - 22, sy - 14, 44, 28);
+    ctx.fillStyle = '#363c48';
+    ctx.fillRect(sx - 15, sy - 10, 30, 20);
+  }
+
+  // Baked AO shadows under fixed large obstacles (cars, motos) — skip snowmen so destroyed snowmen leave no shadow
+  for (const obs of obstacles) {
+    if (obs.kind === 'snowman') continue;
+    const ox = Math.round(obs.x);
+    const oy = Math.round(obs.y);
+    const r = Math.round(obs.radius + 5);
+    ctx.fillStyle = 'rgba(4, 7, 10, 0.36)';
+    ctx.fillRect(ox - r, oy - Math.floor(r * 0.42), r * 2, Math.floor(r * 0.85));
+  }
+
+  return canvas;
+}
+
 export function buildWorldMapGroundCanvas(
   width: number,
   height: number,
@@ -740,6 +968,186 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
       ctx.fillRect(tx - 8, ty - 15, 5, 3);
       ctx.fillRect(tx - 7, ty - 8, 4, 3);
     }
+  } else if (obs.kind === 'car') {
+    const palettes = [
+      { body: '#8f3932', dark: '#541e1a', hi: '#b8544b', cabin: '#9c433b' },
+      { body: '#39526e', dark: '#203042', hi: '#527396', cabin: '#456180' },
+      { body: '#9c7c32', dark: '#5e4919', hi: '#c7a24a', cabin: '#ad8b3b' },
+      { body: '#495c44', dark: '#2a3627', hi: '#647d5e', cabin: '#54694f' },
+    ];
+    const pal = palettes[obs.variant % palettes.length];
+    ctx.save();
+    ctx.translate(x, y);
+    if (obs.angle) ctx.rotate(obs.angle);
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(-25, -8, 50, 22);
+
+    // 4 rubber wheels sticking slightly out
+    ctx.fillStyle = '#14171f';
+    ctx.fillRect(-19, -12, 9, 4);
+    ctx.fillRect(10, -12, 9, 4);
+    ctx.fillRect(-19, 8, 9, 4);
+    if (!obs.isWreck) {
+      ctx.fillRect(10, 8, 9, 4);
+    } else {
+      // Broken wheel rim on wrecked car
+      ctx.fillStyle = '#474f5e';
+      ctx.fillRect(12, 9, 5, 2);
+    }
+
+    if (obs.isWreck) {
+      // Wrecked sedan: mangled hood, exposed rusted frame, cracked windshield
+      drawVoxel(ctx, -22, -9, 34, 18, 7, pal.body, pal.dark, pal.hi, '#1a1414');
+      // Exposed rusty engine bay on right front
+      drawVoxel(ctx, 10, -8, 12, 16, 5, '#4c4643', '#2b2624', '#69605b');
+      ctx.fillStyle = '#8f4729';
+      ctx.fillRect(12, -5, 7, 10);
+      // Caved-in cabin roof + snow patch
+      drawVoxel(ctx, -13, -7, 19, 14, 5, pal.cabin, pal.dark, '#d6e7f7');
+      ctx.fillStyle = '#253142';
+      ctx.fillRect(3, -5, 4, 10);
+      // Jagged glass cracks + rust streaks
+      ctx.fillStyle = '#708fa8';
+      ctx.fillRect(4, -4, 2, 3);
+      ctx.fillRect(-16, -2, 6, 4);
+      ctx.fillStyle = '#cfe2f5';
+      ctx.fillRect(-11, -10, 12, 5);
+    } else {
+      // Whole abandoned sedan with snow dusting on hood & roof
+      drawVoxel(ctx, -23, -10, 46, 20, 8, pal.body, pal.dark, pal.hi, '#161a22');
+      // Cabin roof
+      drawVoxel(ctx, -12, -8, 22, 16, 6, pal.cabin, pal.dark, pal.hi);
+      // Windshield & rear window
+      ctx.fillStyle = '#2b3d52';
+      ctx.fillRect(8, -6, 5, 12);
+      ctx.fillRect(-16, -6, 4, 12);
+      ctx.fillStyle = '#6b8ba8';
+      ctx.fillRect(9, -4, 2, 6);
+      // Headlights & taillights
+      ctx.fillStyle = '#d9c77e';
+      ctx.fillRect(21, -8, 2, 4);
+      ctx.fillRect(21, 4, 2, 4);
+      ctx.fillStyle = '#a83232';
+      ctx.fillRect(-23, -8, 2, 4);
+      ctx.fillRect(-23, 4, 2, 4);
+      // Snow layer on roof & hood
+      ctx.fillStyle = '#dfeefc';
+      ctx.fillRect(-10, -12, 16, 7);
+      ctx.fillRect(13, -10, 7, 8);
+      ctx.fillStyle = '#b4cde6';
+      ctx.fillRect(-10, -5, 16, 2);
+    }
+    ctx.restore();
+  } else if (obs.kind === 'moto') {
+    const colors = ['#9e3229', '#2b6a7a', '#b07b2c', '#455163'];
+    const bodyCol = colors[obs.variant % colors.length];
+    ctx.save();
+    ctx.translate(x, y);
+    if (obs.angle) ctx.rotate(obs.angle);
+
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fillRect(-16, -5, 32, 12);
+
+    if (obs.isWreck) {
+      // Wrecked motorcycle parts lying split on asphalt
+      ctx.fillStyle = '#181c24';
+      ctx.fillRect(-14, -4, 8, 8);
+      ctx.fillStyle = '#5c6578';
+      ctx.fillRect(-12, -2, 4, 4);
+      // Bent frame & detached tank
+      drawVoxel(ctx, -5, -4, 14, 7, 4, bodyCol, '#282c36', '#7b8496');
+      ctx.fillStyle = '#8b94a6';
+      ctx.fillRect(7, -7, 4, 10);
+      ctx.fillStyle = '#b45a28';
+      ctx.fillRect(-2, 3, 9, 3);
+      ctx.fillStyle = '#d6e8f8';
+      ctx.fillRect(-3, -6, 6, 3);
+    } else {
+      // Whole parked/fallen motorcycle
+      ctx.fillStyle = '#14171f';
+      ctx.fillRect(-15, -3, 8, 6);
+      ctx.fillRect(7, -3, 8, 6);
+      // Chrome forks & exhaust
+      ctx.fillStyle = '#8a94a6';
+      ctx.fillRect(-10, 2, 16, 2);
+      ctx.fillRect(6, -6, 3, 12);
+      // Frame, seat & fuel tank
+      drawVoxel(ctx, -10, -4, 18, 7, 5, '#2b313d', '#171a21', '#485266');
+      drawVoxel(ctx, -1, -5, 9, 7, 4, bodyCol, '#2e1c1a', '#e8ecf2');
+      // Headlight
+      ctx.fillStyle = '#ffe58f';
+      ctx.fillRect(10, -2, 3, 4);
+      // Light snow dust on seat
+      ctx.fillStyle = '#dfeefc';
+      ctx.fillRect(-7, -8, 6, 3);
+    }
+    ctx.restore();
+  } else if (obs.kind === 'snowman') {
+    const hp = obs.hp ?? 3;
+    const isHit = Boolean(obs.hitFlash && obs.hitFlash > 0);
+    const isFleeing = (obs.fleeTimer ?? 0) > 0;
+    const fleeHop = isFleeing ? Math.abs(Math.sin((obs.fleeTimer ?? 0) * 26)) * 4 : 0;
+    const sx = isHit ? x + Math.round(Math.sin((obs.hitFlash ?? 0) * 80) * 2.5) : x;
+    const sy = Math.round(y - fleeHop);
+
+    // Ground shadow drawn dynamically so destroyed snowmen leave nothing behind
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.fillRect(x - 13, y - 1, 26, 8);
+
+    const snowTop = isHit ? '#ffffff' : '#f2f8ff';
+    const snowFront = isHit ? '#e0f4ff' : '#afc7de';
+    const snowHi = '#ffffff';
+
+    // Twig arms
+    ctx.fillStyle = '#5c3c24';
+    ctx.fillRect(sx - 16, sy - 16, 6, 2);
+    ctx.fillRect(sx + 10, sy - 16, 6, 2);
+    ctx.fillRect(sx - 17, sy - 18, 2, 3);
+    ctx.fillRect(sx + 15, sy - 18, 2, 3);
+
+    // Bottom body snowball
+    drawVoxel(ctx, sx - 11, sy - 8, 22, 12, 8, snowTop, snowFront, snowHi, '#89a5c2');
+    // Middle torso snowball
+    drawVoxel(ctx, sx - 8, sy - 17, 16, 9, 8, snowTop, snowFront, snowHi, '#96b1cc');
+    // Red & white scarf
+    ctx.fillStyle = '#c93832';
+    ctx.fillRect(sx - 8, sy - 19, 16, 3);
+    if (hp >= 2) {
+      ctx.fillRect(sx + 3, sy - 16, 4, 6);
+    }
+    ctx.fillStyle = '#ffe082';
+    ctx.fillRect(sx - 4, sy - 19, 3, 2);
+
+    // Head snowball
+    drawVoxel(ctx, sx - 6, sy - 26, 12, 8, 7, snowTop, snowFront, snowHi);
+    // Coal eyes + carrot nose
+    ctx.fillStyle = '#181c24';
+    ctx.fillRect(sx - 4, sy - 27, 2, 2);
+    ctx.fillRect(sx + 2, sy - 27, 2, 2);
+    ctx.fillStyle = '#ff7b24';
+    ctx.fillRect(sx - 1, sy - 25, 4, 2);
+
+    // Light cracks after 1st hit (hp <= 2)
+    if (hp <= 2) {
+      ctx.fillStyle = '#6b85a1';
+      ctx.fillRect(sx - 6, sy - 13, 3, 2);
+      ctx.fillRect(sx + 2, sy - 9, 2, 3);
+    }
+    // Heavy cracks after 2nd hit (hp <= 1)
+    if (hp <= 1) {
+      ctx.fillStyle = '#47607a';
+      ctx.fillRect(sx - 7, sy - 14, 5, 2);
+      ctx.fillRect(sx + 1, sy - 10, 4, 4);
+      ctx.fillRect(sx - 2, sy - 24, 2, 3);
+      ctx.fillRect(sx + 3, sy - 23, 2, 2);
+    }
+
+    // Top hat with snow brim (tilted when hp <= 1)
+    const hatTilt = hp <= 1 ? 2 : 0;
+    drawVoxel(ctx, sx - 8 + hatTilt, sy - 33, 16, 5, 2, '#222630', '#12151c', '#3d4557');
+    drawVoxel(ctx, sx - 5 + hatTilt, sy - 38, 10, 5, 6, '#292e3b', '#161922', '#c9e1f7');
   } else {
     // 32x32 Detailed Tree Stump with growth rings & bark ridges
     ctx.fillStyle = 'rgba(0,0,0,0.36)';
@@ -762,6 +1170,167 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
     ctx.fillStyle = '#996a3f';
     ctx.fillRect(x - 2, y - 9, 4, 2);
   }
+}
+
+/**
+ * Draws one of the 4 corner Human Statues in the Snowy City arena,
+ * surrounded by flammable vegetation that burns when lit.
+ */
+export function drawCityStatue(
+  ctx: CanvasRenderingContext2D,
+  statue: CityStatueState,
+  time: number
+) {
+  const rx = Math.round(statue.x);
+  const ry = Math.round(statue.y);
+
+  if (statue.destroyed) {
+    ctx.save();
+    // Scorched ashes & shattered rubble base
+    ctx.fillStyle = 'rgba(12, 13, 18, 0.72)';
+    ctx.fillRect(rx - 20, ry - 8, 40, 18);
+    ctx.fillStyle = '#242730';
+    ctx.fillRect(rx - 15, ry - 4, 30, 10);
+    // Cracked pedestal base
+    drawVoxel(ctx, rx - 12, ry - 4, 24, 10, 3, '#4c5361', '#2c313b', '#697285', '#1d2026');
+    // Shattered statue pieces strewn around
+    drawVoxel(ctx, rx - 16, ry + 3, 7, 5, 3, '#6d778a', '#3f4654');
+    drawVoxel(ctx, rx + 8, ry + 2, 8, 5, 4, '#798396', '#464e5c');
+    drawVoxel(ctx, rx - 4, ry - 1, 7, 5, 3, '#838da1', '#4d5566');
+    drawVoxel(ctx, rx + 1, ry + 6, 5, 4, 2, '#626b7d', '#383e4a');
+    drawVoxel(ctx, rx - 9, ry - 9, 5, 4, 3, '#727c8f', '#424957');
+    ctx.restore();
+    return;
+  }
+
+  const bounce = statue.bounceTimer > 0 ? Math.sin(statue.bounceTimer * 28) * 2 : 0;
+  const ratio = Math.max(0, Math.min(1, (statue.lightFuel ?? 100) / 100));
+
+  ctx.save();
+
+  // Warm ground glow around burning vegetation
+  if (statue.lit) {
+    const flicker = Math.sin(time * 11 + statue.id * 1.9) * 5;
+    const glowR = 36 + ratio * 30 + flicker;
+    ctx.beginPath();
+    ctx.arc(rx, ry - 4, glowR, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 132, 28, 0.24)';
+    ctx.fill();
+  }
+
+  // Surrounding vegetation ring (back bushes)
+  const backShrubs = [
+    { dx: -18, dy: -8 },
+    { dx: 0, dy: -12 },
+    { dx: 18, dy: -8 },
+  ];
+  for (const b of backShrubs) {
+    const bx = rx + b.dx;
+    const by = ry + b.dy;
+    drawVoxel(
+      ctx,
+      bx - 7,
+      by - 4,
+      14,
+      7,
+      5,
+      statue.lit ? '#3e4a24' : '#264d2b',
+      statue.lit ? '#291c12' : '#162e1a',
+      statue.lit ? '#7a5228' : '#b7d4e8'
+    );
+  }
+
+  // Statue stone pedestal
+  ctx.fillStyle = 'rgba(0,0,0,0.48)';
+  ctx.fillRect(rx - 15, ry - 2, 30, 10);
+  drawVoxel(ctx, rx - 13, ry - 4, 26, 11, 5, '#596170', '#333842', '#7c879c', '#21252e');
+  drawVoxel(ctx, rx - 10, ry - 8, 20, 9, 4, '#6a7485', '#3e4552', '#8e9ab0');
+
+  // Human statue figure (legs, cloak torso, arms, head)
+  drawVoxel(ctx, rx - 5, ry - 15 + bounce, 4, 5, 8, '#7a8496', '#4a5261');
+  drawVoxel(ctx, rx + 1, ry - 15 + bounce, 4, 5, 8, '#7a8496', '#4a5261');
+  drawVoxel(ctx, rx - 7, ry - 26 + bounce, 14, 7, 12, '#8b95a8', '#525b6b', '#b2bed4', '#383f4d');
+  // Statue arms (left holding stone tablet/shield, right raised)
+  drawVoxel(ctx, rx - 11, ry - 24 + bounce, 4, 5, 8, '#768091', '#48505e');
+  drawVoxel(ctx, rx + 7, ry - 32 + bounce, 4, 5, 10, '#8f99ad', '#555e6e', '#c0cce3');
+  // Stone head & crown/hair
+  drawVoxel(ctx, rx - 5, ry - 34 + bounce, 10, 6, 8, '#9aa5ba', '#5d6678', '#c7d2e6');
+  if (!statue.lit) {
+    // Frost/snow dusting on unlit statue shoulders & head
+    ctx.fillStyle = '#dcebfa';
+    ctx.fillRect(rx - 4, ry - 42, 8, 2);
+    ctx.fillRect(rx - 7, ry - 34, 4, 2);
+  }
+
+  // Surrounding vegetation ring (front bushes)
+  const frontShrubs = [
+    { dx: -17, dy: 4 },
+    { dx: -7, dy: 8 },
+    { dx: 7, dy: 8 },
+    { dx: 17, dy: 4 },
+  ];
+  for (const b of frontShrubs) {
+    const bx = rx + b.dx;
+    const by = ry + b.dy;
+    drawVoxel(
+      ctx,
+      bx - 7,
+      by - 3,
+      14,
+      7,
+      5,
+      statue.lit ? '#424722' : '#2a5730',
+      statue.lit ? '#291a10' : '#17331b',
+      statue.lit ? '#8c5a26' : '#c4dff2'
+    );
+  }
+
+  // Animated flames erupting around the surrounding vegetation when lit
+  if (statue.lit) {
+    const flamePoints = [
+      { dx: -16, dy: -6, phase: 0.2 },
+      { dx: 16, dy: -6, phase: 1.7 },
+      { dx: -14, dy: 4, phase: 2.8 },
+      { dx: 0, dy: 7, phase: 4.1 },
+      { dx: 14, dy: 4, phase: 5.3 },
+    ];
+    for (const fp of flamePoints) {
+      const fx = rx + fp.dx;
+      const fy = ry + fp.dy;
+      const flick = Math.sin(time * 15 + fp.phase + statue.id) * 2.5;
+      const h = Math.max(5, Math.round(7 + ratio * 7 + flick));
+      ctx.fillStyle = '#e04819';
+      ctx.fillRect(fx - 4, fy - h, 8, h);
+      ctx.fillStyle = '#ffa224';
+      ctx.fillRect(fx - 3, fy - Math.round(h * 0.72), 6, Math.round(h * 0.72));
+      ctx.fillStyle = '#fff39c';
+      ctx.fillRect(fx - 1, fy - Math.round(h * 0.42), 2, Math.max(2, Math.round(h * 0.42)));
+    }
+  } else if (statue.igniteProgress > 0) {
+    // Smoldering ignition sparks while player stands near statue for 10s
+    const pct = Math.min(1, statue.igniteProgress / 10.0);
+    ctx.fillStyle = '#ff7b1c';
+    ctx.fillRect(rx - 12, ry + 2, 4, 4);
+    ctx.fillRect(rx + 8, ry + 2, 4, 4);
+    ctx.fillStyle = '#fff099';
+    ctx.fillRect(rx - 11, ry + 3, 2, 2);
+    ctx.fillRect(rx + 9, ry + 3, 2, 2);
+
+    // Ignition progress bar above statue
+    const bw = 34;
+    const bx = rx - 17;
+    const by = ry - 52;
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(bx - 2, by - 2, bw + 4, 9);
+    ctx.fillStyle = '#252a38';
+    ctx.fillRect(bx, by, bw, 5);
+    ctx.fillStyle = '#ff7b1c';
+    ctx.fillRect(bx, by, Math.max(2, Math.round(bw * pct)), 5);
+    ctx.fillStyle = '#fff099';
+    ctx.fillRect(bx, by, Math.max(2, Math.round(bw * pct)), 2);
+  }
+
+  ctx.restore();
 }
 
 /**
@@ -1020,6 +1589,15 @@ export function drawDropItem(ctx: CanvasRenderingContext2D, item: DropItem, time
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
     ctx.fillRect(x - 6, y, 12, 5);
     drawVoxel(ctx, x - 5, y - 4 + bob, 10, 6, 4, '#3b3f46', '#1f232a', '#525866', '#111318');
+  } else if (item.kind === 'moto_part') {
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(x - 8, y + 1, 16, 5);
+    // Motorcycle scrap: gear/engine block + rusted exhaust pipe
+    drawVoxel(ctx, x - 7, y - 4 + bob, 9, 7, 5, '#687387', '#353b47', '#94a2ba', '#1d2129');
+    ctx.fillStyle = '#181c24';
+    ctx.fillRect(x - 4, y - 6 + bob, 3, 3);
+    // Exhaust pipe / cylinder fin accent
+    drawVoxel(ctx, x + 1, y - 2 + bob, 7, 4, 3, '#b8612c', '#693212', '#e0894c');
   } else if (item.kind === 'heart') {
     const pulse = Math.sin(time * 7 + item.bobPhase) > 0;
     ctx.fillStyle = 'rgba(224, 83, 60, 0.28)';
@@ -1262,6 +1840,15 @@ export function drawWorldMapCity(
 
   // Flickering street lamp illuminating the intersection
   drawLampPost(ctx, rx - 24, ry + 2, 28, time, false, isHover ? 0.12 : 0);
+
+  // Snow patches & roof snow caps hinting at Cidade Nevada
+  ctx.fillStyle = '#dcebfa';
+  ctx.fillRect(rx - 52, ry - 42, 24, 3);
+  ctx.fillRect(rx - 4, ry - 57, 20, 3);
+  ctx.fillRect(rx + 22, ry - 2, 16, 2);
+  ctx.fillStyle = '#cfe1f2';
+  ctx.fillRect(rx - 38, ry + 22, 14, 5);
+  ctx.fillRect(rx + 4, ry + 24, 16, 4);
 
   ctx.restore();
 }
@@ -1832,7 +2419,7 @@ export function drawPlayer(
     const isOverheated = player.chainsawOverheatTimer > 0;
     const pct = isOverheated
       ? Math.max(0, Math.min(1, player.chainsawOverheatTimer / Math.max(0.1, player.reloadDuration || 3.0)))
-      : Math.max(0, Math.min(1, player.chainsawHeatTimer / 5.0));
+      : Math.max(0, Math.min(1, player.chainsawHeatTimer / 2.5));
     const barW = 24;
     const bx = x - 12;
     const by = y + 7;
@@ -3835,7 +4422,8 @@ export class PixelLightRenderer {
     pulses: LightPulse[],
     time: number,
     dawnFactor: number,
-    blueFlame = false
+    blueFlame = false,
+    extraFires: Array<{ x: number; y: number; radius: number; intensity?: number }> = []
   ) {
     const lw = Math.ceil(width / 2);
     const lh = Math.ceil(height / 2);
@@ -3852,12 +4440,13 @@ export class PixelLightRenderer {
     const buf = this.buf32!;
     const imgData = this.imgData!;
 
+    const hasMainFire = fireRadiusPx > 0;
     const isOut = fireFuel <= 0;
     const flicker = isOut ? 0 : Math.sin(time * 9.5) * 4.0 + Math.cos(time * 15.2) * 2.4;
-    const fireRadius = Math.max(16, fireRadiusPx + flicker) * 0.5; // half-res units
+    const fireRadius = hasMainFire ? Math.max(16, fireRadiusPx + flicker) * 0.5 : 0; // half-res units
 
     const fireR2 = fireRadius * fireRadius;
-    const invFireR2 = 1 / Math.max(1, fireR2);
+    const invFireR2 = fireRadius > 0 ? 1 / Math.max(1, fireR2) : 0;
 
     const hcx = cx * 0.5;
     const hcy = cy * 0.5;
@@ -3867,6 +4456,20 @@ export class PixelLightRenderer {
       r2: (p.radius * 0.5) * (p.radius * 0.5),
       invR2: 1 / Math.max(1, (p.radius * 0.5) * (p.radius * 0.5)),
     }));
+
+    const halfExtraFires = extraFires
+      .filter((ef) => ef.radius > 0)
+      .map((ef, idx) => {
+        const eFlick = Math.sin(time * 9.2 + idx * 2.3) * 3.8 + Math.cos(time * 14.5 + idx) * 2.1;
+        const hr = Math.max(14, (ef.radius + eFlick) * 0.5);
+        return {
+          x: ef.x * 0.5,
+          y: ef.y * 0.5,
+          r2: hr * hr,
+          invR2: 1 / Math.max(1, hr * hr),
+          strength: ef.intensity ?? 1,
+        };
+      });
 
     const halfPulses = pulses.map((pu) => {
       const hr = Math.max(8, pu.radius * 0.5);
@@ -3900,10 +4503,24 @@ export class PixelLightRenderer {
       const bayerRow = BAYER_4X4[y & 3];
 
       for (let x = 0; x < lw; x++) {
-        const dxF = x - hcx;
-        const dF2 = dxF * dxF + dyF2;
-        const fNorm = dF2 * invFireR2;
-        let light = fNorm < 1 ? 1 - Math.sqrt(fNorm) : 0;
+        let light = 0;
+        if (hasMainFire) {
+          const dxF = x - hcx;
+          const dF2 = dxF * dxF + dyF2;
+          const fNorm = dF2 * invFireR2;
+          if (fNorm < 1) light = 1 - Math.sqrt(fNorm);
+        }
+
+        for (let ei = 0; ei < halfExtraFires.length; ei++) {
+          const ef = halfExtraFires[ei];
+          const dxE = x - ef.x;
+          const dyE = (y - ef.y) * 1.12;
+          const dE2 = dxE * dxE + dyE * dyE;
+          if (dE2 < ef.r2) {
+            const eLight = (1 - Math.sqrt(dE2 * ef.invR2)) * ef.strength;
+            if (eLight > light) light = eLight;
+          }
+        }
 
         for (let pi = 0; pi < halfPlayers.length; pi++) {
           const hp = halfPlayers[pi];
@@ -3950,17 +4567,29 @@ export class PixelLightRenderer {
     mainCtx.imageSmoothingEnabled = false;
     mainCtx.drawImage(this.lightCanvas, 0, 0, width, height);
 
-    if (fireFuel > 15 || blueFlame) {
+    if ((hasMainFire && (fireFuel > 15 || blueFlame)) || extraFires.length > 0) {
       mainCtx.globalCompositeOperation = 'lighter';
-      const intensity = Math.ceil((fireFuel / 100) * 6);
-      const warmAlpha = 0.03 + intensity * 0.012;
-      mainCtx.fillStyle = blueFlame
-        ? `rgba(48, 178, 255, ${warmAlpha + 0.04})`
-        : `rgba(255, 130, 35, ${warmAlpha})`;
-      const r = 28 + intensity * 12;
-      mainCtx.beginPath();
-      mainCtx.arc(Math.round(cx), Math.round(cy), r, 0, Math.PI * 2);
-      mainCtx.fill();
+      if (hasMainFire && (fireFuel > 15 || blueFlame)) {
+        const intensity = Math.ceil((fireFuel / 100) * 6);
+        const warmAlpha = 0.03 + intensity * 0.012;
+        mainCtx.fillStyle = blueFlame
+          ? `rgba(48, 178, 255, ${warmAlpha + 0.04})`
+          : `rgba(255, 130, 35, ${warmAlpha})`;
+        const r = 28 + intensity * 12;
+        mainCtx.beginPath();
+        mainCtx.arc(Math.round(cx), Math.round(cy), r, 0, Math.PI * 2);
+        mainCtx.fill();
+      }
+      for (const ef of extraFires) {
+        if (ef.radius <= 0) continue;
+        const alpha = 0.045 + (ef.intensity ?? 1) * 0.045;
+        mainCtx.fillStyle = blueFlame
+          ? `rgba(48, 178, 255, ${alpha})`
+          : `rgba(255, 130, 35, ${alpha})`;
+        mainCtx.beginPath();
+        mainCtx.arc(Math.round(ef.x), Math.round(ef.y), Math.round(ef.radius * 0.45), 0, Math.PI * 2);
+        mainCtx.fill();
+      }
     }
     mainCtx.restore();
   }
@@ -4140,6 +4769,7 @@ export function drawCharacterPreview(
     carriedBranches: 0,
     carriedTrunks: 0,
     carriedCharcoal: 0,
+    carriedMotoParts: 0,
     pocketEmbers: 0,
     torchActive: false,
     torchAttackCooldown: 0,
@@ -4320,6 +4950,110 @@ export function drawEditorToolIcon(
     drawObstacle(ctx, { x: cx, y: cy + 7, radius: 12, kind: 'bush', variant: 0 });
     return;
   }
+  if (tool === 'city_statue') {
+    ctx.save();
+    ctx.translate(cx, cy + 12);
+    ctx.scale(0.56, 0.56);
+    drawCityStatue(
+      ctx,
+      {
+        id: 1,
+        corner: 'custom',
+        x: 0,
+        y: 0,
+        lit: true,
+        lightFuel: 100,
+        remainingSeconds: 180,
+        maxSeconds: 180,
+        igniteProgress: 0,
+        bounceTimer: 0,
+      },
+      0.3
+    );
+    ctx.restore();
+    return;
+  }
+  if (tool === 'snow_patch') {
+    ctx.save();
+    ctx.translate(cx, cy + 2);
+    ctx.scale(0.28, 0.36);
+    drawCitySnowPatch(ctx, { x: 0, y: 0, rx: 52, ry: 32 }, 303, 0);
+    ctx.restore();
+    return;
+  }
+  if (tool === 'city_bones') {
+    ctx.save();
+    ctx.translate(cx - 2, cy + 2);
+    ctx.scale(1.8, 1.8);
+    drawCityBoneDecal(ctx, 0, 0, 0);
+    ctx.restore();
+    return;
+  }
+  if (tool === 'car' || tool === 'car_wreck') {
+    ctx.save();
+    ctx.translate(cx, cy + 2);
+    ctx.scale(0.68, 0.68);
+    drawObstacle(ctx, {
+      x: 0,
+      y: 0,
+      radius: 18,
+      kind: 'car',
+      variant: tool === 'car_wreck' ? 1 : 0,
+      isWreck: tool === 'car_wreck',
+    });
+    ctx.restore();
+    return;
+  }
+  if (tool === 'moto' || tool === 'moto_wreck') {
+    ctx.save();
+    ctx.translate(cx, cy + 2);
+    ctx.scale(0.9, 0.9);
+    drawObstacle(ctx, {
+      x: 0,
+      y: 0,
+      radius: 12,
+      kind: 'moto',
+      variant: tool === 'moto_wreck' ? 1 : 0,
+      isWreck: tool === 'moto_wreck',
+    });
+    ctx.restore();
+    return;
+  }
+  if (tool === 'snowman') {
+    ctx.save();
+    ctx.translate(cx, cy + 13);
+    ctx.scale(0.85, 0.85);
+    drawObstacle(ctx, { x: 0, y: 0, radius: 14, kind: 'snowman', variant: 0, hp: 3 });
+    ctx.restore();
+    return;
+  }
+  if (tool === 'impala_spawn') {
+    ctx.save();
+    ctx.translate(cx, cy + 2);
+    ctx.scale(0.54, 0.54);
+    drawRedImpala(
+      ctx,
+      {
+        id: 0,
+        x: 0,
+        y: 0,
+        dir: 1,
+        speed: 134,
+        targetSpeed: 134,
+        warningTimer: 0,
+        hitZombieIds: [],
+        hitPlayerIds: [],
+      },
+      0
+    );
+    ctx.restore();
+    // Dual lane direction arrows above/below
+    ctx.fillStyle = '#ff6b57';
+    ctx.fillRect(cx - 10, cy - 12, 20, 2);
+    ctx.fillRect(cx + 7, cy - 14, 3, 6);
+    ctx.fillRect(cx - 10, cy - 14, 3, 6);
+    return;
+  }
   if (tool === 'branch' || tool === 'trunk' || tool === 'ember') {
     drawDropItem(
       ctx,
@@ -4328,7 +5062,15 @@ export function drawEditorToolIcon(
     );
     return;
   }
-  if (tool === 'match' || tool === 'charcoal' || tool === 'heart') {
+  if (tool === 'bone_fuel') {
+    ctx.save();
+    ctx.translate(cx, cy + 5);
+    ctx.scale(1.25, 1.25);
+    drawDropItem(ctx, { id: 0, x: 0, y: 0, kind: 'drop', bobPhase: 0, life: 99 }, 0);
+    ctx.restore();
+    return;
+  }
+  if (tool === 'match' || tool === 'charcoal' || tool === 'moto_part' || tool === 'heart') {
     ctx.save();
     ctx.translate(cx, cy + 5);
     ctx.scale(1.4, 1.4);
@@ -4363,7 +5105,9 @@ export function renderArenaThumbnail(
     y: o.y * scale,
     radius: o.radius * scale,
   }));
-  const isGraveyardScenario = (layout.scenario ?? layout.sandboxRules?.scenario) === 'graveyard';
+  const scenario = layout.scenario ?? layout.sandboxRules?.scenario;
+  const isGraveyardScenario = scenario === 'graveyard';
+  const isCityScenario = scenario === 'city';
   const useLampPost =
     (layout.lightSourceKind ?? layout.sandboxRules?.lightSourceKind) === 'lamp_post' ||
     (!layout.lightSourceKind && !layout.sandboxRules?.lightSourceKind && isGraveyardScenario);
@@ -4374,10 +5118,55 @@ export function renderArenaThumbnail(
   const fctx = fullCanvas.getContext('2d')!;
   fctx.imageSmoothingEnabled = false;
 
+  const cityStatues: CityStatueState[] =
+    layout.cityStatues && layout.cityStatues.length > 0
+      ? layout.cityStatues.map((st, idx) => ({
+          id: idx + 1,
+          corner: st.corner ?? 'custom',
+          x: st.x * scale,
+          y: st.y * scale,
+          lit: Boolean(st.lit),
+          lightFuel: st.lit ? 100 : 0,
+          remainingSeconds: 180,
+          maxSeconds: 180,
+          igniteProgress: 0,
+          bounceTimer: 0,
+        }))
+      : isCityScenario
+        ? [
+            { id: 1, corner: 'tl', x: 96, y: 88, lit: false, lightFuel: 0, remainingSeconds: 180, maxSeconds: 180, igniteProgress: 0, bounceTimer: 0 },
+            { id: 2, corner: 'tr', x: arenaWidth - 96, y: 88, lit: true, lightFuel: 100, remainingSeconds: 180, maxSeconds: 180, igniteProgress: 0, bounceTimer: 0 },
+            { id: 3, corner: 'bl', x: 96, y: arenaHeight - 88, lit: false, lightFuel: 0, remainingSeconds: 180, maxSeconds: 180, igniteProgress: 0, bounceTimer: 0 },
+            { id: 4, corner: 'br', x: arenaWidth - 96, y: arenaHeight - 88, lit: false, lightFuel: 0, remainingSeconds: 180, maxSeconds: 180, igniteProgress: 0, bounceTimer: 0 },
+          ]
+        : [];
+  const snowPatches: CitySnowPatch[] = (layout.snowPatches || []).map((sp) => ({
+    x: sp.x * scale,
+    y: sp.y * scale,
+    rx: sp.rx * scale,
+    ry: sp.ry * scale,
+  }));
+  const cityBones: CityBoneDecal[] | undefined = layout.cityBones
+    ? layout.cityBones.map((b) => ({ x: b.x * scale, y: b.y * scale, variant: b.variant }))
+    : undefined;
+
   const ground = isGraveyardScenario
     ? buildGraveyardGroundCanvas(arenaWidth, arenaHeight, obstacles, cx, cy)
-    : buildGroundCanvas(arenaWidth, arenaHeight, obstacles, layout.mapSeed || 1, cx, cy);
+    : isCityScenario
+      ? buildCityGroundCanvas(arenaWidth, arenaHeight, obstacles, snowPatches, cityStatues, layout.mapSeed || 303, cityBones)
+      : buildGroundCanvas(arenaWidth, arenaHeight, obstacles, layout.mapSeed || 1, cx, cy);
   fctx.drawImage(ground, 0, 0);
+
+  if (!isCityScenario) {
+    for (let si = 0; si < snowPatches.length; si++) {
+      drawCitySnowPatch(fctx, snowPatches[si], layout.mapSeed || 303, si);
+    }
+    if (cityBones) {
+      for (const b of cityBones) {
+        drawCityBoneDecal(fctx, b.x, b.y, b.variant);
+      }
+    }
+  }
 
   for (const it of layout.items || []) {
     drawDropItem(
@@ -4393,14 +5182,19 @@ export function renderArenaThumbnail(
 
   type Entry = { y: number; draw: () => void };
   const list: Entry[] = [
-    {
-      y: cy,
-      draw: () =>
-        useLampPost
-          ? drawLampPost(fctx, cx, cy, 100, 0.2, false)
-          : drawCampfire(fctx, cx, cy, 100, 0.2, false),
-    },
+    ...cityStatues.map((st) => ({ y: st.y, draw: () => drawCityStatue(fctx, st, 0.2) })),
     ...obstacles.map((obs) => ({ y: obs.y, draw: () => drawObstacle(fctx, obs) })),
+    ...(isCityScenario
+      ? []
+      : [
+          {
+            y: cy,
+            draw: () =>
+              useLampPost
+                ? drawLampPost(fctx, cx, cy, 100, 0.2, false)
+                : drawCampfire(fctx, cx, cy, 100, 0.2, false),
+          },
+        ]),
   ];
   const thumbWoodpiles =
     Array.isArray(layout.woodpiles) && layout.woodpiles.length > 0
@@ -4428,6 +5222,18 @@ export function renderArenaThumbnail(
       draw: () => {
         fctx.fillStyle = '#e05248';
         fctx.fillRect(Math.round(zs.x * scale) - 10, Math.round(zs.y * scale) - 10, 20, 20);
+      },
+    });
+  }
+  for (const imp of layout.impalaSpawns || []) {
+    const iy = Math.round(imp.y * scale);
+    list.push({
+      y: iy,
+      draw: () => {
+        fctx.fillStyle = 'rgba(220, 48, 38, 0.35)';
+        fctx.fillRect(0, iy - 5, arenaWidth, 10);
+        fctx.fillStyle = '#d93829';
+        fctx.fillRect(arenaWidth * 0.5 - 14, iy - 6, 28, 12);
       },
     });
   }
@@ -4513,6 +5319,15 @@ export function drawFloatingIcon(
     ctx.fillRect(x - 4, y - 4, 8, 5);
     ctx.fillStyle = '#626978';
     ctx.fillRect(x - 3, y - 3, 3, 2);
+  } else if (kind === 'moto_part') {
+    ctx.fillStyle = '#353b47';
+    ctx.fillRect(x - 5, y - 4, 7, 7);
+    ctx.fillStyle = '#7e8ba3';
+    ctx.fillRect(x - 4, y - 3, 5, 5);
+    ctx.fillStyle = '#181c24';
+    ctx.fillRect(x - 2, y - 1, 2, 2);
+    ctx.fillStyle = '#d97736';
+    ctx.fillRect(x + 1, y, 5, 3);
   } else if (kind === 'heart') {
     ctx.fillStyle = '#e03c3c';
     ctx.fillRect(x - 4, y - 3, 3, 3);
@@ -4531,4 +5346,170 @@ export function drawFloatingIcon(
     ctx.fillRect(x - 2, y - 4, 1, 2);
     ctx.fillRect(x + 1, y - 4, 1, 2);
   }
+}
+
+/**
+ * Draws a speeding classic Red Chevy Impala muscle car crossing the street horizontally,
+ * plus an edge headlight warning beam while warningTimer > 0.
+ */
+export function drawRedImpala(
+  ctx: CanvasRenderingContext2D,
+  car: RedImpala,
+  time: number,
+  arenaWidth = 960
+) {
+  ctx.save();
+
+  // Telegraph headlight & danger lane warning before entering screen
+  if (car.warningTimer > 0) {
+    const edgeX = car.dir === 1 ? 0 : arenaWidth;
+    const beamDir = car.dir;
+    const pulse = 0.45 + 0.55 * Math.abs(Math.sin(time * 20));
+
+    // Faint hazard stripe across its street lane
+    ctx.fillStyle = `rgba(235, 58, 42, ${(0.08 + 0.1 * pulse).toFixed(2)})`;
+    ctx.fillRect(0, Math.round(car.y - 16), arenaWidth, 32);
+
+    // Sweeping twin headlight cones from entry edge
+    const coneW = 140;
+    const grad = ctx.createLinearGradient(edgeX, car.y, edgeX + beamDir * coneW, car.y);
+    grad.addColorStop(0, `rgba(255, 232, 160, ${(0.45 * pulse).toFixed(2)})`);
+    grad.addColorStop(1, 'rgba(255, 232, 160, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(edgeX, car.y - 12);
+    ctx.lineTo(edgeX + beamDir * coneW, car.y - 26);
+    ctx.lineTo(edgeX + beamDir * coneW, car.y + 26);
+    ctx.lineTo(edgeX, car.y + 12);
+    ctx.closePath();
+    ctx.fill();
+
+    // Red alert chevron right at the street edge
+    const badgeX = car.dir === 1 ? 18 : arenaWidth - 18;
+    ctx.fillStyle = '#140c0c';
+    ctx.fillRect(badgeX - 10, Math.round(car.y - 10), 20, 20);
+    ctx.fillStyle = pulse > 0.5 ? '#ff3b2e' : '#ffaa33';
+    ctx.fillRect(badgeX - 8, Math.round(car.y - 8), 16, 16);
+    ctx.fillStyle = '#140c0c';
+    ctx.fillRect(badgeX - 2, Math.round(car.y - 5), 4, 7);
+    ctx.fillRect(badgeX - 2, Math.round(car.y + 4), 4, 3);
+
+    ctx.restore();
+    return;
+  }
+
+  const rx = Math.round(car.x);
+  const ry = Math.round(car.y);
+  const rumble = Math.sin(time * 52 + car.id) * 1;
+  ctx.translate(rx, ry + rumble);
+  ctx.scale(car.dir, 1);
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.52)';
+  ctx.fillRect(-38, -11, 76, 26);
+
+  // Headlight beams forward (+x in flipped local space)
+  const hGrad = ctx.createLinearGradient(34, 0, 128, 0);
+  hGrad.addColorStop(0, 'rgba(255, 240, 178, 0.36)');
+  hGrad.addColorStop(1, 'rgba(255, 240, 178, 0)');
+  ctx.fillStyle = hGrad;
+  ctx.beginPath();
+  ctx.moveTo(34, -10);
+  ctx.lineTo(128, -24);
+  ctx.lineTo(128, 24);
+  ctx.lineTo(34, 10);
+  ctx.closePath();
+  ctx.fill();
+
+  // Four wide tires
+  ctx.fillStyle = '#101218';
+  ctx.fillRect(-26, -15, 12, 4);
+  ctx.fillRect(14, -15, 12, 4);
+  ctx.fillRect(-26, 11, 12, 4);
+  ctx.fillRect(14, 11, 12, 4);
+
+  // Lower chassis / chrome bumpers
+  ctx.fillStyle = '#c8d2de';
+  ctx.fillRect(-37, -11, 4, 22);
+  ctx.fillRect(33, -11, 4, 22);
+  ctx.fillStyle = '#eef4fc';
+  ctx.fillRect(34, -9, 2, 18);
+  ctx.fillRect(-36, -9, 2, 18);
+
+  // Long classic Impala body (crimson red)
+  drawVoxel(ctx, -34, -12, 68, 22, 9, '#c92a24', '#7a1512', '#eb4b44', '#4f0c0a');
+
+  // Chrome side trim strip
+  ctx.fillStyle = '#d4dee8';
+  ctx.fillRect(-32, 0, 64, 2);
+
+  // Long hood muscle bulge & racing sheen
+  ctx.fillStyle = '#de3831';
+  ctx.fillRect(8, -16, 22, 12);
+  ctx.fillStyle = '#f26b63';
+  ctx.fillRect(10, -15, 18, 2);
+
+  // Fastback roof & cabin
+  drawVoxel(ctx, -18, -10, 28, 16, 7, '#a8201b', '#66110e', '#d9413b');
+  // Windshield & rear fastback glass
+  ctx.fillStyle = '#25394f';
+  ctx.fillRect(4, -14, 7, 12);
+  ctx.fillRect(-19, -14, 5, 12);
+  ctx.fillStyle = '#6da3d1';
+  ctx.fillRect(5, -13, 2, 10);
+
+  // Twin quad headlights (front = +x)
+  ctx.fillStyle = '#fff5b8';
+  ctx.fillRect(33, -9, 3, 4);
+  ctx.fillRect(33, 5, 3, 4);
+
+  // Classic triple-bar red taillights (back = -x)
+  ctx.fillStyle = '#ff382e';
+  ctx.fillRect(-36, -9, 3, 5);
+  ctx.fillRect(-36, 4, 3, 5);
+  ctx.fillStyle = '#ffb3ad';
+  ctx.fillRect(-36, -8, 2, 2);
+  ctx.fillRect(-36, 5, 2, 2);
+
+  ctx.restore();
+}
+
+/**
+ * Draws a driving winter blizzard / snowstorm overlay over the arena during rare snowstorm events.
+ */
+export function drawSnowstormOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  intensity: number,
+  time: number
+) {
+  if (intensity <= 0.01) return;
+  ctx.save();
+
+  // Cold bluish-white atmospheric haze
+  ctx.fillStyle = `rgba(175, 206, 238, ${(0.18 * intensity).toFixed(3)})`;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle horizontal wind streaks
+  ctx.fillStyle = `rgba(235, 246, 255, ${(0.14 * intensity).toFixed(3)})`;
+  for (let i = 0; i < 16; i++) {
+    const sy = ((i * 73 + Math.floor(time * 35)) % (height + 40)) - 20;
+    const sx = width - (((time * (440 + (i % 4) * 65) + i * 137) % (width + 260)) - 130);
+    ctx.fillRect(Math.round(sx), Math.round(sy), 68 + (i % 3) * 28, 2);
+  }
+
+  // Dense swirling pixel snowflakes
+  const flakeCount = Math.round(130 * intensity);
+  for (let i = 0; i < flakeCount; i++) {
+    const speedX = 240 + (i % 5) * 48;
+    const speedY = 175 + (i % 7) * 34;
+    const fx = width - (((time * speedX + i * 97) % (width + 40)) - 20);
+    const fy = ((time * speedY + i * 61 + Math.sin(time * 3 + i) * 14) % (height + 24)) - 12;
+    const sz = i % 5 === 0 ? 3 : 2;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.88)' : 'rgba(216,236,255,0.72)';
+    ctx.fillRect(Math.round(fx), Math.round(fy), sz, sz);
+  }
+
+  ctx.restore();
 }

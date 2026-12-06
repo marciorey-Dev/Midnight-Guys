@@ -5,6 +5,7 @@ import {
   CharacterPortrait,
   EditorSpritePreview,
   PixelArrow,
+  PixelBoneFuelIcon,
   PixelCharcoalIcon,
   PixelCopyIcon,
   PixelDiceIcon,
@@ -15,6 +16,7 @@ import {
   PixelHeart,
   PixelLogIcon,
   PixelMatchIcon,
+  PixelMotoPartIcon,
   PixelMoveIcon,
   PixelPlayIcon,
   PixelRedoIcon,
@@ -151,6 +153,17 @@ const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string 
   { tool: 'ember', shortLabel: 'Brasa', label: 'Brasa Rara (+15)' },
   { tool: 'match', shortLabel: 'Fósforo', label: 'Fósforo (+8 fogo)' },
   { tool: 'charcoal', shortLabel: 'Carvão', label: 'Carvão (+30 fogo)' },
+  { tool: 'bone_fuel', shortLabel: 'Osso Fogo', label: 'Ossos Humanos (+12 fogo)' },
+  { tool: 'moto_part', shortLabel: 'Peça Moto', label: 'Peça de Moto (+25 fogo)' },
+  { tool: 'city_statue', shortLabel: 'Estátua', label: 'Estátua Humana (10s ou Brasa)' },
+  { tool: 'snow_patch', shortLabel: 'Neve', label: 'Neve Escorregadia (Chão)' },
+  { tool: 'city_bones', shortLabel: 'Ossos Deco', label: 'Ossos no Chão (Enfeite)' },
+  { tool: 'car', shortLabel: 'Carro', label: 'Carro Inteiro (Obstáculo)' },
+  { tool: 'car_wreck', shortLabel: 'Sucata', label: 'Carro Destruído (Obstáculo)' },
+  { tool: 'moto', shortLabel: 'Moto', label: 'Moto Inteira (Obstáculo)' },
+  { tool: 'moto_wreck', shortLabel: 'Moto Queb.', label: 'Moto Destruída (Obstáculo)' },
+  { tool: 'snowman', shortLabel: 'Boneco', label: 'Boneco de Neve (3 tiros -> arma)' },
+  { tool: 'impala_spawn', shortLabel: 'Impala', label: 'Faixa do Impala Vermelho (Carro)' },
   { tool: 'heart', shortLabel: 'Coração', label: 'Coração (+1 Vida)' },
   { tool: 'weapon_drop', shortLabel: 'Armas', label: 'Colocar Arma no Chão' },
 ];
@@ -177,7 +190,7 @@ function PresetThumbnail({ preset }: { preset: ArenaPreset }) {
 const WORLD_MAP_NODES = [
   { id: 'clearing_1' as const, type: 'graveyard' as const, x: 335, y: 270, name: 'Cemitério', enabled: true },
   { id: 'pines_2' as const, type: 'campfire' as const, x: 585, y: 195, name: 'Fogueira Pinhal', enabled: true },
-  { id: 'heart_3' as const, type: 'city' as const, x: 585, y: 345, name: 'Cidade Ruinada', enabled: false },
+  { id: 'heart_3' as const, type: 'city' as const, x: 585, y: 345, name: 'Cidade Nevada', enabled: true },
 ];
 
 function worldMapHash(ix: number, iy: number, salt: number): number {
@@ -475,10 +488,10 @@ function DirectArenaLevelSelector({
           return {
             x: sx - 10,
             y: sy - 10,
-            radius: isHover ? 172 : 156,
-            tint: 'rgba(255, 185, 85, 0.07)',
-            glowAlpha: 0.07,
-            glowRadius: 74,
+            radius: isHover ? 182 : 166,
+            tint: 'rgba(130, 195, 255, 0.11)',
+            glowAlpha: 0.11,
+            glowRadius: 82,
           };
         }
         return {
@@ -762,6 +775,7 @@ export default function App() {
         carriedBranches: 0,
         carriedTrunks: 0,
         carriedCharcoal: 0,
+        carriedMotoParts: 0,
         pocketEmbers: 0,
         torchActive: false,
         activeWeaponSlot: 2,
@@ -1754,11 +1768,12 @@ export default function App() {
                   APLICAR BASE
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-1">
+              <div className="grid grid-cols-3 gap-1">
                 {(
                   [
                     { id: 'forest', label: 'FLORESTA' },
                     { id: 'graveyard', label: 'CEMITÉRIO' },
+                    { id: 'city', label: 'CIDADE' },
                   ] as Array<{ id: EditorScenario; label: string }>
                 ).map((sc) => {
                   const active = hud.editorScenario === sc.id;
@@ -1772,11 +1787,13 @@ export default function App() {
                           setSandboxRules(engineRef.current.getEditorSandboxRules());
                         }
                       }}
-                      className={`py-1.5 px-1 font-pixel-ui text-[8.5px] border cursor-pointer ${
+                      className={`py-1.5 px-1 font-pixel-ui text-[8px] border cursor-pointer ${
                         active
                           ? sc.id === 'graveyard'
                             ? 'bg-[#2c192b] border-[#d478ff] text-white'
-                            : 'bg-[#1a2e21] border-[#86d49c] text-white'
+                            : sc.id === 'city'
+                              ? 'bg-[#192838] border-[#66b8ff] text-white'
+                              : 'bg-[#1a2e21] border-[#86d49c] text-white'
                           : 'bg-[#151923] border-[#2c3345] text-[#858d9e] hover:text-white'
                       }`}
                     >
@@ -2160,6 +2177,30 @@ export default function App() {
                   </label>
                 ))}
               </div>
+
+              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none pt-1">
+                <input
+                  type="checkbox"
+                  checked={Boolean(sandboxRules.allowSnowstorm)}
+                  onChange={(e) =>
+                    updateSandboxRules((prev) => ({ ...prev, allowSnowstorm: e.target.checked }))
+                  }
+                  className="w-3.5 h-3.5 accent-[#7dd3fc] cursor-pointer"
+                />
+                <span>Chuva de neve (1–2h)</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
+                <input
+                  type="checkbox"
+                  checked={Boolean(sandboxRules.allowRedImpala)}
+                  onChange={(e) =>
+                    updateSandboxRules((prev) => ({ ...prev, allowRedImpala: e.target.checked }))
+                  }
+                  className="w-3.5 h-3.5 accent-[#ff5247] cursor-pointer"
+                />
+                <span>Impala Vermelho (carro)</span>
+              </label>
             </div>
 
             <div className="mt-auto pt-2 border-t border-[#262c3d] font-pixel-ui text-[8px] text-[#6d7487] leading-relaxed">
@@ -2346,7 +2387,7 @@ export default function App() {
         {/* Top-Left HUD (Icon + Quantity only: Campfire level, Hearts, Embers, Branches, Trunks) */}
         {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
           <div className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2.5">
-            {/* Campfire Level: Icon + Quantity */}
+            {/* Campfire / Statues Fire Level: Icon + Quantity */}
             <div className="flex items-center gap-1.5 bg-[#0e1118]/85 px-2 py-1 border border-[#2a3040] w-max">
               <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} size={18} />
               <span className="font-pixel-ui text-[11px] text-[#ffcf70] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
@@ -2382,10 +2423,18 @@ export default function App() {
                     <div className="flex items-center gap-1 text-[#f2d08a]">
                       {hud.activeScenario === 'graveyard' ? (
                         <PixelMatchIcon size={16} />
+                      ) : hud.activeScenario === 'city' ? (
+                        <PixelBoneFuelIcon size={16} />
                       ) : (
                         <PixelLogIcon size={16} />
                       )}
                       <span>{hud.players[0].carriedBranches}</span>
+                    </div>
+                  )}
+                  {hud.players[0].carriedMotoParts > 0 && (
+                    <div className="flex items-center gap-1 text-[#b7c5d9]">
+                      <PixelMotoPartIcon size={16} />
+                      <span>{hud.players[0].carriedMotoParts}</span>
                     </div>
                   )}
                   {hud.players[0].carriedCharcoal > 0 && (
@@ -2444,10 +2493,18 @@ export default function App() {
                           <div className="flex items-center gap-0.5 text-[#f2d08a]">
                             {hud.activeScenario === 'graveyard' ? (
                               <PixelMatchIcon size={14} />
+                            ) : hud.activeScenario === 'city' ? (
+                              <PixelBoneFuelIcon size={14} />
                             ) : (
                               <PixelLogIcon size={14} />
                             )}
                             <span>{pl.carriedBranches}</span>
+                          </div>
+                        )}
+                        {pl.carriedMotoParts > 0 && (
+                          <div className="flex items-center gap-0.5 text-[#b7c5d9]">
+                            <PixelMotoPartIcon size={14} />
+                            <span>{pl.carriedMotoParts}</span>
                           </div>
                         )}
                         {pl.carriedCharcoal > 0 && (
@@ -2576,6 +2633,7 @@ export default function App() {
                 (hud.players[0].carriedTrunks > 0 ||
                   hud.players[0].carriedBranches > 0 ||
                   hud.players[0].carriedCharcoal > 0 ||
+                  hud.players[0].carriedMotoParts > 0 ||
                   hud.players[0].pocketEmbers > 0) && (
                   <button
                     type="button"
@@ -3223,12 +3281,16 @@ export default function App() {
                               className={`px-1.5 py-0.5 font-pixel-ui text-[7.5px] border shrink-0 ${
                                 (pr.layout.scenario ?? pr.layout.sandboxRules?.scenario) === 'graveyard'
                                   ? 'bg-[#2c192b] border-[#a85ce6] text-[#e9c8ff]'
-                                  : 'bg-[#18291f] border-[#2b4737] text-[#86d49c]'
+                                  : (pr.layout.scenario ?? pr.layout.sandboxRules?.scenario) === 'city'
+                                    ? 'bg-[#192838] border-[#66b8ff] text-[#b8e2ff]'
+                                    : 'bg-[#18291f] border-[#2b4737] text-[#86d49c]'
                               }`}
                             >
                               {(pr.layout.scenario ?? pr.layout.sandboxRules?.scenario) === 'graveyard'
                                 ? 'CEMITÉRIO'
-                                : 'FLORESTA'}
+                                : (pr.layout.scenario ?? pr.layout.sandboxRules?.scenario) === 'city'
+                                  ? 'CIDADE NEVADA'
+                                  : 'FLORESTA'}
                             </span>
                           </div>
                           <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
@@ -4227,6 +4289,8 @@ export default function App() {
                 <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2.5 flex flex-col items-center gap-1">
                   {hud.activeScenario === 'graveyard' ? (
                     <PixelCharcoalIcon size={22} />
+                  ) : hud.activeScenario === 'city' ? (
+                    <PixelBoneFuelIcon size={22} />
                   ) : (
                     <PixelLogIcon size={22} />
                   )}
@@ -4287,11 +4351,16 @@ export default function App() {
                       <div className="flex flex-col items-center gap-1">
                         {hud.activeScenario === 'graveyard' ? (
                           <PixelCharcoalIcon size={18} />
+                        ) : hud.activeScenario === 'city' ? (
+                          <PixelBoneFuelIcon size={18} />
                         ) : (
                           <PixelLogIcon size={18} />
                         )}
                         <span className="text-[#f2d08a]">
-                          {soloPl.fuelDelivered} {hud.activeScenario === 'graveyard' ? 'fogo' : 'lenha'}
+                          {soloPl.fuelDelivered}{' '}
+                          {hud.activeScenario === 'graveyard' || hud.activeScenario === 'city'
+                            ? 'fogo'
+                            : 'lenha'}
                         </span>
                       </div>
                       <div className="flex flex-col items-center gap-1">
@@ -4346,10 +4415,16 @@ export default function App() {
                               </span>
                               <span
                                 className="inline-flex items-center gap-1.5"
-                                title={hud.activeScenario === 'graveyard' ? 'Fogo alimentado' : 'Lenha entregue'}
+                                title={
+                                  hud.activeScenario === 'graveyard' || hud.activeScenario === 'city'
+                                    ? 'Fogo alimentado'
+                                    : 'Lenha entregue'
+                                }
                               >
                                 {hud.activeScenario === 'graveyard' ? (
                                   <PixelCharcoalIcon size={18} />
+                                ) : hud.activeScenario === 'city' ? (
+                                  <PixelBoneFuelIcon size={18} />
                                 ) : (
                                   <PixelLogIcon size={18} />
                                 )}
@@ -4770,7 +4845,7 @@ export default function App() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1.5">
                       <span className="font-pixel-ui text-[9px] text-[#ffcf70]">CENÁRIO DA ARENA</span>
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-3 gap-1.5">
                         <button
                           type="button"
                           onClick={() => {
@@ -4779,7 +4854,7 @@ export default function App() {
                               setSandboxRules(engineRef.current.getEditorSandboxRules());
                             }
                           }}
-                          className={`py-1.5 font-pixel-ui text-[9px] border cursor-pointer ${
+                          className={`py-1.5 font-pixel-ui text-[8.5px] border cursor-pointer ${
                             sandboxRules.scenario === 'forest'
                               ? 'bg-[#1a2e21] border-[#86d49c] text-white'
                               : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
@@ -4795,13 +4870,29 @@ export default function App() {
                               setSandboxRules(engineRef.current.getEditorSandboxRules());
                             }
                           }}
-                          className={`py-1.5 font-pixel-ui text-[9px] border cursor-pointer ${
+                          className={`py-1.5 font-pixel-ui text-[8.5px] border cursor-pointer ${
                             sandboxRules.scenario === 'graveyard'
                               ? 'bg-[#2c192b] border-[#d478ff] text-white'
                               : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
                           }`}
                         >
                           CEMITÉRIO
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            engineRef.current?.setEditorScenario('city', false);
+                            if (engineRef.current) {
+                              setSandboxRules(engineRef.current.getEditorSandboxRules());
+                            }
+                          }}
+                          className={`py-1.5 font-pixel-ui text-[8.5px] border cursor-pointer ${
+                            sandboxRules.scenario === 'city'
+                              ? 'bg-[#192838] border-[#66b8ff] text-white'
+                              : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                          }`}
+                        >
+                          CIDADE NEVADA
                         </button>
                       </div>
                     </div>
