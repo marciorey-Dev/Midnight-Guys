@@ -1054,11 +1054,18 @@ export class GameEngine {
     const cleanSeed = setup.seedText.trim() || generateRandomSeed();
     this.generateProceduralEditorMap(cleanSeed, false);
 
+    let areaTitle = 'Clareira da Borda (Fogueira Nível 1)';
+    if (setup.selectedAreaId === 'pines_2') {
+      areaTitle = 'Pinheirais Sombrios (Fogueira Nível 2)';
+    } else if (setup.selectedAreaId === 'heart_3') {
+      areaTitle = 'Coração da Floresta Eterna (Fogueira Nível 2)';
+    }
+
     if (setup.mode === 'solo') {
       this.activeMatchMode = 'solo';
       this.startMatchInternal(
         null,
-        'Mapa Procedural (Solo)',
+        areaTitle,
         1,
         [setup.soloCharacter],
         false,
@@ -1070,7 +1077,7 @@ export class GameEngine {
       this.activeMatchMode = 'coop';
       this.startMatchInternal(
         null,
-        `Mapa Procedural (${count}P Co-op)`,
+        `${areaTitle} (${count}P Co-op)`,
         count,
         setup.coopCharacters.slice(0, count),
         setup.friendlyFire,
@@ -1231,15 +1238,15 @@ export class GameEngine {
   ): Player {
     const maxHp = PLAYER_MAX_HP;
     const slotIdx = Math.max(0, id - 1);
-    const slots: [WeaponId, WeaponId, WeaponId, WeaponId] =
+    const chosenWeaponParam: WeaponId =
       this.activePlayerCount > 1
-        ? this.lastMatchSetup.coopSlots?.[slotIdx] ?? ['axe', 'torch', 'starter', 'shotgun']
-        : this.lastMatchSetup.soloSlots ?? ['axe', 'torch', 'starter', 'shotgun'];
-    const secondaryWeapons = slots.filter((w) => w !== 'axe' && w !== 'torch');
+        ? this.lastMatchSetup.coopWeapons?.[slotIdx] ?? 'starter'
+        : this.lastMatchSetup.soloWeapon ?? 'starter';
+    const slots: [WeaponId, WeaponId, WeaponId, WeaponId] = ['axe', 'torch', chosenWeaponParam, 'starter'];
     const chosenWeapon: WeaponId | null =
-      this.isMeleeOnlyModifierActive() && secondaryWeapons[0] && getWeaponDefinition(secondaryWeapons[0]).removedByMeleeOnly
+      this.isMeleeOnlyModifierActive() && getWeaponDefinition(chosenWeaponParam).removedByMeleeOnly
         ? null
-        : secondaryWeapons[0] ?? 'starter';
+        : chosenWeaponParam;
     const initialReload = chosenWeapon
       ? getWeaponDefinition(chosenWeapon).reloadSeconds
       : getWeaponDefinition('axe').reloadSeconds;

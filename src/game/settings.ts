@@ -207,13 +207,7 @@ export function getDefaultMatchSetup(): MatchSetupConfig {
     modifiers: [],
     soloWeapon: 'starter',
     coopWeapons: ['starter', 'starter', 'starter', 'starter'],
-    soloSlots: ['axe', 'torch', 'starter', 'shotgun'],
-    coopSlots: [
-      ['axe', 'torch', 'starter', 'shotgun'],
-      ['axe', 'torch', 'bow', 'spear'],
-      ['axe', 'torch', 'crossbow', 'flaregun'],
-      ['axe', 'torch', 'pan', 'dynamite'],
-    ],
+    selectedAreaId: 'clearing_1',
   };
 }
 
@@ -346,32 +340,6 @@ function isValidCharId(val: unknown): val is PlayerColorId {
   return val === 'red' || val === 'blue' || val === 'green' || val === 'gold';
 }
 
-function normalizeSlots(raw: unknown, defaultSlots: [WeaponId, WeaponId, WeaponId, WeaponId]): [WeaponId, WeaponId, WeaponId, WeaponId] {
-  if (!Array.isArray(raw)) return [...defaultSlots];
-  const slots: [WeaponId, WeaponId, WeaponId, WeaponId] = [...defaultSlots];
-  const seen = new Set<WeaponId>();
-  for (let i = 0; i < 4; i++) {
-    const w = raw[i];
-    if (isValidWeaponId(w) && !seen.has(w)) {
-      slots[i] = w;
-      seen.add(w);
-    }
-  }
-  const fallbacks: WeaponId[] = ['axe', 'torch', 'starter', 'shotgun', 'bow', 'spear', 'pan', 'slingshot', 'crossbow', 'flaregun', 'dynamite', 'chainsaw', 'nailgun'];
-  for (let i = 0; i < 4; i++) {
-    if (!slots[i] || (i > 0 && slots.slice(0, i).includes(slots[i]))) {
-      for (const f of fallbacks) {
-        if (!slots.slice(0, i).includes(f) && !slots.slice(i + 1).includes(f)) {
-          slots[i] = f;
-          break;
-        }
-      }
-    }
-    seen.add(slots[i]);
-  }
-  return slots;
-}
-
 export function loadMatchSetup(): MatchSetupConfig {
   const defaults = getDefaultMatchSetup();
   if (typeof window === 'undefined') return defaults;
@@ -444,12 +412,10 @@ export function loadMatchSetup(): MatchSetupConfig {
             isValidWeaponId(parsed.coopWeapons?.[idx]) ? parsed.coopWeapons![idx] : 'starter'
           ) as [WeaponId, WeaponId, WeaponId, WeaponId])
         : ['starter', 'starter', 'starter', 'starter'],
-      soloSlots: normalizeSlots(parsed.soloSlots, defaults.soloSlots!),
-      coopSlots: Array.isArray(parsed.coopSlots)
-        ? ([0, 1, 2, 3].map((idx) =>
-            normalizeSlots(parsed.coopSlots?.[idx], defaults.coopSlots![idx])
-          ) as [[WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId]])
-        : defaults.coopSlots!,
+      selectedAreaId:
+        parsed.selectedAreaId === 'pines_2' || parsed.selectedAreaId === 'heart_3'
+          ? parsed.selectedAreaId
+          : 'clearing_1',
     };
   } catch {
     return defaults;

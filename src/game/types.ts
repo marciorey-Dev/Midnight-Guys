@@ -194,8 +194,7 @@ export interface MatchSetupConfig {
   modifiers?: MatchModifierId[];
   soloWeapon?: WeaponId;
   coopWeapons?: [WeaponId, WeaponId, WeaponId, WeaponId];
-  soloSlots?: [WeaponId, WeaponId, WeaponId, WeaponId];
-  coopSlots?: [[WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId]];
+  selectedAreaId?: 'clearing_1' | 'pines_2' | 'heart_3';
 }
 
 export interface PersistedGameData {

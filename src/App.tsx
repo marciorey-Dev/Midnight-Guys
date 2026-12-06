@@ -42,11 +42,17 @@ import {
   saveMatchSetup,
   saveSettings,
 } from './game/settings';
-import { renderArenaThumbnail } from './game/sprites';
+import {
+  buildGroundCanvas,
+  drawCampfire,
+  drawObstacle,
+  renderArenaThumbnail,
+} from './game/sprites';
 import { deleteArenaPreset, loadArenaPresets, saveArenaPreset } from './game/storage';
 import {
   AimMode,
   ArenaPreset,
+  ArenaPresetLayout,
   EditorTool,
   EnemyKind,
   GamepadBindings,
@@ -149,69 +155,171 @@ function PresetThumbnail({ preset }: { preset: ArenaPreset }) {
   );
 }
 
-function PlayerWeaponBar({
-  pl,
-  onSelectSlot,
-}: {
-  pl: HudPlayerState;
-  onSelectSlot?: (slotIdx: number) => void;
-}) {
-  if (!pl) return null;
-  return (
-    <div className="flex items-center gap-1.5 bg-[#0e1118]/90 p-1.5 border border-[#2a3040] shadow-md mt-1.5 pointer-events-auto">
-      {[0, 1, 2, 3].map((slotIdx) => {
-        const isActive = pl.activeWeaponSlot === slotIdx;
-        const slotWeaponId = pl.slots?.[slotIdx] ?? 'starter';
-        let name = '';
-        let detail = '';
-        let iconElem = null;
-        if (slotWeaponId === 'axe') {
-          name = 'MACHADO';
-          detail = 'Melee';
-          iconElem = <WeaponIconPreview weaponId="axe" size={20} />;
-        } else if (slotWeaponId === 'torch') {
-          name = 'TOCHA';
-          detail = pl.torchActive ? 'ACESA' : 'APAGADA';
-          iconElem = <PixelTorchIcon size={20} />;
-        } else {
-          const def = getWeaponDefinition(slotWeaponId);
-          name = def.name.toUpperCase();
-          detail = def.category.toUpperCase();
-          iconElem = <WeaponIconPreview weaponId={def.id} size={20} />;
-        }
+const DENSE_ARENA_LAYOUT: ArenaPresetLayout = {
+  mapSeed: 108,
+  campfire: { x: 480, y: 270 },
+  woodpiles: [{ x: 430, y: 270 }],
+  obstacles: [
+    { kind: 'pine', x: 180, y: 100, radius: 28, variant: 0 },
+    { kind: 'pine', x: 780, y: 100, radius: 28, variant: 1 },
+    { kind: 'pine', x: 180, y: 440, radius: 28, variant: 2 },
+    { kind: 'pine', x: 780, y: 440, radius: 28, variant: 3 },
+    { kind: 'pine', x: 480, y: 70, radius: 30, variant: 4 },
+    { kind: 'pine', x: 480, y: 470, radius: 30, variant: 0 },
+    { kind: 'rock', x: 320, y: 150, radius: 22, variant: 1 },
+    { kind: 'rock', x: 640, y: 390, radius: 22, variant: 2 },
+    { kind: 'stump', x: 280, y: 270, radius: 18, variant: 0 },
+    { kind: 'stump', x: 680, y: 270, radius: 18, variant: 1 },
+    { kind: 'bush', x: 380, y: 120, radius: 16, variant: 0 },
+    { kind: 'bush', x: 580, y: 420, radius: 16, variant: 1 },
+  ],
+  playerSpawns: [{ id: 1, x: 480, y: 340 }],
+  zombieSpawns: [],
+  gnawers: [],
+  items: [],
+};
 
-        return (
-          <div
-            key={slotIdx}
-            onClick={() => onSelectSlot?.(slotIdx)}
-            className={`relative flex flex-col items-center justify-between w-[68px] h-[54px] p-1 border cursor-pointer hover:border-[#ffaa5e] transition-all ${
-              isActive
-                ? 'border-[#ffaa5e] bg-[#1a1f2e] shadow-[0_0_8px_rgba(255,170,94,0.45)]'
-                : 'border-[#2a3040] bg-[#090b10] opacity-85'
-            }`}
-          >
-            <div className="flex items-center justify-between w-full text-[7px] font-pixel-ui text-[#8c96af]">
-              <span>#{slotIdx + 1}</span>
-              {isActive && <span className="text-[#ffaa5e]">ATIVO</span>}
-            </div>
-            <div className="my-0.5">{iconElem}</div>
-            <div className="w-full text-center truncate font-pixel-ui text-[7px] text-[#f5efe0]">
-              {name}
-            </div>
-            <div className="w-full text-center truncate font-pixel-ui text-[6px] text-[#a0aab8]">
-              {detail}
-            </div>
-            {isActive && pl.shootHoldProgress > 0 && (
-              <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-[#2a3040] overflow-hidden">
-                <div
-                  className="h-full bg-[#ffaa5e] transition-all"
-                  style={{ width: `${Math.min(100, pl.shootHoldProgress * 100)}%` }}
-                />
-              </div>
-            )}
-          </div>
-        );
-      })}
+function DirectArenaLevelSelector({
+  matchSetup,
+  onSelectAndStart,
+  onBack,
+}: {
+  matchSetup: MatchSetupConfig;
+  onSelectAndStart: (areaId: 'clearing_1' | 'pines_2' | 'heart_3') => void;
+  onBack: () => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [hoveredNode, setHoveredNode] = useState<string | null>(null);
+
+  const campfireNodes = useMemo(() => [
+    { id: 'clearing_1', x: 260, y: 270, name: 'Fogueira Borda (Nv. 1)' },
+    { id: 'pines_2', x: 480, y: 270, name: 'Fogueira Pinhal (Nv. 2)' },
+    { id: 'heart_3', x: 700, y: 270, name: 'Fogueira Coração (Nv. 2)' },
+  ], []);
+
+  useEffect(() => {
+    let animId: number;
+    let time = 0;
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const layout = DENSE_ARENA_LAYOUT;
+    const ground = buildGroundCanvas(960, 540, layout.obstacles, layout.mapSeed, 480, 270);
+
+    const render = () => {
+      time += 0.02;
+      ctx.clearRect(0, 0, 960, 540);
+
+      ctx.drawImage(ground, 0, 0);
+
+      const sortedObs = [...layout.obstacles].sort((a, b) => a.y - b.y);
+      for (const obs of sortedObs) {
+        drawObstacle(ctx, obs);
+      }
+
+      for (const node of campfireNodes) {
+        const isHover = hoveredNode === node.id;
+        const pulse = Math.sin(time * 4) * 6;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, 42 + pulse, 0, Math.PI * 2);
+        ctx.fillStyle = isHover ? 'rgba(255, 207, 112, 0.45)' : 'rgba(255, 170, 94, 0.28)';
+        ctx.fill();
+        ctx.restore();
+
+        drawCampfire(ctx, node.x, node.y, 100, time, false, isHover ? 0.2 : 0);
+
+        ctx.save();
+        ctx.font = '7px "Silkscreen", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = isHover ? '#ffcf70' : '#f5efe0';
+        ctx.shadowColor = '#000';
+        ctx.shadowBlur = 4;
+        ctx.fillText(node.name, node.x, node.y - 32);
+        ctx.restore();
+      }
+
+      animId = requestAnimationFrame(render);
+    };
+
+    render();
+    return () => cancelAnimationFrame(animId);
+  }, [campfireNodes, hoveredNode]);
+
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = 960 / rect.width;
+    const scaleY = 540 / rect.height;
+    const clickX = (e.clientX - rect.left) * scaleX;
+    const clickY = (e.clientY - rect.top) * scaleY;
+
+    for (const node of campfireNodes) {
+      const dist = Math.hypot(clickX - node.x, clickY - node.y);
+      if (dist <= 55) {
+        onSelectAndStart(node.id as any);
+        return;
+      }
+    }
+  };
+
+  const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = 960 / rect.width;
+    const scaleY = 540 / rect.height;
+    const mouseX = (e.clientX - rect.left) * scaleX;
+    const mouseY = (e.clientY - rect.top) * scaleY;
+
+    let found: string | null = null;
+    for (const node of campfireNodes) {
+      const dist = Math.hypot(mouseX - node.x, mouseY - node.y);
+      if (dist <= 55) {
+        found = node.id;
+        break;
+      }
+    }
+    setHoveredNode(found);
+  };
+
+  return (
+    <div
+      data-nav-scope="active"
+      className="absolute inset-0 flex flex-col items-center justify-center bg-[#030508] z-50 overflow-hidden select-none"
+    >
+      <div className="absolute top-4 left-0 right-0 flex items-center justify-between px-6 z-20 pointer-events-none">
+        <div className="flex items-center gap-2 bg-[#0a0d14]/90 px-3 py-1.5 border border-[#2a3040]">
+          <span className="font-pixel-display text-[9px] text-[#ffcf70]">SELECIONE UMA FOGUEIRA NA ARENA</span>
+        </div>
+        <button
+          type="button"
+          onClick={onBack}
+          className="ui-focusable pointer-events-auto px-4 py-1.5 bg-[#1a202c] border border-[#3b445e] font-pixel-ui text-[9px] text-[#f5efe0] hover:bg-[#283248] cursor-pointer shadow-md"
+        >
+          VOLTAR AO MENU
+        </button>
+      </div>
+
+      <div className="relative w-full h-full flex items-center justify-center cursor-pointer">
+        <canvas
+          ref={canvasRef}
+          width={960}
+          height={540}
+          onClick={handleCanvasClick}
+          onMouseMove={handleCanvasMouseMove}
+          className="w-full h-full object-contain pixel-canvas block"
+        />
+      </div>
+
+      <div className="absolute bottom-3 left-0 right-0 text-center font-pixel-ui text-[8px] text-[#8c96af] pointer-events-none">
+        Clique em qualquer fogueira iluminada para entrar imediatamente na partida
+      </div>
     </div>
   );
 }
@@ -223,7 +331,7 @@ export default function App() {
 
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [matchSetup, setMatchSetup] = useState<MatchSetupConfig>(() => loadMatchSetup());
-  const [setupModalMode, setSetupModalMode] = useState<'solo' | 'coop' | 'custom' | null>(null);
+  const [setupModalMode, setSetupModalMode] = useState<'solo' | 'coop' | 'custom' | 'level_map' | null>(null);
   const [activeCoopSlot, setActiveCoopSlot] = useState<number>(0);
   const [scenarioNotice, setScenarioNotice] = useState(false);
 
@@ -242,8 +350,6 @@ export default function App() {
   const [selectedEditorZombieKind, setSelectedEditorZombieKind] = useState<EnemyKind>('normal');
   const [selectedEditorSpawnKinds, setSelectedEditorSpawnKinds] = useState<EnemyKind[]>([]);
   const [selectedEditorWeaponId, setSelectedEditorWeaponId] = useState<WeaponId>('starter');
-  const [showWeaponPicker, setShowWeaponPicker] = useState(false);
-  const [selectedLoadoutSlotIdx, setSelectedLoadoutSlotIdx] = useState<number>(2);
   const implementedBuildZombies = useMemo(() => getImplementedBuildZombies(), []);
   const implementedBuildWeapons = useMemo(() => getImplementedBuildWeapons(), []);
   const readyArmoryWeapons = useMemo(() => getReadyArmoryWeapons(), []);
@@ -1028,7 +1134,6 @@ export default function App() {
   const openMatchSetup = (mode: 'solo' | 'coop' | 'custom') => {
     setScenarioNotice(false);
     setSetupSeedNote(null);
-    setShowWeaponPicker(false);
     setActiveCoopSlot(0);
     if (mode === 'solo' || mode === 'coop') {
       setMatchSetup((prev) => ({
@@ -1041,15 +1146,10 @@ export default function App() {
   };
 
   const handleSelectWeapon = (weaponId: WeaponId) => {
+    if (weaponId === 'axe' || weaponId === 'torch') return;
     if (matchSetup.mode === 'solo') {
       setMatchSetup((prev) => ({ ...prev, soloWeapon: weaponId }));
       return;
-    }
-    if (weaponId !== 'starter') {
-      const activeCount = matchSetup.coopPlayerCount;
-      const coopWeapons = matchSetup.coopWeapons ?? ['starter', 'starter', 'starter', 'starter'];
-      const alreadyTaken = coopWeapons.slice(0, activeCount).some((wid, idx) => idx !== activeCoopSlot && wid === weaponId);
-      if (alreadyTaken) return;
     }
     setMatchSetup((prev) => {
       const base: [WeaponId, WeaponId, WeaponId, WeaponId] = prev.coopWeapons
@@ -1058,50 +1158,6 @@ export default function App() {
       base[activeCoopSlot] = weaponId;
       return { ...prev, coopWeapons: base };
     });
-  };
-
-  const handleSelectSlotWeapon = (slotIdx: number, weaponId: WeaponId) => {
-    if (matchSetup.mode === 'solo') {
-      setMatchSetup((prev) => {
-        const slots: [WeaponId, WeaponId, WeaponId, WeaponId] = [
-          ...(prev.soloSlots ?? ['axe', 'torch', 'starter', 'shotgun']),
-        ];
-        const existingIdx = slots.findIndex((w, idx) => idx !== slotIdx && w === weaponId);
-        if (existingIdx >= 0) {
-          const old = slots[slotIdx];
-          slots[slotIdx] = weaponId;
-          slots[existingIdx] = old;
-        } else {
-          slots[slotIdx] = weaponId;
-        }
-        return { ...prev, soloSlots: slots, soloWeapon: slots[2] ?? weaponId };
-      });
-    } else {
-      setMatchSetup((prev) => {
-        const coopSlots: [[WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId]] = prev.coopSlots
-          ? (prev.coopSlots.map((s) => [...s]) as [[WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId], [WeaponId, WeaponId, WeaponId, WeaponId]])
-          : [
-              ['axe', 'torch', 'starter', 'shotgun'],
-              ['axe', 'torch', 'bow', 'spear'],
-              ['axe', 'torch', 'crossbow', 'flaregun'],
-              ['axe', 'torch', 'pan', 'dynamite'],
-            ];
-        const playerSlots = coopSlots[activeCoopSlot];
-        const existingIdx = playerSlots.findIndex((w, idx) => idx !== slotIdx && w === weaponId);
-        if (existingIdx >= 0) {
-          const old = playerSlots[slotIdx];
-          playerSlots[slotIdx] = weaponId;
-          playerSlots[existingIdx] = old;
-        } else {
-          playerSlots[slotIdx] = weaponId;
-        }
-        const coopWeapons: [WeaponId, WeaponId, WeaponId, WeaponId] = prev.coopWeapons
-          ? ([...prev.coopWeapons] as [WeaponId, WeaponId, WeaponId, WeaponId])
-          : ['starter', 'starter', 'starter', 'starter'];
-        coopWeapons[activeCoopSlot] = playerSlots[2] ?? weaponId;
-        return { ...prev, coopSlots, coopWeapons };
-      });
-    }
   };
 
   const handleSelectCharacter = (charId: PlayerColorId) => {
@@ -1165,9 +1221,19 @@ export default function App() {
       setSetupModalMode(null);
       engine.startCustomMatch(preparedSetup);
     } else {
-      setSetupModalMode(null);
-      engine.startMatchFromSetup(preparedSetup);
+      setSetupModalMode('level_map');
     }
+  };
+
+  const handleSelectAndStartDirectArena = (areaId: 'clearing_1' | 'pines_2' | 'heart_3') => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setMatchSetup((prev) => {
+      const updated = { ...prev, selectedAreaId: areaId };
+      engine.startMatchFromSetup(updated);
+      return updated;
+    });
+    setSetupModalMode(null);
   };
 
   const handleLoadPresetInEditor = (preset: ArenaPreset) => {
@@ -1757,10 +1823,6 @@ export default function App() {
                     </div>
                   )}
                 </div>
-                <PlayerWeaponBar
-                  pl={hud.players[0]}
-                  onSelectSlot={(sIdx) => engineRef.current?.selectPlayerWeaponSlot(hud.players[0].id, sIdx)}
-                />
               </div>
             )}
 
@@ -1807,10 +1869,6 @@ export default function App() {
                           </div>
                         )}
                       </div>
-                      <PlayerWeaponBar
-                        pl={pl}
-                        onSelectSlot={(sIdx) => engineRef.current?.selectPlayerWeaponSlot(pl.id, sIdx)}
-                      />
                     </div>
                   );
                 })}
@@ -2089,8 +2147,17 @@ export default function App() {
           </div>
         )}
 
+        {/* Direct Arena Level Selector with Live Campfire Nodes */}
+        {setupModalMode === 'level_map' && !showSettings && !showSavedArenas && (
+          <DirectArenaLevelSelector
+            matchSetup={matchSetup}
+            onSelectAndStart={handleSelectAndStartDirectArena}
+            onBack={() => setSetupModalMode(matchSetup.mode)}
+          />
+        )}
+
         {/* Unified Match Setup Modal (Solo, Co-op & Custom Level) */}
-        {setupModalMode && !showSettings && !showSavedArenas && (
+        {setupModalMode && setupModalMode !== 'level_map' && !showSettings && !showSavedArenas && (
           <div
             data-nav-scope="active"
             className="absolute inset-0 flex items-center justify-center bg-[#06080d]/88 px-4 py-4 z-50 overflow-y-auto"
@@ -2317,114 +2384,71 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 4-Slot Weapon Loadout Bar in Match Setup */}
-              {(() => {
-                const currentSlots: [WeaponId, WeaponId, WeaponId, WeaponId] =
-                  matchSetup.mode === 'coop'
-                    ? matchSetup.coopSlots?.[activeCoopSlot] ?? ['axe', 'torch', 'starter', 'shotgun']
-                    : matchSetup.soloSlots ?? ['axe', 'torch', 'starter', 'shotgun'];
-                const selectedSlotWeaponId = currentSlots[selectedLoadoutSlotIdx] ?? 'starter';
+              {/* Single Weapon Selection for Secondary Weapon */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-pixel-ui text-[10px] text-[#ffcf70]">
+                    {matchSetup.mode === 'coop'
+                      ? `ARMA ADICIONAL / SECUNDÁRIA (P${activeCoopSlot + 1})`
+                      : 'ARMA ADICIONAL / SECUNDÁRIA'}
+                  </span>
+                  <span className="font-pixel-ui text-[8px] text-[#8d94a6]">
+                    Machado e Tocha inclusos por padrão
+                  </span>
+                </div>
 
-                return (
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-pixel-ui text-[10px] text-[#ffcf70]">
-                        {matchSetup.mode === 'coop'
-                          ? `SLOTS DE EQUIPAMENTO (P${activeCoopSlot + 1})`
-                          : 'SLOTS DE EQUIPAMENTO (4 ESPAÇOS)'}
-                      </span>
-                      <span className="font-pixel-ui text-[8px] text-[#8d94a6]">
-                        Clique em qualquer slot para configurar
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-4 gap-1.5 bg-[#0e1017] p-1.5 border-2 border-[#2a3040]">
-                      {[0, 1, 2, 3].map((slotIdx) => {
-                        const sWid = currentSlots[slotIdx];
-                        const isSelected = selectedLoadoutSlotIdx === slotIdx;
-                        let iconElem = null;
-                        let sName = '';
-                        if (sWid === 'axe') {
-                          sName = 'MACHADO';
-                          iconElem = <WeaponIconPreview weaponId="axe" size={30} />;
-                        } else if (sWid === 'torch') {
-                          sName = 'TOCHA';
-                          iconElem = <PixelTorchIcon size={30} />;
-                        } else {
-                          const wDef = getWeaponDefinition(sWid);
-                          sName = wDef.name;
-                          iconElem = <WeaponIconPreview weaponId={wDef.id} size={30} />;
-                        }
-
-                        return (
-                          <button
-                            key={slotIdx}
-                            type="button"
-                            onClick={() => {
-                              setSelectedLoadoutSlotIdx(slotIdx);
-                              setShowWeaponPicker(true);
-                            }}
-                            className={`ui-focusable flex flex-col items-center justify-between p-1 border cursor-pointer transition-all h-[76px] ${
-                              showWeaponPicker && isSelected
-                                ? 'bg-[#202638] border-[#ffcf70]'
-                                : isSelected
-                                  ? 'bg-[#1b2230] border-[#ffaa5e]'
-                                  : 'bg-[#141822] border-[#32384b] hover:border-[#ffaa5e]'
-                            } relative`}
-                          >
-                            <span className="absolute top-0.5 left-1 font-pixel-ui text-[6px] text-[#ffcf70]">
-                              #{slotIdx + 1}
-                            </span>
-                            <div className="my-auto">{iconElem}</div>
-                            <span className="font-pixel-ui text-[6px] text-[#ded6c3] truncate w-full text-center">
-                              {sName}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {showWeaponPicker && (
-                      <div className="bg-[#0e1017] border-2 border-[#2a3040] p-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5 mt-1">
-                        {readyArmoryWeapons.map((w) => {
-                          const isCurrentInSlot = selectedSlotWeaponId === w.id;
-                          return (
-                            <button
-                              key={w.id}
-                              type="button"
-                              onClick={() => {
-                                handleSelectSlotWeapon(selectedLoadoutSlotIdx, w.id);
-                                setShowWeaponPicker(false);
-                              }}
-                              className={`ui-focusable p-1.5 border-2 flex items-center gap-2 text-left transition-colors cursor-pointer ${
-                                isCurrentInSlot
-                                  ? 'bg-[#381d14] border-[#ffaa5e] text-white'
-                                  : 'bg-[#141822] border-[#2c3345] text-[#cfc8b8] hover:border-[#6e7ba0] hover:text-white'
-                              }`}
-                            >
-                              <div className="w-8 h-6 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
-                                {w.id === 'torch' ? (
-                                  <PixelTorchIcon size={24} />
-                                ) : (
-                                  <WeaponIconPreview weaponId={w.id} size={28} />
-                                )}
-                              </div>
-                              <div className="flex flex-col min-w-0">
-                                <span className="font-pixel-display text-[7px] truncate">
-                                  {w.name}
-                                </span>
-                                <span className="font-pixel-ui text-[6px] text-[#8d94a6] truncate">
-                                  {w.id === 'axe' || w.id === 'torch' ? 'Ferramenta / Passivo' : `${w.damage}D · ${w.reloadSeconds.toFixed(1)}s`}
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
+                <div className="bg-[#0e1017] p-2 border-2 border-[#2a3040] flex items-center gap-3">
+                  <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#141822] border border-[#2a3040]">
+                    <WeaponIconPreview weaponId="axe" size={24} />
+                    <span className="font-pixel-ui text-[8px] text-[#cfc8b8]">MACHADO (Padrão)</span>
                   </div>
-                );
-              })()}
+                  <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#141822] border border-[#2a3040]">
+                    <PixelTorchIcon size={24} />
+                    <span className="font-pixel-ui text-[8px] text-[#cfc8b8]">TOCHA (Padrão)</span>
+                  </div>
+                </div>
+
+                <div className="font-pixel-ui text-[8px] text-[#9fa6b8] mt-1">
+                  Selecione 1 arma principal/especial:
+                </div>
+
+                <div className="bg-[#0e1017] border-2 border-[#2a3040] p-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {readyArmoryWeapons
+                    .filter((w) => w.id !== 'axe' && w.id !== 'torch')
+                    .map((w) => {
+                      const currentSelectedWeapon =
+                        matchSetup.mode === 'coop'
+                          ? matchSetup.coopWeapons?.[activeCoopSlot] ?? 'starter'
+                          : matchSetup.soloWeapon ?? 'starter';
+                      const isSelected = currentSelectedWeapon === w.id;
+
+                      return (
+                        <button
+                          key={w.id}
+                          type="button"
+                          onClick={() => handleSelectWeapon(w.id)}
+                          className={`ui-focusable p-2 border-2 flex items-center gap-2 text-left transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                              : 'bg-[#141822] border-[#2c3345] text-[#cfc8b8] hover:border-[#6e7ba0] hover:text-white'
+                          }`}
+                        >
+                          <div className="w-8 h-8 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
+                            <WeaponIconPreview weaponId={w.id} size={28} />
+                          </div>
+                          <div className="flex flex-col min-w-0">
+                            <span className="font-pixel-display text-[7px] truncate">
+                              {w.name}
+                            </span>
+                            <span className="font-pixel-ui text-[6px] text-[#8d94a6] truncate">
+                              {w.damage}D · {w.reloadSeconds.toFixed(1)}s
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
 
               {/* Scenario Selector (Placeholder non-functional) + Duration */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
