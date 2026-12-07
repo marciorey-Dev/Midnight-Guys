@@ -236,6 +236,37 @@ async function applyFullscreenSetting(enabled: boolean): Promise<void> {
   }
 }
 
+async function quitDesktopApp(): Promise<void> {
+  soundEngine.setAppSuspended(true);
+  const tauri = (
+    window as unknown as {
+      __TAURI_INTERNALS__?: {
+        invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+      };
+    }
+  ).__TAURI_INTERNALS__;
+  if (tauri?.invoke) {
+    for (const [cmd, args] of [
+      ['quit_app', undefined],
+      ['plugin:window|close', { label: 'main' }],
+      ['plugin:window|destroy', { label: 'main' }],
+      ['plugin:app|exit', { code: 0 }],
+    ] as const) {
+      try {
+        await tauri.invoke(cmd, args);
+      } catch {
+        // Try next shutdown mechanism
+      }
+    }
+  }
+  try {
+    window.open('', '_self');
+  } catch {}
+  try {
+    window.close();
+  } catch {}
+}
+
 const KEY_ACTION_LABELS: Array<{ field: keyof PlayerKeybinds; label: string }> = [
   { field: 'up', label: 'Cima' },
   { field: 'down', label: 'Baixo' },
@@ -279,6 +310,7 @@ const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string 
   { tool: 'rock', shortLabel: 'Rocha', label: 'Rocha' },
   { tool: 'stump', shortLabel: 'Toco', label: 'Toco' },
   { tool: 'bush', shortLabel: 'Arbusto', label: 'Arbusto' },
+  { tool: 'barrel', shortLabel: 'Barril', label: 'Barril (2 HP -> arma aleatória)' },
   { tool: 'branch', shortLabel: 'Galho', label: 'Galho (+8 lenha)' },
   { tool: 'trunk', shortLabel: 'Tronco', label: 'Tronco (+30 lenha)' },
   { tool: 'ember', shortLabel: 'Brasa', label: 'Brasa Rara (+15)' },
@@ -1115,6 +1147,10 @@ export default function App() {
   );
 
   const [isMobile, setIsMobile] = useState<boolean>(() => detectMobileDevice());
+  const desktopMobileTestRef = useRef(false);
+  const [mobileToggleToast, setMobileToggleToast] = useState<string | null>(null);
+  const mobileToggleToastTimerRef = useRef<number | null>(null);
+  const toggleDesktopMobileTestRef = useRef<() => void>(() => {});
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() =>
     typeof window !== 'undefined'
       ? { width: window.innerWidth, height: window.innerHeight }
@@ -1304,6 +1340,24 @@ export default function App() {
       }
     };
     const preventBrowserShortcuts = (e: KeyboardEvent) => {
+      const altHeld = e.altKey || e.getModifierState?.('Alt');
+      if (altHeld && (e.code === 'F4' || e.key === 'F4')) {
+        if (!e.repeat && e.currentTarget === window) {
+          void engineRef.current?.stopLanSession();
+          void quitDesktopApp();
+        }
+        return;
+      }
+
+      if (e.shiftKey && e.code === 'F12') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat && e.currentTarget === window) {
+          toggleDesktopMobileTestRef.current();
+        }
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const isTextInput =
         (target instanceof HTMLInputElement && target.type !== 'range' && target.type !== 'checkbox') ||
@@ -1395,6 +1449,9 @@ export default function App() {
     if (!listeningKey) return;
 
     const handleCapture = (e: KeyboardEvent) => {
+      if ((e.altKey || e.getModifierState?.('Alt')) && (e.code === 'F4' || e.key === 'F4')) {
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
 
@@ -1562,7 +1619,7 @@ export default function App() {
     if (!canvas) return;
 
     const engine = new GameEngine(ARENA_WIDTH, ARENA_HEIGHT, loadSettings(), setHud);
-    engine.isTouchMode = detectMobileDevice();
+    engine.isTouchMode = desktopMobileTestRef.current || detectMobileDevice();
     engine.setMatchSetup(loadMatchSetup());
     engine.activeEditorTool = activeEditorTool;
     engine.activeEditorZombieKind = selectedEditorZombieKind;
@@ -1570,7 +1627,7 @@ export default function App() {
     engineRef.current = engine;
 
     const handleResize = () => {
-      const mobile = detectMobileDevice();
+      const mobile = desktopMobileTestRef.current || detectMobileDevice();
       setIsMobile(mobile);
       setViewportSize({ width: window.innerWidth, height: window.innerHeight });
       engine.isTouchMode = mobile;
@@ -1654,11 +1711,14 @@ export default function App() {
     };
   }, []);
 
-  // Host LAN snapshot broadcast (~20 Hz) & Client LAN input streaming (~30 Hz)
+  // Host LAN snapshot broadcast (~24 Hz) & Client LAN change-driven input streaming
   useEffect(() => {
     const isHostInMatch = Boolean(lanHostRef.current && lanRoom?.inMatch && hud.lanRole === 'host');
     const isClientInMatch = Boolean(lanClientRef.current && hud.lanRole === 'client');
     if (!isHostInMatch && !isClientInMatch) return;
+
+    let lastSig = '';
+    let lastSendAt = 0;
 
     const timer = window.setInterval(
       () => {
@@ -1668,11 +1728,18 @@ export default function App() {
           const snap = engine.exportLanSnapshot(false);
           lanHostRef.current.broadcastWorldSnapshot(snap);
         } else if (isClientInMatch && lanClientRef.current && engine.getStatus() === 'PLAYING') {
-          const frame = engine.sampleLocalLanClientInput();
-          lanClientRef.current.sendInput(frame);
+          const preview = engine.sampleLocalLanClientInput(false);
+          const sig = `${preview.moveX},${preview.moveY},${preview.aimAngle},${preview.shooting ? 1 : 0},${preview.actionDown ? 1 : 0},${preview.useEmberCount ?? 0},${preview.dropCount ?? 0},${preview.selectSlot ?? ''}`;
+          const now = performance.now();
+          if (sig !== lastSig || now - lastSendAt >= 48) {
+            const frame = engine.sampleLocalLanClientInput(true);
+            lanClientRef.current.sendInput(frame);
+            lastSig = sig;
+            lastSendAt = now;
+          }
         }
       },
-      isHostInMatch ? 50 : 33
+      isHostInMatch ? 42 : 22
     );
 
     return () => window.clearInterval(timer);
@@ -2509,6 +2576,10 @@ export default function App() {
         hostName: cleanNick,
         hostIps: [],
         wsPort: 7777,
+        gameMode: 'coop',
+        battleAimPolicy: 'manual',
+        battleWinRule: 'timed',
+        battleScenario: 'forest',
         map: mapSelection,
         durationMinutes: matchSetup.durationMinutes,
         seedText,
@@ -2802,6 +2873,40 @@ export default function App() {
     }
     wasReloadingRef.current = isRel;
   }, [localMobilePlayer?.isReloading, showMobileHudControls, triggerButtonHaptic]);
+
+  toggleDesktopMobileTestRef.current = () => {
+    const nextSimulated = !desktopMobileTestRef.current;
+    desktopMobileTestRef.current = nextSimulated;
+    const nextMobile = nextSimulated || detectMobileDevice();
+    setIsMobile(nextMobile);
+    setControlsSubTab(nextMobile ? 'mobile' : 'keyboard');
+    stickPointerIdRef.current = null;
+    dpadPointerIdRef.current = null;
+    setStickState({ x: 0, y: 0, active: false });
+    setDpadDirs({ up: false, down: false, left: false, right: false });
+    setShootHeld(false);
+    setActionHeld(false);
+    setEmberHeld(false);
+    setDropHeld(false);
+    setPauseHeld(false);
+    if (engineRef.current) {
+      engineRef.current.isTouchMode = mobileArenaPreviewOpen ? true : nextMobile;
+      engineRef.current.setVirtualMove(0, 0);
+      engineRef.current.setVirtualAction(false);
+      engineRef.current.mouseDown = false;
+      engineRef.current.rightMouseDown = false;
+    }
+    if (mobileToggleToastTimerRef.current !== null) {
+      window.clearTimeout(mobileToggleToastTimerRef.current);
+    }
+    setMobileToggleToast(
+      nextSimulated ? 'MODO CELULAR (TESTE) ATIVADO' : 'MODO DESKTOP RESTAURADO'
+    );
+    mobileToggleToastTimerRef.current = window.setTimeout(() => {
+      setMobileToggleToast(null);
+      mobileToggleToastTimerRef.current = null;
+    }, 2200);
+  };
 
   useEffect(() => {
     if (!isPlaying && !mobileArenaPreviewOpen) {
@@ -3190,7 +3295,7 @@ export default function App() {
             updatePointerPos(e.clientX, e.clientY);
             if (isEditor) {
               handleCanvasMouseDown(e);
-            } else if (e.pointerType !== 'touch' && engineRef.current) {
+            } else if (e.pointerType !== 'touch' && !isMobile && engineRef.current) {
               if (e.button === 2) {
                 engineRef.current.rightMouseDown = true;
               } else if (e.button === 0) {
@@ -3211,7 +3316,7 @@ export default function App() {
           }}
           onPointerUp={(e) => {
             handleCanvasMouseUp();
-            if (e.pointerType !== 'touch' && engineRef.current) {
+            if (e.pointerType !== 'touch' && !isMobile && engineRef.current) {
               if (e.button === 2) {
                 engineRef.current.rightMouseDown = false;
               } else if (e.button === 0) {
@@ -3811,10 +3916,24 @@ export default function App() {
             className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2.5"
           >
             {/* Campfire / Statues Fire Level: Icon + Quantity */}
-            <div className="flex items-center gap-1.5 bg-[#0e1118]/85 px-2 py-1 border border-[#2a3040] w-max">
+            <div
+              className={`flex items-center gap-1.5 bg-[#0e1118]/85 px-2 py-1 border w-max ${
+                hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
+                  ? 'border-[#ff5247]'
+                  : 'border-[#2a3040]'
+              }`}
+            >
               <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} size={18} />
-              <span className="font-pixel-ui text-[11px] text-[#ffcf70] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
-                {Math.round(hud.fireFuel)}%
+              <span
+                className={`font-pixel-ui text-[11px] tabular-nums drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
+                  hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
+                    ? 'text-[#ff6b6b]'
+                    : 'text-[#ffcf70]'
+                }`}
+              >
+                {hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
+                  ? 'APAGADA!'
+                  : `${Math.round(hud.fireFuel)}%`}
               </span>
             </div>
 
@@ -4086,8 +4205,8 @@ export default function App() {
           </div>
         )}
 
-        {/* Wave-break Horde Counter */}
-        {isPlaying && !mobileArenaPreviewOpen && (
+        {/* Wave-break Horde Counter (Non-Battle) */}
+        {isPlaying && !mobileArenaPreviewOpen && hud.activeMatchMode !== 'battle' && (
           <div
             className={`pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-700 ${
               hud.waveBreakActive && hud.completedHordes > 0 ? 'opacity-100' : 'opacity-0'
@@ -4098,6 +4217,104 @@ export default function App() {
                 ? '1 ORDA CONCLUÍDA'
                 : `${hud.completedHordes} ORDAS CONCLUÍDAS`}
             </span>
+          </div>
+        )}
+
+        {/* Battle Mode Compact Top-Center Leader Strip */}
+        {isPlaying &&
+          !mobileArenaPreviewOpen &&
+          hud.activeMatchMode === 'battle' &&
+          !(hud.battleLocalRespawnTimer && hud.battleLocalRespawnTimer > 0) &&
+          hud.battleLeaderboard &&
+          hud.battleLeaderboard.length > 0 && (() => {
+            const leader = hud.battleLeaderboard[0];
+            const leaderTheme = PLAYER_COLORS[leader.colorId] ?? PLAYER_COLORS.red;
+            const localId = hud.lanRole === 'client' ? hud.lanLocalPlayerId : 1;
+            const localEntry = hud.battleLeaderboard.find((e) => e.playerId === localId);
+            return (
+              <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-20 bg-[#0e1118]/88 border border-[#3a4056] px-3 py-1 flex items-center gap-3 shadow-[0_3px_0_rgba(0,0,0,0.85)]">
+                <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">
+                  {hud.battleConfig?.winRule === 'hardcore' ? 'HARDCORE' : 'BATALHA'}
+                </span>
+                <span className="font-pixel-display text-[9.5px] tabular-nums" style={{ color: leaderTheme.uiHex }}>
+                  1º {leader.name} ({leader.kills})
+                </span>
+                {localEntry && localEntry.playerId !== leader.playerId && (
+                  <span className="font-pixel-ui text-[8.5px] text-[#cbd5e1] tabular-nums">
+                    VOCÊ: {localEntry.kills}
+                  </span>
+                )}
+              </div>
+            );
+          })()}
+
+        {/* Battle Mode 2-Second Respawn Quick Ranking Overlay */}
+        {isPlaying &&
+          !mobileArenaPreviewOpen &&
+          hud.activeMatchMode === 'battle' &&
+          (hud.battleLocalRespawnTimer ?? 0) > 0 &&
+          hud.battleLeaderboard &&
+          hud.battleLeaderboard.length > 0 && (
+          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[#06080d]/65 px-4">
+            <div className="w-full max-w-[420px] bg-[#141822]/96 border-2 border-[#ffaa5e] px-4 py-3.5 shadow-[0_10px_28px_rgba(0,0,0,0.85)] flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2 border-b border-[#2a3040] pb-2">
+                <div className="flex items-center gap-2">
+                  <PixelSkullIcon size={16} />
+                  <span className="font-pixel-display text-[11px] text-[#ff6b6b]">
+                    ABATIDO!
+                  </span>
+                </div>
+                <span className="font-pixel-display text-[11px] text-[#ffcf70] tabular-nums">
+                  RENASCENDO EM {(hud.battleLocalRespawnTimer ?? 0).toFixed(1)}S
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                {hud.battleLeaderboard.map((entry, idx) => {
+                  const theme = PLAYER_COLORS[entry.colorId] ?? PLAYER_COLORS.red;
+                  const localId = hud.lanRole === 'client' ? hud.lanLocalPlayerId : 1;
+                  const isMine = entry.playerId === localId;
+                  return (
+                    <div
+                      key={entry.playerId}
+                      className={`px-2.5 py-1.5 border flex items-center justify-between gap-2 ${
+                        idx === 0
+                          ? 'bg-[#261f12] border-[#ffcf70]'
+                          : isMine
+                            ? 'bg-[#172133] border-[#6ea8f0]'
+                            : 'bg-[#0e1118] border-[#2a3040]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`font-pixel-display text-[10px] w-6 tabular-nums ${
+                            idx === 0 ? 'text-[#ffd466]' : 'text-[#9fa6b8]'
+                          }`}
+                        >
+                          #{idx + 1}
+                        </span>
+                        <span
+                          className="font-pixel-display text-[10px] truncate"
+                          style={{ color: theme.uiHex }}
+                        >
+                          {entry.name}
+                        </span>
+                        {isMine && (
+                          <span className="px-1 py-0.5 bg-[#1b3556] border border-[#6ea8f0] font-pixel-ui text-[7px] text-[#dbeeff]">
+                            VOCÊ
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3 font-pixel-ui text-[9.5px] tabular-nums shrink-0">
+                        <span className="text-[#ffcf70]">{entry.kills} AB</span>
+                        <span className="text-[#ff8b80]">{entry.deaths} M</span>
+                        <span className="text-[#9fa6b8]">{entry.damage} DN</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
 
@@ -4749,33 +4966,8 @@ export default function App() {
                     <button
                       type="button"
                       onClick={async () => {
-                        const tauri = (
-                          window as unknown as {
-                            __TAURI_INTERNALS__?: {
-                              invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
-                            };
-                          }
-                        ).__TAURI_INTERNALS__;
-                        if (tauri?.invoke) {
-                          for (const [cmd, args] of [
-                            ['quit_app', undefined],
-                            ['plugin:window|close', { label: 'main' }],
-                            ['plugin:window|destroy', { label: 'main' }],
-                            ['plugin:app|exit', { code: 0 }],
-                          ] as const) {
-                            try {
-                              await tauri.invoke(cmd, args);
-                            } catch {
-                              // Try next shutdown mechanism
-                            }
-                          }
-                        }
-                        try {
-                          window.open('', '_self');
-                        } catch {}
-                        try {
-                          window.close();
-                        } catch {}
+                        void engineRef.current?.stopLanSession();
+                        await quitDesktopApp();
                       }}
                       className="ui-focusable w-full px-5 py-2 bg-[#381914] text-[#ffaa55] hover:bg-[#4a221a] font-pixel-ui text-[11px] border-2 border-[#8f3410] cursor-pointer whitespace-nowrap"
                     >
@@ -6893,19 +7085,53 @@ export default function App() {
                   )}
                 </div>
 
-                <h2
-                  className={`font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] ${
-                    hud.status === 'ROUND_CLEAR' || hud.graveyardRedLineActive
-                      ? 'text-[#ffd466]'
-                      : 'text-[#e05248]'
-                  }`}
-                >
-                  {hud.status === 'ROUND_CLEAR'
-                    ? '06:00 · AMANHECEU!'
-                    : hud.graveyardRedLineActive
-                      ? 'LINHA VERMELHA · VITÓRIA!'
-                      : 'FIM DE JOGO'}
-                </h2>
+                {hud.activeMatchMode === 'battle' ? (() => {
+                  const board = hud.battleLeaderboard ?? [];
+                  const winnerEntry =
+                    board.find((e) => e.playerId === hud.battleWinnerPlayerId) ?? board[0];
+                  const winnerTheme = winnerEntry
+                    ? PLAYER_COLORS[winnerEntry.colorId] ?? PLAYER_COLORS.red
+                    : PLAYER_COLORS.red;
+                  const scenarioLabel =
+                    hud.battleConfig?.scenario === 'graveyard'
+                      ? 'CEMITÉRIO'
+                      : hud.battleConfig?.scenario === 'city'
+                        ? 'CIDADE'
+                        : 'FOGUEIRA';
+                  const ruleLabel =
+                    hud.battleConfig?.winRule === 'hardcore'
+                      ? 'HARDCORE'
+                      : `TEMPO (${hud.battleConfig?.durationMinutes ?? 6}M)`;
+                  const aimLabel =
+                    hud.battleConfig?.aimPolicy === 'nearest' ? 'ALVO PRÓXIMO' : 'PONTARIA MANUAL';
+                  return (
+                    <>
+                      <h2
+                        className="font-pixel-display text-[16px] sm:text-[21px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)]"
+                        style={{ color: winnerEntry ? winnerTheme.uiHex : '#ffd466' }}
+                      >
+                        {winnerEntry ? `${winnerEntry.name.toUpperCase()} VENCEU!` : 'FIM DA BATALHA'}
+                      </h2>
+                      <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                        MODO BATALHA · {scenarioLabel} · {ruleLabel} · {aimLabel}
+                      </span>
+                    </>
+                  );
+                })() : (
+                  <h2
+                    className={`font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] ${
+                      hud.status === 'ROUND_CLEAR' || hud.graveyardRedLineActive
+                        ? 'text-[#ffd466]'
+                        : 'text-[#e05248]'
+                    }`}
+                  >
+                    {hud.status === 'ROUND_CLEAR'
+                      ? '06:00 · AMANHECEU!'
+                      : hud.graveyardRedLineActive
+                        ? 'LINHA VERMELHA · VITÓRIA!'
+                        : 'FIM DE JOGO'}
+                  </h2>
+                )}
 
                 {hud.isEndlessClock && hud.graveyardStarsEarned > 0 && (
                   <div className="flex items-center gap-1.5 bg-[#12151e] border border-[#3a4056] px-2.5 py-1">
@@ -6921,7 +7147,118 @@ export default function App() {
                 )}
               </div>
 
-              {/* 4 Visual Stat Tiles Always Horizontal (grid-cols-4) */}
+              {/* Battle Mode Final Ranking & Awards */}
+              {hud.activeMatchMode === 'battle' && (
+                <div className="mt-3 w-full flex flex-col gap-2.5 text-left">
+                  <div className="bg-[#12151e] border-2 border-[#2a3040] p-2.5 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-pixel-display text-[10px] text-[#ffcf70]">
+                        RANKING DA BATALHA
+                      </span>
+                      <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8] tabular-nums">
+                        DURAÇÃO: {hud.clockText}
+                      </span>
+                    </div>
+                    {(hud.battleLeaderboard ?? []).map((entry, rankIdx) => {
+                      const theme = PLAYER_COLORS[entry.colorId] ?? PLAYER_COLORS.red;
+                      const isWinner =
+                        hud.battleWinnerPlayerId !== null && hud.battleWinnerPlayerId !== undefined
+                          ? entry.playerId === hud.battleWinnerPlayerId
+                          : rankIdx === 0;
+                      return (
+                        <div
+                          key={entry.playerId}
+                          className={`border px-2.5 py-1.5 flex items-center justify-between gap-2 ${
+                            isWinner
+                              ? 'bg-[#261f12] border-[#ffcf70]'
+                              : 'bg-[#181c26] border-[#2a3040]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`font-pixel-display text-[10px] w-6 tabular-nums ${
+                                isWinner ? 'text-[#ffd466]' : 'text-[#9fa6b8]'
+                              }`}
+                            >
+                              #{rankIdx + 1}
+                            </span>
+                            <div className="w-8 h-9 overflow-hidden bg-[#12151e] border border-[#2e3548] flex items-center justify-center shrink-0">
+                              <div className="scale-[0.54] origin-center">
+                                <CharacterPortrait colorId={entry.colorId} />
+                              </div>
+                            </div>
+                            <div className="flex flex-col min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  style={{ color: theme.uiHex }}
+                                  className="font-pixel-display text-[10px] truncate"
+                                >
+                                  P{entry.playerId} · {entry.name}
+                                </span>
+                                {entry.eliminated && (
+                                  <span className="px-1 py-0.5 bg-[#36161b] border border-[#7a2e38] font-pixel-ui text-[7px] text-[#ff9b9b]">
+                                    FORA
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8] tabular-nums">
+                                {entry.damage} dano PvP · {entry.barrelsBroken} barris · {entry.campfireLitSeconds}s fogueira
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3 font-pixel-display text-[10px] tabular-nums shrink-0">
+                            <span className="text-[#ffd466]">{entry.kills} AB</span>
+                            <span className="text-[#ff8b80]">{entry.deaths} M</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {hud.lastMatchSummary && hud.lastMatchSummary.awards.length > 0 && (
+                    <div className="bg-[#12151e] border-2 border-[#2a3040] p-2.5 flex flex-col gap-1.5">
+                      <span className="font-pixel-display text-[10px] text-[#86d49c]">
+                        PREMIAÇÕES DA BATALHA
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {hud.lastMatchSummary.awards.map((award) => {
+                          const recipient = (hud.battleLeaderboard ?? []).find(
+                            (e) => e.playerId === award.playerId
+                          );
+                          const theme = recipient
+                            ? PLAYER_COLORS[recipient.colorId] ?? PLAYER_COLORS.red
+                            : PLAYER_COLORS.red;
+                          return (
+                            <div
+                              key={award.id}
+                              className="bg-[#181c26] border border-[#2e3548] px-2.5 py-1.5 flex items-center justify-between gap-2"
+                            >
+                              <div className="flex flex-col min-w-0">
+                                <span className="font-pixel-display text-[9px] text-[#ffcf70] truncate">
+                                  {award.label}
+                                </span>
+                                <span
+                                  className="font-pixel-ui text-[9px] truncate"
+                                  style={{ color: theme.uiHex }}
+                                >
+                                  P{award.playerId} · {recipient?.name ?? theme.name}
+                                </span>
+                              </div>
+                              <span className="font-pixel-ui text-[8.5px] text-[#cbd5e1] tabular-nums shrink-0">
+                                {award.detail}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 4 Visual Stat Tiles Always Horizontal (grid-cols-4) — Standard / Co-op Modes */}
+              {hud.activeMatchMode !== 'battle' && (
               <div className="mt-3 w-full grid grid-cols-4 gap-1.5 sm:gap-2.5">
                 <div className="bg-[#12151e] border-2 border-[#2a3040] px-2 py-2 flex flex-col items-center gap-0.5">
                   <PixelSkullIcon size={18} />
@@ -6964,9 +7301,10 @@ export default function App() {
                   </span>
                 </div>
               </div>
+              )}
 
               {/* Solo Player Visual Card (No archetype subtitle) */}
-              {hud.lastMatchSummary && !isCoop && hud.lastMatchSummary.players[0] && (() => {
+              {hud.activeMatchMode !== 'battle' && hud.lastMatchSummary && !isCoop && hud.lastMatchSummary.players[0] && (() => {
                 const soloPl = hud.lastMatchSummary.players[0];
                 const theme = PLAYER_COLORS[soloPl.colorId] ?? PLAYER_COLORS.red;
                 return (
@@ -7009,7 +7347,7 @@ export default function App() {
               })()}
 
               {/* Co-op Individual Scoreboard & Awards */}
-              {hud.lastMatchSummary && isCoop && (
+              {hud.activeMatchMode !== 'battle' && hud.lastMatchSummary && isCoop && (
                 <div className="mt-3 w-full flex flex-col gap-2 text-left">
                   <div className="bg-[#12151e] border-2 border-[#2a3040] p-2.5 flex flex-col gap-1.5">
                     <span className="font-pixel-display text-[10px] text-[#ffcf70]">PLACAR CO-OP</span>
@@ -8041,74 +8379,238 @@ export default function App() {
                         )}
                       </div>
 
-                      {/* Map & Rules Block */}
-                      <div className="bg-[#12151e] border border-[#2a3040] px-3 py-2 flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-pixel-display text-[9.5px] text-[#ffcf70] truncate">
-                            {lanRoom.map.title}
-                          </span>
-                          <span className="font-pixel-ui text-[8px] text-[#86d49c] shrink-0 tabular-nums">
-                            {lanRoom.durationMinutes}m · {lanRoom.friendlyFire ? 'FF ON' : 'FF OFF'}
-                          </span>
-                        </div>
-                        {isHost ? (
-                          <div className="flex items-center gap-1 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() => setLanPickingMode('world_map')}
-                              className="ui-focusable min-h-[34px] px-2 bg-[#244c7a] border border-[#6ea8f0] text-white font-pixel-ui text-[8px] cursor-pointer"
-                            >
-                              MAPA MUNDI
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPresets(loadArenaPresets());
-                                setLanPickingMode('saved_arenas');
-                                setShowSavedArenas(true);
-                              }}
-                              className="ui-focusable min-h-[34px] px-2 bg-[#202638] border border-[#4e5f8a] text-[#ffcf70] font-pixel-ui text-[8px] cursor-pointer"
-                            >
-                              ARENAS SALVAS
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                lanHostRef.current?.updateHostLobbyConfig({
-                                  friendlyFire: !lanRoom.friendlyFire,
-                                })
-                              }
-                              className={`ui-focusable min-h-[34px] px-2 border font-pixel-ui text-[8px] cursor-pointer ${
-                                lanRoom.friendlyFire
-                                  ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
-                                  : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
-                              }`}
-                            >
-                              FOGO AMIGO
-                            </button>
-                            {DURATION_OPTIONS.map((mins) => (
-                              <button
-                                key={mins}
-                                type="button"
-                                onClick={() =>
-                                  lanHostRef.current?.updateHostLobbyConfig({ durationMinutes: mins })
-                                }
-                                className={`ui-focusable min-h-[34px] px-1.5 border font-pixel-ui text-[8px] cursor-pointer tabular-nums ${
-                                  lanRoom.durationMinutes === mins
-                                    ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                    : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
-                                }`}
-                              >
-                                {mins}m
-                              </button>
-                            ))}
+                      {/* Mode, Map & Rules Block */}
+                      {(() => {
+                        const isBattleRoom = (lanRoom.gameMode ?? 'coop') === 'battle';
+                        const battleScenario = lanRoom.battleScenario ?? 'forest';
+                        const battleAim = lanRoom.battleAimPolicy ?? 'manual';
+                        const battleWin = lanRoom.battleWinRule ?? 'timed';
+                        const scenarioTitle =
+                          battleScenario === 'graveyard'
+                            ? 'Cemitério'
+                            : battleScenario === 'city'
+                              ? 'Cidade'
+                              : 'Fogueira';
+
+                        return (
+                          <div className="bg-[#12151e] border border-[#2a3040] px-3 py-2 flex flex-col gap-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-pixel-display text-[9.5px] text-[#ffcf70] truncate">
+                                {isBattleRoom ? `BATALHA · ${scenarioTitle.toUpperCase()}` : lanRoom.map.title}
+                              </span>
+                              <span className="font-pixel-ui text-[8px] text-[#86d49c] shrink-0 tabular-nums">
+                                {isBattleRoom
+                                  ? `${battleWin === 'hardcore' ? 'HARDCORE' : `${lanRoom.durationMinutes}m`} · ${battleAim === 'nearest' ? 'AUTO' : 'MANUAL'}`
+                                  : `${lanRoom.durationMinutes}m · ${lanRoom.friendlyFire ? 'FF ON' : 'FF OFF'}`}
+                              </span>
+                            </div>
+                            {isHost ? (
+                              <div className="flex flex-col gap-1.5">
+                                <div className="grid grid-cols-2 gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      lanHostRef.current?.updateHostLobbyConfig({ gameMode: 'coop' })
+                                    }
+                                    className={`ui-focusable min-h-[30px] px-2 border font-pixel-ui text-[8px] cursor-pointer ${
+                                      !isBattleRoom
+                                        ? 'bg-[#1b3556] border-[#6ea8f0] text-white'
+                                        : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                                    }`}
+                                  >
+                                    SOBREVIVÊNCIA
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      lanHostRef.current?.updateHostLobbyConfig({ gameMode: 'battle' })
+                                    }
+                                    className={`ui-focusable min-h-[30px] px-2 border font-pixel-ui text-[8px] cursor-pointer ${
+                                      isBattleRoom
+                                        ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
+                                        : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                                    }`}
+                                  >
+                                    MODO BATALHA
+                                  </button>
+                                </div>
+
+                                {isBattleRoom ? (
+                                  <div className="flex flex-col gap-1">
+                                    <div className="grid grid-cols-3 gap-1">
+                                      {(
+                                        [
+                                          { id: 'forest', label: 'FOGUEIRA' },
+                                          { id: 'graveyard', label: 'CEMITÉRIO' },
+                                          { id: 'city', label: 'CIDADE' },
+                                        ] as const
+                                      ).map((sc) => (
+                                        <button
+                                          key={sc.id}
+                                          type="button"
+                                          onClick={() =>
+                                            lanHostRef.current?.updateHostLobbyConfig({
+                                              battleScenario: sc.id,
+                                            })
+                                          }
+                                          className={`ui-focusable min-h-[30px] px-1 border font-pixel-ui text-[7.5px] cursor-pointer ${
+                                            battleScenario === sc.id
+                                              ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
+                                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                                          }`}
+                                        >
+                                          {sc.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          lanHostRef.current?.updateHostLobbyConfig({
+                                            battleAimPolicy: 'manual',
+                                          })
+                                        }
+                                        className={`ui-focusable min-h-[30px] px-1.5 border font-pixel-ui text-[7.5px] cursor-pointer ${
+                                          battleAim === 'manual'
+                                            ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                                            : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                                        }`}
+                                      >
+                                        PONTARIA MANUAL
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          lanHostRef.current?.updateHostLobbyConfig({
+                                            battleAimPolicy: 'nearest',
+                                          })
+                                        }
+                                        className={`ui-focusable min-h-[30px] px-1.5 border font-pixel-ui text-[7.5px] cursor-pointer ${
+                                          battleAim === 'nearest'
+                                            ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                                            : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                                        }`}
+                                      >
+                                        ALVO MAIS PRÓXIMO
+                                      </button>
+                                    </div>
+                                    <div className="flex items-center gap-1 flex-wrap">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          lanHostRef.current?.updateHostLobbyConfig({
+                                            battleWinRule: 'timed',
+                                          })
+                                        }
+                                        className={`ui-focusable min-h-[30px] px-2 border font-pixel-ui text-[7.5px] cursor-pointer ${
+                                          battleWin === 'timed'
+                                            ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                            : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                                        }`}
+                                      >
+                                        POR TEMPO
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          lanHostRef.current?.updateHostLobbyConfig({
+                                            battleWinRule: 'hardcore',
+                                          })
+                                        }
+                                        className={`ui-focusable min-h-[30px] px-2 border font-pixel-ui text-[7.5px] cursor-pointer ${
+                                          battleWin === 'hardcore'
+                                            ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
+                                            : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                                        }`}
+                                      >
+                                        HARDCORE
+                                      </button>
+                                      {battleWin === 'timed' &&
+                                        DURATION_OPTIONS.map((mins) => (
+                                          <button
+                                            key={mins}
+                                            type="button"
+                                            onClick={() =>
+                                              lanHostRef.current?.updateHostLobbyConfig({
+                                                durationMinutes: mins,
+                                              })
+                                            }
+                                            className={`ui-focusable min-h-[30px] px-1.5 border font-pixel-ui text-[7.5px] cursor-pointer tabular-nums ${
+                                              lanRoom.durationMinutes === mins
+                                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                                : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                                            }`}
+                                          >
+                                            {mins}m
+                                          </button>
+                                        ))}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center gap-1 flex-wrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => setLanPickingMode('world_map')}
+                                      className="ui-focusable min-h-[34px] px-2 bg-[#244c7a] border border-[#6ea8f0] text-white font-pixel-ui text-[8px] cursor-pointer"
+                                    >
+                                      MAPA MUNDI
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setPresets(loadArenaPresets());
+                                        setLanPickingMode('saved_arenas');
+                                        setShowSavedArenas(true);
+                                      }}
+                                      className="ui-focusable min-h-[34px] px-2 bg-[#202638] border border-[#4e5f8a] text-[#ffcf70] font-pixel-ui text-[8px] cursor-pointer"
+                                    >
+                                      ARENAS SALVAS
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        lanHostRef.current?.updateHostLobbyConfig({
+                                          friendlyFire: !lanRoom.friendlyFire,
+                                        })
+                                      }
+                                      className={`ui-focusable min-h-[34px] px-2 border font-pixel-ui text-[8px] cursor-pointer ${
+                                        lanRoom.friendlyFire
+                                          ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
+                                          : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                                      }`}
+                                    >
+                                      FOGO AMIGO
+                                    </button>
+                                    {DURATION_OPTIONS.map((mins) => (
+                                      <button
+                                        key={mins}
+                                        type="button"
+                                        onClick={() =>
+                                          lanHostRef.current?.updateHostLobbyConfig({ durationMinutes: mins })
+                                        }
+                                        className={`ui-focusable min-h-[34px] px-1.5 border font-pixel-ui text-[8px] cursor-pointer tabular-nums ${
+                                          lanRoom.durationMinutes === mins
+                                            ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                            : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                                        }`}
+                                      >
+                                        {mins}m
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">
+                                {isBattleRoom
+                                  ? `Batalha 4x · ${scenarioTitle} · ${battleAim === 'nearest' ? 'Alvo mais próximo' : 'Pontaria manual'} · ${battleWin === 'hardcore' ? 'Hardcore (último de pé vence)' : `Tempo (${lanRoom.durationMinutes}m, respawn 2s)`}`
+                                  : 'O anfitrião escolhe o mapa e as regras da partida.'}
+                              </span>
+                            )}
                           </div>
-                        ) : (
-                          <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">
-                            O anfitrião escolhe o mapa e as regras da partida.
-                          </span>
-                        )}
-                      </div>
+                        );
+                      })()}
                     </div>
 
                     {/* 4 Slots Roster */}
@@ -8232,6 +8734,11 @@ export default function App() {
                           </div>
                         </div>
 
+                        {(lanRoom.gameMode ?? 'coop') === 'battle' ? (
+                          <div className="bg-[#0e1017] border border-[#32384b] px-2.5 py-1.5 font-pixel-ui text-[8.5px] text-[#cbd5e1]">
+                            No Modo Batalha todos começam com Arma Inicial + Machado e evoluem quebrando barris pela arena.
+                          </div>
+                        ) : (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           {([1, 2] as const).map((slotNum) => {
                             const curWeapon = slotNum === 1 ? localSlot.weapon1 : localSlot.weapon2;
@@ -8277,6 +8784,7 @@ export default function App() {
                             );
                           })}
                         </div>
+                        )}
                       </div>
                     )}
 
@@ -8438,6 +8946,13 @@ export default function App() {
                 </button>
               </div>
             </div>
+          </div>
+        )}
+        {mobileToggleToast && (
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-[120] bg-[#151923]/95 border-2 border-[#ffaa5e] px-3.5 py-2 shadow-[0_4px_0_#090b10]">
+            <span className="font-pixel-display text-[9px] sm:text-[10px] text-[#fff8e7] tracking-wider whitespace-nowrap">
+              {mobileToggleToast}
+            </span>
           </div>
         )}
         </div>

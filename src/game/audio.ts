@@ -9,6 +9,7 @@ class SoundEngine {
 
   private titleAudio: HTMLAudioElement | null = null;
   private titleMusicWanted = false;
+  private appSuspended = false;
   private interactionBound = false;
   private boundHandler: (() => void) | null = null;
   private eventTap: ((method: string, args: unknown[]) => void) | null = null;
@@ -18,6 +19,80 @@ class SoundEngine {
     if (typeof window !== 'undefined') {
       // Begin preloading title music immediately at module startup before React mounts
       this.ensureTitleAudio();
+      this.bindAppLifecycle();
+    }
+  }
+
+  private bindAppLifecycle() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    const suspendNow = (resetPosition = false) => {
+      this.appSuspended = true;
+      if (this.titleAudio) {
+        try {
+          if (!this.titleAudio.paused) {
+            this.titleAudio.pause();
+          }
+          if (resetPosition) {
+            this.titleAudio.currentTime = 0;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    };
+
+    const resumeNow = () => {
+      if (document.visibilityState === 'hidden') return;
+      this.appSuspended = false;
+      if (this.ctx && this.ctx.state === 'suspended' && !this.muted && this.sfxVolume > 0.001) {
+        this.ctx.resume().catch(() => {});
+      }
+      if (this.titleMusicWanted && !this.muted && this.musicVolume > 0.001) {
+        this.tryPlayTitleAudio();
+      }
+    };
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        suspendNow(false);
+      } else {
+        resumeNow();
+      }
+    });
+
+    window.addEventListener('pagehide', () => suspendNow(true));
+    window.addEventListener('beforeunload', () => suspendNow(true));
+    window.addEventListener('unload', () => suspendNow(true));
+    window.addEventListener('pageshow', () => resumeNow());
+    window.addEventListener('focus', () => resumeNow());
+    window.addEventListener('blur', () => {
+      // On mobile WebViews / Tauri desktop, blur or freeze often precedes app exit/backgrounding
+      if (document.visibilityState === 'hidden') {
+        suspendNow(false);
+      }
+    });
+  }
+
+  public setAppSuspended(suspended: boolean) {
+    this.appSuspended = suspended;
+    if (suspended) {
+      if (this.titleAudio) {
+        try {
+          if (!this.titleAudio.paused) this.titleAudio.pause();
+          this.titleAudio.currentTime = 0;
+        } catch {
+          // ignore
+        }
+      }
+      if (this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    } else if (this.ctx && this.ctx.state === 'suspended' && !this.muted && this.sfxVolume > 0.001) {
+      this.ctx.resume().catch(() => {});
     }
   }
 
@@ -43,7 +118,8 @@ class SoundEngine {
   }
 
   private ensureContext(): AudioContext | null {
-    if (this.muted || this.sfxVolume <= 0.001) return null;
+    if (this.muted || this.sfxVolume <= 0.001 || this.appSuspended) return null;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return null;
     if (!this.ctx && typeof window !== 'undefined') {
       const AudioCtx =
         window.AudioContext ||
@@ -82,7 +158,7 @@ class SoundEngine {
       this.sfxMasterGain.gain.setValueAtTime(this.muted ? 0 : this.sfxVolume, this.ctx.currentTime);
     }
     this.syncTitleAudioVolume();
-    if (this.titleMusicWanted && !this.muted && this.musicVolume > 0.001) {
+    if (this.titleMusicWanted && !this.muted && this.musicVolume > 0.001 && !this.appSuspended) {
       this.tryPlayTitleAudio();
     }
   }
@@ -94,7 +170,7 @@ class SoundEngine {
       el.loop = true;
       el.preload = 'auto';
       el.addEventListener('canplay', () => {
-        if (this.titleMusicWanted && el.paused) {
+        if (this.titleMusicWanted && el.paused && !this.appSuspended) {
           this.tryPlayTitleAudio();
         }
       });
@@ -124,6 +200,8 @@ class SoundEngine {
     if (this.interactionBound || typeof window === 'undefined') return;
     this.interactionBound = true;
     const tryStart = () => {
+      if (this.appSuspended) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (this.ctx && this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});
       }
@@ -139,6 +217,8 @@ class SoundEngine {
   }
 
   private tryPlayTitleAudio() {
+    if (this.appSuspended) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const el = this.ensureTitleAudio();
     if (!el) return;
     this.syncTitleAudioVolume();
@@ -147,6 +227,10 @@ class SoundEngine {
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise
           .then(() => {
+            if (this.appSuspended || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) {
+              el.pause();
+              return;
+            }
             if (!el.paused) {
               this.unbindGestureUnlock();
             }
@@ -164,17 +248,20 @@ class SoundEngine {
     this.titleMusicWanted = active;
     const el = this.ensureTitleAudio();
     if (!el) return;
-    if (active) {
+    if (active && !this.appSuspended && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
       this.tryPlayTitleAudio();
     } else {
       if (!el.paused) {
         el.pause();
       }
-      el.currentTime = 0;
+      if (!active) {
+        el.currentTime = 0;
+      }
     }
   }
 
   public unlock() {
+    if (this.appSuspended) return;
     this.ensureContext();
     if (this.titleMusicWanted) {
       this.tryPlayTitleAudio();

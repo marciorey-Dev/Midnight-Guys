@@ -195,7 +195,8 @@ export function buildGroundCanvas(
   obstacles: Obstacle[],
   seed = 1,
   campfireX = Math.floor(width / 2),
-  campfireY = Math.floor(height / 2)
+  campfireY = Math.floor(height / 2),
+  extraCampfires?: Array<{ x: number; y: number }>
 ): HTMLCanvasElement {
   const base = buildBaseTerrainCanvas(width, height, seed, campfireX, campfireY);
   const canvas = document.createElement('canvas');
@@ -205,8 +206,24 @@ export function buildGroundCanvas(
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(base, 0, 0);
 
+  if (extraCampfires && extraCampfires.length > 0) {
+    for (const cf of extraCampfires) {
+      const fcx = Math.round(cf.x);
+      const fcy = Math.round(cf.y);
+      ctx.fillStyle = '#202e1d';
+      ctx.fillRect(fcx - 78, fcy - 68, 156, 136);
+      ctx.fillStyle = '#2b1e17';
+      ctx.fillRect(fcx - 52, fcy - 44, 104, 88);
+      ctx.fillStyle = '#36261c';
+      ctx.fillRect(fcx - 40, fcy - 32, 80, 64);
+      ctx.fillStyle = '#221916';
+      ctx.fillRect(fcx - 24, fcy - 20, 48, 40);
+    }
+  }
+
   // Baked AO shadows under obstacles
   for (const obs of obstacles) {
+    if (obs.kind === 'barrel' || obs.kind === 'snowman') continue;
     const ox = Math.round(obs.x);
     const oy = Math.round(obs.y);
     if (obs.kind === 'fallen_trunk') {
@@ -332,7 +349,8 @@ export function buildGraveyardGroundCanvas(
   height: number,
   obstacles: Obstacle[],
   lampX = Math.floor(width / 2),
-  lampY = Math.floor(height / 2)
+  lampY = Math.floor(height / 2),
+  extraCampfires?: Array<{ x: number; y: number }>
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -383,6 +401,19 @@ export function buildGraveyardGroundCanvas(
     }
   }
   ctx.putImageData(imgData, 0, 0);
+
+  if (extraCampfires && extraCampfires.length > 0) {
+    for (const cf of extraCampfires) {
+      const fcx = Math.round(cf.x);
+      const fcy = Math.round(cf.y);
+      ctx.fillStyle = '#22262e';
+      ctx.fillRect(fcx - 46, fcy - 36, 92, 72);
+      ctx.fillStyle = '#2b303a';
+      ctx.fillRect(fcx - 34, fcy - 26, 68, 52);
+      ctx.fillStyle = '#221916';
+      ctx.fillRect(fcx - 20, fcy - 16, 40, 32);
+    }
+  }
 
   // Subtle stone plaza border and fallen leaves/pebbles
   for (let y = 8; y < height - 8; y += 6) {
@@ -589,7 +620,8 @@ export function buildCityGroundCanvas(
   }
 
   // Storm drains along the curb
-  for (const gx of [140, 380, 620, 820]) {
+  const drainStep = 240;
+  for (let gx = 140; gx < width - 100; gx += drainStep) {
     for (const gy of [sidewalkTop + 3, sidewalkBottom - 9]) {
       ctx.fillStyle = '#101318';
       ctx.fillRect(gx, gy, 16, 6);
@@ -632,9 +664,9 @@ export function buildCityGroundCanvas(
     ctx.fillRect(sx - 15, sy - 10, 30, 20);
   }
 
-  // Baked AO shadows under fixed large obstacles (cars, motos) — skip snowmen so destroyed snowmen leave no shadow
+  // Baked AO shadows under fixed large obstacles (cars, motos) — skip snowmen & barrels so destroyed ones leave no shadow
   for (const obs of obstacles) {
-    if (obs.kind === 'snowman') continue;
+    if (obs.kind === 'snowman' || obs.kind === 'barrel') continue;
     const ox = Math.round(obs.x);
     const oy = Math.round(obs.y);
     const r = Math.round(obs.radius + 5);
@@ -1227,6 +1259,54 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
       ctx.fillRect(x - hw + 5, y + hh - 8, hw * 2 - 10, 5);
       ctx.fillStyle = '#8f5d32';
       ctx.fillRect(x - hw + 8, y + hh - 7, Math.max(2, hw * 2 - 16), 3);
+    }
+  } else if (obs.kind === 'barrel') {
+    const hp = obs.hp ?? 2;
+    const isHit = Boolean(obs.hitFlash && obs.hitFlash > 0);
+    const bx = isHit ? x + Math.round(Math.sin((obs.hitFlash ?? 0) * 90) * 2) : x;
+    const by = y;
+
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fillRect(x - 11, y - 1, 22, 8);
+
+    const woodTop = isHit ? '#ffdfaa' : '#a86734';
+    const woodFront = isHit ? '#e6b87c' : '#6e3d1a';
+    const woodHi = isHit ? '#ffffff' : '#cc874b';
+    const bandColor = isHit ? '#dce4f0' : '#434b5c';
+    const bandHi = isHit ? '#ffffff' : '#6c778f';
+
+    // Barrel body voxel prism
+    drawVoxel(ctx, bx - 9, by - 9, 18, 12, 13, woodTop, woodFront, woodHi, '#3b1d0a');
+
+    // Vertical stave seams
+    ctx.fillStyle = isHit ? '#d49d63' : '#4a260d';
+    ctx.fillRect(bx - 5, by - 16, 1, 16);
+    ctx.fillRect(bx, by - 16, 1, 16);
+    ctx.fillRect(bx + 5, by - 16, 1, 16);
+
+    // Top inner lid ring & bung plug
+    ctx.fillStyle = isHit ? '#e5b982' : '#7d4921';
+    ctx.fillRect(bx - 7, by - 20, 14, 8);
+    ctx.fillStyle = isHit ? '#ffdfaa' : '#965b2d';
+    ctx.fillRect(bx - 5, by - 19, 10, 6);
+    ctx.fillStyle = '#2d1608';
+    ctx.fillRect(bx + 1, by - 17, 2, 2);
+
+    // Upper and lower iron hoops
+    ctx.fillStyle = bandColor;
+    ctx.fillRect(bx - 10, by - 13, 20, 3);
+    ctx.fillRect(bx - 10, by - 4, 20, 3);
+    ctx.fillStyle = bandHi;
+    ctx.fillRect(bx - 8, by - 13, 8, 1);
+    ctx.fillRect(bx - 8, by - 4, 8, 1);
+
+    // Cracked plank warning when damaged (1 HP remaining)
+    if (hp <= 1) {
+      ctx.fillStyle = '#261105';
+      ctx.fillRect(bx - 3, by - 10, 2, 5);
+      ctx.fillRect(bx - 1, by - 7, 3, 2);
+      ctx.fillRect(bx + 2, by - 6, 2, 4);
     }
   } else {
     // 32x32 Detailed Tree Stump with growth rings & bark ridges
@@ -5251,6 +5331,14 @@ export function drawEditorToolIcon(
   }
   if (tool === 'bush') {
     drawObstacle(ctx, { x: cx, y: cy + 7, radius: 12, kind: 'bush', variant: 0 });
+    return;
+  }
+  if (tool === 'barrel') {
+    ctx.save();
+    ctx.translate(cx, cy + 8);
+    ctx.scale(0.95, 0.95);
+    drawObstacle(ctx, { x: 0, y: 0, radius: 12, kind: 'barrel', variant: 0, hp: 2 });
+    ctx.restore();
     return;
   }
   if (tool === 'city_statue') {

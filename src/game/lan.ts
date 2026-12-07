@@ -501,6 +501,10 @@ export class LanHostSession {
 
   public updateHostLobbyConfig(patch: {
     hostName?: string;
+    gameMode?: 'coop' | 'battle';
+    battleAimPolicy?: 'manual' | 'nearest';
+    battleWinRule?: 'timed' | 'hardcore';
+    battleScenario?: 'forest' | 'graveyard' | 'city';
     map?: LanMapSelection;
     durationMinutes?: number;
     seedText?: string;
@@ -514,6 +518,10 @@ export class LanHostSession {
       this.room.hostName = patch.hostName.trim().slice(0, 14) || 'Anfitrião';
       this.room.slots[0].name = this.room.hostName;
     }
+    if (patch.gameMode !== undefined) this.room.gameMode = patch.gameMode;
+    if (patch.battleAimPolicy !== undefined) this.room.battleAimPolicy = patch.battleAimPolicy;
+    if (patch.battleWinRule !== undefined) this.room.battleWinRule = patch.battleWinRule;
+    if (patch.battleScenario !== undefined) this.room.battleScenario = patch.battleScenario;
     if (patch.map !== undefined) this.room.map = patch.map;
     if (patch.durationMinutes !== undefined) this.room.durationMinutes = patch.durationMinutes;
     if (patch.seedText !== undefined) this.room.seedText = patch.seedText;

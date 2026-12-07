@@ -17,7 +17,12 @@ export interface MatchAward {
     | 'short_fuse'
     | 'traitor'
     | 'coward'
-    | 'him_again';
+    | 'him_again'
+    | 'arena_king'
+    | 'sharpshooter'
+    | 'untouchable'
+    | 'barrel_hunter'
+    | 'flame_keeper';
   label: string;
   playerId: number;
   detail: string;
@@ -26,6 +31,7 @@ export interface MatchAward {
 export interface PlayerMatchSummary {
   id: number;
   colorId: PlayerColorId;
+  name?: string;
   score: number;
   kills: number;
   fuelDelivered: number;
@@ -34,6 +40,10 @@ export interface PlayerMatchSummary {
   downedCount: number;
   friendlyFireKills: number;
   sacrificedTeammates: number;
+  deaths?: number;
+  pvpDamage?: number;
+  barrelsBroken?: number;
+  campfireLitSeconds?: number;
 }
 
 export type EditorTool =
@@ -51,6 +61,7 @@ export type EditorTool =
   | 'rock'
   | 'stump'
   | 'bush'
+  | 'barrel'
   | 'branch'
   | 'trunk'
   | 'ember'
@@ -362,6 +373,12 @@ export interface Player {
   shootSwitchTriggered: boolean;
   slots: [WeaponId, WeaponId, WeaponId, WeaponId];
   activeSecondaryIndex: number;
+  pvpKills?: number;
+  pvpDeaths?: number;
+  pvpDamageDealt?: number;
+  barrelsBroken?: number;
+  campfireLitSeconds?: number;
+  respawnTimer?: number;
 }
 
 export type EnemyKind =
@@ -584,6 +601,7 @@ export type ObstacleKind =
   | 'rock'
   | 'stump'
   | 'bush'
+  | 'barrel'
   | 'tombstone'
   | 'car'
   | 'moto'
@@ -691,10 +709,40 @@ export interface HudPlayerState {
   slots: [WeaponId, WeaponId, WeaponId, WeaponId];
 }
 
+export type LanGameMode = 'coop' | 'battle';
+export type BattleAimPolicy = 'manual' | 'nearest';
+export type BattleWinRule = 'timed' | 'hardcore';
+
+export interface BattleCampfireState {
+  playerId: number;
+  colorId: PlayerColorId;
+  x: number;
+  y: number;
+  fuel: number;
+  maxFuel: number;
+  lit: boolean;
+  darkDamageTimer?: number;
+  bounceTimer?: number;
+}
+
+export interface BattleLeaderboardEntry {
+  playerId: number;
+  colorId: PlayerColorId;
+  name: string;
+  kills: number;
+  deaths: number;
+  damage: number;
+  barrelsBroken: number;
+  campfireLitSeconds: number;
+  alive: boolean;
+  eliminated: boolean;
+  respawnTimer: number;
+}
+
 export interface HudSnapshot {
   status: GameStatus;
   controlsPreviewActive?: boolean;
-  activeMatchMode: 'solo' | 'coop' | 'custom' | 'graveyard' | 'city';
+  activeMatchMode: 'solo' | 'coop' | 'custom' | 'graveyard' | 'city' | 'battle';
   players: HudPlayerState[];
   fireFuel: number;
   fireStageId: FireStageId;
@@ -744,6 +792,16 @@ export interface HudSnapshot {
   lanRole?: LanRole;
   lanLocalPlayerId?: number;
   lanDisconnectedPlayerIds?: number[];
+  battleConfig?: {
+    aimPolicy: BattleAimPolicy;
+    winRule: BattleWinRule;
+    scenario: EditorScenario;
+    durationMinutes: number;
+  };
+  battleLeaderboard?: BattleLeaderboardEntry[];
+  battleLocalRespawnTimer?: number;
+  battleWinnerPlayerId?: number | null;
+  battleCampfires?: BattleCampfireState[];
 }
 
 export type LanRole = 'none' | 'host' | 'client';
@@ -789,6 +847,10 @@ export interface LanRoomState {
   hostName: string;
   hostIps: string[];
   wsPort: number;
+  gameMode?: LanGameMode;
+  battleAimPolicy?: BattleAimPolicy;
+  battleWinRule?: BattleWinRule;
+  battleScenario?: EditorScenario;
   map: LanMapSelection;
   durationMinutes: number;
   seedText: string;
@@ -899,8 +961,8 @@ export interface LanWorldSnapshot {
   graveyardStarsDismissProgress: number;
   graveyardRedLineActive: boolean;
   snowstormIntensity: number;
-  woodpiles: Array<{ x: number; y: number; fuel: number }>;
-  cityStatues: CityStatueState[];
+  woodpiles?: Array<{ x: number; y: number; fuel: number }>;
+  cityStatues?: CityStatueState[];
   players: Player[];
   zombies: LanSnapshotZombie[];
   bullets: LanSnapshotBullet[];
@@ -929,4 +991,13 @@ export interface LanWorldSnapshot {
   lastMatchSummary: HudSnapshot['lastMatchSummary'];
   sounds?: LanSoundEvent[];
   disconnectedPlayerIds?: number[];
+  worldWidth?: number;
+  worldHeight?: number;
+  battleConfig?: {
+    aimPolicy: BattleAimPolicy;
+    winRule: BattleWinRule;
+  };
+  battleCampfires?: BattleCampfireState[];
+  battleLeaderboard?: BattleLeaderboardEntry[];
+  battleWinnerPlayerId?: number | null;
 }
