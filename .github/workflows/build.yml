@@ -260,6 +260,71 @@ jobs:
                   with open(gradle_kts, "w", encoding="utf-8") as f:
                       f.write(gtxt)
                   print("Enabled useLegacyPackaging in app/build.gradle.kts")
+          import glob
+          for main_kt in glob.glob("src-tauri/gen/android/app/src/main/java/**/MainActivity.kt", recursive=True):
+              with open(main_kt, "r", encoding="utf-8") as f:
+                  kt_src = f.read()
+              pkg_line = "package com.midnightguys.game"
+              for line in kt_src.splitlines():
+                  if line.strip().startswith("package "):
+                      pkg_line = line.strip()
+                      break
+              has_edge = "enableEdgeToEdge" in kt_src
+              edge_import = "import androidx.activity.enableEdgeToEdge\n" if has_edge else ""
+              edge_call = "    enableEdgeToEdge()\n" if has_edge else ""
+              new_kt = (
+                  f"{pkg_line}\n\n"
+                  "import android.os.Build\n"
+                  "import android.os.Bundle\n"
+                  "import android.view.View\n"
+                  "import android.view.WindowInsets\n"
+                  "import android.view.WindowInsetsController\n"
+                  "import android.view.WindowManager\n"
+                  f"{edge_import}\n"
+                  "class MainActivity : TauriActivity() {\n"
+                  "  override fun onCreate(savedInstanceState: Bundle?) {\n"
+                  f"{edge_call}"
+                  "    super.onCreate(savedInstanceState)\n"
+                  "    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {\n"
+                  "      window.attributes.layoutInDisplayCutoutMode =\n"
+                  "        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES\n"
+                  "    }\n"
+                  "    hideSystemBars()\n"
+                  "  }\n\n"
+                  "  override fun onResume() {\n"
+                  "    super.onResume()\n"
+                  "    hideSystemBars()\n"
+                  "  }\n\n"
+                  "  override fun onWindowFocusChanged(hasFocus: Boolean) {\n"
+                  "    super.onWindowFocusChanged(hasFocus)\n"
+                  "    if (hasFocus) {\n"
+                  "      hideSystemBars()\n"
+                  "    }\n"
+                  "  }\n\n"
+                  "  private fun hideSystemBars() {\n"
+                  "    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {\n"
+                  "      window.setDecorFitsSystemWindows(false)\n"
+                  "      window.insetsController?.let { controller ->\n"
+                  "        controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())\n"
+                  "        controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE\n"
+                  "      }\n"
+                  "    } else {\n"
+                  "      @Suppress(\"DEPRECATION\")\n"
+                  "      window.decorView.systemUiVisibility = (\n"
+                  "        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY\n"
+                  "          or View.SYSTEM_UI_FLAG_LAYOUT_STABLE\n"
+                  "          or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION\n"
+                  "          or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN\n"
+                  "          or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION\n"
+                  "          or View.SYSTEM_UI_FLAG_FULLSCREEN\n"
+                  "      )\n"
+                  "    }\n"
+                  "  }\n"
+                  "}\n"
+              )
+              with open(main_kt, "w", encoding="utf-8") as f:
+                  f.write(new_kt)
+              print(f"Configured immersive sticky mode in {main_kt}")
           PY
 
       - name: Build Android Universal APK (aarch64 + armv7)

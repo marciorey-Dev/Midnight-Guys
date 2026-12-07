@@ -135,6 +135,62 @@ function PixelWifiIcon({ size = 14 }: { size?: number }) {
   );
 }
 
+function PixelChevronIcon({
+  dir = 'up',
+  size = 12,
+}: {
+  dir?: 'up' | 'down' | 'left' | 'right';
+  size?: number;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 12 12"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      {dir === 'up' && (
+        <>
+          <rect x="5" y="3" width="2" height="2" fill="currentColor" />
+          <rect x="3" y="5" width="2" height="2" fill="currentColor" />
+          <rect x="7" y="5" width="2" height="2" fill="currentColor" />
+          <rect x="1" y="7" width="2" height="2" fill="currentColor" />
+          <rect x="9" y="7" width="2" height="2" fill="currentColor" />
+        </>
+      )}
+      {dir === 'down' && (
+        <>
+          <rect x="1" y="3" width="2" height="2" fill="currentColor" />
+          <rect x="9" y="3" width="2" height="2" fill="currentColor" />
+          <rect x="3" y="5" width="2" height="2" fill="currentColor" />
+          <rect x="7" y="5" width="2" height="2" fill="currentColor" />
+          <rect x="5" y="7" width="2" height="2" fill="currentColor" />
+        </>
+      )}
+      {dir === 'left' && (
+        <>
+          <rect x="3" y="5" width="2" height="2" fill="currentColor" />
+          <rect x="5" y="3" width="2" height="2" fill="currentColor" />
+          <rect x="5" y="7" width="2" height="2" fill="currentColor" />
+          <rect x="7" y="1" width="2" height="2" fill="currentColor" />
+          <rect x="7" y="9" width="2" height="2" fill="currentColor" />
+        </>
+      )}
+      {dir === 'right' && (
+        <>
+          <rect x="7" y="5" width="2" height="2" fill="currentColor" />
+          <rect x="5" y="3" width="2" height="2" fill="currentColor" />
+          <rect x="5" y="7" width="2" height="2" fill="currentColor" />
+          <rect x="3" y="1" width="2" height="2" fill="currentColor" />
+          <rect x="3" y="9" width="2" height="2" fill="currentColor" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 function detectMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
   const coarse = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
@@ -879,6 +935,8 @@ export default function App() {
   const [activeEditorTool, setActiveEditorTool] = useState<EditorTool>('select');
   const [editorEraseMode, setEditorEraseMode] = useState(false);
   const [mobileEditorDrawerOpen, setMobileEditorDrawerOpen] = useState(false);
+  const [desktopEditorSidebarOpen, setDesktopEditorSidebarOpen] = useState(true);
+  const [editorToolbarOpen, setEditorToolbarOpen] = useState(true);
   const [selectedEditorZombieKind, setSelectedEditorZombieKind] = useState<EnemyKind>('normal');
   const [selectedEditorSpawnKinds, setSelectedEditorSpawnKinds] = useState<EnemyKind[]>([]);
   const [selectedEditorWeaponId, setSelectedEditorWeaponId] = useState<WeaponId>('starter');
@@ -2514,6 +2572,10 @@ export default function App() {
       ? autoUiScale
       : clampUiScale(settings.uiScale ?? 1, isMobile);
   const desktopSidebarBaseWidth = 244;
+  const mobileRightSafe = isMobile ? 'calc(max(env(safe-area-inset-right, 0px), 34px) + 14px)' : undefined;
+  const mobileLeftSafe = isMobile ? 'calc(max(env(safe-area-inset-left, 0px), 12px) + 10px)' : undefined;
+  const mobileBottomSafe = isMobile ? 'calc(max(env(safe-area-inset-bottom, 0px), 10px) + 12px)' : undefined;
+  const mobileTopSafe = isMobile ? 'calc(max(env(safe-area-inset-top, 0px), 6px) + 8px)' : undefined;
 
   return (
     <main
@@ -2522,8 +2584,8 @@ export default function App() {
       onKeyDownCapture={() => soundEngine.unlock()}
       className="relative w-screen h-screen overflow-hidden bg-[#05070a] touch-none select-none flex"
     >
-      {/* Level Editor Left Sidebar (Desktop Only — Building Tools Only) */}
-      {isEditor && !isMobile && (
+      {/* Level Editor Left Sidebar (Desktop — Collapsible) */}
+      {isEditor && !isMobile && desktopEditorSidebarOpen && (
         <aside
           style={{ width: `${Math.round(desktopSidebarBaseWidth * effectiveUiScale)}px` }}
           className="relative bg-[#12151e] border-r-2 border-[#262c3d] z-20 shrink-0 overflow-hidden"
@@ -2537,16 +2599,27 @@ export default function App() {
             }}
             className="flex flex-col overflow-y-auto"
           >
-            <div className="p-2.5 border-b border-[#262c3d] flex items-center justify-between">
-            <span className="font-pixel-display text-[10px] text-[#ffcf70]">CONSTRUTOR</span>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.returnToTitle()}
-              className="px-2 py-1 bg-[#1b202e] border border-[#32384b] font-pixel-ui text-[9px] text-[#9fa6b8] hover:text-white cursor-pointer"
-            >
-              SAIR
-            </button>
-          </div>
+            <div className="p-2.5 border-b border-[#262c3d] flex items-center justify-between gap-1.5">
+              <span className="font-pixel-display text-[10px] text-[#ffcf70] truncate">CONSTRUTOR</span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setDesktopEditorSidebarOpen(false)}
+                  title="Ocultar menu lateral"
+                  aria-label="Ocultar menu lateral"
+                  className="p-1.5 bg-[#1b202e] border border-[#32384b] text-[#9fa6b8] hover:text-white cursor-pointer flex items-center justify-center"
+                >
+                  <PixelChevronIcon dir="left" size={11} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.returnToTitle()}
+                  className="px-2 py-1 bg-[#1b202e] border border-[#32384b] font-pixel-ui text-[9px] text-[#9fa6b8] hover:text-white cursor-pointer"
+                >
+                  SAIR
+                </button>
+              </div>
+            </div>
 
           <div className="p-2 flex flex-col gap-2 flex-1">
             <button
@@ -2955,6 +3028,20 @@ export default function App() {
           }}
           className="pointer-events-none absolute top-0 left-0 z-20"
         >
+        {/* Desktop Collapsed Editor Sidebar Restore Button */}
+        {isEditor && !isMobile && !desktopEditorSidebarOpen && (
+          <button
+            type="button"
+            onClick={() => setDesktopEditorSidebarOpen(true)}
+            title="Mostrar menu lateral"
+            aria-label="Mostrar menu lateral"
+            className="pointer-events-auto absolute top-3 left-3 z-30 px-2.5 py-2 bg-[#12151e]/95 border-2 border-[#ffaa5e] text-[#ffcf70] hover:text-white font-pixel-ui text-[10px] flex items-center gap-1.5 shadow-xl cursor-pointer"
+          >
+            <PixelChevronIcon dir="right" size={11} />
+            <span>MENU</span>
+          </button>
+        )}
+
         {/* Mobile Collapsible Editor Icon Palette Drawer */}
         {isEditor && isMobile && (
           <>
@@ -2963,7 +3050,8 @@ export default function App() {
                 type="button"
                 onClick={() => setMobileEditorDrawerOpen(true)}
                 aria-label="Abrir paleta de elementos"
-                className="pointer-events-auto absolute left-2 top-1/2 -translate-y-1/2 z-30 min-w-[46px] min-h-[56px] p-1.5 bg-[#12151e]/95 border-2 border-[#ffaa5e] text-[#ffcf70] flex flex-col items-center justify-center gap-1 shadow-xl cursor-pointer"
+                style={{ left: mobileLeftSafe }}
+                className="pointer-events-auto absolute top-1/2 -translate-y-1/2 z-30 min-w-[46px] min-h-[56px] p-1.5 bg-[#12151e]/95 border-2 border-[#ffaa5e] text-[#ffcf70] flex flex-col items-center justify-center gap-1 shadow-xl cursor-pointer"
               >
                 {editorEraseMode ? (
                   <PixelTrashIcon size={18} />
@@ -3239,171 +3327,213 @@ export default function App() {
           </>
         )}
 
-        {/* Editor Top Action Bar */}
+        {/* Editor Top Action Bar (Collapsible on Desktop & Mobile + Safe Area Margin on Mobile) */}
         {isEditor && (
-          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-col items-center gap-1 max-w-[96%]">
-            <div className="bg-[#12151e]/95 border-2 border-[#2e354a] px-2 py-1 flex items-center gap-1.5 flex-wrap justify-center shadow-lg">
-              <input
-                type="text"
-                value={presetNameInput}
-                onChange={(e) => setPresetNameInput(e.target.value)}
-                placeholder="Nome..."
-                maxLength={28}
-                className={`${
-                  isMobile ? 'w-[96px] min-h-[44px]' : 'w-[140px]'
-                } px-2 py-1.5 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#ffcf70]`}
-              />
+          <div
+            style={
+              isMobile
+                ? {
+                    top: mobileTopSafe,
+                    left: mobileLeftSafe,
+                    right: mobileRightSafe,
+                  }
+                : undefined
+            }
+            className={`absolute z-30 pointer-events-none flex flex-col items-center gap-1 ${
+              isMobile ? '' : 'top-2 left-1/2 -translate-x-1/2 max-w-[96%]'
+            }`}
+          >
+            {editorToolbarOpen ? (
+              <div className="pointer-events-auto bg-[#12151e]/95 border-2 border-[#2e354a] px-2 py-1 flex items-center gap-1.5 flex-wrap justify-center shadow-lg max-w-full">
+                <input
+                  type="text"
+                  value={presetNameInput}
+                  onChange={(e) => setPresetNameInput(e.target.value)}
+                  placeholder="Nome..."
+                  maxLength={28}
+                  className={`${
+                    isMobile ? 'w-[96px] min-h-[44px]' : 'w-[140px]'
+                  } px-2 py-1.5 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#ffcf70]`}
+                />
 
-              <button
-                type="button"
-                onClick={handleSavePreset}
-                title={editingPresetId ? 'Atualizar Arena' : 'Salvar Arena'}
-                aria-label="Salvar Arena"
-                className={`${
-                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2.5 py-1.5'
-                } bg-[#2d3852] border-2 border-[#566994] text-[#fff8e7] hover:bg-[#3a4869] font-pixel-ui text-[10px] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap`}
-              >
-                <PixelSaveIcon size={14} />
-                {!isMobile && <span>{editingPresetId ? 'ATUALIZAR' : 'SALVAR'}</span>}
-              </button>
+                <button
+                  type="button"
+                  onClick={handleSavePreset}
+                  title={editingPresetId ? 'Atualizar Arena' : 'Salvar Arena'}
+                  aria-label="Salvar Arena"
+                  className={`${
+                    isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2.5 py-1.5'
+                  } bg-[#2d3852] border-2 border-[#566994] text-[#fff8e7] hover:bg-[#3a4869] font-pixel-ui text-[10px] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap`}
+                >
+                  <PixelSaveIcon size={14} />
+                  {!isMobile && <span>{editingPresetId ? 'ATUALIZAR' : 'SALVAR'}</span>}
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setEditorEraseMode(false);
-                  setActiveEditorTool('select');
-                }}
-                title="Mover"
-                aria-label="Mover"
-                className={`${
-                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2.5 py-1.5'
-                } border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                  !editorEraseMode && activeEditorTool === 'select'
-                    ? 'bg-[#381d14] border-[#ffaa5e] text-white'
-                    : 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white'
-                }`}
-              >
-                <PixelMoveIcon size={14} />
-                {!isMobile && <span>MOVER</span>}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveEditorTool('select');
-                  setEditorEraseMode((prev) => !prev);
-                }}
-                title="Apagar elemento ao tocar"
-                aria-label="Apagar elemento"
-                className={`${
-                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2.5 py-1.5'
-                } border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                  editorEraseMode
-                    ? 'bg-[#5c1c24] border-[#ff6b6b] text-white'
-                    : 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white'
-                }`}
-              >
-                <PixelTrashIcon size={14} />
-                {!isMobile && <span>APAGAR</span>}
-              </button>
-
-              <button
-                type="button"
-                disabled={!hud.canUndoEditor}
-                onClick={() => engineRef.current?.undoEditor()}
-                title="Desfazer"
-                aria-label="Desfazer"
-                className={`${
-                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'p-1.5'
-                } border-2 flex items-center justify-center ${
-                  hud.canUndoEditor
-                    ? 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white cursor-pointer'
-                    : 'bg-[#10131a] border-[#222633] text-[#454b5c] cursor-not-allowed'
-                }`}
-              >
-                <PixelUndoIcon size={14} />
-              </button>
-
-              <button
-                type="button"
-                disabled={!hud.canRedoEditor}
-                onClick={() => engineRef.current?.redoEditor()}
-                title="Refazer"
-                aria-label="Refazer"
-                className={`${
-                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'p-1.5'
-                } border-2 flex items-center justify-center ${
-                  hud.canRedoEditor
-                    ? 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white cursor-pointer'
-                    : 'bg-[#10131a] border-[#222633] text-[#454b5c] cursor-not-allowed'
-                }`}
-              >
-                <PixelRedoIcon size={14} />
-              </button>
-
-              {isMobile && (
                 <button
                   type="button"
                   onClick={() => {
-                    setSandboxModalTab('zombies');
-                    setShowSandboxModal(true);
+                    setEditorEraseMode(false);
+                    setActiveEditorTool('select');
                   }}
-                  title="Regras e Hordas"
-                  aria-label="Regras e Hordas"
-                  className="min-w-[44px] min-h-[44px] px-2.5 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] flex items-center justify-center cursor-pointer"
+                  title="Mover"
+                  aria-label="Mover"
+                  className={`${
+                    isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2.5 py-1.5'
+                  } border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                    !editorEraseMode && activeEditorTool === 'select'
+                      ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                      : 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white'
+                  }`}
                 >
-                  <PixelGearIcon size={15} />
+                  <PixelMoveIcon size={14} />
+                  {!isMobile && <span>MOVER</span>}
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingPresetId(null);
-                  engineRef.current?.clearEditorMap();
-                }}
-                title="Limpar Arena"
-                aria-label="Limpar Arena"
-                className={`${
-                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2 py-1.5'
-                } bg-[#26181c] border-2 border-[#572e35] text-[#f08585] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1`}
-              >
-                <span>LIMPAR</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveEditorTool('select');
+                    setEditorEraseMode((prev) => !prev);
+                  }}
+                  title="Apagar elemento ao tocar"
+                  aria-label="Apagar elemento"
+                  className={`${
+                    isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2.5 py-1.5'
+                  } border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                    editorEraseMode
+                      ? 'bg-[#5c1c24] border-[#ff6b6b] text-white'
+                      : 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white'
+                  }`}
+                >
+                  <PixelTrashIcon size={14} />
+                  {!isMobile && <span>APAGAR</span>}
+                </button>
 
-              <button
-                type="button"
-                onClick={handlePlayLevelClick}
-                aria-label="Jogar Nível"
-                className={`${
-                  isMobile ? 'min-w-[48px] min-h-[44px] px-3' : 'px-4 py-1.5'
-                } bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5`}
-              >
-                <PixelPlayIcon size={11} />
-                {!isMobile && <span>JOGAR NÍVEL</span>}
-              </button>
+                <button
+                  type="button"
+                  disabled={!hud.canUndoEditor}
+                  onClick={() => engineRef.current?.undoEditor()}
+                  title="Desfazer"
+                  aria-label="Desfazer"
+                  className={`${
+                    isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'p-1.5'
+                  } border-2 flex items-center justify-center ${
+                    hud.canUndoEditor
+                      ? 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white cursor-pointer'
+                      : 'bg-[#10131a] border-[#222633] text-[#454b5c] cursor-not-allowed'
+                  }`}
+                >
+                  <PixelUndoIcon size={14} />
+                </button>
 
-              <button
-                type="button"
-                onClick={handleOpenEditorMultiplayer}
-                aria-label="Multiplayer LAN"
-                title="Criar sala Multiplayer LAN com esta arena"
-                className={`${
-                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-3 py-1.5'
-                } bg-[#1b3556] border-2 border-[#6ea8f0] text-[#fff8e7] hover:bg-[#244670] font-pixel-display text-[9px] cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5`}
-              >
-                <PixelWifiIcon size={12} />
-                {!isMobile && <span>MULTIPLAYER</span>}
-              </button>
-            </div>
+                <button
+                  type="button"
+                  disabled={!hud.canRedoEditor}
+                  onClick={() => engineRef.current?.redoEditor()}
+                  title="Refazer"
+                  aria-label="Refazer"
+                  className={`${
+                    isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'p-1.5'
+                  } border-2 flex items-center justify-center ${
+                    hud.canRedoEditor
+                      ? 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white cursor-pointer'
+                      : 'bg-[#10131a] border-[#222633] text-[#454b5c] cursor-not-allowed'
+                  }`}
+                >
+                  <PixelRedoIcon size={14} />
+                </button>
+
+                {isMobile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSandboxModalTab('zombies');
+                      setShowSandboxModal(true);
+                    }}
+                    title="Regras e Hordas"
+                    aria-label="Regras e Hordas"
+                    className="min-w-[44px] min-h-[44px] px-2.5 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] flex items-center justify-center cursor-pointer"
+                  >
+                    <PixelGearIcon size={15} />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingPresetId(null);
+                    engineRef.current?.clearEditorMap();
+                  }}
+                  title="Limpar Arena"
+                  aria-label="Limpar Arena"
+                  className={`${
+                    isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2 py-1.5'
+                  } bg-[#26181c] border-2 border-[#572e35] text-[#f08585] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1`}
+                >
+                  <span>LIMPAR</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handlePlayLevelClick}
+                  aria-label="Jogar Nível"
+                  className={`${
+                    isMobile ? 'min-w-[48px] min-h-[44px] px-3' : 'px-4 py-1.5'
+                  } bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5`}
+                >
+                  <PixelPlayIcon size={11} />
+                  {!isMobile && <span>JOGAR NÍVEL</span>}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenEditorMultiplayer}
+                  aria-label="Multiplayer LAN"
+                  title="Criar sala Multiplayer LAN com esta arena"
+                  className={`${
+                    isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-3 py-1.5'
+                  } bg-[#1b3556] border-2 border-[#6ea8f0] text-[#fff8e7] hover:bg-[#244670] font-pixel-display text-[9px] cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5`}
+                >
+                  <PixelWifiIcon size={12} />
+                  {!isMobile && <span>MULTIPLAYER</span>}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setEditorToolbarOpen(false)}
+                  title="Ocultar barra de ferramentas"
+                  aria-label="Ocultar barra de ferramentas"
+                  className={`${
+                    isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'p-1.5'
+                  } bg-[#181c26] border-2 border-[#3c4459] text-[#9fa6b8] hover:text-white cursor-pointer flex items-center justify-center`}
+                >
+                  <PixelChevronIcon dir="up" size={12} />
+                </button>
+              </div>
+            ) : (
+              <div className="pointer-events-auto flex items-center justify-end w-full">
+                <button
+                  type="button"
+                  onClick={() => setEditorToolbarOpen(true)}
+                  title="Mostrar barra de ferramentas"
+                  aria-label="Mostrar barra de ferramentas"
+                  className={`${
+                    isMobile ? 'min-h-[42px] px-3' : 'px-3 py-1.5'
+                  } bg-[#12151e]/95 border-2 border-[#ffaa5e] text-[#ffcf70] hover:text-white font-pixel-ui text-[10px] cursor-pointer flex items-center gap-1.5 shadow-lg`}
+                >
+                  <PixelChevronIcon dir="down" size={11} />
+                  <span>BARRA</span>
+                </button>
+              </div>
+            )}
 
             {editorError && (
-              <span className="font-pixel-ui text-[10px] text-[#ff6b6b] bg-[#12151e]/95 px-2.5 py-1 border border-[#ff6b6b]">
+              <span className="pointer-events-auto font-pixel-ui text-[10px] text-[#ff6b6b] bg-[#12151e]/95 px-2.5 py-1 border border-[#ff6b6b]">
                 {editorError}
               </span>
             )}
             {presetNotice && (
-              <span className="font-pixel-ui text-[10px] text-[#86d49c] bg-[#12151e]/95 px-2.5 py-1 border border-[#2b4737]">
+              <span className="pointer-events-auto font-pixel-ui text-[10px] text-[#86d49c] bg-[#12151e]/95 px-2.5 py-1 border border-[#2b4737]">
                 {presetNotice}
               </span>
             )}
@@ -3412,7 +3542,10 @@ export default function App() {
 
         {/* Top-Left HUD (Icon + Quantity only: Campfire level, Hearts, Embers, Branches, Trunks) */}
         {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
-          <div className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2.5">
+          <div
+            style={isMobile ? { top: mobileTopSafe, left: mobileLeftSafe } : undefined}
+            className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2.5"
+          >
             {/* Campfire / Statues Fire Level: Icon + Quantity */}
             <div className="flex items-center gap-1.5 bg-[#0e1118]/85 px-2 py-1 border border-[#2a3040] w-max">
               <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} size={18} />
@@ -3601,7 +3734,10 @@ export default function App() {
         )}
 
         {/* Top-Right Clock, LAN Ping, Optional FPS & Mobile Pause */}
-        <div className="absolute top-4 right-5 flex items-center gap-3 z-20 pointer-events-auto">
+        <div
+          style={isMobile ? { top: mobileTopSafe, right: mobileRightSafe } : undefined}
+          className="absolute top-4 right-5 flex items-center gap-3 z-20 pointer-events-auto"
+        >
           {hud.lanRole === 'client' && lanPingMs !== null && isPlaying && (
             <span className="px-2 py-0.5 bg-[#0e1118]/80 border border-[#2a3040] font-pixel-ui text-[9px] text-[#7dd3fc] tabular-nums">
               {lanPingMs}ms
@@ -3693,7 +3829,8 @@ export default function App() {
                 e.stopPropagation();
                 releaseStick();
               }}
-              className={`pointer-events-auto absolute bottom-5 left-5 w-[138px] h-[138px] rounded-full border-2 flex items-center justify-center touch-none select-none z-20 transition-colors ${
+              style={{ bottom: mobileBottomSafe, left: mobileLeftSafe }}
+              className={`pointer-events-auto absolute w-[138px] h-[138px] rounded-full border-2 flex items-center justify-center touch-none select-none z-20 transition-colors ${
                 stickState.active
                   ? 'bg-[#151923]/85 border-[#d9531e]/80 shadow-[0_0_18px_rgba(217,83,30,0.28),0_4px_0_#0b0e14]'
                   : 'bg-[#12161f]/75 border-[#3a4056] shadow-[0_4px_0_#0b0e14]'
@@ -3731,7 +3868,10 @@ export default function App() {
                   ? hud.players.find((pl) => pl.id === hud.lanLocalPlayerId) ?? hud.players[0]
                   : hud.players[0];
               return (
-                <div className="pointer-events-auto absolute bottom-6 right-5 flex items-end gap-3 z-20">
+                <div
+                  style={{ bottom: mobileBottomSafe, right: mobileRightSafe }}
+                  className="pointer-events-auto absolute flex items-end gap-3 z-20"
+                >
                   {localMobilePlayer &&
                     (localMobilePlayer.carriedTrunks > 0 ||
                       localMobilePlayer.carriedBranches > 0 ||
@@ -3961,7 +4101,10 @@ export default function App() {
             </div>
 
             {/* Bottom-left creator credit & version */}
-            <div className="absolute bottom-4 left-4 text-left font-pixel-ui text-[10px] text-[#707c96] pointer-events-none">
+            <div
+              style={isMobile ? { bottom: mobileBottomSafe, left: mobileLeftSafe } : undefined}
+              className="absolute bottom-4 left-4 text-left font-pixel-ui text-[10px] text-[#707c96] pointer-events-none"
+            >
               V1.1.0 &bull; Márcio Rey &copy; 2026
             </div>
 
@@ -3975,11 +4118,13 @@ export default function App() {
                 setEditorSeedInput(matchSetup.seedText);
                 setEditorEraseMode(false);
                 setMobileEditorDrawerOpen(false);
+                setEditorToolbarOpen(true);
                 engineRef.current?.enterEditorMode();
                 setSandboxRules(
                   engineRef.current?.getEditorSandboxRules() ?? getDefaultSandboxRules('forest')
                 );
               }}
+              style={isMobile ? { bottom: mobileBottomSafe, right: mobileRightSafe } : undefined}
               className={`ui-focusable absolute bottom-4 right-4 px-3.5 bg-[#18261e]/95 text-[#86d49c] hover:text-white hover:border-[#86d49c] font-pixel-ui text-[12px] border-2 border-[#2b4737] cursor-pointer whitespace-nowrap flex items-center gap-2 shadow-[0_3px_0_#0b140f] ${
                 isMobile ? 'min-h-[44px] py-2.5' : 'py-2'
               }`}
