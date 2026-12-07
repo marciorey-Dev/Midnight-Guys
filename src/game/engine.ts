@@ -1,5 +1,6 @@
 import { soundEngine } from './audio';
 import { NormalizedGamepadState, readNormalizedGamepad, triggerGamepadRumble } from './gamepad';
+import { buildLanRoomToMatchSetup } from './lan';
 import {
   generateRandomSeed,
   getDefaultMatchSetup,
@@ -63,6 +64,13 @@ import {
   GroundFireHazard,
   GroundWeaponDrop,
   HudSnapshot,
+  LanClientInputFrame,
+  LanRole,
+  LanRoomState,
+  LanSnapshotBullet,
+  LanSnapshotZombie,
+  LanSoundEvent,
+  LanWorldSnapshot,
   LightPulse,
   LightSourceKind,
   MatchAward,
@@ -456,6 +464,27 @@ export class GameEngine {
 
   private onHudUpdate: (hud: HudSnapshot) => void;
   private lastHudPush = 0;
+
+  // LAN Multiplayer synchronization state
+  private lanRole: LanRole = 'none';
+  private lanLocalPlayerId = 1;
+  private lanRemoteInputs = new Map<number, LanClientInputFrame>();
+  private lanLastEmberCount = new Map<number, number>();
+  private lanLastDropCount = new Map<number, number>();
+  private lanDisconnectedPlayers = new Set<number>();
+  private lanPendingSounds: LanSoundEvent[] = [];
+  private lanSnapshotSeq = 0;
+  private lanObstacleRev = 1;
+  private lanClientLastObstacleRev = 0;
+  private lanClientTargetPlayers = new Map<number, { x: number; y: number; aimAngle: number }>();
+  private lanClientTargetZombies = new Map<number, { x: number; y: number; facingAngle?: number }>();
+  private lanClientDarknessSecondsLeft: number | null = null;
+  private lanClientClockText: string | null = null;
+  private lanClientIsEndlessClock = false;
+  private lanLocalInputSeq = 0;
+  private lanLocalEmberSeq = 0;
+  private lanLocalDropSeq = 0;
+  private lanLocalSelectSlot: number | null = null;
 
   constructor(
     width: number,
@@ -1827,6 +1856,7 @@ export class GameEngine {
       chopProgress: 0,
       shakeTimer: 0,
     }));
+    this.lanObstacleRev += 1;
     const activeScenario: EditorScenario =
       this.status === 'PLAYING' || this.status === 'PAUSED'
         ? this.activeMatchMode === 'graveyard'
@@ -1980,6 +2010,7 @@ export class GameEngine {
     this.editorWeaponDrops = [];
     this.editorObstacles = cityObstacles;
     this.obstacles = cityObstacles.map((o) => ({ ...o }));
+    this.lanObstacleRev += 1;
     // Anchor helper campfire coordinate at top-right lit statue initially
     this.editorCampfire = { x: this.width - 96, y: 88 };
 
@@ -2142,6 +2173,7 @@ export class GameEngine {
     }
     this.graves = graves;
     this.obstacles = graves;
+    this.lanObstacleRev += 1;
     this.editorCampfire = { x: 480, y: 270 };
 
     const count = this.activePlayerCount;
@@ -2587,6 +2619,12 @@ export class GameEngine {
   }
 
   public selectPlayerWeaponSlot(playerId: number, slotIndex: number) {
+    if (this.lanRole === 'client') {
+      if (slotIndex >= 0 && slotIndex <= 3 && this.status === 'PLAYING') {
+        this.lanLocalSelectSlot = slotIndex;
+      }
+      return;
+    }
     const p = this.players.find((pl) => pl.id === playerId);
     if (!p || !p.alive || p.downed || p.eliminated) return;
     const hasNoTorches = this.lastMatchSetup.modifiers?.includes('no_torches');
@@ -2619,7 +2657,659 @@ export class GameEngine {
     }
   }
 
+  public getLanRole(): LanRole {
+    return this.lanRole;
+  }
+
+  public getLanLocalPlayerId(): number {
+    return this.lanLocalPlayerId;
+  }
+
+  public stopLanSession() {
+    this.lanRole = 'none';
+    this.lanLocalPlayerId = 1;
+    this.lanRemoteInputs.clear();
+    this.lanLastEmberCount.clear();
+    this.lanLastDropCount.clear();
+    this.lanDisconnectedPlayers.clear();
+    this.lanPendingSounds = [];
+    this.lanSnapshotSeq = 0;
+    this.lanClientLastObstacleRev = 0;
+    this.lanClientTargetPlayers.clear();
+    this.lanClientTargetZombies.clear();
+    this.lanClientDarknessSecondsLeft = null;
+    this.lanClientClockText = null;
+    this.lanClientIsEndlessClock = false;
+    this.lanLocalInputSeq = 0;
+    this.lanLocalEmberSeq = 0;
+    this.lanLocalDropSeq = 0;
+    this.lanLocalSelectSlot = null;
+    soundEngine.setEventTap(null);
+  }
+
+  public startLanHostMatch(room: LanRoomState) {
+    this.stopLanSession();
+    this.lanRole = 'host';
+    this.lanLocalPlayerId = 1;
+    soundEngine.setEventTap((method, args) => {
+      if (this.lanRole === 'host' && this.lanPendingSounds.length < 32) {
+        this.lanPendingSounds.push({ method, args });
+      }
+    });
+
+    const setup = buildLanRoomToMatchSetup(room);
+    if (room.map.source === 'campaign') {
+      this.startMatchFromSetup(setup);
+    } else {
+      this.loadPresetLayout({
+        id: room.map.source === 'preset' ? room.map.presetId : 'lan_editor',
+        name: room.map.title,
+        createdAt: 0,
+        updatedAt: 0,
+        layout: room.map.layout,
+      });
+      this.startCustomMatch(
+        setup,
+        room.map.source === 'preset' ? room.map.presetId : null,
+        room.map.title
+      );
+    }
+
+    this.lanRole = 'host';
+    this.lanLocalPlayerId = 1;
+    this.lanClientLastObstacleRev = 0;
+
+    for (const slot of room.slots) {
+      if (slot.occupied && !slot.isHost && !slot.connected) {
+        this.setLanPlayerDisconnected(slot.playerId, true);
+      }
+    }
+    this.pushHud(true);
+  }
+
+  public startLanClientMatch(room: LanRoomState, assignedPlayerId: number) {
+    this.stopLanSession();
+    this.lanRole = 'client';
+    this.lanLocalPlayerId = assignedPlayerId;
+    soundEngine.unlock();
+
+    const setup = buildLanRoomToMatchSetup(room);
+    this.setMatchSetup(setup);
+    this.seedText = room.seedText || generateRandomSeed();
+    this.mapSeed = hashSeedString(this.seedText);
+
+    if (room.map.source === 'preset' || room.map.source === 'editor') {
+      this.loadPresetLayout({
+        id: room.map.source === 'preset' ? room.map.presetId : 'lan_editor',
+        name: room.map.title,
+        createdAt: 0,
+        updatedAt: 0,
+        layout: room.map.layout,
+      });
+      this.activeMatchMode = 'custom';
+      this.activeSandboxRules = normalizeSandboxRules(
+        {
+          ...this.editorSandboxRules,
+          scenario: this.editorScenario,
+          lightSourceKind: this.editorLightSourceKind,
+        },
+        this.editorScenario
+      );
+    } else if (room.map.scenario === 'graveyard') {
+      this.buildGraveyardTitleScene(this.seedText);
+      this.activeMatchMode = 'graveyard';
+    } else if (room.map.scenario === 'city') {
+      this.buildCityTitleScene(this.seedText);
+      this.activeMatchMode = 'city';
+    } else {
+      this.editorScenario = 'forest';
+      this.editorLightSourceKind = 'campfire';
+      this.generateProceduralEditorMap(this.seedText, false);
+      this.activeMatchMode = 'coop';
+    }
+
+    const occupiedSlots = room.slots.filter((s) => s.occupied);
+    this.activePlayerCount = Math.max(2, Math.min(4, occupiedSlots.length)) as 2 | 3 | 4;
+    this.activeFriendlyFire = room.friendlyFire;
+    this.activeArenaName = room.map.title;
+    this.roundDurationSeconds = Math.max(60, room.durationMinutes * 60);
+    this.roundElapsed = 0;
+    this.dawnFactor = 0;
+    this.fireFuel = MAX_FIRE_FUEL;
+    this.visualFireFuel = MAX_FIRE_FUEL;
+    this.blueFlameTimer = 0;
+    this.completedHordes = 0;
+    this.kills = 0;
+    this.itemsCollected = 0;
+    this.gameOverReason = null;
+    this.showGameOverOverlay = false;
+    this.lastMatchSummary = null;
+    this.zombies = [];
+    this.bullets = [];
+    this.acidSpits = [];
+    this.items = [];
+    this.groundWeapons = [];
+    this.groundFireHazards = [];
+    this.thrownDynamites = [];
+    this.redImpalas = [];
+    this.descendingStars = [];
+    this.lightPulses = [];
+    this.floatingTexts = [];
+    this.particles = [];
+    this.boneDebris = [];
+
+    const fallbackSpawns = getCardinalSpawnsAround(this.editorCampfire.x, this.editorCampfire.y);
+    this.players = occupiedSlots.map((slot, idx) => {
+      const sp = this.editorPlayerSpawns[idx] ?? fallbackSpawns[idx] ?? fallbackSpawns[0];
+      return this.createPlayerInstance(slot.playerId, slot.colorId, sp.x, sp.y);
+    });
+
+    this.lanClientLastObstacleRev = this.lanObstacleRev;
+    this.status = 'PLAYING';
+    this.clearInputs();
+    this.pushHud(true);
+  }
+
+  public applyLanClientInput(playerId: number, frame: LanClientInputFrame) {
+    if (this.lanRole !== 'host') return;
+    this.lanRemoteInputs.set(playerId, frame);
+    if (this.status !== 'PLAYING') return;
+    const p = this.players.find((pl) => pl.id === playerId);
+    if (!p) return;
+
+    if (typeof frame.useEmberCount === 'number') {
+      const prevEmber = this.lanLastEmberCount.get(playerId) ?? 0;
+      this.lanLastEmberCount.set(playerId, frame.useEmberCount);
+      if (frame.useEmberCount > prevEmber && p.alive && p.pocketEmbers > 0 && p.stunTimer <= 0) {
+        this.activatePocketEmber(p);
+      }
+    }
+
+    if (typeof frame.dropCount === 'number') {
+      const prevDrop = this.lanLastDropCount.get(playerId) ?? 0;
+      this.lanLastDropCount.set(playerId, frame.dropCount);
+      if (frame.dropCount > prevDrop && p.alive && p.stunTimer <= 0) {
+        this.dropOrPassItem(p);
+      }
+    }
+
+    if (
+      typeof frame.selectSlot === 'number' &&
+      frame.selectSlot >= 0 &&
+      frame.selectSlot <= 3 &&
+      p.activeWeaponSlot !== frame.selectSlot
+    ) {
+      this.selectPlayerWeaponSlot(playerId, frame.selectSlot);
+    }
+  }
+
+  public setLanPlayerDisconnected(playerId: number, disconnected: boolean) {
+    if (this.lanRole !== 'host') return;
+    const p = this.players.find((pl) => pl.id === playerId);
+    if (disconnected) {
+      this.lanDisconnectedPlayers.add(playerId);
+      this.lanRemoteInputs.delete(playerId);
+      if (p && this.status === 'PLAYING' && !p.eliminated) {
+        if (p.carryingPlayerId !== null) {
+          const carried = this.players.find((pl) => pl.id === p.carryingPlayerId);
+          if (carried) {
+            carried.carriedByPlayerId = null;
+            carried.x = p.x;
+            carried.y = p.y + 16;
+          }
+          p.carryingPlayerId = null;
+        }
+        if (p.alive) {
+          // Always drop into downed (including City) so Wi-Fi reconnect preserves the slot
+          p.alive = false;
+          p.downed = true;
+          p.hp = 0;
+          p.feedFrames = 0;
+          p.rekindleProgress = 0;
+          p.sacrificeProgress = 0;
+          p.torchActive = false;
+          const anyAlive = this.players.some((pl) => pl.alive);
+          if (!anyAlive) {
+            this.triggerGameOver('fallen');
+            return;
+          }
+          const theme = PLAYER_COLORS[p.colorId];
+          this.spawnFloatingText(
+            p.x,
+            p.y - 34,
+            `P${p.id} CAIU DA REDE`,
+            theme?.uiHex ?? '#ffb74d'
+          );
+        }
+      }
+      this.pushHud(true);
+    } else {
+      this.lanDisconnectedPlayers.delete(playerId);
+      if (p && (this.status === 'PLAYING' || this.status === 'PAUSED')) {
+        const theme = PLAYER_COLORS[p.colorId];
+        this.spawnFloatingText(
+          p.x,
+          p.y - 34,
+          `P${p.id} RECONECTOU!`,
+          theme?.uiHex ?? '#78e08f'
+        );
+      }
+      this.pushHud(true);
+    }
+  }
+
+  public exportLanSnapshot(forceObstacles = false): LanWorldSnapshot {
+    this.lanSnapshotSeq += 1;
+    const activeScenario: EditorScenario = this.activeMatchMode === 'graveyard'
+      ? 'graveyard'
+      : this.activeMatchMode === 'city'
+        ? 'city'
+        : this.activeMatchMode === 'custom'
+          ? this.activeSandboxRules.scenario
+          : 'forest';
+    const activeLightSourceKind: LightSourceKind =
+      this.activeMatchMode === 'graveyard'
+        ? 'lamp_post'
+        : this.activeMatchMode === 'custom'
+          ? this.activeSandboxRules.lightSourceKind
+          : 'campfire';
+    const hasFleeingSnowman = this.obstacles.some(
+      (o) => o.kind === 'snowman' && (o.fleeTimer ?? 0) > 0
+    );
+    const shouldIncludeObstacles =
+      forceObstacles ||
+      this.lanClientLastObstacleRev !== this.lanObstacleRev ||
+      hasFleeingSnowman;
+    if (shouldIncludeObstacles) {
+      this.lanClientLastObstacleRev = this.lanObstacleRev;
+    }
+
+    const compactZombies: LanSnapshotZombie[] = this.zombies.map((z) => ({
+      id: z.id,
+      kind: z.kind,
+      x: Math.round(z.x * 10) / 10,
+      y: Math.round(z.y * 10) / 10,
+      vx: Math.round(z.vx),
+      vy: Math.round(z.vy),
+      hp: z.hp,
+      maxHp: z.maxHp,
+      facingAngle: z.facingAngle,
+      walkPhase: Math.round(z.walkPhase * 100) / 100,
+      hitFlash: z.hitFlash,
+      burnTimer: Math.round(z.burnTimer * 10) / 10,
+      emergeTimer: Math.round(z.emergeTimer * 100) / 100,
+      isRed: z.isRed,
+      isGreenGlowing: z.isGreenGlowing,
+      specialTimer: z.specialTimer,
+      stolenFuel: z.stolenFuel,
+      pinnedTimer: z.pinnedTimer,
+    }));
+
+    const compactBullets: LanSnapshotBullet[] = this.bullets.map((b) => ({
+      ownerPlayerId: b.ownerPlayerId,
+      x: Math.round(b.x * 10) / 10,
+      y: Math.round(b.y * 10) / 10,
+      prevX: Math.round(b.prevX * 10) / 10,
+      prevY: Math.round(b.prevY * 10) / 10,
+      vx: Math.round(b.vx),
+      vy: Math.round(b.vy),
+      weaponId: b.weaponId,
+      isExplosive: b.isExplosive,
+      isFlare: b.isFlare,
+      isNail: b.isNail,
+      isBolt: b.isBolt,
+      isPellet: b.isPellet,
+    }));
+
+    const sounds =
+      this.lanPendingSounds.length > 0 ? this.lanPendingSounds.splice(0, this.lanPendingSounds.length) : undefined;
+
+    return {
+      seq: this.lanSnapshotSeq,
+      status: this.status,
+      activeMatchMode: this.activeMatchMode,
+      activeScenario,
+      activeLightSourceKind,
+      activeArenaName: this.activeArenaName,
+      activeSeed: this.seedText,
+      roundElapsed: Math.round(this.roundElapsed * 10) / 10,
+      roundDurationSeconds: this.roundDurationSeconds,
+      dawnFactor: Math.round(this.dawnFactor * 1000) / 1000,
+      fireFuel: Math.round(this.fireFuel * 10) / 10,
+      blueFlameTimer: Math.round(this.blueFlameTimer * 10) / 10,
+      darknessSecondsLeft:
+        this.fireFuel <= 0 &&
+        !(this.activeMatchMode === 'custom' && this.activeSandboxRules.noDarknessDefeat)
+          ? Math.max(0, Math.ceil(DARKNESS_DEFEAT_LIMIT - this.darknessDefeatTimer))
+          : null,
+      completedHordes: this.completedHordes,
+      waveBreakActive:
+        this.waveBreakTimer > 0 ||
+        ((this.activeMatchMode === 'graveyard' || this.activeMatchMode === 'custom') &&
+          this.hordeGapTimer > 0 &&
+          this.completedHordes > 0),
+      friendlyFire: this.isFriendlyFireActive(),
+      kills: this.kills,
+      itemsCollected: this.itemsCollected,
+      gameOverReason: this.gameOverReason,
+      showGameOverOverlay: this.showGameOverOverlay,
+      clockText: this.formatClockText(),
+      isEndlessClock: this.isEndlessMatch(),
+      graveyardStarsEarned: this.graveyardStarsEarned,
+      graveyardStarsVisible: this.graveyardStarsVisible,
+      graveyardStarRattleActive: this.graveyardStarRattleTimer > 0,
+      graveyardStarsDismissProgress: this.graveyardStarsDismissProgress,
+      graveyardRedLineActive: this.graveyardStarsEarned >= 7,
+      snowstormIntensity: Math.round(this.snowstormIntensity * 100) / 100,
+      woodpiles: this.matchWoodpiles.map((w) => ({
+        x: w.x,
+        y: w.y,
+        fuel: Math.round(w.fuel),
+      })),
+      cityStatues: this.cityStatues.map((st) => ({ ...st })),
+      players: this.players.map((p) => ({
+        ...p,
+        slots: [...p.slots] as [WeaponId, WeaponId, WeaponId, WeaponId],
+      })),
+      zombies: compactZombies,
+      bullets: compactBullets,
+      acidSpits: this.acidSpits.map((s) => ({ ...s })),
+      items: this.items.map((it) => ({ ...it })),
+      groundWeapons: this.groundWeapons.map((gw) => ({ ...gw })),
+      groundFireHazards: this.groundFireHazards.map((hz) => ({ ...hz })),
+      thrownDynamites: this.thrownDynamites.map((d) => ({ ...d })),
+      redImpalas: this.redImpalas.map((car) => ({
+        ...car,
+        hitZombieIds: [...car.hitZombieIds],
+        hitPlayerIds: [...car.hitPlayerIds],
+      })),
+      descendingStars: this.descendingStars.map((ds) => ({ ...ds })),
+      lightPulses: this.lightPulses.map((lp) => ({ ...lp })),
+      floatingTexts: this.floatingTexts.map((ft) => ({ ...ft })),
+      obstacleRev: this.lanObstacleRev,
+      obstacles: shouldIncludeObstacles ? this.obstacles.map((o) => ({ ...o })) : undefined,
+      lastMatchSummary: this.lastMatchSummary,
+      sounds,
+      disconnectedPlayerIds:
+        this.lanDisconnectedPlayers.size > 0
+          ? Array.from(this.lanDisconnectedPlayers)
+          : undefined,
+    };
+  }
+
+  public applyLanWorldSnapshot(snap: LanWorldSnapshot) {
+    if (this.lanRole !== 'client') return;
+    if (snap.seq <= this.lanSnapshotSeq && !snap.obstacles) return;
+    this.lanSnapshotSeq = snap.seq;
+
+    this.status = snap.status;
+    this.activeMatchMode = snap.activeMatchMode;
+    this.editorScenario = snap.activeScenario;
+    this.editorLightSourceKind = snap.activeLightSourceKind;
+    this.activeArenaName = snap.activeArenaName;
+    this.seedText = snap.activeSeed;
+    this.roundElapsed = snap.roundElapsed;
+    this.roundDurationSeconds = snap.roundDurationSeconds;
+    this.dawnFactor = snap.dawnFactor;
+    this.fireFuel = snap.fireFuel;
+    this.blueFlameTimer = snap.blueFlameTimer;
+    this.lanClientDarknessSecondsLeft = snap.darknessSecondsLeft;
+    this.lanClientClockText = snap.clockText;
+    this.lanClientIsEndlessClock = snap.isEndlessClock;
+    this.completedHordes = snap.completedHordes;
+    this.waveBreakTimer = snap.waveBreakActive ? 1 : 0;
+    this.activeFriendlyFire = snap.friendlyFire;
+    this.kills = snap.kills;
+    this.itemsCollected = snap.itemsCollected;
+    this.gameOverReason = snap.gameOverReason;
+    this.showGameOverOverlay = snap.showGameOverOverlay;
+    this.graveyardStarsEarned = snap.graveyardStarsEarned;
+    this.graveyardStarsVisible = snap.graveyardStarsVisible;
+    this.graveyardStarRattleTimer = snap.graveyardStarRattleActive ? 0.5 : 0;
+    this.graveyardStarsDismissProgress = snap.graveyardStarsDismissProgress;
+    this.snowstormIntensity = snap.snowstormIntensity;
+    this.lastMatchSummary = snap.lastMatchSummary;
+    this.matchWoodpiles = snap.woodpiles.map((w) => ({ ...w }));
+    this.cityStatues = snap.cityStatues.map((st) => ({ ...st }));
+    this.acidSpits = snap.acidSpits.map((s) => ({ ...s }));
+    this.items = snap.items.map((it) => ({ ...it }));
+    this.groundWeapons = snap.groundWeapons.map((gw) => ({ ...gw }));
+    this.groundFireHazards = snap.groundFireHazards.map((hz) => ({ ...hz }));
+    this.thrownDynamites = snap.thrownDynamites.map((d) => ({ ...d }));
+    this.redImpalas = snap.redImpalas.map((car) => ({ ...car }));
+    this.descendingStars = snap.descendingStars.map((ds) => ({ ...ds }));
+    this.lightPulses = snap.lightPulses.map((lp) => ({ ...lp }));
+    this.floatingTexts = snap.floatingTexts.map((ft) => ({ ...ft }));
+    this.lanDisconnectedPlayers = new Set(snap.disconnectedPlayerIds ?? []);
+
+    this.bullets = snap.bullets.map((b) => ({
+      ownerPlayerId: b.ownerPlayerId,
+      x: b.x,
+      y: b.y,
+      prevX: b.prevX,
+      prevY: b.prevY,
+      vx: b.vx,
+      vy: b.vy,
+      damage: 0,
+      life: 1,
+      pierce: 0,
+      hitZombieIds: [],
+      maxDist: SHOOT_MAX_RANGE,
+      traveled: 0,
+      weaponId: b.weaponId,
+      isExplosive: b.isExplosive,
+      isFlare: b.isFlare,
+      isNail: b.isNail,
+      isBolt: b.isBolt,
+      isPellet: b.isPellet,
+    }));
+
+    // Smoothly interpolate players while updating HUD/action state immediately
+    const samePlayerLayout =
+      this.players.length === snap.players.length &&
+      this.players.every((p, idx) => p.id === snap.players[idx]?.id);
+    if (!samePlayerLayout) {
+      this.players = snap.players.map((p) => ({
+        ...p,
+        slots: [...p.slots] as [WeaponId, WeaponId, WeaponId, WeaponId],
+      }));
+      this.activePlayerCount = Math.max(1, Math.min(4, this.players.length)) as 1 | 2 | 3 | 4;
+      this.lanClientTargetPlayers.clear();
+      for (const p of this.players) {
+        this.lanClientTargetPlayers.set(p.id, { x: p.x, y: p.y, aimAngle: p.aimAngle });
+      }
+    } else {
+      for (let i = 0; i < snap.players.length; i++) {
+        const sp = snap.players[i];
+        const cur = this.players[i];
+        const prevX = cur.x;
+        const prevY = cur.y;
+        const prevAim = cur.aimAngle;
+        const dist = Math.hypot(sp.x - prevX, sp.y - prevY);
+        Object.assign(cur, sp, {
+          slots: [...sp.slots] as [WeaponId, WeaponId, WeaponId, WeaponId],
+        });
+        if (dist > 4 && dist < 56) {
+          cur.x = prevX;
+          cur.y = prevY;
+          cur.aimAngle = prevAim;
+        }
+        this.lanClientTargetPlayers.set(sp.id, { x: sp.x, y: sp.y, aimAngle: sp.aimAngle });
+      }
+    }
+
+    // Smoothly interpolate zombies
+    const prevZombiesById = new Map<number, Zombie>();
+    for (const z of this.zombies) {
+      prevZombiesById.set(z.id, z);
+    }
+    const nextTargets = new Map<number, { x: number; y: number; facingAngle?: number }>();
+    this.zombies = snap.zombies.map((sz) => {
+      const existing = prevZombiesById.get(sz.id);
+      const dist = existing ? Math.hypot(sz.x - existing.x, sz.y - existing.y) : 999;
+      nextTargets.set(sz.id, { x: sz.x, y: sz.y, facingAngle: sz.facingAngle });
+      return {
+        id: sz.id,
+        kind: sz.kind,
+        x: existing && dist < 56 ? existing.x : sz.x,
+        y: existing && dist < 56 ? existing.y : sz.y,
+        vx: sz.vx,
+        vy: sz.vy,
+        hp: sz.hp,
+        maxHp: sz.maxHp,
+        speed: 60,
+        facingAngle: existing && dist < 56 ? existing.facingAngle : sz.facingAngle,
+        walkPhase: existing ? existing.walkPhase : sz.walkPhase,
+        hitFlash: sz.hitFlash,
+        knockX: 0,
+        knockY: 0,
+        variant: existing ? existing.variant : (sz.id % 4),
+        burnTimer: sz.burnTimer,
+        burnTickTimer: 0,
+        burnDamage: 1,
+        repelTimer: 0,
+        repelOriginX: 0,
+        repelOriginY: 0,
+        stolenFuel: sz.stolenFuel,
+        emergeTimer: sz.emergeTimer,
+        lastHitByPlayerId: null,
+        isRed: sz.isRed,
+        isGreenGlowing: sz.isGreenGlowing,
+        specialTimer: sz.specialTimer,
+        pinnedTimer: sz.pinnedTimer,
+      };
+    });
+    this.lanClientTargetZombies = nextTargets;
+
+    if (snap.obstacles) {
+      this.obstacles = snap.obstacles.map((o) => ({ ...o }));
+      if (snap.obstacleRev !== this.lanClientLastObstacleRev) {
+        this.lanClientLastObstacleRev = snap.obstacleRev;
+        this.groundCanvas =
+          snap.activeScenario === 'graveyard'
+            ? buildGraveyardGroundCanvas(
+                this.width,
+                this.height,
+                this.obstacles,
+                this.editorCampfire.x,
+                this.editorCampfire.y
+              )
+            : snap.activeScenario === 'city'
+              ? buildCityGroundCanvas(
+                  this.width,
+                  this.height,
+                  this.obstacles,
+                  this.citySnowPatches,
+                  this.cityStatues,
+                  this.mapSeed || 303,
+                  this.cityBones
+                )
+              : buildGroundCanvas(
+                  this.width,
+                  this.height,
+                  this.obstacles,
+                  this.mapSeed,
+                  this.editorCampfire.x,
+                  this.editorCampfire.y
+                );
+      }
+    }
+
+    if (snap.sounds) {
+      for (const s of snap.sounds) {
+        soundEngine.playRemoteEvent(s.method, s.args);
+      }
+    }
+
+    this.pushHud(true);
+  }
+
+  public sampleLocalLanClientInput(): LanClientInputFrame {
+    this.lanLocalInputSeq += 1;
+    const keysCfg = this.settings.playerKeys[0];
+    const inputType = this.settings.playerInputTypes[0] ?? 'auto';
+    const allowKeyboard = inputType !== 'gamepad';
+    const gpState = inputType !== 'keyboard' ? this.activeGamepadStates[0] : null;
+    const gpBind = this.settings.gamepadBindings[0];
+
+    let ix = this.virtualMoveX;
+    let iy = this.virtualMoveY;
+    if (allowKeyboard && keysCfg) {
+      const useArrowsSolo = this.settings.soloMovementProfile === 'arrows';
+      const upKey = useArrowsSolo ? 'ArrowUp' : keysCfg.up;
+      const downKey = useArrowsSolo ? 'ArrowDown' : keysCfg.down;
+      const leftKey = useArrowsSolo ? 'ArrowLeft' : keysCfg.left;
+      const rightKey = useArrowsSolo ? 'ArrowRight' : keysCfg.right;
+      if (this.keys.has(upKey)) iy -= 1;
+      if (this.keys.has(downKey)) iy += 1;
+      if (this.keys.has(leftKey)) ix -= 1;
+      if (this.keys.has(rightKey)) ix += 1;
+      if (this.settings.soloMovementProfile !== 'arrows') {
+        const boundSet = new Set(Object.values(keysCfg));
+        if (!boundSet.has('ArrowUp') && this.keys.has('ArrowUp')) iy -= 1;
+        if (!boundSet.has('ArrowDown') && this.keys.has('ArrowDown')) iy += 1;
+        if (!boundSet.has('ArrowLeft') && this.keys.has('ArrowLeft')) ix -= 1;
+        if (!boundSet.has('ArrowRight') && this.keys.has('ArrowRight')) ix += 1;
+      }
+    }
+    if (gpState) {
+      ix += gpState.moveX;
+      iy += gpState.moveY;
+    }
+    const mag = Math.hypot(ix, iy);
+    if (mag > 1) {
+      ix /= mag;
+      iy /= mag;
+    }
+
+    const localPlayer =
+      this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
+    let hasExplicitAim = false;
+    let aimAngle = localPlayer?.aimAngle ?? -Math.PI / 2;
+
+    const useMouseAim =
+      this.settings.aimMode === 'mouse' && !this.isTouchMode && allowKeyboard;
+    if (gpState && Math.hypot(gpState.aimX, gpState.aimY) > 0.15) {
+      hasExplicitAim = true;
+      aimAngle = Math.atan2(gpState.aimY, gpState.aimX);
+    } else if (useMouseAim && localPlayer) {
+      hasExplicitAim = true;
+      aimAngle = Math.atan2(this.mouseY - (localPlayer.y - 14), this.mouseX - localPlayer.x);
+    }
+
+    const gpActionDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.action]);
+    const actionDown =
+      gpActionDown ||
+      (allowKeyboard && useMouseAim
+        ? this.rightMouseDown || Boolean(keysCfg && this.keys.has(keysCfg.action))
+        : Boolean(allowKeyboard && keysCfg && this.keys.has(keysCfg.action)) ||
+          this.virtualActionDown);
+
+    const gpShootDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.shoot]);
+    const shooting =
+      gpShootDown ||
+      Boolean(allowKeyboard && keysCfg && this.keys.has(keysCfg.shoot)) ||
+      Boolean(allowKeyboard && this.mouseDown);
+
+    const selectSlot = this.lanLocalSelectSlot;
+    this.lanLocalSelectSlot = null;
+
+    return {
+      seq: this.lanLocalInputSeq,
+      moveX: Math.round(ix * 1000) / 1000,
+      moveY: Math.round(iy * 1000) / 1000,
+      aimAngle: Math.round(aimAngle * 1000) / 1000,
+      hasExplicitAim,
+      shooting,
+      actionDown,
+      useEmberCount: this.lanLocalEmberSeq,
+      dropCount: this.lanLocalDropSeq,
+      selectSlot,
+    };
+  }
+
   public returnToTitle() {
+    this.stopLanSession();
     if (this.activeMatchMode === 'custom') {
       this.status = 'EDITOR';
       this.clearInputs();
@@ -2751,6 +3441,14 @@ export class GameEngine {
   }
 
   public triggerMobileEmber() {
+    if (this.lanRole === 'client') {
+      const localPlayer =
+        this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
+      if (localPlayer && localPlayer.alive && localPlayer.pocketEmbers > 0 && this.status === 'PLAYING') {
+        this.lanLocalEmberSeq += 1;
+      }
+      return;
+    }
     const p1 = this.players[0];
     if (p1 && p1.alive && p1.pocketEmbers > 0 && this.status === 'PLAYING') {
       this.activatePocketEmber(p1);
@@ -2758,35 +3456,59 @@ export class GameEngine {
   }
 
   public triggerMobileDrop() {
+    if (this.lanRole === 'client') {
+      const localPlayer =
+        this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
+      if (localPlayer && localPlayer.alive && localPlayer.stunTimer <= 0 && this.status === 'PLAYING') {
+        this.lanLocalDropSeq += 1;
+      }
+      return;
+    }
     const p1 = this.players[0];
     if (p1 && p1.alive && p1.stunTimer <= 0 && this.status === 'PLAYING') {
       this.dropOrPassItem(p1);
     }
   }
 
-
-
   public setKey(code: string, down: boolean) {
     if (down) {
       if (code === 'Escape') {
-        if (this.status === 'PLAYING' || this.status === 'PAUSED') {
+        if (this.lanRole !== 'client' && (this.status === 'PLAYING' || this.status === 'PAUSED')) {
           this.togglePause();
         }
         return;
       }
 
       if (!this.keys.has(code) && this.status === 'PLAYING') {
-        for (let i = 0; i < this.players.length; i++) {
-          const p = this.players[i];
-          const keysCfg = this.settings.playerKeys[i];
-          if (!p.alive || p.stunTimer > 0 || !keysCfg) continue;
-
-          if (keysCfg.useEmber === code && p.pocketEmbers > 0) {
-            this.activatePocketEmber(p);
+        if (this.lanRole === 'client') {
+          const keysCfg = this.settings.playerKeys[0];
+          const localPlayer =
+            this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
+          if (localPlayer && localPlayer.alive && localPlayer.stunTimer <= 0 && keysCfg) {
+            if (keysCfg.useEmber === code && localPlayer.pocketEmbers > 0) {
+              this.lanLocalEmberSeq += 1;
+            }
+            if (keysCfg.dropItem === code) {
+              this.lanLocalDropSeq += 1;
+            }
           }
+          if (code === 'Digit1' || code === '1') this.lanLocalSelectSlot = 0;
+          else if (code === 'Digit2' || code === '2') this.lanLocalSelectSlot = 1;
+          else if (code === 'Digit3' || code === '3') this.lanLocalSelectSlot = 2;
+          else if (code === 'Digit4' || code === '4') this.lanLocalSelectSlot = 3;
+        } else {
+          for (let i = 0; i < this.players.length; i++) {
+            const p = this.players[i];
+            const keysCfg = this.settings.playerKeys[i];
+            if (!p.alive || p.stunTimer > 0 || !keysCfg) continue;
 
-          if (keysCfg.dropItem === code) {
-            this.dropOrPassItem(p);
+            if (keysCfg.useEmber === code && p.pocketEmbers > 0) {
+              this.activatePocketEmber(p);
+            }
+
+            if (keysCfg.dropItem === code) {
+              this.dropOrPassItem(p);
+            }
           }
         }
       }
@@ -2834,7 +3556,14 @@ export class GameEngine {
     const isCoop = this.isCoopSession();
     const deadzone = this.settings.gamepadDeadzone ?? 0.2;
     const profile = this.settings.gamepadProfile ?? 'auto';
-    const activeSlotCount = this.status === 'PLAYING' ? Math.max(1, this.players.length) : 4;
+    const activeSlotCount =
+      this.lanRole === 'client'
+        ? 1
+        : this.lanRole === 'host'
+          ? 1
+          : this.status === 'PLAYING'
+            ? Math.max(1, this.players.length)
+            : 4;
 
     // Resolve physical gamepad index per player slot:
     // 1. Honor explicit connected ports for non-keyboard slots without duplicating a pad.
@@ -2890,6 +3619,23 @@ export class GameEngine {
       if (gpBind) {
         const justPressed = (btnIdx: number) =>
           Boolean(state.buttons[btnIdx]) && !Boolean(prevBtns[btnIdx]);
+
+        if (this.lanRole === 'client' && i === 0) {
+          if (this.status === 'PLAYING') {
+            const localPlayer =
+              this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
+            if (localPlayer && localPlayer.alive && localPlayer.stunTimer <= 0) {
+              if (justPressed(gpBind.useEmber) && localPlayer.pocketEmbers > 0) {
+                this.lanLocalEmberSeq += 1;
+              }
+              if (justPressed(gpBind.dropItem)) {
+                this.lanLocalDropSeq += 1;
+              }
+            }
+          }
+          this.prevGamepadButtons.set(i, [...state.buttons]);
+          continue;
+        }
 
         if (this.status === 'PLAYING' && justPressed(gpBind.pause)) {
           this.prevGamepadButtons.set(i, [...state.buttons]);
@@ -3013,10 +3759,12 @@ export class GameEngine {
       fireStageLabel: stage.label,
       blueFlameSeconds: Math.ceil(this.blueFlameTimer),
       darknessSecondsLeft:
-        this.fireFuel <= 0 &&
-        !(this.activeMatchMode === 'custom' && this.activeSandboxRules.noDarknessDefeat)
-          ? Math.max(0, Math.ceil(DARKNESS_DEFEAT_LIMIT - this.darknessDefeatTimer))
-          : null,
+        this.lanRole === 'client'
+          ? this.lanClientDarknessSecondsLeft
+          : this.fireFuel <= 0 &&
+              !(this.activeMatchMode === 'custom' && this.activeSandboxRules.noDarknessDefeat)
+            ? Math.max(0, Math.ceil(DARKNESS_DEFEAT_LIMIT - this.darknessDefeatTimer))
+            : null,
       cityStatues:
         activeScenario === 'city'
           ? this.cityStatues.map((st) => ({
@@ -3036,8 +3784,11 @@ export class GameEngine {
           : this.matchWoodpiles.length) * WOODPILE_MAX,
       gameOverReason: this.gameOverReason,
       showGameOverOverlay: this.showGameOverOverlay,
-      clockText: this.formatClockText(),
-      isEndlessClock,
+      clockText:
+        this.lanRole === 'client' && this.lanClientClockText
+          ? this.lanClientClockText
+          : this.formatClockText(),
+      isEndlessClock: this.lanRole === 'client' ? this.lanClientIsEndlessClock : isEndlessClock,
       activeScenario,
       activeLightSourceKind,
       editorScenario: this.editorScenario,
@@ -3063,11 +3814,75 @@ export class GameEngine {
       graveyardStarRattleActive: this.graveyardStarRattleTimer > 0,
       graveyardStarsDismissProgress: this.graveyardStarsDismissProgress,
       graveyardRedLineActive: this.graveyardStarsEarned >= 7,
+      lanRole: this.lanRole,
+      lanLocalPlayerId: this.lanLocalPlayerId,
+      lanDisconnectedPlayerIds: Array.from(this.lanDisconnectedPlayers),
     });
   }
 
   public update(dt: number) {
     const clampedDt = Math.min(0.05, Math.max(0, dt));
+
+    if (this.lanRole === 'client') {
+      this.time += clampedDt;
+      if (this.screenShake > 0) {
+        this.screenShake = Math.max(0, this.screenShake - clampedDt * 36);
+      }
+      if (this.status === 'PLAYING') {
+        this.pollGamepads();
+      }
+      const lerpAlpha = Math.min(1, clampedDt * 18);
+      for (const p of this.players) {
+        const tgt = this.lanClientTargetPlayers.get(p.id);
+        if (tgt) {
+          const dx = tgt.x - p.x;
+          const dy = tgt.y - p.y;
+          if (Math.hypot(dx, dy) > 64) {
+            p.x = tgt.x;
+            p.y = tgt.y;
+          } else {
+            p.x += dx * lerpAlpha;
+            p.y += dy * lerpAlpha;
+          }
+          p.aimAngle = tgt.aimAngle;
+        }
+        if (p.alive && Math.hypot(p.vx, p.vy) > 12) {
+          p.walkPhase += clampedDt * 12;
+        }
+      }
+      for (const z of this.zombies) {
+        const tgt = this.lanClientTargetZombies.get(z.id);
+        if (tgt) {
+          const dx = tgt.x - z.x;
+          const dy = tgt.y - z.y;
+          if (Math.hypot(dx, dy) > 64) {
+            z.x = tgt.x;
+            z.y = tgt.y;
+          } else {
+            z.x += dx * lerpAlpha;
+            z.y += dy * lerpAlpha;
+          }
+          if (tgt.facingAngle !== undefined) {
+            z.facingAngle = tgt.facingAngle;
+          }
+        }
+        if (z.emergeTimer <= 0 && Math.hypot(z.vx, z.vy) > 8) {
+          z.walkPhase += clampedDt * 8;
+        }
+      }
+      for (const b of this.bullets) {
+        b.prevX = b.x;
+        b.prevY = b.y;
+        b.x += b.vx * clampedDt;
+        b.y += b.vy * clampedDt;
+      }
+      this.visualFireFuel += (this.fireFuel - this.visualFireFuel) * Math.min(1, clampedDt * 10);
+      this.updateParticles(clampedDt);
+      this.updateLightPulses(clampedDt);
+      this.updateFloatingTexts(clampedDt);
+      this.pushHud(false);
+      return;
+    }
 
     if (this.status === 'GAME_OVER') {
       // Slow-motion death effect for 1.3s before sliding up the Game Over overlay
@@ -3640,13 +4455,15 @@ export class GameEngine {
         }
       }
 
+      const isRemoteLanGuest = this.lanRole === 'host' && i > 0;
+      const remoteFrame = isRemoteLanGuest ? this.lanRemoteInputs.get(p.id) : undefined;
       const inputType = this.settings.playerInputTypes[i] ?? 'auto';
-      const allowKeyboard = inputType !== 'gamepad';
-      const gpState = inputType !== 'keyboard' ? this.activeGamepadStates[i] : null;
+      const allowKeyboard = !isRemoteLanGuest && inputType !== 'gamepad';
+      const gpState = !isRemoteLanGuest && inputType !== 'keyboard' ? this.activeGamepadStates[i] : null;
       const gpBind = this.settings.gamepadBindings[i] ?? this.settings.gamepadBindings[0];
 
-      let ix = i === 0 ? this.virtualMoveX : 0;
-      let iy = i === 0 ? this.virtualMoveY : 0;
+      let ix = isRemoteLanGuest ? (remoteFrame?.moveX ?? 0) : i === 0 ? this.virtualMoveX : 0;
+      let iy = isRemoteLanGuest ? (remoteFrame?.moveY ?? 0) : i === 0 ? this.virtualMoveY : 0;
 
       if (allowKeyboard) {
         const useArrowsSolo = !isCoop && i === 0 && this.settings.soloMovementProfile === 'arrows';
@@ -3752,6 +4569,7 @@ export class GameEngine {
       }
 
       const otherPlayersNeedKeyboard =
+        this.lanRole !== 'host' &&
         isCoop &&
         this.players.some(
           (pl, idx) =>
@@ -3765,8 +4583,19 @@ export class GameEngine {
         !this.isTouchMode &&
         i === 0 &&
         allowKeyboard &&
-        (!isCoop || !otherPlayersNeedKeyboard);
-      if (gpState && Math.hypot(gpState.aimX, gpState.aimY) > 0.15) {
+        (!isCoop || !otherPlayersNeedKeyboard || this.lanRole === 'host');
+      if (isRemoteLanGuest) {
+        if (remoteFrame?.hasExplicitAim) {
+          p.aimAngle = remoteFrame.aimAngle;
+        } else {
+          const nearest = this.findNearestZombieInRange(p.x, p.y - 12, SHOOT_MAX_RANGE);
+          if (nearest) {
+            p.aimAngle = Math.atan2(nearest.y - 12 - (p.y - 14), nearest.x - p.x);
+          } else {
+            p.aimAngle = p.lastMoveAngle;
+          }
+        }
+      } else if (gpState && Math.hypot(gpState.aimX, gpState.aimY) > 0.15) {
         p.aimAngle = Math.atan2(gpState.aimY, gpState.aimX);
       } else if (useMouseAim) {
         p.aimAngle = Math.atan2(this.mouseY - (p.y - 14), this.mouseX - p.x);
@@ -3780,11 +4609,12 @@ export class GameEngine {
       }
 
       const gpActionDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.action]);
-      const wantAction =
-        gpActionDown ||
-        (allowKeyboard && useMouseAim && !this.isTouchMode
-          ? this.rightMouseDown || this.keys.has(keysCfg.action)
-          : (allowKeyboard && this.keys.has(keysCfg.action)) || (i === 0 && this.virtualActionDown));
+      const wantAction = isRemoteLanGuest
+        ? Boolean(remoteFrame?.actionDown)
+        : gpActionDown ||
+          (allowKeyboard && useMouseAim && !this.isTouchMode
+            ? this.rightMouseDown || this.keys.has(keysCfg.action)
+            : (allowKeyboard && this.keys.has(keysCfg.action)) || (i === 0 && this.virtualActionDown));
       const wasAction = this.prevActionDown.get(p.id) ?? false;
       const actionJustPressed = wantAction && !wasAction;
       this.prevActionDown.set(p.id, wantAction);
@@ -3912,10 +4742,11 @@ export class GameEngine {
       }
 
       const gpShootDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.shoot]);
-      const wantShoot =
-        gpShootDown ||
-        (allowKeyboard && this.keys.has(keysCfg.shoot)) ||
-        (i === 0 && allowKeyboard && this.mouseDown && (!isCoop || !otherPlayersNeedKeyboard || this.isTouchMode));
+      const wantShoot = isRemoteLanGuest
+        ? Boolean(remoteFrame?.shooting)
+        : gpShootDown ||
+          (allowKeyboard && this.keys.has(keysCfg.shoot)) ||
+          (i === 0 && allowKeyboard && this.mouseDown && (!isCoop || !otherPlayersNeedKeyboard || this.isTouchMode || this.lanRole === 'host'));
       const wasShoot = this.prevShootDown.get(p.id) ?? false;
       const shootJustPressed = wantShoot && !wasShoot;
       this.prevShootDown.set(p.id, wantShoot);
@@ -4420,6 +5251,7 @@ export class GameEngine {
       pine.chopProgress = 0;
       pine.shakeTimer = 0;
       chopper.treesChopped += 1;
+      this.lanObstacleRev += 1;
       this.groundCanvas =
         this.activeMatchMode === 'graveyard' ||
         (this.activeMatchMode === 'custom' && this.activeSandboxRules.scenario === 'graveyard')
@@ -5638,6 +6470,7 @@ export class GameEngine {
     this.spawnHitSparks(obs.x, obs.y - 16, '#e6f3ff');
     if (obs.hp <= 0) {
       this.obstacles.splice(obsIndex, 1);
+      this.lanObstacleRev += 1;
       this.shatterSnowman(obs.x, obs.y);
     } else {
       obs.fleeTimer = 1.0;
@@ -5901,6 +6734,7 @@ export class GameEngine {
         const dy = Math.abs(obs.y - car.y);
         if (dx <= 32 + obs.radius * 0.55 && dy <= 16 + obs.radius * 0.55) {
           this.obstacles.splice(oi, 1);
+          this.lanObstacleRev += 1;
           if (obs.kind === 'snowman') {
             this.shatterSnowman(obs.x, obs.y);
           } else {
@@ -10409,11 +11243,20 @@ export class GameEngine {
       this.status === 'PLAYING' &&
       !this.isTouchMode &&
       this.settings.aimMode === 'mouse' &&
-      this.activePlayerCount === 1
+      (this.activePlayerCount === 1 || this.lanRole !== 'none')
     ) {
-      const p1 = this.players[0];
-      if (p1 && p1.alive && p1.carriedTrunks === 0) {
-        drawCrosshair(ctx, this.mouseX, this.mouseY, p1.reloadTimer, p1.reloadDuration);
+      const targetPlayer =
+        this.lanRole === 'client'
+          ? this.players.find((pl) => pl.id === this.lanLocalPlayerId)
+          : this.players[0];
+      if (targetPlayer && targetPlayer.alive && targetPlayer.carriedTrunks === 0) {
+        drawCrosshair(
+          ctx,
+          this.mouseX,
+          this.mouseY,
+          targetPlayer.reloadTimer,
+          targetPlayer.reloadDuration
+        );
       }
     }
 

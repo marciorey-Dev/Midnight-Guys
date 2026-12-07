@@ -700,4 +700,192 @@ export interface HudSnapshot {
   graveyardStarRattleActive: boolean;
   graveyardStarsDismissProgress: number;
   graveyardRedLineActive: boolean;
+  lanRole?: LanRole;
+  lanLocalPlayerId?: number;
+  lanDisconnectedPlayerIds?: number[];
+}
+
+export type LanRole = 'none' | 'host' | 'client';
+
+export type LanMapSelection =
+  | {
+      source: 'campaign';
+      areaId: 'clearing_1' | 'pines_2' | 'heart_3';
+      stage: number;
+      title: string;
+      scenario: EditorScenario;
+    }
+  | {
+      source: 'preset';
+      presetId: string;
+      title: string;
+      scenario: EditorScenario;
+      layout: ArenaPresetLayout;
+    }
+  | {
+      source: 'editor';
+      title: string;
+      scenario: EditorScenario;
+      layout: ArenaPresetLayout;
+    };
+
+export interface LanLobbySlot {
+  slotIndex: 0 | 1 | 2 | 3;
+  playerId: number;
+  occupied: boolean;
+  connected: boolean;
+  ready: boolean;
+  sessionToken: string;
+  name: string;
+  colorId: PlayerColorId;
+  weapon1: WeaponId;
+  weapon2: WeaponId;
+  isHost: boolean;
+}
+
+export interface LanRoomState {
+  roomId: string;
+  hostName: string;
+  hostIps: string[];
+  wsPort: number;
+  map: LanMapSelection;
+  durationMinutes: number;
+  seedText: string;
+  friendlyFire: boolean;
+  modifiers: MatchModifierId[];
+  inMatch: boolean;
+  slots: LanLobbySlot[];
+}
+
+export interface DiscoveredLanRoom {
+  roomId: string;
+  hostName: string;
+  hostIp: string;
+  wsPort: number;
+  mapTitle: string;
+  scenario: EditorScenario;
+  playerCount: number;
+  maxPlayers: number;
+  inMatch: boolean;
+}
+
+export interface LanClientInputFrame {
+  seq: number;
+  moveX: number;
+  moveY: number;
+  aimAngle: number;
+  hasExplicitAim: boolean;
+  shooting: boolean;
+  actionDown: boolean;
+  useEmberCount?: number;
+  dropCount?: number;
+  selectSlot?: number | null;
+}
+
+export interface LanSoundEvent {
+  method: string;
+  args: unknown[];
+}
+
+export interface LanMatchInitPayload {
+  room: LanRoomState;
+  assignedPlayerId: number;
+}
+
+export interface LanSnapshotZombie {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  hp: number;
+  maxHp?: number;
+  facingAngle?: number;
+  walkPhase: number;
+  hitFlash: number;
+  burnTimer: number;
+  emergeTimer: number;
+  isRed?: boolean;
+  isGreenGlowing?: boolean;
+  specialTimer?: number;
+  stolenFuel: number;
+  pinnedTimer?: number;
+}
+
+export interface LanSnapshotBullet {
+  ownerPlayerId: number;
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  vx: number;
+  vy: number;
+  weaponId?: WeaponId;
+  isExplosive?: boolean;
+  isFlare?: boolean;
+  isNail?: boolean;
+  isBolt?: boolean;
+  isPellet?: boolean;
+}
+
+export interface LanWorldSnapshot {
+  seq: number;
+  status: GameStatus;
+  activeMatchMode: HudSnapshot['activeMatchMode'];
+  activeScenario: EditorScenario;
+  activeLightSourceKind: LightSourceKind;
+  activeArenaName: string | null;
+  activeSeed: string;
+  roundElapsed: number;
+  roundDurationSeconds: number;
+  dawnFactor: number;
+  fireFuel: number;
+  blueFlameTimer: number;
+  darknessSecondsLeft: number | null;
+  completedHordes: number;
+  waveBreakActive: boolean;
+  friendlyFire: boolean;
+  kills: number;
+  itemsCollected: number;
+  gameOverReason: 'fallen' | 'darkness' | null;
+  showGameOverOverlay: boolean;
+  clockText: string;
+  isEndlessClock: boolean;
+  graveyardStarsEarned: number;
+  graveyardStarsVisible: boolean;
+  graveyardStarRattleActive: boolean;
+  graveyardStarsDismissProgress: number;
+  graveyardRedLineActive: boolean;
+  snowstormIntensity: number;
+  woodpiles: Array<{ x: number; y: number; fuel: number }>;
+  cityStatues: CityStatueState[];
+  players: Player[];
+  zombies: LanSnapshotZombie[];
+  bullets: LanSnapshotBullet[];
+  acidSpits: AcidSpit[];
+  items: DropItem[];
+  groundWeapons: GroundWeaponDrop[];
+  groundFireHazards: GroundFireHazard[];
+  thrownDynamites: ThrownDynamite[];
+  redImpalas: RedImpala[];
+  descendingStars: Array<{
+    id: number;
+    starIndex: number;
+    startX: number;
+    startY: number;
+    targetX: number;
+    targetY: number;
+    rattleTimer: number;
+    progress: number;
+    duration: number;
+    statueId?: number;
+  }>;
+  lightPulses: LightPulse[];
+  floatingTexts: FloatingText[];
+  obstacleRev: number;
+  obstacles?: Obstacle[];
+  lastMatchSummary: HudSnapshot['lastMatchSummary'];
+  sounds?: LanSoundEvent[];
+  disconnectedPlayerIds?: number[];
 }

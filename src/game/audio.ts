@@ -11,11 +11,34 @@ class SoundEngine {
   private titleMusicWanted = false;
   private interactionBound = false;
   private boundHandler: (() => void) | null = null;
+  private eventTap: ((method: string, args: unknown[]) => void) | null = null;
+  private suppressTap = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
       // Begin preloading title music immediately at module startup before React mounts
       this.ensureTitleAudio();
+    }
+  }
+
+  public setEventTap(tap: ((method: string, args: unknown[]) => void) | null) {
+    this.eventTap = tap;
+  }
+
+  private emitTap(method: string, args: unknown[] = []) {
+    if (!this.suppressTap && this.eventTap) {
+      this.eventTap(method, args);
+    }
+  }
+
+  public playRemoteEvent(method: string, args: unknown[] = []) {
+    const fn = (this as unknown as Record<string, unknown>)[method];
+    if (typeof fn !== 'function') return;
+    this.suppressTap = true;
+    try {
+      (fn as (...a: unknown[]) => void).apply(this, args);
+    } finally {
+      this.suppressTap = false;
     }
   }
 
@@ -159,6 +182,7 @@ class SoundEngine {
   }
 
   public playShot() {
+    this.emitTap('playShot');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -201,6 +225,7 @@ class SoundEngine {
   }
 
   public playReloadReady() {
+    this.emitTap('playReloadReady');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -219,6 +244,7 @@ class SoundEngine {
   }
 
   public playZombieHit() {
+    this.emitTap('playZombieHit');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -237,6 +263,7 @@ class SoundEngine {
   }
 
   public playPickup(stepIndex: number) {
+    this.emitTap('playPickup', [stepIndex]);
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -257,6 +284,7 @@ class SoundEngine {
   }
 
   public playFireLevelUp() {
+    this.emitTap('playFireLevelUp');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -278,6 +306,7 @@ class SoundEngine {
   }
 
   public playFireDecay() {
+    this.emitTap('playFireDecay');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -296,6 +325,7 @@ class SoundEngine {
   }
 
   public playPlayerHurt() {
+    this.emitTap('playPlayerHurt');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -314,6 +344,7 @@ class SoundEngine {
   }
 
   public playChop() {
+    this.emitTap('playChop');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -332,6 +363,7 @@ class SoundEngine {
   }
 
   public playEmberPulse() {
+    this.emitTap('playEmberPulse');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -351,6 +383,7 @@ class SoundEngine {
   }
 
   public playRevive() {
+    this.emitTap('playRevive');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -372,6 +405,7 @@ class SoundEngine {
   }
 
   public playDawn() {
+    this.emitTap('playDawn');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -393,6 +427,7 @@ class SoundEngine {
   }
 
   public playSpitterSpit() {
+    this.emitTap('playSpitterSpit');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -411,6 +446,7 @@ class SoundEngine {
   }
 
   public playAcidSplash() {
+    this.emitTap('playAcidSplash');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -429,6 +465,7 @@ class SoundEngine {
   }
 
   public playBowShoot() {
+    this.emitTap('playBowShoot');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -449,6 +486,7 @@ class SoundEngine {
   }
 
   public playCrossbowShoot() {
+    this.emitTap('playCrossbowShoot');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -469,6 +507,7 @@ class SoundEngine {
   }
 
   public playBoltPin() {
+    this.emitTap('playBoltPin');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -488,6 +527,7 @@ class SoundEngine {
   }
 
   public playShotgunShoot() {
+    this.emitTap('playShotgunShoot');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -531,6 +571,7 @@ class SoundEngine {
   }
 
   public playSpearThrust() {
+    this.emitTap('playSpearThrust');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -550,6 +591,7 @@ class SoundEngine {
   }
 
   public playPanSwing() {
+    this.emitTap('playPanSwing');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -569,6 +611,7 @@ class SoundEngine {
   }
 
   public playPanClang() {
+    this.emitTap('playPanClang');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -592,6 +635,7 @@ class SoundEngine {
   }
 
   public playSlingshotShoot() {
+    this.emitTap('playSlingshotShoot');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -613,6 +657,7 @@ class SoundEngine {
   }
 
   public playSlingshotRicochet() {
+    this.emitTap('playSlingshotRicochet');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -632,6 +677,7 @@ class SoundEngine {
   }
 
   public playNailgunShot() {
+    this.emitTap('playNailgunShot');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -652,6 +698,7 @@ class SoundEngine {
   }
 
   public playFlaregunShoot() {
+    this.emitTap('playFlaregunShoot');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -691,6 +738,7 @@ class SoundEngine {
   }
 
   public playFlareSizzle() {
+    this.emitTap('playFlareSizzle');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -717,6 +765,7 @@ class SoundEngine {
   }
 
   public playDynamiteThrow() {
+    this.emitTap('playDynamiteThrow');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -736,6 +785,7 @@ class SoundEngine {
   }
 
   public playDynamiteExplode() {
+    this.emitTap('playDynamiteExplode');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -776,6 +826,7 @@ class SoundEngine {
   }
 
   public playChainsawRev(cutting = false) {
+    this.emitTap('playChainsawRev', [cutting]);
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -797,6 +848,7 @@ class SoundEngine {
   }
 
   public playChainsawOverheat() {
+    this.emitTap('playChainsawOverheat');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -835,6 +887,7 @@ class SoundEngine {
   }
 
   public playStatueShatter() {
+    this.emitTap('playStatueShatter');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -875,6 +928,7 @@ class SoundEngine {
   }
 
   public playSnowstormGust() {
+    this.emitTap('playSnowstormGust');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -905,6 +959,7 @@ class SoundEngine {
   }
 
   public playCarHorn() {
+    this.emitTap('playCarHorn');
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);
@@ -939,6 +994,7 @@ class SoundEngine {
   }
 
   public playStarMilestone(isFinalStar = false) {
+    this.emitTap('playStarMilestone', [isFinalStar]);
     const ctx = this.ensureContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);

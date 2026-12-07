@@ -1,3 +1,5 @@
+mod lan;
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::Manager;
 
@@ -13,7 +15,15 @@ fn quit_app(app: tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![quit_app])
+        .manage(lan::LanManager::new())
+        .invoke_handler(tauri::generate_handler![
+            quit_app,
+            lan::get_local_lan_ips,
+            lan::start_lan_host,
+            lan::update_lan_host_meta,
+            lan::stop_lan_host,
+            lan::discover_lan_hosts
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Midnight Guys");
 }

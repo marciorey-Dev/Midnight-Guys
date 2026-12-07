@@ -204,7 +204,7 @@ jobs:
           rm -rf src-tauri/gen/android
           tauri android init --ci
 
-      - name: Configure Android landscape orientation, WebView flags & icons
+      - name: Configure Android landscape orientation, low-RAM flags, WebView & icons
         shell: bash
         run: |
           if [ -f src-tauri/icons/128x128.png ]; then
@@ -222,11 +222,26 @@ jobs:
                   ET.register_namespace(prefix, uri)
               ET.register_namespace("android", ANDROID_NS)
               root = ET.fromstring(raw)
+              existing_perms = {
+                  el.get(f"{{{ANDROID_NS}}}name")
+                  for el in root.findall("uses-permission")
+              }
+              for perm in (
+                  "android.permission.INTERNET",
+                  "android.permission.ACCESS_WIFI_STATE",
+                  "android.permission.ACCESS_NETWORK_STATE",
+                  "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+              ):
+                  if perm not in existing_perms:
+                      perm_el = ET.Element("uses-permission")
+                      perm_el.set(f"{{{ANDROID_NS}}}name", perm)
+                      root.insert(0, perm_el)
               app = root.find("application")
               if app is not None:
                   app.set(f"{{{ANDROID_NS}}}hardwareAccelerated", "true")
-                  if f"{{{ANDROID_NS}}}usesCleartextTraffic" not in app.attrib:
-                      app.set(f"{{{ANDROID_NS}}}usesCleartextTraffic", "true")
+                  app.set(f"{{{ANDROID_NS}}}usesCleartextTraffic", "true")
+                  app.set(f"{{{ANDROID_NS}}}largeHeap", "true")
+                  app.set(f"{{{ANDROID_NS}}}extractNativeLibs", "true")
                   for activity in app.findall("activity"):
                       if f"{{{ANDROID_NS}}}screenOrientation" not in activity.attrib:
                           activity.set(f"{{{ANDROID_NS}}}screenOrientation", "sensorLandscape")
@@ -235,12 +250,25 @@ jobs:
               with open(manifest, "w", encoding="utf-8") as f:
                   f.write(out + "\n")
               print("Updated AndroidManifest.xml successfully")
+
+          gradle_kts = "src-tauri/gen/android/app/build.gradle.kts"
+          if os.path.exists(gradle_kts):
+              with open(gradle_kts, "r", encoding="utf-8") as f:
+                  gtxt = f.read()
+              if "useLegacyPackaging" not in gtxt:
+                  gtxt += "\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
+                  with open(gradle_kts, "w", encoding="utf-8") as f:
+                      f.write(gtxt)
+                  print("Enabled useLegacyPackaging in app/build.gradle.kts")
           PY
 
-      - name: Build Android APK (aarch64 + armv7)
+      - name: Build Android Universal APK (aarch64 + armv7)
         run: tauri android build --apk --target aarch64 --target armv7
 
-      - name: Align, sign, and prepare Android .apk artifact
+      - name: Build Android Split APKs (arm64-v8a & armeabi-v7a)
+        run: tauri android build --apk --split-per-abi --target aarch64 --target armv7
+
+      - name: Align, sign, and prepare Android .apk artifacts
         shell: bash
         env:
           APP_VERSION: ${{ needs.meta.outputs.version }}
@@ -250,22 +278,18 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           mkdir -p release/android
-          UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*universal*release*.apk" | head -n 1)
-          if [ -z "$UNSIGNED_APK" ]; then
-            UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f \( -name "*arm64*release*.apk" -o -name "*aarch64*release*.apk" \) | head -n 1)
-          fi
-          if [ -z "$UNSIGNED_APK" ]; then
-            UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*release*.apk" | head -n 1)
-          fi
-          if [ -z "$UNSIGNED_APK" ]; then
-            UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
-          fi
-          if [ -z "$UNSIGNED_APK" ]; then
-            echo "APK not found in src-tauri/gen/android/app/build/outputs/apk"
+          echo "All generated APKs:"
+          find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" || true
+
+          UNIVERSAL_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*universal*release*.apk" | head -n 1)
+          ARM64_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f \( -name "*arm64*release*.apk" -o -name "*aarch64*release*.apk" \) | head -n 1)
+          ARMV7_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f \( -name "*armeabi-v7a*release*.apk" -o -name "*armv7*release*.apk" \) | head -n 1)
+
+          if [ -z "$UNIVERSAL_APK" ] && [ -z "$ARM64_APK" ] && [ -z "$ARMV7_APK" ]; then
+            echo "No release APKs found in src-tauri/gen/android/app/build/outputs/apk"
             find src-tauri/gen/android/app/build/outputs -maxdepth 4 || true
             exit 1
           fi
-          echo "Found APK: $UNSIGNED_APK"
 
           BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           KEYSTORE_PATH="release/android/release.keystore"
@@ -289,17 +313,37 @@ jobs:
               -dname "CN=Midnight Guys, O=Midnight Guys, C=BR"
           fi
 
-          OUT_APK="release/android/Midnight-Guys-v${APP_VERSION}-Android.apk"
-          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$UNSIGNED_APK" release/android/Midnight-Guys-aligned.apk
-          "$BUILD_TOOLS_DIR/apksigner" sign \
-            --ks "$KEYSTORE_PATH" \
-            --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass "pass:$STORE_PASS" \
-            --key-pass "pass:$KEY_PASS" \
-            --out "$OUT_APK" \
-            release/android/Midnight-Guys-aligned.apk
-          "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$OUT_APK"
-          rm -f release/android/Midnight-Guys-aligned.apk "$KEYSTORE_PATH"
+          sign_apk() {
+            local IN_APK="$1"
+            local OUT_NAME="$2"
+            local ALIGNED="release/android/${OUT_NAME}.aligned.apk"
+            local OUT_APK="release/android/${OUT_NAME}"
+            "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$IN_APK" "$ALIGNED"
+            "$BUILD_TOOLS_DIR/apksigner" sign \
+              --min-sdk-version 24 \
+              --ks "$KEYSTORE_PATH" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass "pass:$STORE_PASS" \
+              --key-pass "pass:$KEY_PASS" \
+              --out "$OUT_APK" \
+              "$ALIGNED"
+            "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$OUT_APK"
+            echo "Native libs inside $OUT_NAME:"
+            unzip -l "$OUT_APK" | grep -E 'lib/.*\.so' || true
+            rm -f "$ALIGNED"
+          }
+
+          if [ -n "$UNIVERSAL_APK" ]; then
+            sign_apk "$UNIVERSAL_APK" "Midnight-Guys-v${APP_VERSION}-Android.apk"
+          fi
+          if [ -n "$ARMV7_APK" ]; then
+            sign_apk "$ARMV7_APK" "Midnight-Guys-v${APP_VERSION}-Android-32bit-armv7.apk"
+          fi
+          if [ -n "$ARM64_APK" ]; then
+            sign_apk "$ARM64_APK" "Midnight-Guys-v${APP_VERSION}-Android-64bit-arm64.apk"
+          fi
+
+          rm -f "$KEYSTORE_PATH"
           ls -lh release/android
 
       - name: Upload Android .apk artifact

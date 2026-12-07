@@ -95,6 +95,45 @@ import {
 import { getImplementedBuildZombies, ZOMBIE_LIST } from './game/zombies';
 import { ControllerDiagram, KeyboardDiagram } from './game/InputDiagrams';
 import { focusDefaultInActiveScope, moveSpatialFocus } from './game/uiNav';
+import {
+  createInitialLanSlots,
+  discoverLanHosts,
+  getSavedPlayerNickname,
+  isNativeLanSupported,
+  LanClientSession,
+  LanHostSession,
+  loadLanReconnectInfo,
+  SavedLanReconnectInfo,
+  saveLanReconnectInfo,
+  savePlayerNickname,
+} from './game/lan';
+import type {
+  DiscoveredLanRoom,
+  LanMapSelection,
+  LanRoomState,
+} from './game/types';
+
+function PixelWifiIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect x="3" y="3" width="10" height="2" fill="currentColor" />
+      <rect x="1" y="5" width="2" height="2" fill="currentColor" />
+      <rect x="13" y="5" width="2" height="2" fill="currentColor" />
+      <rect x="4" y="7" width="8" height="2" fill="currentColor" />
+      <rect x="3" y="9" width="2" height="1" fill="currentColor" />
+      <rect x="11" y="9" width="2" height="1" fill="currentColor" />
+      <rect x="6" y="10" width="4" height="2" fill="currentColor" />
+      <rect x="7" y="13" width="2" height="2" fill="currentColor" />
+    </svg>
+  );
+}
 
 function detectMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -974,6 +1013,36 @@ export default function App() {
     lastMatchSummary: null,
   });
 
+  // LAN Wi-Fi / Hotspot Multiplayer state
+  const [lanModalOpen, setLanModalOpen] = useState(false);
+  const [lanBrowserNoticeOpen, setLanBrowserNoticeOpen] = useState(false);
+  const [lanPickingMode, setLanPickingMode] = useState<'none' | 'world_map' | 'saved_arenas'>('none');
+  const [lanTab, setLanTab] = useState<'menu' | 'host' | 'guest'>('menu');
+  const [lanRoom, setLanRoom] = useState<LanRoomState | null>(null);
+  const [lanLocalPlayerId, setLanLocalPlayerId] = useState<number>(1);
+  const lanLocalPlayerIdRef = useRef<number>(1);
+  const [lanNickname, setLanNickname] = useState<string>(() => getSavedPlayerNickname());
+  const [lanDiscoveredRooms, setLanDiscoveredRooms] = useState<DiscoveredLanRoom[]>([]);
+  const [lanScanning, setLanScanning] = useState(false);
+  const [lanManualIp, setLanManualIp] = useState('192.168.43.1');
+  const [lanManualPort, setLanManualPort] = useState('7777');
+  const [lanConnecting, setLanConnecting] = useState(false);
+  const [lanError, setLanError] = useState<string | null>(null);
+  const [lanNotice, setLanNotice] = useState<string | null>(null);
+  const [lanPingMs, setLanPingMs] = useState<number | null>(null);
+  const [lanClientMenuOpen, setLanClientMenuOpen] = useState(false);
+  const [lanGuestDroppedModal, setLanGuestDroppedModal] = useState<string | null>(null);
+  const [lanSavedReconnect, setLanSavedReconnect] = useState<SavedLanReconnectInfo | null>(() =>
+    loadLanReconnectInfo()
+  );
+  const lanHostRef = useRef<LanHostSession | null>(null);
+  const lanClientRef = useRef<LanClientSession | null>(null);
+  const lanReconnectTargetRef = useRef<{ hostIp: string; wsPort: number; token: string } | null>(null);
+
+  useEffect(() => {
+    lanLocalPlayerIdRef.current = lanLocalPlayerId;
+  }, [lanLocalPlayerId]);
+
   useEffect(() => {
     saveSettings(settings);
     engineRef.current?.applySettings(settings);
@@ -1393,6 +1462,37 @@ export default function App() {
     };
   }, []);
 
+  // Host LAN snapshot broadcast (~20 Hz) & Client LAN input streaming (~30 Hz)
+  useEffect(() => {
+    const isHostInMatch = Boolean(lanHostRef.current && lanRoom?.inMatch && hud.lanRole === 'host');
+    const isClientInMatch = Boolean(lanClientRef.current && hud.lanRole === 'client');
+    if (!isHostInMatch && !isClientInMatch) return;
+
+    const timer = window.setInterval(
+      () => {
+        const engine = engineRef.current;
+        if (!engine) return;
+        if (isHostInMatch && lanHostRef.current) {
+          const snap = engine.exportLanSnapshot(false);
+          lanHostRef.current.broadcastWorldSnapshot(snap);
+        } else if (isClientInMatch && lanClientRef.current && engine.getStatus() === 'PLAYING') {
+          const frame = engine.sampleLocalLanClientInput();
+          lanClientRef.current.sendInput(frame);
+        }
+      },
+      isHostInMatch ? 50 : 33
+    );
+
+    return () => window.clearInterval(timer);
+  }, [hud.lanRole, lanRoom?.inMatch]);
+
+  useEffect(() => {
+    return () => {
+      void lanHostRef.current?.close();
+      lanClientRef.current?.disconnect(false);
+    };
+  }, []);
+
   const handleSavePreset = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -1424,16 +1524,33 @@ export default function App() {
   }, [editingPresetId, presetNameInput, presets.length]);
 
   const activeScopeKey = useMemo(() => {
+    if (lanBrowserNoticeOpen) return 'lan_browser_notice';
+    if (lanGuestDroppedModal) return 'lan_dropped';
+    if (lanClientMenuOpen) return 'lan_client_menu';
     if (showSandboxModal) return 'sandbox';
     if (showSavedArenas) return 'arenas';
     if (showSettings) return 'settings';
+    if (lanModalOpen && lanPickingMode === 'none') return `lan_${lanTab}`;
     if (setupModalMode) return `setup_${setupModalMode}`;
     if (hud.status === 'PAUSED') return 'paused';
     if (hud.status === 'ROUND_CLEAR') return 'victory';
     if (hud.status === 'GAME_OVER' && hud.showGameOverOverlay) return 'gameover';
     if (hud.status === 'TITLE') return 'title';
     return 'none';
-  }, [showSandboxModal, showSavedArenas, showSettings, setupModalMode, hud.status, hud.showGameOverOverlay]);
+  }, [
+    lanBrowserNoticeOpen,
+    lanGuestDroppedModal,
+    lanClientMenuOpen,
+    showSandboxModal,
+    showSavedArenas,
+    showSettings,
+    lanModalOpen,
+    lanPickingMode,
+    lanTab,
+    setupModalMode,
+    hud.status,
+    hud.showGameOverOverlay,
+  ]);
 
   useEffect(() => {
     if (activeScopeKey === 'none') return;
@@ -1497,14 +1614,17 @@ export default function App() {
 
           if ((backDown && !prevBack) || (startDown && !prevStart && hud.status === 'PAUSED' && !showSettings)) {
             if (showSandboxModal) setShowSandboxModal(false);
-            else if (showSavedArenas) setShowSavedArenas(false);
-            else if (showSettings) setShowSettings(false);
-            else if (setupModalMode === 'level_map') {
+            else if (showSavedArenas) {
+              setShowSavedArenas(false);
+              if (lanPickingMode === 'saved_arenas') setLanPickingMode('none');
+            } else if (showSettings) setShowSettings(false);
+            else if (lanPickingMode === 'world_map') {
+              setLanPickingMode('none');
+            } else if (setupModalMode === 'level_map') {
               setSetupModalMode(matchSetup.mode);
             } else if (setupModalMode) {
               setSetupModalMode(null);
-            }
-            else if (hud.status === 'PAUSED') engineRef.current?.togglePause();
+            } else if (hud.status === 'PAUSED') engineRef.current?.togglePause();
           }
 
           prevConfirm = confirmDown;
@@ -1532,6 +1652,7 @@ export default function App() {
     showSandboxModal,
     showSavedArenas,
     showSettings,
+    lanPickingMode,
   ]);
 
   // Editor keyboard shortcuts + UI keyboard navigation
@@ -1590,21 +1711,35 @@ export default function App() {
         }
       }
 
+      // Allow LAN client ESC to open/close client menu during match
+      if (e.code === 'Escape' && hud.lanRole === 'client' && hud.status === 'PLAYING' && !showSettings) {
+        e.preventDefault();
+        setLanClientMenuOpen((prev) => !prev);
+        return;
+      }
+
       // If no UI navigation scope is active (e.g., active gameplay or editor canvas), stop here
       if (activeScopeKey === 'none') return;
 
       if (e.code === 'Escape') {
         e.preventDefault();
-        if (showSandboxModal) {
+        if (lanBrowserNoticeOpen) {
+          setLanBrowserNoticeOpen(false);
+        } else if (lanClientMenuOpen) {
+          setLanClientMenuOpen(false);
+        } else if (showSandboxModal) {
           setShowSandboxModal(false);
         } else if (showSavedArenas) {
           setShowSavedArenas(false);
+          if (lanPickingMode === 'saved_arenas') setLanPickingMode('none');
         } else if (showSettings) {
           setListeningKey(null);
           setKeyConflictMsg(null);
           setListeningGamepad(null);
           setGamepadConflictMsg(null);
           setShowSettings(false);
+        } else if (lanModalOpen && lanTab === 'menu') {
+          setLanModalOpen(false);
         } else if (setupModalMode === 'level_map') {
           setSetupModalMode(matchSetup.mode);
         } else if (setupModalMode) {
@@ -1652,8 +1787,15 @@ export default function App() {
     activeEditorTool,
     activeScopeKey,
     handleSavePreset,
+    hud.lanRole,
     hud.status,
+    lanBrowserNoticeOpen,
+    lanClientMenuOpen,
+    lanModalOpen,
+    lanPickingMode,
+    lanTab,
     listeningKey,
+    matchSetup.mode,
     setupModalMode,
     showSandboxModal,
     showSavedArenas,
@@ -1951,6 +2093,21 @@ export default function App() {
 
   const handlePlayPreset = (preset: ArenaPreset) => {
     setShowSavedArenas(false);
+    if (lanPickingMode === 'saved_arenas') {
+      setLanPickingMode('none');
+      const scenario = preset.layout.scenario ?? preset.layout.sandboxRules?.scenario ?? 'forest';
+      const nextMap: LanMapSelection = {
+        source: 'preset',
+        presetId: preset.id,
+        title: preset.name,
+        scenario,
+        layout: preset.layout,
+      };
+      lanHostRef.current?.updateHostLobbyConfig({ map: nextMap });
+      setLanModalOpen(true);
+      setLanTab('host');
+      return;
+    }
     engineRef.current?.startPresetMatch(preset, matchSetup);
   };
 
@@ -1965,6 +2122,358 @@ export default function App() {
     setEditorError(null);
     openMatchSetup('custom');
   };
+
+  const cleanupLanSession = useCallback(async (returnEngineToTitle = false) => {
+    if (lanHostRef.current) {
+      await lanHostRef.current.close();
+      lanHostRef.current = null;
+    }
+    if (lanClientRef.current) {
+      lanClientRef.current.disconnect(true);
+      lanClientRef.current = null;
+    }
+    saveLanReconnectInfo(null);
+    setLanSavedReconnect(null);
+    setLanRoom(null);
+    setLanPingMs(null);
+    setLanGuestDroppedModal(null);
+    setLanClientMenuOpen(false);
+    setLanPickingMode('none');
+    setLanTab('menu');
+    setLanError(null);
+    if (returnEngineToTitle) {
+      engineRef.current?.returnToTitle();
+    } else {
+      engineRef.current?.stopLanSession();
+    }
+  }, []);
+
+  const handleScanLanHosts = useCallback(async () => {
+    if (!isNativeLanSupported()) return;
+    setLanScanning(true);
+    setLanError(null);
+    const found = await discoverLanHosts(850);
+    setLanDiscoveredRooms(found);
+    setLanScanning(false);
+  }, []);
+
+  const buildDefaultCampaignMapSelection = useCallback(
+    (
+      areaId: 'clearing_1' | 'pines_2' | 'heart_3' = matchSetup.selectedAreaId ?? 'pines_2',
+      stage = matchSetup.selectedStage ?? 1
+    ): LanMapSelection => {
+      const scenario: EditorScenario =
+        areaId === 'clearing_1' ? 'graveyard' : areaId === 'heart_3' ? 'city' : 'forest';
+      const baseTitle =
+        areaId === 'clearing_1'
+          ? 'Cemitério'
+          : areaId === 'heart_3'
+            ? 'Cidade Nevada'
+            : 'Pinheirais Sombrios';
+      return {
+        source: 'campaign',
+        areaId,
+        stage,
+        title: `${baseTitle} · Fase ${stage}`,
+        scenario,
+      };
+    },
+    [matchSetup.selectedAreaId, matchSetup.selectedStage]
+  );
+
+  const handleCreateLanRoom = useCallback(
+    async (initialMap?: LanMapSelection) => {
+      if (!isNativeLanSupported()) {
+        setLanBrowserNoticeOpen(true);
+        return;
+      }
+      setLanConnecting(true);
+      setLanError(null);
+      setLanNotice(null);
+      await cleanupLanSession(false);
+
+      const cleanNick = savePlayerNickname(lanNickname);
+      setLanNickname(cleanNick);
+      const mapSelection = initialMap ?? buildDefaultCampaignMapSelection();
+      const seedText =
+        mapSelection.source === 'campaign'
+          ? matchSetup.seedText.trim() || generateRandomSeed()
+          : mapSelection.layout.seedText || String(mapSelection.layout.mapSeed || generateRandomSeed());
+
+      const roomId = `MG-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const slots = createInitialLanSlots(
+        cleanNick,
+        matchSetup.soloCharacter,
+        matchSetup.soloWeapon ?? 'starter',
+        matchSetup.soloWeapon2 ?? 'axe'
+      );
+
+      const initialRoom: LanRoomState = {
+        roomId,
+        hostName: cleanNick,
+        hostIps: [],
+        wsPort: 7777,
+        map: mapSelection,
+        durationMinutes: matchSetup.durationMinutes,
+        seedText,
+        friendlyFire: matchSetup.friendlyFire,
+        modifiers: [...(matchSetup.modifiers ?? [])],
+        inMatch: false,
+        slots,
+      };
+
+      const session = new LanHostSession(initialRoom, {
+        onRoomChange: (nextRoom) => {
+          setLanRoom(nextRoom);
+        },
+        onClientInput: (playerId, frame) => {
+          engineRef.current?.applyLanClientInput(playerId, frame);
+        },
+        onPlayerDisconnected: (playerId) => {
+          engineRef.current?.setLanPlayerDisconnected(playerId, true);
+        },
+        onPlayerReconnected: (playerId) => {
+          engineRef.current?.setLanPlayerDisconnected(playerId, false);
+        },
+        onRequestSyncToConn: (connId) => {
+          const eng = engineRef.current;
+          if (!eng || !lanHostRef.current) return;
+          const snap = eng.exportLanSnapshot(true);
+          lanHostRef.current.broadcastWorldSnapshot(snap, connId);
+        },
+        onError: (msg) => {
+          setLanError(msg);
+        },
+      });
+
+      try {
+        const started = await session.start();
+        lanHostRef.current = session;
+        setLanRoom(started);
+        setLanLocalPlayerId(1);
+        lanLocalPlayerIdRef.current = 1;
+        setLanTab('host');
+        setLanModalOpen(true);
+      } catch (err) {
+        setLanError(err instanceof Error ? err.message : 'Falha ao abrir sala LAN.');
+        setLanTab('menu');
+        setLanModalOpen(true);
+      } finally {
+        setLanConnecting(false);
+      }
+    },
+    [
+      buildDefaultCampaignMapSelection,
+      cleanupLanSession,
+      lanNickname,
+      matchSetup.durationMinutes,
+      matchSetup.friendlyFire,
+      matchSetup.modifiers,
+      matchSetup.seedText,
+      matchSetup.soloCharacter,
+      matchSetup.soloWeapon,
+      matchSetup.soloWeapon2,
+    ]
+  );
+
+  const handleJoinLanRoom = useCallback(
+    async (hostIp: string, wsPort: number, reconnectToken?: string) => {
+      if (!isNativeLanSupported()) {
+        setLanBrowserNoticeOpen(true);
+        return;
+      }
+      const cleanIp = hostIp.trim();
+      const portNum = Math.max(1024, Math.min(65535, Number(wsPort) || 7777));
+      if (!cleanIp) {
+        setLanError('Informe o IP do anfitrião.');
+        return;
+      }
+
+      setLanConnecting(true);
+      setLanError(null);
+      setLanNotice(null);
+
+      if (lanHostRef.current) {
+        await lanHostRef.current.close();
+        lanHostRef.current = null;
+      }
+      if (lanClientRef.current) {
+        lanClientRef.current.disconnect(false);
+        lanClientRef.current = null;
+      }
+
+      const cleanNick = savePlayerNickname(lanNickname);
+      setLanNickname(cleanNick);
+
+      const client = new LanClientSession(cleanIp, portNum, {
+        onWelcome: (room, assignedPlayerId, token) => {
+          lanReconnectTargetRef.current = { hostIp: cleanIp, wsPort: portNum, token };
+          setLanSavedReconnect(loadLanReconnectInfo());
+          setLanRoom(room);
+          setLanLocalPlayerId(assignedPlayerId);
+          lanLocalPlayerIdRef.current = assignedPlayerId;
+          setLanTab('guest');
+          setLanGuestDroppedModal(null);
+          setLanModalOpen(true);
+        },
+        onRoomUpdate: (room) => {
+          setLanRoom(room);
+        },
+        onMatchStart: (room) => {
+          setLanRoom(room);
+          setLanModalOpen(false);
+          setLanGuestDroppedModal(null);
+          setLanClientMenuOpen(false);
+          setShowSavedArenas(false);
+          setShowSettings(false);
+          engineRef.current?.startLanClientMatch(room, lanLocalPlayerIdRef.current);
+        },
+        onSnapshot: (snap) => {
+          engineRef.current?.applyLanWorldSnapshot(snap);
+        },
+        onReturnLobby: (room) => {
+          setLanRoom(room);
+          setLanClientMenuOpen(false);
+          setLanGuestDroppedModal(null);
+          engineRef.current?.returnToTitle();
+          setLanModalOpen(true);
+          setLanTab('guest');
+        },
+        onPingUpdate: (ms) => {
+          setLanPingMs(ms);
+        },
+        onDisconnected: (reason) => {
+          const eng = engineRef.current;
+          if (eng && eng.getLanRole() === 'client' && eng.getStatus() !== 'TITLE') {
+            setLanGuestDroppedModal(reason);
+          } else {
+            lanClientRef.current = null;
+            setLanRoom(null);
+            setLanTab('menu');
+            setLanError(reason);
+            setLanModalOpen(true);
+          }
+        },
+      });
+
+      try {
+        await client.connect({
+          name: cleanNick,
+          sessionToken: reconnectToken,
+          preferredColor: matchSetup.soloCharacter,
+          weapon1: matchSetup.soloWeapon ?? 'starter',
+          weapon2: matchSetup.soloWeapon2 ?? 'axe',
+        });
+        lanClientRef.current = client;
+      } catch (err) {
+        setLanError(err instanceof Error ? err.message : 'Não foi possível conectar.');
+        setLanSavedReconnect(loadLanReconnectInfo());
+      } finally {
+        setLanConnecting(false);
+      }
+    },
+    [lanNickname, matchSetup.soloCharacter, matchSetup.soloWeapon, matchSetup.soloWeapon2]
+  );
+
+  const handleOpenLanCentral = useCallback(() => {
+    if (!isNativeLanSupported()) {
+      setLanBrowserNoticeOpen(true);
+      return;
+    }
+    setLanError(null);
+    setLanNotice(null);
+    setLanSavedReconnect(loadLanReconnectInfo());
+    if (lanHostRef.current) {
+      setLanTab('host');
+    } else if (lanClientRef.current) {
+      setLanTab('guest');
+    } else {
+      setLanTab('menu');
+      void handleScanLanHosts();
+    }
+    setLanModalOpen(true);
+  }, [handleScanLanHosts]);
+
+  const handleStartLanMatch = useCallback(() => {
+    const host = lanHostRef.current;
+    const engine = engineRef.current;
+    if (!host || !engine) return;
+    const occupied = host.room.slots.filter((s) => s.occupied);
+    if (occupied.length < 2) {
+      setLanError('É preciso pelo menos 2 jogadores conectados na sala.');
+      return;
+    }
+    setLanError(null);
+    setLanModalOpen(false);
+    setShowSavedArenas(false);
+    setLanPickingMode('none');
+    engine.startLanHostMatch(host.room);
+    host.beginMatchBroadcast();
+    const initialSnap = engine.exportLanSnapshot(true);
+    host.broadcastWorldSnapshot(initialSnap);
+  }, []);
+
+  const handleReturnLanLobby = useCallback(() => {
+    const host = lanHostRef.current;
+    const engine = engineRef.current;
+    if (!host || !engine) return;
+    engine.returnToTitle();
+    host.returnToLobbyBroadcast();
+    setLanModalOpen(true);
+    setLanTab('host');
+  }, []);
+
+  const handleOpenPresetMultiplayer = useCallback(
+    (preset: ArenaPreset) => {
+      if (!isNativeLanSupported()) {
+        setLanBrowserNoticeOpen(true);
+        return;
+      }
+      setShowSavedArenas(false);
+      setLanPickingMode('none');
+      const scenario = preset.layout.scenario ?? preset.layout.sandboxRules?.scenario ?? 'forest';
+      const nextMap: LanMapSelection = {
+        source: 'preset',
+        presetId: preset.id,
+        title: preset.name,
+        scenario,
+        layout: preset.layout,
+      };
+      if (lanHostRef.current) {
+        lanHostRef.current.updateHostLobbyConfig({ map: nextMap });
+        setLanTab('host');
+        setLanModalOpen(true);
+      } else {
+        void handleCreateLanRoom(nextMap);
+      }
+    },
+    [handleCreateLanRoom]
+  );
+
+  const handleOpenEditorMultiplayer = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const check = engine.canStartCustomGame();
+    if (!check.valid) {
+      setEditorError(check.error || 'Nível inválido.');
+      return;
+    }
+    setEditorError(null);
+    if (!isNativeLanSupported()) {
+      setLanBrowserNoticeOpen(true);
+      return;
+    }
+    const layout = engine.exportPresetLayout();
+    const scenario = layout.scenario ?? layout.sandboxRules?.scenario ?? 'forest';
+    const nextMap: LanMapSelection = {
+      source: 'editor',
+      title: presetNameInput.trim() || 'Arena do Editor',
+      scenario,
+      layout,
+    };
+    engine.returnToTitle();
+    void handleCreateLanRoom(nextMap);
+  }, [handleCreateLanRoom, presetNameInput]);
 
   const handleCopyDeathSeed = async () => {
     if (!hud.activeSeed) return;
@@ -2399,7 +2908,7 @@ export default function App() {
           }}
           onContextMenu={(e) => e.preventDefault()}
           className={`pixel-canvas block w-full h-full object-contain touch-none ${
-            isPlaying && !isMobile && settings.aimMode === 'mouse' && !isCoop
+            isPlaying && !isMobile && settings.aimMode === 'mouse' && (!isCoop || hud.lanRole !== 'none')
               ? 'cursor-none'
               : isEditor
                 ? activeEditorTool === 'select'
@@ -2410,13 +2919,31 @@ export default function App() {
         />
 
         {/* World Map Level Selector (Kept separate & untouched at native scale) */}
-        {setupModalMode === 'level_map' && !showSettings && !showSavedArenas && (
-          <DirectArenaLevelSelector
-            matchSetup={matchSetup}
-            onSelectStage={handleSelectStageForSetup}
-            onBack={() => setSetupModalMode(matchSetup.mode)}
-          />
-        )}
+        {(setupModalMode === 'level_map' || lanPickingMode === 'world_map') &&
+          !showSettings &&
+          !showSavedArenas && (
+            <DirectArenaLevelSelector
+              matchSetup={matchSetup}
+              onSelectStage={(areaId, stageNum) => {
+                if (lanPickingMode === 'world_map') {
+                  const nextMap = buildDefaultCampaignMapSelection(areaId, stageNum);
+                  lanHostRef.current?.updateHostLobbyConfig({ map: nextMap });
+                  setLanPickingMode('none');
+                  setLanModalOpen(true);
+                  setLanTab('host');
+                } else {
+                  handleSelectStageForSetup(areaId, stageNum);
+                }
+              }}
+              onBack={() => {
+                if (lanPickingMode === 'world_map') {
+                  setLanPickingMode('none');
+                } else {
+                  setSetupModalMode(matchSetup.mode);
+                }
+              }}
+            />
+          )}
 
         {/* Scaled UI & HUD Layer */}
         <div
@@ -2855,6 +3382,19 @@ export default function App() {
                 <PixelPlayIcon size={11} />
                 {!isMobile && <span>JOGAR NÍVEL</span>}
               </button>
+
+              <button
+                type="button"
+                onClick={handleOpenEditorMultiplayer}
+                aria-label="Multiplayer LAN"
+                title="Criar sala Multiplayer LAN com esta arena"
+                className={`${
+                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-3 py-1.5'
+                } bg-[#1b3556] border-2 border-[#6ea8f0] text-[#fff8e7] hover:bg-[#244670] font-pixel-display text-[9px] cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5`}
+              >
+                <PixelWifiIcon size={12} />
+                {!isMobile && <span>MULTIPLAYER</span>}
+              </button>
             </div>
 
             {editorError && (
@@ -2939,15 +3479,18 @@ export default function App() {
               </div>
             )}
 
-            {/* Co-op Players HUD */}
+            {/* Co-op / LAN Players HUD */}
             {isCoop && (
               <div className="flex flex-col gap-2">
                 {hud.players.map((pl) => {
                   const theme = PLAYER_COLORS[pl.colorId] ?? PLAYER_COLORS.red;
+                  const isYou = hud.lanRole !== 'none' && pl.id === hud.lanLocalPlayerId;
+                  const isSignalLost =
+                    hud.lanRole !== 'none' && (hud.lanDisconnectedPlayerIds?.includes(pl.id) ?? false);
                   return (
                     <div
                       key={pl.id}
-                      className={`flex flex-col gap-0.5 ${pl.alive ? '' : 'opacity-55'}`}
+                      className={`flex flex-col gap-0.5 ${pl.alive ? '' : 'opacity-65'}`}
                     >
                       <div className="flex items-center gap-1.5">
                         <span
@@ -2956,6 +3499,16 @@ export default function App() {
                         >
                           P{pl.id}
                         </span>
+                        {isYou && (
+                          <span className="px-1 py-0.5 bg-[#1b3556]/90 border border-[#6ea8f0] font-pixel-ui text-[7px] leading-none text-[#d7ebff]">
+                            VOCÊ
+                          </span>
+                        )}
+                        {isSignalLost && (
+                          <span className="px-1 py-0.5 bg-[#3d2410]/90 border border-[#ffb74d] font-pixel-ui text-[7px] leading-none text-[#ffd480]">
+                            SEM SINAL
+                          </span>
+                        )}
                         <div className="flex items-center gap-0.5">
                           {Array.from({ length: pl.maxHp }).map((_, i) => (
                             <PixelHeart key={i} filled={i < pl.hp} small colorId={pl.colorId} />
@@ -3047,8 +3600,14 @@ export default function App() {
           </div>
         )}
 
-        {/* Top-Right Clock, Optional FPS & Mobile Pause (NO Volume button) */}
+        {/* Top-Right Clock, LAN Ping, Optional FPS & Mobile Pause */}
         <div className="absolute top-4 right-5 flex items-center gap-3 z-20 pointer-events-auto">
+          {hud.lanRole === 'client' && lanPingMs !== null && isPlaying && (
+            <span className="px-2 py-0.5 bg-[#0e1118]/80 border border-[#2a3040] font-pixel-ui text-[9px] text-[#7dd3fc] tabular-nums">
+              {lanPingMs}ms
+            </span>
+          )}
+
           {settings.showFps && (
             <span className="px-2 py-0.5 bg-[#0e1118]/80 border border-[#2a3040] font-pixel-ui text-[10px] text-[#86d49c]">
               {fpsValue} FPS
@@ -3069,7 +3628,13 @@ export default function App() {
           {isMobile && isPlaying && (
             <button
               type="button"
-              onClick={() => engineRef.current?.togglePause()}
+              onClick={() => {
+                if (hud.lanRole === 'client') {
+                  setLanClientMenuOpen((prev) => !prev);
+                } else {
+                  engineRef.current?.togglePause();
+                }
+              }}
               aria-label="Pausar jogo"
               className="w-[44px] h-[44px] rounded-full bg-[#181c26]/85 border-2 border-[#4d5670] text-[#f5efe0] flex items-center justify-center shadow-[0_3px_0_#0b0e14] active:translate-y-0.5 cursor-pointer touch-none select-none"
             >
@@ -3160,111 +3725,124 @@ export default function App() {
               </div>
             </div>
 
-            <div className="pointer-events-auto absolute bottom-6 right-5 flex items-end gap-3 z-20">
-              {hud.players[0] &&
-                (hud.players[0].carriedTrunks > 0 ||
-                  hud.players[0].carriedBranches > 0 ||
-                  hud.players[0].carriedCharcoal > 0 ||
-                  hud.players[0].carriedMotoParts > 0 ||
-                  hud.players[0].pocketEmbers > 0) && (
+            {(() => {
+              const localMobilePlayer =
+                hud.lanRole === 'client'
+                  ? hud.players.find((pl) => pl.id === hud.lanLocalPlayerId) ?? hud.players[0]
+                  : hud.players[0];
+              return (
+                <div className="pointer-events-auto absolute bottom-6 right-5 flex items-end gap-3 z-20">
+                  {localMobilePlayer &&
+                    (localMobilePlayer.carriedTrunks > 0 ||
+                      localMobilePlayer.carriedBranches > 0 ||
+                      localMobilePlayer.carriedCharcoal > 0 ||
+                      localMobilePlayer.carriedMotoParts > 0 ||
+                      localMobilePlayer.pocketEmbers > 0) && (
+                      <button
+                        type="button"
+                        aria-label="Soltar item"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          engineRef.current?.triggerMobileDrop();
+                        }}
+                        className="w-[52px] h-[52px] rounded-full border-2 bg-[#232938]/90 border-[#6c7894] text-[#f2d08a] flex items-center justify-center touch-none select-none shadow-[0_4px_0_#10131a] active:translate-y-0.5 cursor-pointer"
+                      >
+                        <PixelDropIcon size={24} />
+                      </button>
+                    )}
+
+                  {localMobilePlayer && localMobilePlayer.pocketEmbers > 0 && (
+                    <button
+                      type="button"
+                      aria-label="Usar brasa"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        engineRef.current?.triggerMobileEmber();
+                      }}
+                      className="relative w-[56px] h-[56px] rounded-full border-2 bg-[#c96f16]/90 border-[#ffe075] text-[#fff8e7] flex items-center justify-center touch-none select-none shadow-[0_4px_0_#260d04] active:translate-y-0.5 cursor-pointer"
+                    >
+                      <PixelEmberIcon size={26} />
+                      <span className="absolute -bottom-1 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1b120b] border border-[#ffe075] font-pixel-display text-[8px] text-[#ffe075] flex items-center justify-center tabular-nums">
+                        {localMobilePlayer.pocketEmbers}
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    aria-label="Soltar item"
+                    aria-label="Machado e ação"
                     onPointerDown={(e) => {
                       e.stopPropagation();
-                      engineRef.current?.triggerMobileDrop();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setActionHeld(true);
+                      engineRef.current?.setVirtualAction(true);
                     }}
-                    className="w-[52px] h-[52px] rounded-full border-2 bg-[#232938]/90 border-[#6c7894] text-[#f2d08a] flex items-center justify-center touch-none select-none shadow-[0_4px_0_#10131a] active:translate-y-0.5 cursor-pointer"
+                    onPointerUp={() => {
+                      setActionHeld(false);
+                      engineRef.current?.setVirtualAction(false);
+                    }}
+                    onPointerCancel={() => {
+                      setActionHeld(false);
+                      engineRef.current?.setVirtualAction(false);
+                    }}
+                    className={`w-[60px] h-[60px] rounded-full border-2 flex items-center justify-center touch-none select-none cursor-pointer ${
+                      actionHeld
+                        ? 'bg-[#8f6a3b] border-[#ffcf70] text-white translate-y-0.5'
+                        : 'bg-[#2a3142]/90 border-[#6c7894] text-[#f5efe0]'
+                    } shadow-[0_4px_0_#10131a]`}
                   >
-                    <PixelDropIcon size={24} />
+                    <WeaponIconPreview weaponId="axe" size={36} />
                   </button>
-                )}
 
-              {hud.players[0] && hud.players[0].pocketEmbers > 0 && (
-                <button
-                  type="button"
-                  aria-label="Usar brasa"
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    engineRef.current?.triggerMobileEmber();
-                  }}
-                  className="relative w-[56px] h-[56px] rounded-full border-2 bg-[#c96f16]/90 border-[#ffe075] text-[#fff8e7] flex items-center justify-center touch-none select-none shadow-[0_4px_0_#260d04] active:translate-y-0.5 cursor-pointer"
-                >
-                  <PixelEmberIcon size={26} />
-                  <span className="absolute -bottom-1 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1b120b] border border-[#ffe075] font-pixel-display text-[8px] text-[#ffe075] flex items-center justify-center tabular-nums">
-                    {hud.players[0].pocketEmbers}
-                  </span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                aria-label="Machado e ação"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  setActionHeld(true);
-                  engineRef.current?.setVirtualAction(true);
-                }}
-                onPointerUp={() => {
-                  setActionHeld(false);
-                  engineRef.current?.setVirtualAction(false);
-                }}
-                onPointerCancel={() => {
-                  setActionHeld(false);
-                  engineRef.current?.setVirtualAction(false);
-                }}
-                className={`w-[60px] h-[60px] rounded-full border-2 flex items-center justify-center touch-none select-none cursor-pointer ${
-                  actionHeld
-                    ? 'bg-[#8f6a3b] border-[#ffcf70] text-white translate-y-0.5'
-                    : 'bg-[#2a3142]/90 border-[#6c7894] text-[#f5efe0]'
-                } shadow-[0_4px_0_#10131a]`}
-              >
-                <WeaponIconPreview weaponId="axe" size={36} />
-              </button>
-
-              <button
-                type="button"
-                aria-label="Atirar ou atacar"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  setShootHeld(true);
-                  if (engineRef.current) {
-                    engineRef.current.mouseDown = true;
-                  }
-                }}
-                onPointerUp={() => {
-                  setShootHeld(false);
-                  if (engineRef.current) {
-                    engineRef.current.mouseDown = false;
-                  }
-                }}
-                onPointerCancel={() => {
-                  setShootHeld(false);
-                  if (engineRef.current) {
-                    engineRef.current.mouseDown = false;
-                  }
-                }}
-                className={`relative w-[78px] h-[78px] rounded-full border-2 flex items-center justify-center touch-none select-none cursor-pointer ${
-                  shootHeld
-                    ? 'bg-[#ff7235] border-[#ffd480] text-white translate-y-0.5 shadow-[0_0_16px_rgba(255,170,94,0.45),0_2px_0_#260d04]'
-                    : 'bg-[#d9531e]/90 border-[#ffaa5e] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
-                }`}
-              >
-                <div className="absolute inset-0 flex items-center justify-center text-[#ffe4ad]/35">
-                  <PixelCrosshairIcon size={58} />
+                  <button
+                    type="button"
+                    aria-label="Atirar ou atacar"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setShootHeld(true);
+                      if (engineRef.current) {
+                        engineRef.current.mouseDown = true;
+                      }
+                    }}
+                    onPointerUp={() => {
+                      setShootHeld(false);
+                      if (engineRef.current) {
+                        engineRef.current.mouseDown = false;
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      setShootHeld(false);
+                      if (engineRef.current) {
+                        engineRef.current.mouseDown = false;
+                      }
+                    }}
+                    className={`relative w-[78px] h-[78px] rounded-full border-2 flex items-center justify-center touch-none select-none cursor-pointer ${
+                      shootHeld
+                        ? 'bg-[#ff7235] border-[#ffd480] text-white translate-y-0.5 shadow-[0_0_16px_rgba(255,170,94,0.45),0_2px_0_#260d04]'
+                        : 'bg-[#d9531e]/90 border-[#ffaa5e] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
+                    }`}
+                  >
+                    <div className="absolute inset-0 flex items-center justify-center text-[#ffe4ad]/35">
+                      <PixelCrosshairIcon size={58} />
+                    </div>
+                    <div className="relative z-10 flex items-center justify-center">
+                      <WeaponIconPreview weaponId={localMobilePlayer?.activeWeaponId ?? 'starter'} size={44} />
+                    </div>
+                  </button>
                 </div>
-                <div className="relative z-10 flex items-center justify-center">
-                  <WeaponIconPreview weaponId={hud.players[0]?.activeWeaponId ?? 'starter'} size={44} />
-                </div>
-              </button>
-            </div>
+              );
+            })()}
           </>
         )}
 
         {/* Title Screen Overlay */}
-        {hud.status === 'TITLE' && !showSettings && !setupModalMode && !showSavedArenas && (
+        {hud.status === 'TITLE' &&
+          !showSettings &&
+          !setupModalMode &&
+          !showSavedArenas &&
+          !lanModalOpen &&
+          !lanBrowserNoticeOpen && (
           <div
             data-nav-scope="active"
             className="pointer-events-auto absolute inset-0 flex flex-col items-center justify-center px-6 text-center bg-black/25 z-25 overflow-y-auto py-3"
@@ -3315,6 +3893,17 @@ export default function App() {
                     JOGAR
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={handleOpenLanCentral}
+                  className={`ui-focusable w-full px-6 bg-[#18293d] text-[#dbeeff] hover:bg-[#213854] font-pixel-display tracking-wide border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#0d1926] flex items-center justify-center gap-2 ${
+                    isMobile ? 'min-h-[46px] py-3 text-[12px]' : 'py-3 text-[12px] sm:text-[13px]'
+                  }`}
+                >
+                  <PixelWifiIcon size={15} />
+                  <span>MULTIPLAYER LAN</span>
+                </button>
 
                 <div
                   className={`mt-1 flex flex-col gap-2 w-full ${
@@ -3856,7 +4445,10 @@ export default function App() {
                 <button
                   type="button"
                   data-default-focus={presets.length === 0 ? 'true' : undefined}
-                  onClick={() => setShowSavedArenas(false)}
+                  onClick={() => {
+                    setShowSavedArenas(false);
+                    if (lanPickingMode === 'saved_arenas') setLanPickingMode('none');
+                  }}
                   className={`ui-focusable px-3 bg-[#282e3d] border border-[#3c4459] font-pixel-ui text-[10px] text-[#ded6c3] hover:text-white cursor-pointer ${
                     isMobile ? 'min-h-[44px]' : 'py-1.5'
                   }`}
@@ -3934,7 +4526,7 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                           <button
                             type="button"
                             data-default-focus={idx === 0 ? 'true' : undefined}
@@ -3944,28 +4536,42 @@ export default function App() {
                             }`}
                           >
                             <PixelPlayIcon size={9} />
-                            <span>JOGAR</span>
+                            <span>{lanPickingMode === 'saved_arenas' ? 'ESCOLHER' : 'JOGAR'}</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleLoadPresetInEditor(pr)}
-                            className={`ui-focusable px-2.5 bg-[#18261e] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[10px] cursor-pointer ${
-                              isMobile ? 'min-h-[44px]' : 'py-1.5'
-                            }`}
-                          >
-                            EDITAR
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeletePreset(pr.id)}
-                            className={`ui-focusable px-2 bg-[#26181c] border border-[#572e35] text-[#f08585] hover:text-white cursor-pointer flex items-center justify-center ${
-                              isMobile ? 'min-w-[44px] min-h-[44px]' : 'p-1.5'
-                            }`}
-                            aria-label={`Excluir ${pr.name}`}
-                            title={`Excluir ${pr.name}`}
-                          >
-                            <PixelTrashIcon size={13} />
-                          </button>
+                          {lanPickingMode !== 'saved_arenas' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenPresetMultiplayer(pr)}
+                                className={`ui-focusable px-2.5 bg-[#1b3556] border border-[#6ea8f0] text-[#dbeeff] hover:text-white font-pixel-ui text-[10px] cursor-pointer flex items-center gap-1 ${
+                                  isMobile ? 'min-h-[44px]' : 'py-1.5'
+                                }`}
+                              >
+                                <PixelWifiIcon size={11} />
+                                <span>MULTIPLAYER</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleLoadPresetInEditor(pr)}
+                                className={`ui-focusable px-2.5 bg-[#18261e] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[10px] cursor-pointer ${
+                                  isMobile ? 'min-h-[44px]' : 'py-1.5'
+                                }`}
+                              >
+                                EDITAR
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePreset(pr.id)}
+                                className={`ui-focusable px-2 bg-[#26181c] border border-[#572e35] text-[#f08585] hover:text-white cursor-pointer flex items-center justify-center ${
+                                  isMobile ? 'min-w-[44px] min-h-[44px]' : 'p-1.5'
+                                }`}
+                                aria-label={`Excluir ${pr.name}`}
+                                title={`Excluir ${pr.name}`}
+                              >
+                                <PixelTrashIcon size={13} />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     );
@@ -4814,18 +5420,43 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => engineRef.current?.restartCurrentMode()}
+                  onClick={() => {
+                    if (hud.lanRole === 'host') {
+                      handleStartLanMatch();
+                    } else {
+                      engineRef.current?.restartCurrentMode();
+                    }
+                  }}
                   className="ui-focusable w-full min-h-[44px] px-6 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-ui text-[12px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
                 >
                   REINICIAR
                 </button>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.returnToTitle()}
-                  className="ui-focusable w-full min-h-[44px] px-6 py-2 bg-[#141720] text-[#9fa6b8] hover:text-white font-pixel-ui text-[11px] border-2 border-[#2a3040] cursor-pointer whitespace-nowrap"
-                >
-                  {hud.activeMatchMode === 'custom' ? 'VOLTAR AO EDITOR' : 'MENU INICIAL'}
-                </button>
+                {hud.lanRole === 'host' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleReturnLanLobby}
+                      className="ui-focusable w-full min-h-[44px] px-6 py-2.5 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-ui text-[11px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
+                    >
+                      VOLTAR AO LOBBY LAN
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void cleanupLanSession(true)}
+                      className="ui-focusable w-full min-h-[44px] px-6 py-2 bg-[#36161b] text-[#ff8a8a] hover:text-white font-pixel-ui text-[11px] border-2 border-[#7a2e38] cursor-pointer whitespace-nowrap"
+                    >
+                      ENCERRAR SALA
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.returnToTitle()}
+                    className="ui-focusable w-full min-h-[44px] px-6 py-2 bg-[#141720] text-[#9fa6b8] hover:text-white font-pixel-ui text-[11px] border-2 border-[#2a3040] cursor-pointer whitespace-nowrap"
+                  >
+                    {hud.activeMatchMode === 'custom' ? 'VOLTAR AO EDITOR' : 'MENU INICIAL'}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -5057,21 +5688,57 @@ export default function App() {
                 )}
 
                 <div className="flex-1 grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    data-default-focus="true"
-                    onClick={handlePlayAgainToSelection}
-                    className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] sm:text-[11px] pixel-btn cursor-pointer whitespace-nowrap"
-                  >
-                    JOGAR NOVAMENTE
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.returnToTitle()}
-                    className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
-                  >
-                    {hud.activeMatchMode === 'custom' ? 'EDITOR' : 'MENU INICIAL'}
-                  </button>
+                  {hud.lanRole === 'client' ? (
+                    <>
+                      <div className="min-h-[44px] px-3 py-2 bg-[#12151e] border-2 border-[#2a3040] font-pixel-ui text-[10px] text-[#7dd3fc] flex items-center justify-center text-center">
+                        Aguardando anfitrião...
+                      </div>
+                      <button
+                        type="button"
+                        data-default-focus="true"
+                        onClick={() => void cleanupLanSession(true)}
+                        className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#36161b] text-[#ffb4b4] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#7a2e38] cursor-pointer whitespace-nowrap"
+                      >
+                        SAIR DA SALA
+                      </button>
+                    </>
+                  ) : hud.lanRole === 'host' ? (
+                    <>
+                      <button
+                        type="button"
+                        data-default-focus="true"
+                        onClick={handleStartLanMatch}
+                        className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] sm:text-[11px] pixel-btn cursor-pointer whitespace-nowrap"
+                      >
+                        JOGAR NOVAMENTE
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleReturnLanLobby}
+                        className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
+                      >
+                        LOBBY LAN
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        data-default-focus="true"
+                        onClick={handlePlayAgainToSelection}
+                        className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] sm:text-[11px] pixel-btn cursor-pointer whitespace-nowrap"
+                      >
+                        JOGAR NOVAMENTE
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.returnToTitle()}
+                        className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+                      >
+                        {hud.activeMatchMode === 'custom' ? 'EDITOR' : 'MENU INICIAL'}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -5686,6 +6353,682 @@ export default function App() {
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* LAN Lobby Modal (Create / Auto-Scan / Manual IP / Host & Guest Room) */}
+        {lanModalOpen && lanPickingMode === 'none' && !showSavedArenas && !showSettings && (
+          <div
+            data-nav-scope="active"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[55] overflow-y-auto"
+          >
+            <div className="bg-[#181c26] px-4 sm:px-6 py-4 pixel-box w-full max-w-[740px] max-h-[94%] flex flex-col gap-3">
+              {/* Header */}
+              <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2.5 shrink-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-[#6ea8f0]">
+                    <PixelWifiIcon size={16} />
+                  </span>
+                  <h2 className="font-pixel-display text-[12px] sm:text-[14px] text-[#dbeeff]">
+                    {lanTab === 'host'
+                      ? 'SALA LAN · ANFITRIÃO'
+                      : lanTab === 'guest'
+                        ? 'SALA LAN · CONVIDADO'
+                        : 'MULTIPLAYER REDE LOCAL'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (lanTab === 'menu') {
+                      setLanModalOpen(false);
+                    } else {
+                      void cleanupLanSession(false);
+                      setLanModalOpen(false);
+                    }
+                  }}
+                  className={`ui-focusable px-3 bg-[#282e3d] border border-[#3c4459] font-pixel-ui text-[10px] text-[#ded6c3] hover:text-white cursor-pointer ${
+                    isMobile ? 'min-h-[44px]' : 'py-1.5'
+                  }`}
+                >
+                  {lanTab === 'menu' ? 'VOLTAR' : 'SAIR DA SALA'}
+                </button>
+              </div>
+
+              {lanError && (
+                <div className="bg-[#36161b] border border-[#ff6b6b] px-3 py-1.5 font-pixel-ui text-[10px] text-[#ffb8b8]">
+                  {lanError}
+                </div>
+              )}
+              {lanNotice && (
+                <div className="bg-[#183825] border border-[#52b878] px-3 py-1.5 font-pixel-ui text-[10px] text-[#b8ffd2]">
+                  {lanNotice}
+                </div>
+              )}
+
+              {/* TAB 1: MENU (CREATE OR JOIN) */}
+              {lanTab === 'menu' && (
+                <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 pr-0.5">
+                  {/* Reconnect Banner if previous mid-match drop token exists */}
+                  {lanSavedReconnect && (
+                    <div className="bg-[#232012] border-2 border-[#ffcf70] px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex flex-col">
+                        <span className="font-pixel-display text-[9px] text-[#ffcf70]">
+                          PARTIDA RECENTE ENCONTRADA
+                        </span>
+                        <span className="font-pixel-ui text-[9px] text-[#ded6c3] tabular-nums">
+                          {lanSavedReconnect.hostName} · {lanSavedReconnect.hostIp}:{lanSavedReconnect.wsPort}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={lanConnecting}
+                          onClick={() =>
+                            void handleJoinLanRoom(
+                              lanSavedReconnect.hostIp,
+                              lanSavedReconnect.wsPort,
+                              lanSavedReconnect.sessionToken
+                            )
+                          }
+                          className="ui-focusable min-h-[40px] px-3 bg-[#d9531e] text-white font-pixel-display text-[9px] pixel-btn cursor-pointer"
+                        >
+                          RECONECTAR
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            saveLanReconnectInfo(null);
+                            setLanSavedReconnect(null);
+                          }}
+                          className="ui-focusable min-h-[40px] px-2.5 bg-[#26181c] border border-[#572e35] text-[#f08585] font-pixel-ui text-[9px] cursor-pointer"
+                        >
+                          LIMPAR
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Nickname & Host button */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-[#12151e] border border-[#2a3040] p-3">
+                    <div className="flex flex-col gap-1">
+                      <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">SEU APELIDO NA REDE</span>
+                      <input
+                        type="text"
+                        value={lanNickname}
+                        maxLength={14}
+                        onChange={(e) => setLanNickname(e.target.value)}
+                        placeholder="Sobrevivente"
+                        className={`ui-focusable px-2.5 bg-[#0a0c12] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#6ea8f0] ${
+                          isMobile ? 'min-h-[44px]' : 'py-2'
+                        }`}
+                      />
+                    </div>
+                    <div className="flex flex-col justify-end">
+                      <button
+                        type="button"
+                        data-default-focus="true"
+                        disabled={lanConnecting}
+                        onClick={() => void handleCreateLanRoom()}
+                        className={`ui-focusable w-full bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer flex items-center justify-center gap-2 ${
+                          isMobile ? 'min-h-[44px]' : 'py-2.5'
+                        }`}
+                      >
+                        <PixelWifiIcon size={13} />
+                        <span>{lanConnecting ? 'ABRINDO...' : 'CRIAR SALA (ANFITRIÃO)'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Wi-Fi Discovery + Manual IP */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-pixel-display text-[9px] text-[#ffcf70]">
+                          SALAS NO WI-FI / HOTSPOT
+                        </span>
+                        <button
+                          type="button"
+                          disabled={lanScanning}
+                          onClick={() => void handleScanLanHosts()}
+                          className={`ui-focusable px-2.5 bg-[#1b3556] border border-[#6ea8f0] text-[#dbeeff] font-pixel-ui text-[9px] cursor-pointer ${
+                            isMobile ? 'min-h-[40px]' : 'py-1'
+                          }`}
+                        >
+                          {lanScanning ? 'BUSCANDO...' : 'ATUALIZAR'}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5 max-h-[180px] overflow-y-auto">
+                        {lanDiscoveredRooms.length === 0 ? (
+                          <div className="py-5 text-center font-pixel-ui text-[9px] text-[#7a8299]">
+                            {lanScanning
+                              ? 'Procurando anfitrião na rede local...'
+                              : 'Nenhuma sala encontrada automaticamente. Use o IP ao lado ou clique em Atualizar.'}
+                          </div>
+                        ) : (
+                          lanDiscoveredRooms.map((r) => (
+                            <button
+                              key={`${r.roomId}-${r.hostIp}:${r.wsPort}`}
+                              type="button"
+                              disabled={lanConnecting}
+                              onClick={() => void handleJoinLanRoom(r.hostIp, r.wsPort)}
+                              className="ui-focusable bg-[#181c26] hover:bg-[#222938] border-2 border-[#3c4a6b] hover:border-[#6ea8f0] px-2.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer min-h-[44px]"
+                            >
+                              <div className="flex flex-col min-w-0">
+                                <span className="font-pixel-display text-[9.5px] text-[#fff8e7] truncate">
+                                  {r.hostName}
+                                </span>
+                                <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8] truncate">
+                                  {r.mapTitle} · {r.hostIp}
+                                </span>
+                              </div>
+                              <span className="px-2 py-0.5 bg-[#1b3556] border border-[#6ea8f0] font-pixel-display text-[8.5px] text-[#dbeeff] shrink-0 tabular-nums">
+                                {r.playerCount}/{r.maxPlayers}
+                              </span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2 justify-between">
+                      <div className="flex flex-col gap-2">
+                        <span className="font-pixel-display text-[9px] text-[#86d49c]">
+                          CONEXÃO MANUAL POR IP
+                        </span>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <input
+                            type="text"
+                            value={lanManualIp}
+                            onChange={(e) => setLanManualIp(e.target.value)}
+                            placeholder="192.168.43.1"
+                            className={`col-span-2 px-2 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#86d49c] tabular-nums ${
+                              isMobile ? 'min-h-[44px]' : 'py-1.5'
+                            }`}
+                          />
+                          <input
+                            type="text"
+                            value={lanManualPort}
+                            onChange={(e) => setLanManualPort(e.target.value)}
+                            placeholder="7777"
+                            className={`px-2 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#86d49c] tabular-nums ${
+                              isMobile ? 'min-h-[44px]' : 'py-1.5'
+                            }`}
+                          />
+                        </div>
+                        <span className="font-pixel-ui text-[8.5px] text-[#7a8299] leading-relaxed">
+                          Dica Hotspot Android: o IP do aparelho que roteia a internet geralmente é 192.168.43.1 ou aparece na sala do anfitrião.
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={lanConnecting}
+                        onClick={() => void handleJoinLanRoom(lanManualIp, Number(lanManualPort))}
+                        className={`ui-focusable w-full bg-[#1b3556] border-2 border-[#6ea8f0] text-white hover:bg-[#244670] font-pixel-display text-[10px] cursor-pointer ${
+                          isMobile ? 'min-h-[44px]' : 'py-2'
+                        }`}
+                      >
+                        {lanConnecting ? 'CONECTANDO...' : 'ENTRAR POR IP'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2 & 3: HOST OR GUEST LOBBY */}
+              {(lanTab === 'host' || lanTab === 'guest') && lanRoom && (() => {
+                const isHost = lanTab === 'host';
+                const occupiedCount = lanRoom.slots.filter((s) => s.occupied).length;
+                const localSlot =
+                  lanRoom.slots.find((s) => s.playerId === lanLocalPlayerId) ?? lanRoom.slots[0];
+                const armoryList = readyArmoryWeapons.filter((w) => w.id !== 'axe' && w.id !== 'torch');
+                const cycleWeapon = (cur: WeaponId, delta: -1 | 1): WeaponId => {
+                  const idx = armoryList.findIndex((w) => w.id === cur);
+                  const safe = idx >= 0 ? idx : 0;
+                  return armoryList[(safe + delta + armoryList.length) % armoryList.length]?.id ?? cur;
+                };
+                const ipLabel =
+                  lanRoom.hostIps.length > 0
+                    ? `${lanRoom.hostIps[0]}:${lanRoom.wsPort}`
+                    : `192.168.43.1:${lanRoom.wsPort}`;
+
+                return (
+                  <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2.5 pr-0.5">
+                    {/* Top Connection & Map Strip */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="bg-[#12151e] border border-[#2a3040] px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="flex flex-col min-w-0">
+                          <span className="font-pixel-ui text-[8px] text-[#8d94a6]">
+                            ENDEREÇO NA REDE ({lanRoom.roomId})
+                          </span>
+                          <span className="font-pixel-display text-[11px] text-[#7dd3fc] tabular-nums truncate">
+                            {ipLabel}
+                          </span>
+                          {lanRoom.hostIps.length > 1 && (
+                            <span className="font-pixel-ui text-[7.5px] text-[#6d7487] tabular-nums truncate">
+                              Alt: {lanRoom.hostIps.slice(1, 3).join(', ')}
+                            </span>
+                          )}
+                        </div>
+                        {isHost && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(ipLabel);
+                                setLanNotice(`Copiado: ${ipLabel}`);
+                                window.setTimeout(() => setLanNotice(null), 1800);
+                              } catch {
+                                setLanNotice(`IP: ${ipLabel}`);
+                              }
+                            }}
+                            className="ui-focusable min-h-[38px] px-2.5 bg-[#1c2230] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer flex items-center gap-1 shrink-0"
+                          >
+                            <PixelCopyIcon size={11} />
+                            <span>COPIAR</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Map & Rules Block */}
+                      <div className="bg-[#12151e] border border-[#2a3040] px-3 py-2 flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-pixel-display text-[9.5px] text-[#ffcf70] truncate">
+                            {lanRoom.map.title}
+                          </span>
+                          <span className="font-pixel-ui text-[8px] text-[#86d49c] shrink-0 tabular-nums">
+                            {lanRoom.durationMinutes}m · {lanRoom.friendlyFire ? 'FF ON' : 'FF OFF'}
+                          </span>
+                        </div>
+                        {isHost ? (
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => setLanPickingMode('world_map')}
+                              className="ui-focusable min-h-[34px] px-2 bg-[#244c7a] border border-[#6ea8f0] text-white font-pixel-ui text-[8px] cursor-pointer"
+                            >
+                              MAPA MUNDI
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPresets(loadArenaPresets());
+                                setLanPickingMode('saved_arenas');
+                                setShowSavedArenas(true);
+                              }}
+                              className="ui-focusable min-h-[34px] px-2 bg-[#202638] border border-[#4e5f8a] text-[#ffcf70] font-pixel-ui text-[8px] cursor-pointer"
+                            >
+                              ARENAS SALVAS
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                lanHostRef.current?.updateHostLobbyConfig({
+                                  friendlyFire: !lanRoom.friendlyFire,
+                                })
+                              }
+                              className={`ui-focusable min-h-[34px] px-2 border font-pixel-ui text-[8px] cursor-pointer ${
+                                lanRoom.friendlyFire
+                                  ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
+                                  : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                              }`}
+                            >
+                              FOGO AMIGO
+                            </button>
+                            {DURATION_OPTIONS.map((mins) => (
+                              <button
+                                key={mins}
+                                type="button"
+                                onClick={() =>
+                                  lanHostRef.current?.updateHostLobbyConfig({ durationMinutes: mins })
+                                }
+                                className={`ui-focusable min-h-[34px] px-1.5 border font-pixel-ui text-[8px] cursor-pointer tabular-nums ${
+                                  lanRoom.durationMinutes === mins
+                                    ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                    : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                                }`}
+                              >
+                                {mins}m
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">
+                            O anfitrião escolhe o mapa e as regras da partida.
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 4 Slots Roster */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {lanRoom.slots.map((slot) => {
+                        const isMine = slot.playerId === lanLocalPlayerId;
+                        const theme = PLAYER_COLORS[slot.colorId] ?? PLAYER_COLORS.red;
+                        return (
+                          <div
+                            key={slot.slotIndex}
+                            style={{ borderColor: slot.occupied ? theme.uiHex : '#2a3040' }}
+                            className={`bg-[#12151e] border-2 px-2.5 py-2 flex items-center justify-between gap-2 ${
+                              slot.occupied ? '' : 'opacity-45'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="w-9 h-10 bg-[#0b0d14] border border-[#2a3040] flex items-center justify-center shrink-0 overflow-hidden">
+                                <div className="scale-[0.58] origin-center">
+                                  <CharacterPortrait colorId={slot.colorId} />
+                                </div>
+                              </div>
+                              <div className="flex flex-col min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className="font-pixel-display text-[9.5px] truncate"
+                                    style={{ color: theme.uiHex }}
+                                  >
+                                    P{slot.playerId} · {slot.occupied ? slot.name : 'Vaga Livre'}
+                                  </span>
+                                  {isMine && (
+                                    <span className="px-1 py-0.5 bg-[#1b3556] border border-[#6ea8f0] font-pixel-ui text-[7px] text-[#dbeeff]">
+                                      VOCÊ
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate">
+                                  {slot.occupied
+                                    ? `${getWeaponDefinition(slot.weapon1).name} · ${getWeaponDefinition(slot.weapon2).name}`
+                                    : 'Aguardando jogador na mesma rede...'}
+                                </span>
+                                {slot.occupied && (
+                                  <span
+                                    className={`font-pixel-display text-[8px] mt-0.5 ${
+                                      slot.isHost
+                                        ? 'text-[#ffcf70]'
+                                        : !slot.connected
+                                          ? 'text-[#ffb74d]'
+                                          : slot.ready
+                                            ? 'text-[#86d49c]'
+                                            : 'text-[#858d9e]'
+                                    }`}
+                                  >
+                                    {slot.isHost
+                                      ? 'ANFITRIÃO'
+                                      : !slot.connected
+                                        ? 'RECONECTANDO...'
+                                        : slot.ready
+                                          ? 'PRONTO'
+                                          : 'ESCOLHENDO'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {isHost && !slot.isHost && slot.occupied && (
+                              <button
+                                type="button"
+                                onClick={() => lanHostRef.current?.kickSlot(slot.slotIndex)}
+                                className="ui-focusable min-h-[36px] px-2 bg-[#36161b] border border-[#7a2e38] text-[#ff9b9b] font-pixel-ui text-[8px] cursor-pointer shrink-0"
+                              >
+                                REMOVER
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Local Player Customization (Color + 2 Weapons + Ready / Start) */}
+                    {localSlot && (
+                      <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                            SEU PERSONAGEM E ARMAS (P{localSlot.playerId})
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {CHARACTER_LIST.map((char) => {
+                              const takenByOther = lanRoom.slots.some(
+                                (s) =>
+                                  s.occupied &&
+                                  s.playerId !== localSlot.playerId &&
+                                  s.colorId === char.id
+                              );
+                              const active = localSlot.colorId === char.id;
+                              return (
+                                <button
+                                  key={char.id}
+                                  type="button"
+                                  disabled={takenByOther && !isHost}
+                                  onClick={() => {
+                                    if (isHost) {
+                                      lanHostRef.current?.updateHostLobbyConfig({
+                                        hostColorId: char.id,
+                                      });
+                                    } else {
+                                      lanClientRef.current?.sendSlotUpdate({ colorId: char.id });
+                                    }
+                                  }}
+                                  style={{ backgroundColor: char.uiHex }}
+                                  className={`w-7 h-7 border-2 cursor-pointer ${
+                                    active
+                                      ? 'border-white scale-110'
+                                      : takenByOther && !isHost
+                                        ? 'border-black opacity-25 cursor-not-allowed'
+                                        : 'border-black opacity-75 hover:opacity-100'
+                                  }`}
+                                  title={char.name}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {([1, 2] as const).map((slotNum) => {
+                            const curWeapon = slotNum === 1 ? localSlot.weapon1 : localSlot.weapon2;
+                            const updateW = (nextId: WeaponId) => {
+                              if (isHost) {
+                                lanHostRef.current?.updateHostLobbyConfig(
+                                  slotNum === 1
+                                    ? { hostWeapon1: nextId }
+                                    : { hostWeapon2: nextId }
+                                );
+                              } else {
+                                lanClientRef.current?.sendSlotUpdate(
+                                  slotNum === 1 ? { weapon1: nextId } : { weapon2: nextId }
+                                );
+                              }
+                            };
+                            return (
+                              <div
+                                key={slotNum}
+                                className="bg-[#0e1017] border border-[#32384b] px-2 py-1 flex items-center justify-between gap-1.5"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => updateW(cycleWeapon(curWeapon, -1))}
+                                  className="ui-focusable min-w-[36px] min-h-[36px] bg-[#1b202e] border border-[#3a435c] text-[#ffcf70] font-pixel-display text-[10px] cursor-pointer"
+                                >
+                                  &lt;
+                                </button>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <WeaponIconPreview weaponId={curWeapon} size={22} />
+                                  <span className="font-pixel-ui text-[9px] text-white truncate">
+                                    {slotNum}: {getWeaponDefinition(curWeapon).name}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => updateW(cycleWeapon(curWeapon, 1))}
+                                  className="ui-focusable min-w-[36px] min-h-[36px] bg-[#1b202e] border border-[#3a435c] text-[#ffcf70] font-pixel-display text-[10px] cursor-pointer"
+                                >
+                                  &gt;
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Lobby Footer */}
+                    <div className="shrink-0 pt-1 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void cleanupLanSession(false)}
+                        className="ui-focusable min-h-[44px] bg-[#282e3d] border-2 border-[#3c4459] font-pixel-display text-[10px] text-[#ded6c3] hover:text-white cursor-pointer"
+                      >
+                        ENCERRAR / SAIR
+                      </button>
+                      {isHost ? (
+                        <button
+                          type="button"
+                          data-default-focus="true"
+                          disabled={occupiedCount < 2}
+                          onClick={handleStartLanMatch}
+                          className={`ui-focusable min-h-[44px] font-pixel-display text-[10px] flex items-center justify-center gap-2 ${
+                            occupiedCount >= 2
+                              ? 'bg-[#d9531e] text-[#fff8e7] pixel-btn cursor-pointer'
+                              : 'bg-[#1a1d26] border-2 border-[#2a3040] text-[#6d7487] cursor-not-allowed'
+                          }`}
+                        >
+                          <PixelPlayIcon size={10} />
+                          <span>
+                            {occupiedCount >= 2
+                              ? `INICIAR (${occupiedCount}P)`
+                              : 'AGUARDANDO AMIGOS (1/4)'}
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          data-default-focus="true"
+                          onClick={() =>
+                            lanClientRef.current?.sendSlotUpdate({ ready: !localSlot?.ready })
+                          }
+                          className={`ui-focusable min-h-[44px] font-pixel-display text-[10px] border-2 cursor-pointer ${
+                            localSlot?.ready
+                              ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                              : 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                          }`}
+                        >
+                          {localSlot?.ready ? 'PRONTO (AGUARDANDO...)' : 'ESTOU PRONTO'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        )}
+
+        {/* Web Browser Guard Modal (when clicking Multiplayer LAN without native app) */}
+        {lanBrowserNoticeOpen && (
+          <div
+            data-nav-scope="active"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/90 px-4 z-[65]"
+          >
+            <div className="bg-[#181c26] px-5 py-5 pixel-box max-w-[440px] w-full flex flex-col items-center text-center gap-3">
+              <div className="p-2.5 bg-[#1b3556] border-2 border-[#6ea8f0] text-[#dbeeff]">
+                <PixelWifiIcon size={22} />
+              </div>
+              <h2 className="font-pixel-display text-[13px] text-[#ffcf70]">
+                REQUER APLICATIVO PC OU ANDROID
+              </h2>
+              <p className="font-pixel-ui text-[10px] text-[#ded6c3] leading-relaxed">
+                O Multiplayer LAN usa conexão direta pelo Wi-Fi ou Ponto de Acesso sem internet ou servidores externos. Para hospedar ou descobrir salas na rede local, abra a versão PC (.exe) ou Android (.apk) do jogo.
+              </p>
+              <button
+                type="button"
+                data-default-focus="true"
+                onClick={() => setLanBrowserNoticeOpen(false)}
+                className="ui-focusable w-full min-h-[44px] bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer"
+              >
+                ENTENDI
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Client Local Menu Overlay (ESC / Mobile Pause during LAN Match) */}
+        {lanClientMenuOpen && hud.lanRole === 'client' && (
+          <div
+            data-nav-scope="active"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/65 px-4 z-[60]"
+          >
+            <div className="bg-[#181c26] px-6 py-5 pixel-box flex flex-col items-center text-center min-w-[260px] gap-3">
+              <h2 className="font-pixel-display text-[14px] text-[#dbeeff]">PARTIDA LAN</h2>
+              {lanPingMs !== null && (
+                <span className="font-pixel-ui text-[10px] text-[#7dd3fc] tabular-nums">
+                  Sinal Wi-Fi: {lanPingMs} ms
+                </span>
+              )}
+              <div className="flex flex-col gap-2 w-full">
+                <button
+                  type="button"
+                  data-default-focus="true"
+                  onClick={() => setLanClientMenuOpen(false)}
+                  className="ui-focusable min-h-[44px] bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer"
+                >
+                  VOLTAR AO JOGO
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSettings(true)}
+                  className="ui-focusable min-h-[44px] bg-[#282e3d] border-2 border-[#3c4459] text-[#ded6c3] font-pixel-ui text-[11px] cursor-pointer"
+                >
+                  CONFIGURAÇÕES
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void cleanupLanSession(true)}
+                  className="ui-focusable min-h-[44px] bg-[#36161b] border-2 border-[#7a2e38] text-[#ff9b9b] font-pixel-ui text-[11px] cursor-pointer"
+                >
+                  SAIR DA SALA
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Guest Mid-Match Wi-Fi Disconnect & Reconnect Modal */}
+        {lanGuestDroppedModal && (
+          <div
+            data-nav-scope="active"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/90 px-4 z-[70]"
+          >
+            <div className="bg-[#181c26] px-5 py-5 pixel-box max-w-[420px] w-full flex flex-col items-center text-center gap-3">
+              <h2 className="font-pixel-display text-[13px] text-[#ffb74d]">
+                CONEXÃO WI-FI PERDIDA
+              </h2>
+              <p className="font-pixel-ui text-[10px] text-[#ded6c3] leading-relaxed">
+                {lanGuestDroppedModal} Seu personagem permaneceu caído na arena aguardando sua volta.
+              </p>
+              <div className="grid grid-cols-2 gap-2 w-full">
+                <button
+                  type="button"
+                  onClick={() => void cleanupLanSession(true)}
+                  className="ui-focusable min-h-[44px] bg-[#282e3d] border-2 border-[#3c4459] text-[#ded6c3] font-pixel-display text-[10px] cursor-pointer"
+                >
+                  SAIR
+                </button>
+                <button
+                  type="button"
+                  data-default-focus="true"
+                  disabled={lanConnecting || !lanReconnectTargetRef.current}
+                  onClick={() => {
+                    const target = lanReconnectTargetRef.current;
+                    if (target) {
+                      void handleJoinLanRoom(target.hostIp, target.wsPort, target.token);
+                    }
+                  }}
+                  className="ui-focusable min-h-[44px] bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer"
+                >
+                  {lanConnecting ? 'VOLTANDO...' : 'RECONECTAR'}
+                </button>
+              </div>
             </div>
           </div>
         )}
