@@ -187,7 +187,37 @@ export function getDefaultSettings(): GameSettings {
     gamepadBindings: getDefaultGamepadBindings(),
     gamepadProfile: 'auto',
     gamepadDeadzone: 0.2,
+    uiScaleMode: 'auto',
+    uiScale: 1,
   };
+}
+
+export function getUiScaleBounds(isMobile: boolean): { min: number; max: number } {
+  return isMobile ? { min: 0.7, max: 1.25 } : { min: 0.75, max: 1.45 };
+}
+
+export function clampUiScale(value: number, isMobile: boolean): number {
+  const { min, max } = getUiScaleBounds(isMobile);
+  const clamped = Math.max(min, Math.min(max, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function computeAutoUiScale(
+  viewportWidth: number,
+  viewportHeight: number,
+  isMobile: boolean
+): number {
+  const w = Math.max(320, viewportWidth || 1280);
+  const h = Math.max(240, viewportHeight || 720);
+  if (isMobile) {
+    const raw = Math.min((h / 430) * 0.96, (w / 820) * 1.04);
+    const clamped = Math.max(0.75, Math.min(1.15, raw));
+    return Math.round(clamped * 100) / 100;
+  }
+  const ratio = Math.min(w / 1280, h / 720);
+  const raw = ratio < 1 ? 1 - (1 - ratio) * 0.65 : 1 + (ratio - 1) * 0.35;
+  const clamped = Math.max(0.8, Math.min(1.4, raw));
+  return Math.round(clamped * 100) / 100;
 }
 
 export function getDefaultMatchSetup(): MatchSetupConfig {
@@ -479,6 +509,17 @@ export function loadSettings(): GameSettings {
         parsed.gamepadDeadzone <= 0.45
           ? parsed.gamepadDeadzone
           : defaults.gamepadDeadzone,
+      uiScaleMode:
+        parsed.uiScaleMode === 'manual' || parsed.uiScaleMode === 'auto'
+          ? parsed.uiScaleMode
+          : defaults.uiScaleMode,
+      uiScale:
+        typeof parsed.uiScale === 'number' &&
+        Number.isFinite(parsed.uiScale) &&
+        parsed.uiScale >= 0.65 &&
+        parsed.uiScale <= 1.6
+          ? Math.round(parsed.uiScale * 100) / 100
+          : defaults.uiScale,
     };
   } catch {
     return defaults;

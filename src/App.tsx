@@ -7,7 +7,9 @@ import {
   PixelBoneFuelIcon,
   PixelCharcoalIcon,
   PixelCopyIcon,
+  PixelCrosshairIcon,
   PixelDiceIcon,
+  PixelDropIcon,
   PixelEmberIcon,
   PixelFlame,
   PixelFolderIcon,
@@ -17,6 +19,7 @@ import {
   PixelMatchIcon,
   PixelMotoPartIcon,
   PixelMoveIcon,
+  PixelPauseIcon,
   PixelPlayIcon,
   PixelRedoIcon,
   PixelSaveIcon,
@@ -36,11 +39,14 @@ import {
 } from './game/gamepad';
 import {
   CHARACTER_LIST,
+  clampUiScale,
+  computeAutoUiScale,
   DURATION_OPTIONS,
   formatKeyCode,
   generateRandomSeed,
   getDefaultSandboxRules,
   getDefaultSettings,
+  getUiScaleBounds,
   loadMatchSetup,
   loadSettings,
   normalizeSandboxRules,
@@ -816,7 +822,7 @@ export default function App() {
   const [activeCoopSlot, setActiveCoopSlot] = useState<number>(0);
 
   const [showSettings, setShowSettings] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'general' | 'video' | 'audio' | 'controls'>('general');
+  const [settingsTab, setSettingsTab] = useState<'game_audio' | 'controls'>('game_audio');
   const [controlsSubTab, setControlsSubTab] = useState<'keyboard' | 'gamepad'>('keyboard');
   const [showSavedArenas, setShowSavedArenas] = useState(false);
   const [showSandboxModal, setShowSandboxModal] = useState(false);
@@ -832,6 +838,8 @@ export default function App() {
   const [editorError, setEditorError] = useState<string | null>(null);
   const [selectedConfigPlayer, setSelectedConfigPlayer] = useState(0);
   const [activeEditorTool, setActiveEditorTool] = useState<EditorTool>('select');
+  const [editorEraseMode, setEditorEraseMode] = useState(false);
+  const [mobileEditorDrawerOpen, setMobileEditorDrawerOpen] = useState(false);
   const [selectedEditorZombieKind, setSelectedEditorZombieKind] = useState<EnemyKind>('normal');
   const [selectedEditorSpawnKinds, setSelectedEditorSpawnKinds] = useState<EnemyKind[]>([]);
   const [selectedEditorWeaponId, setSelectedEditorWeaponId] = useState<WeaponId>('starter');
@@ -890,6 +898,11 @@ export default function App() {
   );
 
   const [isMobile, setIsMobile] = useState<boolean>(() => detectMobileDevice());
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() =>
+    typeof window !== 'undefined'
+      ? { width: window.innerWidth, height: window.innerHeight }
+      : { width: 1280, height: 720 }
+  );
   const [stickState, setStickState] = useState<{ x: number; y: number; active: boolean }>({
     x: 0,
     y: 0,
@@ -1101,13 +1114,20 @@ export default function App() {
     syncPads();
     window.addEventListener('gamepadconnected', syncPads);
     window.addEventListener('gamepaddisconnected', syncPads);
-    const interval = showSettings ? window.setInterval(syncPads, 700) : null;
+    const shouldPoll = showSettings || hud.status === 'TITLE' || setupModalMode !== null;
+    const interval = shouldPoll ? window.setInterval(syncPads, 700) : null;
     return () => {
       window.removeEventListener('gamepadconnected', syncPads);
       window.removeEventListener('gamepaddisconnected', syncPads);
       if (interval !== null) window.clearInterval(interval);
     };
-  }, [showSettings]);
+  }, [showSettings, hud.status, setupModalMode]);
+
+  useEffect(() => {
+    if (isMobile && settingsTab !== 'game_audio') {
+      setSettingsTab('game_audio');
+    }
+  }, [isMobile, settingsTab]);
 
   // Capture keybind rebinding (steals key from previous player/action with warning, without blocking)
   useEffect(() => {
@@ -1291,6 +1311,7 @@ export default function App() {
     const handleResize = () => {
       const mobile = detectMobileDevice();
       setIsMobile(mobile);
+      setViewportSize({ width: window.innerWidth, height: window.innerHeight });
       engine.isTouchMode = mobile;
     };
 
@@ -1670,7 +1691,7 @@ export default function App() {
     if (!engine || engine.getStatus() !== 'EDITOR') return;
     const { x, y } = getCanvasCoords(e.clientX, e.clientY);
 
-    if (e.button === 2) {
+    if (e.button === 2 || editorEraseMode) {
       engine.removeEditorEntityAt(x, y);
       return;
     }
@@ -1696,6 +1717,7 @@ export default function App() {
     if (!pad || !engine) return;
 
     const rect = pad.getBoundingClientRect();
+    const visualScale = Math.max(0.5, rect.width / Math.max(1, pad.offsetWidth || rect.width));
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     const maxRadius = Math.max(24, rect.width * 0.34);
@@ -1706,8 +1728,8 @@ export default function App() {
     const clampedDist = Math.min(dist, maxRadius);
     const angle = Math.atan2(rawY, rawX);
 
-    const knobX = dist > 0.001 ? Math.cos(angle) * clampedDist : 0;
-    const knobY = dist > 0.001 ? Math.sin(angle) * clampedDist : 0;
+    const knobX = dist > 0.001 ? (Math.cos(angle) * clampedDist) / visualScale : 0;
+    const knobY = dist > 0.001 ? (Math.sin(angle) * clampedDist) / visualScale : 0;
 
     const normMag = clampedDist / maxRadius;
     const deadzone = 0.12;
@@ -1757,14 +1779,21 @@ export default function App() {
   const openMatchSetup = (mode: 'solo' | 'coop' | 'custom') => {
     setSetupSeedNote(null);
     setActiveCoopSlot(0);
-    if (mode === 'solo' || mode === 'coop') {
+    const effectiveMode =
+      mode === 'coop' && isMobile && connectedGamepads.length === 0 ? 'solo' : mode;
+    if (effectiveMode === 'solo' || effectiveMode === 'coop') {
       setMatchSetup((prev) => ({
         ...prev,
-        mode,
+        mode: effectiveMode,
         seedText: prev.seedText.trim() || generateRandomSeed(),
       }));
+    } else if (effectiveMode === 'custom' && isMobile && connectedGamepads.length === 0) {
+      setMatchSetup((prev) => ({
+        ...prev,
+        mode: 'solo',
+      }));
     }
-    setSetupModalMode(mode);
+    setSetupModalMode(effectiveMode);
   };
 
   const handlePlayAgainToSelection = () => {
@@ -1967,9 +1996,15 @@ export default function App() {
   const isEditor = hud.status === 'EDITOR';
   const isCoop = hud.players.length > 1;
   const activePlayerKeys = settings.playerKeys[selectedConfigPlayer] ?? settings.playerKeys[0];
-  const activeToolMeta = EDITOR_TOOLS.find((t) => t.tool === activeEditorTool) ?? EDITOR_TOOLS[0];
   const showEndOverlay =
     hud.status === 'ROUND_CLEAR' || (hud.status === 'GAME_OVER' && hud.showGameOverOverlay);
+  const uiScaleBounds = getUiScaleBounds(isMobile);
+  const autoUiScale = computeAutoUiScale(viewportSize.width, viewportSize.height, isMobile);
+  const effectiveUiScale =
+    (settings.uiScaleMode ?? 'auto') === 'auto'
+      ? autoUiScale
+      : clampUiScale(settings.uiScale ?? 1, isMobile);
+  const desktopSidebarBaseWidth = 244;
 
   return (
     <main
@@ -1978,10 +2013,22 @@ export default function App() {
       onKeyDownCapture={() => soundEngine.unlock()}
       className="relative w-screen h-screen overflow-hidden bg-[#05070a] touch-none select-none flex"
     >
-      {/* Level Editor Left Sidebar */}
-      {isEditor && (
-        <aside className="w-[228px] sm:w-[248px] bg-[#12151e] border-r-2 border-[#262c3d] flex flex-col z-20 shrink-0 overflow-y-auto">
-          <div className="p-2.5 border-b border-[#262c3d] flex items-center justify-between">
+      {/* Level Editor Left Sidebar (Desktop Only — Building Tools Only) */}
+      {isEditor && !isMobile && (
+        <aside
+          style={{ width: `${Math.round(desktopSidebarBaseWidth * effectiveUiScale)}px` }}
+          className="relative bg-[#12151e] border-r-2 border-[#262c3d] z-20 shrink-0 overflow-hidden"
+        >
+          <div
+            style={{
+              width: `${desktopSidebarBaseWidth}px`,
+              height: `${100 / effectiveUiScale}%`,
+              transform: `scale(${effectiveUiScale})`,
+              transformOrigin: 'top left',
+            }}
+            className="flex flex-col overflow-y-auto"
+          >
+            <div className="p-2.5 border-b border-[#262c3d] flex items-center justify-between">
             <span className="font-pixel-display text-[10px] text-[#ffcf70]">CONSTRUTOR</span>
             <button
               type="button"
@@ -2008,10 +2055,10 @@ export default function App() {
             {/* Scenario & Central Light Source Switchers */}
             <div className="bg-[#0e1118] border border-[#262c3d] p-2 flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
-                <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">CENÁRIO DA ARENA</span>
+                <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">CENÁRIO</span>
                 <button
                   type="button"
-                  title="Gerar layout base para o cenário selecionado"
+                  title="Aplicar layout base"
                   onClick={() => {
                     const seed = editorSeedInput || generateRandomSeed();
                     setEditorSeedInput(seed);
@@ -2089,20 +2136,21 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between px-0.5">
-              <span className="font-pixel-ui text-[9px] text-[#858d9e]">ELEMENTOS (3 COLUNAS)</span>
-            </div>
+            <span className="font-pixel-ui text-[9px] text-[#858d9e] px-0.5">ELEMENTOS</span>
 
             {/* 3-Column Pixel Sprite Palette */}
             <div className="grid grid-cols-3 gap-1.5">
               {EDITOR_TOOLS.filter((t) => t.tool !== 'select').map((t) => {
-                const selected = activeEditorTool === t.tool;
+                const selected = !editorEraseMode && activeEditorTool === t.tool;
                 return (
                   <button
                     key={t.tool}
                     type="button"
                     title={t.label}
-                    onClick={() => setActiveEditorTool(t.tool)}
+                    onClick={() => {
+                      setEditorEraseMode(false);
+                      setActiveEditorTool(t.tool);
+                    }}
                     className={`aspect-square p-1 border-2 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
                       selected
                         ? 'bg-[#381d14] border-[#ffaa5e] text-white'
@@ -2137,7 +2185,7 @@ export default function App() {
                         : 'bg-[#181c26] border-[#2c3345] text-[#858d9e] hover:text-white'
                     }`}
                   >
-                    TODOS (HORA)
+                    TODOS
                   </button>
                 </div>
                 <div className="flex flex-col gap-1">
@@ -2178,9 +2226,7 @@ export default function App() {
 
             {activeEditorTool === 'zombie_unit' && (
               <div className="bg-[#0e1118] border border-[#3a262c] p-2 flex flex-col gap-1.5">
-                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">
-                  ESCOLHER ZUMBI
-                </span>
+                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">ZUMBI</span>
                 <div className="flex flex-col gap-1">
                   {implementedBuildZombies.map((def) => {
                     const active = selectedEditorZombieKind === def.id;
@@ -2202,7 +2248,7 @@ export default function App() {
                           <span className="font-pixel-ui text-[8px] truncate">{def.name}</span>
                         </div>
                         <span className="font-pixel-ui text-[7px] text-[#858d9e] shrink-0">
-                          {def.hp ?? '—'}HP · {def.speedDesignPx ?? '—'}
+                          {def.hp ?? '—'}HP
                         </span>
                       </button>
                     );
@@ -2213,9 +2259,7 @@ export default function App() {
 
             {activeEditorTool === 'weapon_drop' && (
               <div className="bg-[#0e1118] border border-[#3a2e22] p-2 flex flex-col gap-1.5">
-                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">
-                  ESCOLHER ARMA (CHÃO)
-                </span>
+                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">ARMA (CHÃO)</span>
                 <div className="flex flex-col gap-1">
                   {implementedBuildWeapons.map((def) => {
                     const active = selectedEditorWeaponId === def.id;
@@ -2237,7 +2281,7 @@ export default function App() {
                           <span className="font-pixel-ui text-[8px] truncate">{def.name}</span>
                         </div>
                         <span className="font-pixel-ui text-[7px] text-[#858d9e] shrink-0">
-                          {def.damage}D · {def.reloadSeconds.toFixed(1)}s
+                          {def.damage}D
                         </span>
                       </button>
                     );
@@ -2246,17 +2290,8 @@ export default function App() {
               </div>
             )}
 
-            <div className="bg-[#0e1118] border border-[#262c3d] px-2 py-1.5 flex flex-col gap-0.5">
-              <span className="font-pixel-ui text-[9px] text-[#ffcf70] truncate">
-                {activeToolMeta.label}
-              </span>
-              <span className="font-pixel-ui text-[8px] text-[#858d9e]">
-                Esq: coloca/arrasta · Dir/Del: apaga
-              </span>
-            </div>
-
             <div className="border-t border-[#262c3d] pt-2 flex flex-col gap-1.5">
-              <span className="font-pixel-ui text-[9px] text-[#86d49c]">SEED DO MAPA</span>
+              <span className="font-pixel-ui text-[9px] text-[#86d49c]">SEED</span>
               <div className="flex items-center gap-1">
                 <input
                   type="text"
@@ -2268,7 +2303,7 @@ export default function App() {
                 />
                 <button
                   type="button"
-                  title="Gerar nova seed aleatória"
+                  title="Gerar nova seed"
                   onClick={() => {
                     const nextSeed = generateRandomSeed();
                     setEditorSeedInput(nextSeed);
@@ -2283,291 +2318,27 @@ export default function App() {
               </div>
             </div>
 
-            {/* Sandbox & Match Rules Quick Controls */}
-            <div className="border-t border-[#262c3d] pt-2 flex flex-col gap-1.5">
+            {/* Centralized Rules & Hordes Modal Trigger */}
+            <div className="border-t border-[#262c3d] pt-2 mt-auto">
               <button
                 type="button"
                 onClick={() => {
                   setSandboxModalTab('zombies');
                   setShowSandboxModal(true);
                 }}
-                className="py-2 px-2 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-display text-[8.5px] cursor-pointer flex items-center justify-center gap-1.5"
+                className="w-full py-2.5 px-2 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-display text-[8.5px] cursor-pointer flex items-center justify-center gap-1.5"
               >
                 <PixelGearIcon size={12} />
-                <span>HORDAS & SANDBOX</span>
+                <span>REGRAS &amp; HORDAS</span>
               </button>
-
-              <span className="font-pixel-ui text-[9px] text-[#ffcf70] mt-0.5">
-                MODO SANDBOX NO NÍVEL
-              </span>
-
-              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
-                <input
-                  type="checkbox"
-                  checked={sandboxRules.endlessSurvival}
-                  onChange={(e) =>
-                    updateSandboxRules((prev) => ({ ...prev, endlessSurvival: e.target.checked }))
-                  }
-                  className="w-3.5 h-3.5 accent-[#ff5959] cursor-pointer"
-                />
-                <span>Sobrevivência infinita</span>
-              </label>
-
-              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
-                <input
-                  type="checkbox"
-                  checked={sandboxRules.infiniteFire}
-                  onChange={(e) =>
-                    updateSandboxRules((prev) => ({ ...prev, infiniteFire: e.target.checked }))
-                  }
-                  className="w-3.5 h-3.5 accent-[#ffaa5e] cursor-pointer"
-                />
-                <span>Fogo infinito</span>
-              </label>
-
-              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
-                <input
-                  type="checkbox"
-                  checked={sandboxRules.spawnFromGraves}
-                  onChange={(e) =>
-                    updateSandboxRules((prev) => ({ ...prev, spawnFromGraves: e.target.checked }))
-                  }
-                  className="w-3.5 h-3.5 accent-[#c084fc] cursor-pointer"
-                />
-                <span>Todas covas spawnam</span>
-              </label>
-
-              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
-                <input
-                  type="checkbox"
-                  checked={sandboxRules.spawnFromEdges}
-                  onChange={(e) =>
-                    updateSandboxRules((prev) => ({ ...prev, spawnFromEdges: e.target.checked }))
-                  }
-                  className="w-3.5 h-3.5 accent-[#86d49c] cursor-pointer"
-                />
-                <span>Spawn pelas bordas</span>
-              </label>
-
-              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
-                <input
-                  type="checkbox"
-                  checked={sandboxRules.zombieDrops}
-                  onChange={(e) =>
-                    updateSandboxRules((prev) => ({ ...prev, zombieDrops: e.target.checked }))
-                  }
-                  className="w-3.5 h-3.5 accent-[#ffaa5e] cursor-pointer"
-                />
-                <span>Drop de zumbis</span>
-              </label>
-
-              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
-                <input
-                  type="checkbox"
-                  checked={sandboxRules.itemGeneration}
-                  onChange={(e) => {
-                    const enabled = e.target.checked;
-                    updateSandboxRules((prev) => ({
-                      ...prev,
-                      itemGeneration: enabled,
-                      spawnEmbers: enabled,
-                      spawnZombieRemnants: enabled,
-                      spawnBranches: enabled,
-                      spawnTrunks: enabled,
-                      spawnTreeDrops: enabled,
-                      spawnMatches: enabled,
-                      spawnCharcoal: enabled,
-                      spawnHearts: enabled,
-                    }));
-                  }}
-                  className="w-3.5 h-3.5 accent-[#86d49c] cursor-pointer"
-                />
-                <span>Geração de itens (todos)</span>
-              </label>
-
-              <div className="pl-4 flex flex-col gap-1 border-l border-[#262c3d] ml-1.5">
-                {(
-                  [
-                    { key: 'spawnEmbers', label: 'Brasas' },
-                    { key: 'spawnZombieRemnants', label: 'Resto de zumbi' },
-                    { key: 'spawnBranches', label: 'Galho' },
-                    { key: 'spawnTrunks', label: 'Tronco' },
-                    { key: 'spawnTreeDrops', label: 'Drop das árvores' },
-                    { key: 'spawnMatches', label: 'Fósforos' },
-                    { key: 'spawnCharcoal', label: 'Carvão' },
-                    { key: 'spawnHearts', label: 'Corações' },
-                  ] as const
-                ).map((itemFlag) => (
-                  <label
-                    key={itemFlag.key}
-                    className={`flex items-center gap-2 cursor-pointer font-pixel-ui text-[8.5px] select-none ${
-                      sandboxRules.itemGeneration
-                        ? 'text-[#b8b2a2] hover:text-white'
-                        : 'text-[#6d7487] hover:text-[#9fa6b8]'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={sandboxRules[itemFlag.key]}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        updateSandboxRules((prev) => {
-                          const next = { ...prev, [itemFlag.key]: checked };
-                          const anyOn =
-                            next.spawnEmbers ||
-                            next.spawnZombieRemnants ||
-                            next.spawnBranches ||
-                            next.spawnTrunks ||
-                            next.spawnTreeDrops ||
-                            next.spawnMatches ||
-                            next.spawnCharcoal ||
-                            next.spawnHearts;
-                          return { ...next, itemGeneration: anyOn };
-                        });
-                      }}
-                      className="w-3 h-3 accent-[#ffaa5e] cursor-pointer"
-                    />
-                    <span>{itemFlag.label}</span>
-                  </label>
-                ))}
-              </div>
-
-              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none pt-1">
-                <input
-                  type="checkbox"
-                  checked={Boolean(sandboxRules.allowSnowstorm)}
-                  onChange={(e) =>
-                    updateSandboxRules((prev) => ({ ...prev, allowSnowstorm: e.target.checked }))
-                  }
-                  className="w-3.5 h-3.5 accent-[#7dd3fc] cursor-pointer"
-                />
-                <span>Chuva de neve (1–2h)</span>
-              </label>
-
-              <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none">
-                <input
-                  type="checkbox"
-                  checked={Boolean(sandboxRules.allowRedImpala)}
-                  onChange={(e) =>
-                    updateSandboxRules((prev) => ({ ...prev, allowRedImpala: e.target.checked }))
-                  }
-                  className="w-3.5 h-3.5 accent-[#ff5247] cursor-pointer"
-                />
-                <span>Impala Vermelho (carro)</span>
-              </label>
             </div>
-
-            <div className="mt-auto pt-2 border-t border-[#262c3d] font-pixel-ui text-[8px] text-[#6d7487] leading-relaxed">
-              Ctrl+Z Desfazer · Ctrl+Y Refazer · Ctrl+S Salvar · Del Apagar
-            </div>
+          </div>
           </div>
         </aside>
       )}
 
       {/* Canvas Area */}
       <div className="relative flex-1 h-full overflow-hidden flex items-center justify-center bg-[#030406]">
-        {/* Editor Top Action Bar */}
-        {isEditor && (
-          <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-col items-center gap-1.5 max-w-[96%]">
-            <div className="bg-[#12151e]/95 border-2 border-[#2e354a] px-2.5 py-1.5 flex items-center gap-1.5 flex-wrap justify-center shadow-lg">
-              <input
-                type="text"
-                value={presetNameInput}
-                onChange={(e) => setPresetNameInput(e.target.value)}
-                placeholder="Nome da arena..."
-                maxLength={28}
-                className="w-[130px] sm:w-[155px] px-2 py-1.5 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#ffcf70]"
-              />
-              <button
-                type="button"
-                onClick={handleSavePreset}
-                title={editingPresetId ? 'Atualizar Arena (Ctrl+S)' : 'Salvar Arena (Ctrl+S)'}
-                className="px-2.5 py-1.5 bg-[#2d3852] border-2 border-[#566994] text-[#fff8e7] hover:bg-[#3a4869] font-pixel-ui text-[10px] cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <PixelSaveIcon size={12} />
-                <span>{editingPresetId ? 'ATUALIZAR' : 'SALVAR'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveEditorTool('select')}
-                title="Selecionar / Mover / Apagar"
-                className={`px-2.5 py-1.5 border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                  activeEditorTool === 'select'
-                    ? 'bg-[#381d14] border-[#ffaa5e] text-white'
-                    : 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white'
-                }`}
-              >
-                <PixelMoveIcon size={12} />
-                <span>MOVER</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={!hud.canUndoEditor}
-                onClick={() => engineRef.current?.undoEditor()}
-                title="Desfazer (Ctrl+Z)"
-                aria-label="Desfazer"
-                className={`p-1.5 border-2 ${
-                  hud.canUndoEditor
-                    ? 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white cursor-pointer'
-                    : 'bg-[#10131a] border-[#222633] text-[#454b5c] cursor-not-allowed'
-                }`}
-              >
-                <PixelUndoIcon size={13} />
-              </button>
-
-              <button
-                type="button"
-                disabled={!hud.canRedoEditor}
-                onClick={() => engineRef.current?.redoEditor()}
-                title="Refazer (Ctrl+Y)"
-                aria-label="Refazer"
-                className={`p-1.5 border-2 ${
-                  hud.canRedoEditor
-                    ? 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white cursor-pointer'
-                    : 'bg-[#10131a] border-[#222633] text-[#454b5c] cursor-not-allowed'
-                }`}
-              >
-                <PixelRedoIcon size={13} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingPresetId(null);
-                  engineRef.current?.clearEditorMap();
-                }}
-                title="Limpar Tudo"
-                aria-label="Limpar Tudo"
-                className="px-2 py-1.5 bg-[#26181c] border-2 border-[#572e35] text-[#f08585] hover:text-white font-pixel-ui text-[10px] cursor-pointer flex items-center gap-1"
-              >
-                <PixelTrashIcon size={13} />
-              </button>
-
-              <button
-                type="button"
-                onClick={handlePlayLevelClick}
-                className="px-4 py-1.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer whitespace-nowrap flex items-center gap-1.5"
-              >
-                <PixelPlayIcon size={9} />
-                <span>JOGAR NÍVEL</span>
-              </button>
-            </div>
-
-            {editorError && (
-              <span className="font-pixel-ui text-[10px] text-[#ff6b6b] bg-[#12151e]/95 px-2.5 py-1 border border-[#ff6b6b]">
-                {editorError}
-              </span>
-            )}
-            {presetNotice && (
-              <span className="font-pixel-ui text-[10px] text-[#86d49c] bg-[#12151e]/95 px-2.5 py-1 border border-[#2b4737]">
-                {presetNotice}
-              </span>
-            )}
-          </div>
-        )}
-
         <canvas
           ref={canvasRef}
           width={ARENA_WIDTH}
@@ -2637,6 +2408,467 @@ export default function App() {
                 : 'cursor-default'
           }`}
         />
+
+        {/* World Map Level Selector (Kept separate & untouched at native scale) */}
+        {setupModalMode === 'level_map' && !showSettings && !showSavedArenas && (
+          <DirectArenaLevelSelector
+            matchSetup={matchSetup}
+            onSelectStage={handleSelectStageForSetup}
+            onBack={() => setSetupModalMode(matchSetup.mode)}
+          />
+        )}
+
+        {/* Scaled UI & HUD Layer */}
+        <div
+          style={{
+            width: `${100 / effectiveUiScale}%`,
+            height: `${100 / effectiveUiScale}%`,
+            transform: `scale(${effectiveUiScale})`,
+            transformOrigin: 'top left',
+          }}
+          className="pointer-events-none absolute top-0 left-0 z-20"
+        >
+        {/* Mobile Collapsible Editor Icon Palette Drawer */}
+        {isEditor && isMobile && (
+          <>
+            {!mobileEditorDrawerOpen && (
+              <button
+                type="button"
+                onClick={() => setMobileEditorDrawerOpen(true)}
+                aria-label="Abrir paleta de elementos"
+                className="pointer-events-auto absolute left-2 top-1/2 -translate-y-1/2 z-30 min-w-[46px] min-h-[56px] p-1.5 bg-[#12151e]/95 border-2 border-[#ffaa5e] text-[#ffcf70] flex flex-col items-center justify-center gap-1 shadow-xl cursor-pointer"
+              >
+                {editorEraseMode ? (
+                  <PixelTrashIcon size={18} />
+                ) : activeEditorTool === 'select' ? (
+                  <PixelMoveIcon size={18} />
+                ) : (
+                  <div className="w-7 h-7 flex items-center justify-center">
+                    <EditorSpritePreview
+                      tool={activeEditorTool}
+                      zombieKind={activeEditorTool === 'zombie_unit' ? selectedEditorZombieKind : undefined}
+                      weaponId={activeEditorTool === 'weapon_drop' ? selectedEditorWeaponId : undefined}
+                    />
+                  </div>
+                )}
+                <span className="font-pixel-ui text-[8px] leading-none">ITENS</span>
+              </button>
+            )}
+
+            {mobileEditorDrawerOpen && (
+              <div
+                onClick={() => setMobileEditorDrawerOpen(false)}
+                className="pointer-events-auto absolute inset-0 bg-black/45 z-35 flex"
+              >
+                <aside
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-[236px] max-w-[78%] h-full bg-[#12151e]/98 border-r-2 border-[#3a435c] flex flex-col overflow-y-auto p-2 gap-2 shadow-2xl"
+                >
+                  <div className="flex items-center justify-between gap-1 border-b border-[#262c3d] pb-1.5">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.returnToTitle()}
+                      className="min-h-[44px] px-3 bg-[#1b202e] border border-[#32384b] font-pixel-ui text-[10px] text-[#ded6c3] cursor-pointer"
+                    >
+                      SAIR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPresets(loadArenaPresets());
+                        setShowSavedArenas(true);
+                      }}
+                      className="min-h-[44px] px-2.5 bg-[#202638] border border-[#4e5f8a] text-[#ffcf70] flex items-center gap-1.5 font-pixel-ui text-[10px] cursor-pointer"
+                    >
+                      <PixelFolderIcon size={14} />
+                      <span>({presets.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMobileEditorDrawerOpen(false)}
+                      aria-label="Fechar paleta"
+                      className="min-w-[44px] min-h-[44px] bg-[#26181c] border border-[#572e35] text-[#f08585] font-pixel-display text-[11px] cursor-pointer"
+                    >
+                      X
+                    </button>
+                  </div>
+
+                  {/* Biome + Light + Base */}
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'forest', label: 'FLOR.' },
+                        { id: 'graveyard', label: 'CEMIT.' },
+                        { id: 'city', label: 'CIDADE' },
+                      ] as Array<{ id: EditorScenario; label: string }>
+                    ).map((sc) => {
+                      const active = hud.editorScenario === sc.id;
+                      return (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() => {
+                            engineRef.current?.setEditorScenario(sc.id, false);
+                            if (engineRef.current) {
+                              setSandboxRules(engineRef.current.getEditorSandboxRules());
+                            }
+                          }}
+                          className={`min-h-[40px] px-1 font-pixel-ui text-[9px] border cursor-pointer ${
+                            active
+                              ? sc.id === 'graveyard'
+                                ? 'bg-[#2c192b] border-[#d478ff] text-white'
+                                : sc.id === 'city'
+                                  ? 'bg-[#192838] border-[#66b8ff] text-white'
+                                  : 'bg-[#1a2e21] border-[#86d49c] text-white'
+                              : 'bg-[#151923] border-[#2c3345] text-[#9fa6b8]'
+                          }`}
+                        >
+                          {sc.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'campfire', label: 'FOGO' },
+                        { id: 'lamp_post', label: 'POSTE' },
+                      ] as Array<{ id: LightSourceKind; label: string }>
+                    ).map((ls) => (
+                      <button
+                        key={ls.id}
+                        type="button"
+                        onClick={() => {
+                          engineRef.current?.setEditorLightSourceKind(ls.id);
+                          if (engineRef.current) {
+                            setSandboxRules(engineRef.current.getEditorSandboxRules());
+                          }
+                        }}
+                        className={`min-h-[40px] font-pixel-ui text-[9px] border cursor-pointer ${
+                          hud.editorLightSourceKind === ls.id
+                            ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
+                            : 'bg-[#151923] border-[#2c3345] text-[#9fa6b8]'
+                        }`}
+                      >
+                        {ls.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const seed = editorSeedInput || generateRandomSeed();
+                        setEditorSeedInput(seed);
+                        engineRef.current?.generateProceduralEditorMap(seed);
+                      }}
+                      className="min-h-[40px] bg-[#1b2b22] border border-[#2b4737] text-[#86d49c] font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1"
+                    >
+                      <PixelDiceIcon size={13} />
+                      <span>BASE</span>
+                    </button>
+                  </div>
+
+                  {/* 3-Col Icon Palette */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {EDITOR_TOOLS.filter((t) => t.tool !== 'select').map((t) => {
+                      const selected = !editorEraseMode && activeEditorTool === t.tool;
+                      const needsSubPicker =
+                        t.tool === 'zombie_spawn' ||
+                        t.tool === 'grave_spawn' ||
+                        t.tool === 'zombie_unit' ||
+                        t.tool === 'weapon_drop';
+                      return (
+                        <button
+                          key={t.tool}
+                          type="button"
+                          title={t.label}
+                          onClick={() => {
+                            setEditorEraseMode(false);
+                            setActiveEditorTool(t.tool);
+                            if (!needsSubPicker) {
+                              setMobileEditorDrawerOpen(false);
+                            }
+                          }}
+                          className={`min-h-[54px] p-1 border-2 flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                            selected
+                              ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                              : 'bg-[#181c26] border-[#2c3345] text-[#b8b2a2]'
+                          }`}
+                        >
+                          <EditorSpritePreview
+                            tool={t.tool}
+                            zombieKind={t.tool === 'zombie_unit' ? selectedEditorZombieKind : undefined}
+                            weaponId={t.tool === 'weapon_drop' ? selectedEditorWeaponId : undefined}
+                          />
+                          <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
+                            {t.shortLabel}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Mobile Contextual Sub-pickers */}
+                  {(activeEditorTool === 'zombie_spawn' || activeEditorTool === 'grave_spawn') && (
+                    <div className="bg-[#0e1118] border border-[#3a262c] p-1.5 flex flex-col gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedEditorSpawnKinds([])}
+                        className={`min-h-[36px] px-2 border font-pixel-ui text-[9px] cursor-pointer ${
+                          selectedEditorSpawnKinds.length === 0
+                            ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
+                            : 'bg-[#181c26] border-[#2c3345] text-[#858d9e]'
+                        }`}
+                      >
+                        TODOS
+                      </button>
+                      <div className="grid grid-cols-3 gap-1">
+                        {implementedBuildZombies.map((def) => {
+                          const active = selectedEditorSpawnKinds.includes(def.id);
+                          return (
+                            <button
+                              key={def.id}
+                              type="button"
+                              onClick={() =>
+                                setSelectedEditorSpawnKinds((prev) =>
+                                  prev.includes(def.id)
+                                    ? prev.filter((k) => k !== def.id)
+                                    : [...prev, def.id]
+                                )
+                              }
+                              className={`min-h-[44px] p-1 border flex items-center justify-center cursor-pointer ${
+                                active
+                                  ? 'bg-[#381d14] border-[#ffaa5e]'
+                                  : 'bg-[#151923] border-[#262c3d]'
+                              }`}
+                            >
+                              <EditorSpritePreview tool="zombie_unit" zombieKind={def.id} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeEditorTool === 'zombie_unit' && (
+                    <div className="bg-[#0e1118] border border-[#3a262c] p-1.5 grid grid-cols-3 gap-1">
+                      {implementedBuildZombies.map((def) => (
+                        <button
+                          key={def.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedEditorZombieKind(def.id);
+                            setMobileEditorDrawerOpen(false);
+                          }}
+                          className={`min-h-[44px] p-1 border flex items-center justify-center cursor-pointer ${
+                            selectedEditorZombieKind === def.id
+                              ? 'bg-[#381d14] border-[#ffaa5e]'
+                              : 'bg-[#151923] border-[#262c3d]'
+                          }`}
+                        >
+                          <EditorSpritePreview tool="zombie_unit" zombieKind={def.id} />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {activeEditorTool === 'weapon_drop' && (
+                    <div className="bg-[#0e1118] border border-[#3a2e22] p-1.5 grid grid-cols-2 gap-1">
+                      {implementedBuildWeapons.map((def) => (
+                        <button
+                          key={def.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedEditorWeaponId(def.id);
+                            setMobileEditorDrawerOpen(false);
+                          }}
+                          className={`min-h-[44px] p-1 border flex items-center justify-center cursor-pointer ${
+                            selectedEditorWeaponId === def.id
+                              ? 'bg-[#381d14] border-[#ffaa5e]'
+                              : 'bg-[#151923] border-[#262c3d]'
+                          }`}
+                        >
+                          <WeaponIconPreview weaponId={def.id} size={26} />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileEditorDrawerOpen(false);
+                      setSandboxModalTab('zombies');
+                      setShowSandboxModal(true);
+                    }}
+                    className="min-h-[44px] w-full px-2 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] font-pixel-display text-[9px] cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <PixelGearIcon size={13} />
+                    <span>REGRAS &amp; HORDAS</span>
+                  </button>
+                </aside>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Editor Top Action Bar */}
+        {isEditor && (
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-col items-center gap-1 max-w-[96%]">
+            <div className="bg-[#12151e]/95 border-2 border-[#2e354a] px-2 py-1 flex items-center gap-1.5 flex-wrap justify-center shadow-lg">
+              <input
+                type="text"
+                value={presetNameInput}
+                onChange={(e) => setPresetNameInput(e.target.value)}
+                placeholder="Nome..."
+                maxLength={28}
+                className={`${
+                  isMobile ? 'w-[96px] min-h-[44px]' : 'w-[140px]'
+                } px-2 py-1.5 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#ffcf70]`}
+              />
+
+              <button
+                type="button"
+                onClick={handleSavePreset}
+                title={editingPresetId ? 'Atualizar Arena' : 'Salvar Arena'}
+                aria-label="Salvar Arena"
+                className={`${
+                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2.5 py-1.5'
+                } bg-[#2d3852] border-2 border-[#566994] text-[#fff8e7] hover:bg-[#3a4869] font-pixel-ui text-[10px] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap`}
+              >
+                <PixelSaveIcon size={14} />
+                {!isMobile && <span>{editingPresetId ? 'ATUALIZAR' : 'SALVAR'}</span>}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEditorEraseMode(false);
+                  setActiveEditorTool('select');
+                }}
+                title="Mover"
+                aria-label="Mover"
+                className={`${
+                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2.5 py-1.5'
+                } border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                  !editorEraseMode && activeEditorTool === 'select'
+                    ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                    : 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white'
+                }`}
+              >
+                <PixelMoveIcon size={14} />
+                {!isMobile && <span>MOVER</span>}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveEditorTool('select');
+                  setEditorEraseMode((prev) => !prev);
+                }}
+                title="Apagar elemento ao tocar"
+                aria-label="Apagar elemento"
+                className={`${
+                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2.5 py-1.5'
+                } border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                  editorEraseMode
+                    ? 'bg-[#5c1c24] border-[#ff6b6b] text-white'
+                    : 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white'
+                }`}
+              >
+                <PixelTrashIcon size={14} />
+                {!isMobile && <span>APAGAR</span>}
+              </button>
+
+              <button
+                type="button"
+                disabled={!hud.canUndoEditor}
+                onClick={() => engineRef.current?.undoEditor()}
+                title="Desfazer"
+                aria-label="Desfazer"
+                className={`${
+                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'p-1.5'
+                } border-2 flex items-center justify-center ${
+                  hud.canUndoEditor
+                    ? 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white cursor-pointer'
+                    : 'bg-[#10131a] border-[#222633] text-[#454b5c] cursor-not-allowed'
+                }`}
+              >
+                <PixelUndoIcon size={14} />
+              </button>
+
+              <button
+                type="button"
+                disabled={!hud.canRedoEditor}
+                onClick={() => engineRef.current?.redoEditor()}
+                title="Refazer"
+                aria-label="Refazer"
+                className={`${
+                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'p-1.5'
+                } border-2 flex items-center justify-center ${
+                  hud.canRedoEditor
+                    ? 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white cursor-pointer'
+                    : 'bg-[#10131a] border-[#222633] text-[#454b5c] cursor-not-allowed'
+                }`}
+              >
+                <PixelRedoIcon size={14} />
+              </button>
+
+              {isMobile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSandboxModalTab('zombies');
+                    setShowSandboxModal(true);
+                  }}
+                  title="Regras e Hordas"
+                  aria-label="Regras e Hordas"
+                  className="min-w-[44px] min-h-[44px] px-2.5 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] flex items-center justify-center cursor-pointer"
+                >
+                  <PixelGearIcon size={15} />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingPresetId(null);
+                  engineRef.current?.clearEditorMap();
+                }}
+                title="Limpar Arena"
+                aria-label="Limpar Arena"
+                className={`${
+                  isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2 py-1.5'
+                } bg-[#26181c] border-2 border-[#572e35] text-[#f08585] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1`}
+              >
+                <span>LIMPAR</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePlayLevelClick}
+                aria-label="Jogar Nível"
+                className={`${
+                  isMobile ? 'min-w-[48px] min-h-[44px] px-3' : 'px-4 py-1.5'
+                } bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5`}
+              >
+                <PixelPlayIcon size={11} />
+                {!isMobile && <span>JOGAR NÍVEL</span>}
+              </button>
+            </div>
+
+            {editorError && (
+              <span className="font-pixel-ui text-[10px] text-[#ff6b6b] bg-[#12151e]/95 px-2.5 py-1 border border-[#ff6b6b]">
+                {editorError}
+              </span>
+            )}
+            {presetNotice && (
+              <span className="font-pixel-ui text-[10px] text-[#86d49c] bg-[#12151e]/95 px-2.5 py-1 border border-[#2b4737]">
+                {presetNotice}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Top-Left HUD (Icon + Quantity only: Campfire level, Hearts, Embers, Branches, Trunks) */}
         {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
@@ -2839,9 +3071,9 @@ export default function App() {
               type="button"
               onClick={() => engineRef.current?.togglePause()}
               aria-label="Pausar jogo"
-              className="px-2.5 py-1.5 bg-[#181c26]/85 border-2 border-[#3c4459] text-[#f5efe0] font-pixel-display text-[10px] leading-none cursor-pointer"
+              className="w-[44px] h-[44px] rounded-full bg-[#181c26]/85 border-2 border-[#4d5670] text-[#f5efe0] flex items-center justify-center shadow-[0_3px_0_#0b0e14] active:translate-y-0.5 cursor-pointer touch-none select-none"
             >
-              II
+              <PixelPauseIcon size={16} />
             </button>
           )}
         </div>
@@ -2861,7 +3093,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Mobile Touch Controls */}
+        {/* Mobile Touch Controls (Circular Icon Buttons) */}
         {isMobile && isPlaying && (
           <>
             <div
@@ -2896,7 +3128,7 @@ export default function App() {
                 e.stopPropagation();
                 releaseStick();
               }}
-              className={`absolute bottom-5 left-5 w-[138px] h-[138px] rounded-full border-2 flex items-center justify-center touch-none select-none z-20 transition-colors ${
+              className={`pointer-events-auto absolute bottom-5 left-5 w-[138px] h-[138px] rounded-full border-2 flex items-center justify-center touch-none select-none z-20 transition-colors ${
                 stickState.active
                   ? 'bg-[#151923]/85 border-[#d9531e]/80 shadow-[0_0_18px_rgba(217,83,30,0.28),0_4px_0_#0b0e14]'
                   : 'bg-[#12161f]/75 border-[#3a4056] shadow-[0_4px_0_#0b0e14]'
@@ -2928,7 +3160,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="absolute bottom-6 right-5 flex items-end gap-2.5 z-20">
+            <div className="pointer-events-auto absolute bottom-6 right-5 flex items-end gap-3 z-20">
               {hud.players[0] &&
                 (hud.players[0].carriedTrunks > 0 ||
                   hud.players[0].carriedBranches > 0 ||
@@ -2937,33 +3169,37 @@ export default function App() {
                   hud.players[0].pocketEmbers > 0) && (
                   <button
                     type="button"
+                    aria-label="Soltar item"
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       engineRef.current?.triggerMobileDrop();
                     }}
-                    className="w-[52px] h-[52px] border-2 bg-[#232938]/90 border-[#6c7894] text-[#f2d08a] font-pixel-display text-[8px] touch-none select-none shadow-[0_4px_0_#10131a]"
+                    className="w-[52px] h-[52px] rounded-full border-2 bg-[#232938]/90 border-[#6c7894] text-[#f2d08a] flex items-center justify-center touch-none select-none shadow-[0_4px_0_#10131a] active:translate-y-0.5 cursor-pointer"
                   >
-                    SOLTAR
+                    <PixelDropIcon size={24} />
                   </button>
                 )}
-
-
 
               {hud.players[0] && hud.players[0].pocketEmbers > 0 && (
                 <button
                   type="button"
+                  aria-label="Usar brasa"
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     engineRef.current?.triggerMobileEmber();
                   }}
-                  className="w-[54px] h-[54px] border-2 bg-[#c96f16]/90 border-[#ffe075] text-[#fff8e7] font-pixel-display text-[8px] touch-none select-none shadow-[0_4px_0_#260d04]"
+                  className="relative w-[56px] h-[56px] rounded-full border-2 bg-[#c96f16]/90 border-[#ffe075] text-[#fff8e7] flex items-center justify-center touch-none select-none shadow-[0_4px_0_#260d04] active:translate-y-0.5 cursor-pointer"
                 >
-                  BRASA
+                  <PixelEmberIcon size={26} />
+                  <span className="absolute -bottom-1 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1b120b] border border-[#ffe075] font-pixel-display text-[8px] text-[#ffe075] flex items-center justify-center tabular-nums">
+                    {hud.players[0].pocketEmbers}
+                  </span>
                 </button>
               )}
 
               <button
                 type="button"
+                aria-label="Machado e ação"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   e.currentTarget.setPointerCapture(e.pointerId);
@@ -2978,17 +3214,18 @@ export default function App() {
                   setActionHeld(false);
                   engineRef.current?.setVirtualAction(false);
                 }}
-                className={`w-[58px] h-[58px] border-2 font-pixel-display text-[8px] tracking-tight touch-none select-none ${
+                className={`w-[60px] h-[60px] rounded-full border-2 flex items-center justify-center touch-none select-none cursor-pointer ${
                   actionHeld
                     ? 'bg-[#8f6a3b] border-[#ffcf70] text-white translate-y-0.5'
-                    : 'bg-[#363d4f]/90 border-[#6c7894] text-[#f5efe0]'
+                    : 'bg-[#2a3142]/90 border-[#6c7894] text-[#f5efe0]'
                 } shadow-[0_4px_0_#10131a]`}
               >
-                MACHADO
+                <WeaponIconPreview weaponId="axe" size={36} />
               </button>
 
               <button
                 type="button"
+                aria-label="Atirar ou atacar"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   e.currentTarget.setPointerCapture(e.pointerId);
@@ -3009,13 +3246,18 @@ export default function App() {
                     engineRef.current.mouseDown = false;
                   }
                 }}
-                className={`w-[74px] h-[74px] border-2 font-pixel-display text-[10px] tracking-tight touch-none select-none ${
+                className={`relative w-[78px] h-[78px] rounded-full border-2 flex items-center justify-center touch-none select-none cursor-pointer ${
                   shootHeld
-                    ? 'bg-[#ff7235] border-[#ffd480] text-white translate-y-0.5'
-                    : 'bg-[#d9531e]/90 border-[#ffaa5e] text-[#fff8e7]'
-                } shadow-[0_4px_0_#260d04]`}
+                    ? 'bg-[#ff7235] border-[#ffd480] text-white translate-y-0.5 shadow-[0_0_16px_rgba(255,170,94,0.45),0_2px_0_#260d04]'
+                    : 'bg-[#d9531e]/90 border-[#ffaa5e] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
+                }`}
               >
-                ATIRAR
+                <div className="absolute inset-0 flex items-center justify-center text-[#ffe4ad]/35">
+                  <PixelCrosshairIcon size={58} />
+                </div>
+                <div className="relative z-10 flex items-center justify-center">
+                  <WeaponIconPreview weaponId={hud.players[0]?.activeWeaponId ?? 'starter'} size={44} />
+                </div>
               </button>
             </div>
           </>
@@ -3025,80 +3267,113 @@ export default function App() {
         {hud.status === 'TITLE' && !showSettings && !setupModalMode && !showSavedArenas && (
           <div
             data-nav-scope="active"
-            className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center bg-black/25 z-25 overflow-y-auto py-4"
+            className="pointer-events-auto absolute inset-0 flex flex-col items-center justify-center px-6 text-center bg-black/25 z-25 overflow-y-auto py-3"
           >
             <div className="flex flex-col items-center max-w-lg w-full">
-              <h1 className="font-pixel-display text-[28px] sm:text-[42px] leading-tight text-[#ffcf70] drop-shadow-[0_4px_0_#240e04] animate-float">
+              <h1
+                className={`font-pixel-display leading-tight text-[#ffcf70] drop-shadow-[0_4px_0_#240e04] animate-float ${
+                  isMobile ? 'text-[26px]' : 'text-[28px] sm:text-[42px]'
+                }`}
+              >
                 MIDNIGHT GUYS
               </h1>
 
-              <div className="mt-8 flex flex-col items-center gap-3.5 w-full max-w-[310px]">
-                <button
-                  type="button"
-                  data-default-focus="true"
-                  onClick={() => openMatchSetup('solo')}
-                  className="ui-focusable w-full px-8 py-4 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[14px] sm:text-[15px] tracking-wide pixel-btn cursor-pointer whitespace-nowrap"
-                >
-                  JOGAR SOLO
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openMatchSetup('coop')}
-                  className="ui-focusable w-full px-8 py-3.5 bg-[#244c7a] text-[#fff8e7] hover:bg-[#2d5f99] font-pixel-display text-[13px] sm:text-[14px] tracking-wide border-2 border-[#6ea8f0] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#10233b]"
-                >
-                  JOGAR CO-OP
-                </button>
+              <div
+                className={`${
+                  isMobile ? 'mt-5 gap-3 max-w-[270px]' : 'mt-8 gap-3.5 max-w-[310px]'
+                } flex flex-col items-center w-full`}
+              >
+                {(!isMobile || connectedGamepads.length > 0) ? (
+                  <>
+                    <button
+                      type="button"
+                      data-default-focus="true"
+                      onClick={() => openMatchSetup('solo')}
+                      className={`ui-focusable w-full px-8 bg-[#d9531e] text-[#fff8e7] font-pixel-display tracking-wide pixel-btn cursor-pointer whitespace-nowrap ${
+                        isMobile ? 'min-h-[48px] py-3 text-[14px]' : 'py-4 text-[14px] sm:text-[15px]'
+                      }`}
+                    >
+                      JOGAR SOLO
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openMatchSetup('coop')}
+                      className={`ui-focusable w-full px-8 bg-[#244c7a] text-[#fff8e7] hover:bg-[#2d5f99] font-pixel-display tracking-wide border-2 border-[#6ea8f0] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#10233b] ${
+                        isMobile ? 'min-h-[46px] py-3 text-[13px]' : 'py-3.5 text-[13px] sm:text-[14px]'
+                      }`}
+                    >
+                      JOGAR CO-OP
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    data-default-focus="true"
+                    onClick={() => openMatchSetup('solo')}
+                    className="ui-focusable w-full min-h-[52px] px-8 py-3.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[15px] tracking-wide pixel-btn cursor-pointer whitespace-nowrap"
+                  >
+                    JOGAR
+                  </button>
+                )}
 
-                <div className="mt-1 flex flex-col gap-2 w-full max-w-[215px]">
+                <div
+                  className={`mt-1 flex flex-col gap-2 w-full ${
+                    isMobile ? 'max-w-[220px]' : 'max-w-[215px]'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => setShowSettings(true)}
-                    className="ui-focusable w-full px-5 py-2 bg-[#181c26]/90 text-[#d6d0c0] hover:text-white font-pixel-ui text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+                    className={`ui-focusable w-full px-5 bg-[#181c26]/90 text-[#d6d0c0] hover:text-white font-pixel-ui border-2 border-[#3c4459] cursor-pointer whitespace-nowrap ${
+                      isMobile ? 'min-h-[44px] py-2.5 text-[12px]' : 'py-2 text-[11px]'
+                    }`}
                   >
-                    Opções
+                    OPÇÕES
                   </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const tauri = (
-                        window as unknown as {
-                          __TAURI_INTERNALS__?: {
-                            invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
-                          };
-                        }
-                      ).__TAURI_INTERNALS__;
-                      if (tauri?.invoke) {
-                        for (const [cmd, args] of [
-                          ['quit_app', undefined],
-                          ['plugin:window|close', { label: 'main' }],
-                          ['plugin:window|destroy', { label: 'main' }],
-                          ['plugin:app|exit', { code: 0 }],
-                        ] as const) {
-                          try {
-                            await tauri.invoke(cmd, args);
-                          } catch {
-                            // Try next shutdown mechanism
+                  {!isMobile && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const tauri = (
+                          window as unknown as {
+                            __TAURI_INTERNALS__?: {
+                              invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+                            };
+                          }
+                        ).__TAURI_INTERNALS__;
+                        if (tauri?.invoke) {
+                          for (const [cmd, args] of [
+                            ['quit_app', undefined],
+                            ['plugin:window|close', { label: 'main' }],
+                            ['plugin:window|destroy', { label: 'main' }],
+                            ['plugin:app|exit', { code: 0 }],
+                          ] as const) {
+                            try {
+                              await tauri.invoke(cmd, args);
+                            } catch {
+                              // Try next shutdown mechanism
+                            }
                           }
                         }
-                      }
-                      try {
-                        window.open('', '_self');
-                      } catch {}
-                      try {
-                        window.close();
-                      } catch {}
-                    }}
-                    className="ui-focusable w-full px-5 py-2 bg-[#381914] text-[#ffaa55] hover:bg-[#4a221a] font-pixel-ui text-[11px] border-2 border-[#8f3410] cursor-pointer whitespace-nowrap"
-                  >
-                    SAIR
-                  </button>
+                        try {
+                          window.open('', '_self');
+                        } catch {}
+                        try {
+                          window.close();
+                        } catch {}
+                      }}
+                      className="ui-focusable w-full px-5 py-2 bg-[#381914] text-[#ffaa55] hover:bg-[#4a221a] font-pixel-ui text-[11px] border-2 border-[#8f3410] cursor-pointer whitespace-nowrap"
+                    >
+                      SAIR
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
 
             {/* Bottom-left creator credit & version */}
             <div className="absolute bottom-4 left-4 text-left font-pixel-ui text-[10px] text-[#707c96] pointer-events-none">
-              V1.0.0 &bull; Márcio Rey &copy; 2026
+              V1.1.0 &bull; Márcio Rey &copy; 2026
             </div>
 
             {/* Bottom-right Editor button with pixel gear icon */}
@@ -3109,12 +3384,16 @@ export default function App() {
                 setPresetNameInput('');
                 setPresets(loadArenaPresets());
                 setEditorSeedInput(matchSetup.seedText);
+                setEditorEraseMode(false);
+                setMobileEditorDrawerOpen(false);
                 engineRef.current?.enterEditorMode();
                 setSandboxRules(
                   engineRef.current?.getEditorSandboxRules() ?? getDefaultSandboxRules('forest')
                 );
               }}
-              className="ui-focusable absolute bottom-4 right-4 px-3.5 py-2 bg-[#18261e]/95 text-[#86d49c] hover:text-white hover:border-[#86d49c] font-pixel-ui text-[12px] border-2 border-[#2b4737] cursor-pointer whitespace-nowrap flex items-center gap-2 shadow-[0_3px_0_#0b140f]"
+              className={`ui-focusable absolute bottom-4 right-4 px-3.5 bg-[#18261e]/95 text-[#86d49c] hover:text-white hover:border-[#86d49c] font-pixel-ui text-[12px] border-2 border-[#2b4737] cursor-pointer whitespace-nowrap flex items-center gap-2 shadow-[0_3px_0_#0b140f] ${
+                isMobile ? 'min-h-[44px] py-2.5' : 'py-2'
+              }`}
             >
               <PixelGearIcon size={15} />
               <span>Editor</span>
@@ -3122,786 +3401,779 @@ export default function App() {
           </div>
         )}
 
-        {/* World Map Level Selector */}
-        {setupModalMode === 'level_map' && !showSettings && !showSavedArenas && (
-          <DirectArenaLevelSelector
-            matchSetup={matchSetup}
-            onSelectStage={handleSelectStageForSetup}
-            onBack={() => setSetupModalMode(matchSetup.mode)}
-          />
-        )}
-
-        {/* Unified Match Setup Modal (Solo, Co-op & Custom Level) */}
+        {/* Unified Match Setup Modal (Solo, Co-op & Custom Level — World Map remains separate) */}
         {setupModalMode && setupModalMode !== 'level_map' && !showSettings && !showSavedArenas && (
           <div
             data-nav-scope="active"
-            className="absolute inset-0 flex items-center justify-center bg-[#06080d]/88 px-4 py-3 z-50 overflow-y-auto"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/88 px-3 sm:px-4 py-2 sm:py-3 z-50 overflow-y-auto"
           >
-            <div className="bg-[#181c26] px-4 sm:px-5 py-3.5 pixel-box w-full max-w-[540px] max-h-[94vh] overflow-y-auto flex flex-col gap-2.5">
-              {/* Top Header with Prominent JOGAR Button */}
-              <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2.5 flex-wrap">
+            <div
+              className={`bg-[#181c26] px-4 sm:px-5 py-3 pixel-box w-full max-h-[95%] flex flex-col gap-2.5 ${
+                isMobile ? 'max-w-[700px]' : 'max-w-[660px]'
+              }`}
+            >
+              {/* Clean Header */}
+              <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2 shrink-0">
                 <h2
-                  className={`font-pixel-display text-[13px] sm:text-[14px] ${
+                  className={`font-pixel-display text-[12px] sm:text-[14px] ${
                     matchSetup.mode === 'coop' ? 'text-[#6ea8f0]' : 'text-[#ffcf70]'
                   }`}
                 >
                   {setupModalMode === 'custom'
-                    ? 'JOGAR NÍVEL PERSONALIZADO'
+                    ? 'NÍVEL PERSONALIZADO'
                     : matchSetup.mode === 'coop'
                       ? 'NOVA PARTIDA · CO-OP'
-                      : 'NOVA PARTIDA · SOLO'}
+                      : 'NOVA PARTIDA'}
                 </h2>
-                <div className="flex items-center gap-2">
+                {setupModalMode === 'custom' && (
                   <button
                     type="button"
-                    onClick={() => setSetupModalMode(null)}
-                    className="ui-focusable px-3 py-1.5 bg-[#282e3d] border border-[#3c4459] font-pixel-ui text-[10px] text-[#ded6c3] hover:text-white cursor-pointer"
+                    onClick={() => {
+                      setSandboxModalTab('zombies');
+                      setShowSandboxModal(true);
+                    }}
+                    className="px-2.5 py-1.5 bg-[#361c38] border border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1"
                   >
-                    VOLTAR
+                    <PixelGearIcon size={11} />
+                    <span>REGRAS &amp; HORDAS</span>
                   </button>
-                  <button
-                    type="button"
-                    data-default-focus="true"
-                    onClick={handleStartFromSetupModal}
-                    className="ui-focusable px-4 py-1.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
-                  >
-                    <PixelPlayIcon size={10} />
-                    <span>JOGAR</span>
-                  </button>
-                </div>
+                )}
               </div>
 
-              {/* Custom Mode Sub-toggle (Solo / Co-op) */}
-              {setupModalMode === 'custom' && (
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setMatchSetup((prev) => ({ ...prev, mode: 'solo' }))}
-                    className={`ui-focusable py-1.5 font-pixel-display text-[10px] border-2 cursor-pointer ${
-                      matchSetup.mode === 'solo'
-                        ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                        : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                    }`}
-                  >
-                    MODO SOLO (1P)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMatchSetup((prev) => ({ ...prev, mode: 'coop' }))}
-                    className={`ui-focusable py-1.5 font-pixel-display text-[10px] border-2 cursor-pointer ${
-                      matchSetup.mode === 'coop'
-                        ? 'bg-[#244c7a] border-[#6ea8f0] text-white'
-                        : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                    }`}
-                  >
-                    MODO CO-OP (2–4P)
-                  </button>
-                </div>
-              )}
-
-              {/* Co-op Exclusive Row: Player Count & Friendly Fire */}
-              {matchSetup.mode === 'coop' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div className="flex flex-col gap-1">
-                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">JOGADORES</span>
-                    <div className="grid grid-cols-3 gap-1">
-                      {([2, 3, 4] as const).map((count) => (
-                        <button
-                          key={count}
-                          type="button"
-                          onClick={() => handleCoopPlayerCountChange(count)}
-                          className={`ui-focusable py-1.5 font-pixel-display text-[10px] border-2 cursor-pointer ${
-                            matchSetup.coopPlayerCount === count
-                              ? 'bg-[#244c7a] border-[#6ea8f0] text-white'
-                              : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                          }`}
-                        >
-                          {count}P
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col gap-1">
-                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">FOGO AMIGO</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setMatchSetup((prev) => ({ ...prev, friendlyFire: !prev.friendlyFire }))
-                      }
-                      className={`ui-focusable py-1.5 px-2 font-pixel-ui text-[9px] border-2 cursor-pointer ${
-                        matchSetup.friendlyFire
-                          ? 'bg-[#9c2a2a] border-[#ff6b6b] text-white'
-                          : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                      }`}
-                    >
-                      {matchSetup.friendlyFire ? 'LIGADO (DANO + TONTURA)' : 'DESLIGADO'}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* 4 Vertical Character Bars */}
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                    {matchSetup.mode === 'coop'
-                      ? `PERSONAGEM · EDITANDO P${activeCoopSlot + 1}`
-                      : 'PERSONAGEM'}
-                  </span>
-
-                  {matchSetup.mode === 'coop' && (
-                    <div className="flex items-center gap-1">
-                      {Array.from({ length: matchSetup.coopPlayerCount }).map((_, idx) => {
-                        const charColor = PLAYER_COLORS[matchSetup.coopCharacters[idx]]?.uiHex;
-                        const activeSlot = activeCoopSlot === idx;
-                        return (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => setActiveCoopSlot(idx)}
-                            className={`ui-focusable px-2 py-0.5 font-pixel-display text-[9px] border-2 cursor-pointer flex items-center gap-1 ${
-                              activeSlot
-                                ? 'bg-[#262c3d] border-[#ffcf70] text-white'
-                                : 'bg-[#12151e] border-[#2e3447] text-[#9fa6b8] hover:text-white'
-                            }`}
-                          >
-                            <span
-                              className="inline-block w-2 h-2 border border-black"
-                              style={{ backgroundColor: charColor }}
-                            />
-                            P{idx + 1}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-4 gap-1.5">
-                  {CHARACTER_LIST.map((char) => {
-                    const soloSelected =
-                      matchSetup.mode === 'solo' && matchSetup.soloCharacter === char.id;
-                    const coopOwnerIdx =
-                      matchSetup.mode === 'coop'
-                        ? matchSetup.coopCharacters
-                            .slice(0, matchSetup.coopPlayerCount)
-                            .findIndex((c) => c === char.id)
-                        : -1;
-                    const isOwnedByActiveCoop =
-                      matchSetup.mode === 'coop' && coopOwnerIdx === activeCoopSlot;
-                    const isLockedByOtherCoop =
-                      matchSetup.mode === 'coop' &&
-                      coopOwnerIdx !== -1 &&
-                      coopOwnerIdx !== activeCoopSlot;
-                    const isGrayedSolo = matchSetup.mode === 'solo' && !soloSelected;
-
-                    const badgeLabel =
-                      matchSetup.mode === 'solo'
-                        ? soloSelected
-                          ? 'P1'
-                          : null
-                        : coopOwnerIdx !== -1
-                          ? `P${coopOwnerIdx + 1}`
-                          : null;
-
-                    return (
+              {/* Scrollable Compact 2-Column Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Left Column: Team & Characters */}
+                <div className="flex flex-col gap-2">
+                  {/* Custom Mode Sub-toggle (Solo / Co-op hidden on mobile if no gamepads) */}
+                  {setupModalMode === 'custom' && (!isMobile || connectedGamepads.length > 0) && (
+                    <div className="grid grid-cols-2 gap-1.5">
                       <button
-                        key={char.id}
                         type="button"
-                        disabled={isLockedByOtherCoop}
-                        onClick={() => handleSelectCharacter(char.id)}
-                        className={`ui-focusable relative py-2 px-1 border-2 flex flex-col items-center justify-between gap-1 min-h-[118px] transition-all ${
-                          soloSelected || isOwnedByActiveCoop
-                            ? 'bg-[#202533] border-[#ffcf70] text-white cursor-pointer shadow-[0_0_0_1px_rgba(255,207,112,0.45)]'
-                            : isLockedByOtherCoop
-                              ? 'bg-[#0f1219] border-[#262b38] text-[#6d7487] opacity-60 grayscale cursor-not-allowed'
-                              : isGrayedSolo
-                                ? 'bg-[#11141c] border-[#262b38] text-[#7a8194] opacity-50 grayscale hover:opacity-80 hover:grayscale-0 cursor-pointer'
-                                : 'bg-[#141822] border-[#32384b] text-[#ded6c3] hover:border-[#6e7ba0] cursor-pointer'
-                        }`}
-                      >
-                        <div className="h-4 flex items-center justify-center w-full">
-                          {badgeLabel && (
-                            <span
-                              className="px-1.5 py-0.5 font-pixel-display text-[8px] leading-none text-[#0b0d12] border border-black"
-                              style={{ backgroundColor: char.uiHex }}
-                            >
-                              {badgeLabel}
-                            </span>
-                          )}
-                        </div>
-
-                        <CharacterPortrait colorId={char.id} />
-
-                        <div className="flex flex-col items-center gap-0.5 w-full">
-                          <span
-                            className="font-pixel-display text-[8px] truncate max-w-full"
-                            style={{
-                              color:
-                                soloSelected || coopOwnerIdx !== -1 ? char.uiHex : '#9fa6b8',
-                            }}
-                          >
-                            {char.name}
-                          </span>
-                          <span className="font-pixel-ui text-[7px] text-[#8d94a6] truncate max-w-full">
-                            {char.archetype}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Compact 2-Slot Weapon Switcher (< prev / > next) */}
-              {(() => {
-                const selectedW1: WeaponId =
-                  matchSetup.mode === 'coop'
-                    ? matchSetup.coopWeapons?.[activeCoopSlot] ?? 'starter'
-                    : matchSetup.soloWeapon ?? 'starter';
-                const selectedW2: WeaponId =
-                  matchSetup.mode === 'coop'
-                    ? matchSetup.coopWeapons2?.[activeCoopSlot] ?? 'starter'
-                    : matchSetup.soloWeapon2 ?? 'starter';
-                const activeCharId =
-                  matchSetup.mode === 'coop'
-                    ? matchSetup.coopCharacters[activeCoopSlot] ?? matchSetup.soloCharacter
-                    : matchSetup.soloCharacter;
-                const p1ColorHex = PLAYER_COLORS[activeCharId]?.uiHex ?? '#e0533c';
-
-                const slotCards: Array<{ slot: 1 | 2; weaponId: WeaponId }> = [
-                  { slot: 1, weaponId: selectedW1 },
-                  { slot: 2, weaponId: selectedW2 },
-                ];
-
-                return (
-                  <div className="flex flex-col gap-1">
-                    <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                      {matchSetup.mode === 'coop'
-                        ? `ARMAS (P${activeCoopSlot + 1})`
-                        : 'ARMAS'}
-                    </span>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {slotCards.map(({ slot, weaponId }) => {
-                        const def = getWeaponDefinition(weaponId);
-                        return (
-                          <div
-                            key={slot}
-                            style={{
-                              borderColor: p1ColorHex,
-                              outline: `2px solid ${p1ColorHex}`,
-                              outlineOffset: '-2px',
-                            }}
-                            className="bg-[#12151e] border-2 px-1.5 py-1.5 flex items-center gap-1.5"
-                          >
-                            <span
-                              className="w-4 h-4 flex items-center justify-center font-pixel-display text-[8px] text-[#0b0d12] border border-black shrink-0"
-                              style={{ backgroundColor: p1ColorHex }}
-                            >
-                              {slot}
-                            </span>
-
-                            <button
-                              type="button"
-                              onClick={() => handleCycleSlotWeapon(slot, -1)}
-                              aria-label={`Arma anterior do slot ${slot}`}
-                              className="ui-focusable px-1.5 py-1 bg-[#1b202e] hover:bg-[#2a3247] border border-[#3a435c] text-[#ffcf70] font-pixel-display text-[10px] leading-none cursor-pointer shrink-0"
-                            >
-                              &lt;
-                            </button>
-
-                            <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                              <div className="w-7 h-7 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
-                                <WeaponIconPreview weaponId={weaponId} size={24} />
-                              </div>
-                              <div className="flex flex-col min-w-0">
-                                <span className="font-pixel-ui text-[9px] text-white truncate">
-                                  {def.name}
-                                </span>
-                                <span className="font-pixel-ui text-[7px] text-[#8d94a6] truncate">
-                                  {def.damage}D · {def.reloadSeconds.toFixed(1)}s
-                                </span>
-                              </div>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => handleCycleSlotWeapon(slot, 1)}
-                              aria-label={`Próxima arma do slot ${slot}`}
-                              className="ui-focusable px-1.5 py-1 bg-[#1b202e] hover:bg-[#2a3247] border border-[#3a435c] text-[#ffcf70] font-pixel-display text-[10px] leading-none cursor-pointer shrink-0"
-                            >
-                              &gt;
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Duration Selector */}
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">DURAÇÃO</span>
-                  {setupModalMode === 'custom' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSandboxModalTab('zombies');
-                        setShowSandboxModal(true);
-                      }}
-                      className="px-2 py-0.5 bg-[#361c38] border border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
-                    >
-                      HORDAS & SANDBOX
-                    </button>
-                  )}
-                </div>
-                {setupModalMode === 'custom' && sandboxRules.endlessSurvival ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateSandboxRules((prev) => ({ ...prev, endlessSurvival: false }))
-                    }
-                    className="ui-focusable py-1.5 px-2.5 bg-[#38181b] border-2 border-[#ff5959] text-[#ffcf70] font-pixel-ui text-[9px] flex items-center justify-between cursor-pointer"
-                  >
-                    <span>MODO INFINITO (ATÉ MORRER)</span>
-                    <span className="text-[8px] text-[#ded6c3]">TROCAR</span>
-                  </button>
-                ) : (
-                  <div className={`grid ${setupModalMode === 'custom' ? 'grid-cols-6' : 'grid-cols-5'} gap-1`}>
-                    {DURATION_OPTIONS.map((mins) => (
-                      <button
-                        key={mins}
-                        type="button"
-                        onClick={() => setMatchSetup((prev) => ({ ...prev, durationMinutes: mins }))}
-                        className={`ui-focusable py-1.5 font-pixel-ui text-[9px] border-2 cursor-pointer ${
-                          matchSetup.durationMinutes === mins
+                        onClick={() => setMatchSetup((prev) => ({ ...prev, mode: 'solo' }))}
+                        className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 cursor-pointer ${
+                          matchSetup.mode === 'solo'
                             ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
                             : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
                         }`}
                       >
-                        {mins}m
+                        SOLO (1P)
                       </button>
-                    ))}
-                    {setupModalMode === 'custom' && (
                       <button
                         type="button"
-                        title="Modo Infinito (até morrer)"
-                        onClick={() =>
-                          updateSandboxRules((prev) => ({ ...prev, endlessSurvival: true }))
-                        }
-                        className="ui-focusable py-1.5 font-pixel-ui text-[9px] border-2 cursor-pointer bg-[#12151e] border-[#32384b] text-[#ff8585] hover:border-[#ff5959] hover:text-white"
+                        onClick={() => setMatchSetup((prev) => ({ ...prev, mode: 'coop' }))}
+                        className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 cursor-pointer ${
+                          matchSetup.mode === 'coop'
+                            ? 'bg-[#244c7a] border-[#6ea8f0] text-white'
+                            : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                        }`}
                       >
-                        ∞
+                        CO-OP (2–4P)
                       </button>
-                    )}
-                  </div>
-                )}
-              </div>
+                    </div>
+                  )}
 
-              {/* Seed Input + Paste + Generate */}
-              {setupModalMode !== 'custom' && (
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                      SEED DO MAPA
-                    </span>
-                    {setupSeedNote && (
-                      <span className="font-pixel-ui text-[8px] text-[#86d49c]">
-                        {setupSeedNote}
+                  {/* Co-op Exclusive Row: Player Count & Friendly Fire */}
+                  {matchSetup.mode === 'coop' && (!isMobile || connectedGamepads.length > 0) && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div className="flex flex-col gap-1">
+                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">JOGADORES</span>
+                        <div className="grid grid-cols-3 gap-1">
+                          {([2, 3, 4] as const).map((count) => (
+                            <button
+                              key={count}
+                              type="button"
+                              onClick={() => handleCoopPlayerCountChange(count)}
+                              className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 cursor-pointer ${
+                                matchSetup.coopPlayerCount === count
+                                  ? 'bg-[#244c7a] border-[#6ea8f0] text-white'
+                                  : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                              }`}
+                            >
+                              {count}P
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">FOGO AMIGO</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMatchSetup((prev) => ({ ...prev, friendlyFire: !prev.friendlyFire }))
+                          }
+                          className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 font-pixel-ui text-[9px] border-2 cursor-pointer ${
+                            matchSetup.friendlyFire
+                              ? 'bg-[#9c2a2a] border-[#ff6b6b] text-white'
+                              : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          {matchSetup.friendlyFire ? 'LIGADO' : 'DESLIGADO'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Character Selection */}
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                        {matchSetup.mode === 'coop' && (!isMobile || connectedGamepads.length > 0)
+                          ? `PERSONAGEM · P${activeCoopSlot + 1}`
+                          : 'PERSONAGEM'}
                       </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={matchSetup.seedText}
-                      onChange={(e) =>
-                        setMatchSetup((prev) => ({ ...prev, seedText: e.target.value }))
-                      }
-                      placeholder="Digite ou cole uma seed..."
-                      maxLength={24}
-                      className="ui-focusable flex-1 min-w-0 px-2.5 py-1.5 bg-[#0e1017] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#ffcf70]"
-                    />
-                    <button
-                      type="button"
-                      onClick={handlePasteSetupSeed}
-                      title="Colar seed da área de transferência"
-                      className="ui-focusable px-2 py-1.5 bg-[#1c2230] border-2 border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1 whitespace-nowrap"
-                    >
-                      <PixelCopyIcon size={11} />
-                      <span>COLAR</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setMatchSetup((prev) => ({ ...prev, seedText: generateRandomSeed() }))
-                      }
-                      title="Gerar nova seed aleatória"
-                      className="ui-focusable px-2 py-1.5 bg-[#18261e] border-2 border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1 whitespace-nowrap"
-                    >
-                      <PixelDiceIcon size={11} />
-                      <span>GERAR</span>
-                    </button>
+
+                      {matchSetup.mode === 'coop' && (!isMobile || connectedGamepads.length > 0) && (
+                        <div className="flex items-center gap-1">
+                          {Array.from({ length: matchSetup.coopPlayerCount }).map((_, idx) => {
+                            const charColor = PLAYER_COLORS[matchSetup.coopCharacters[idx]]?.uiHex;
+                            const activeSlot = activeCoopSlot === idx;
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => setActiveCoopSlot(idx)}
+                                className={`ui-focusable px-2 py-0.5 font-pixel-display text-[9px] border-2 cursor-pointer flex items-center gap-1 ${
+                                  activeSlot
+                                    ? 'bg-[#262c3d] border-[#ffcf70] text-white'
+                                    : 'bg-[#12151e] border-[#2e3447] text-[#9fa6b8] hover:text-white'
+                                }`}
+                              >
+                                <span
+                                  className="inline-block w-2 h-2 border border-black"
+                                  style={{ backgroundColor: charColor }}
+                                />
+                                P{idx + 1}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {CHARACTER_LIST.map((char) => {
+                        const effectiveCoop =
+                          matchSetup.mode === 'coop' && (!isMobile || connectedGamepads.length > 0);
+                        const soloSelected =
+                          !effectiveCoop && matchSetup.soloCharacter === char.id;
+                        const coopOwnerIdx = effectiveCoop
+                          ? matchSetup.coopCharacters
+                              .slice(0, matchSetup.coopPlayerCount)
+                              .findIndex((c) => c === char.id)
+                          : -1;
+                        const isOwnedByActiveCoop =
+                          effectiveCoop && coopOwnerIdx === activeCoopSlot;
+                        const isLockedByOtherCoop =
+                          effectiveCoop &&
+                          coopOwnerIdx !== -1 &&
+                          coopOwnerIdx !== activeCoopSlot;
+                        const isGrayedSolo = !effectiveCoop && !soloSelected;
+
+                        const badgeLabel = !effectiveCoop
+                          ? soloSelected
+                            ? 'P1'
+                            : null
+                          : coopOwnerIdx !== -1
+                            ? `P${coopOwnerIdx + 1}`
+                            : null;
+
+                        return (
+                          <button
+                            key={char.id}
+                            type="button"
+                            disabled={isLockedByOtherCoop}
+                            onClick={() => handleSelectCharacter(char.id)}
+                            className={`ui-focusable relative py-1.5 px-1 border-2 flex flex-col items-center justify-between gap-1 ${
+                              isMobile ? 'min-h-[92px]' : 'min-h-[104px]'
+                            } transition-all ${
+                              soloSelected || isOwnedByActiveCoop
+                                ? 'bg-[#202533] border-[#ffcf70] text-white cursor-pointer shadow-[0_0_0_1px_rgba(255,207,112,0.45)]'
+                                : isLockedByOtherCoop
+                                  ? 'bg-[#0f1219] border-[#262b38] text-[#6d7487] opacity-60 grayscale cursor-not-allowed'
+                                  : isGrayedSolo
+                                    ? 'bg-[#11141c] border-[#262b38] text-[#7a8194] opacity-55 grayscale hover:opacity-85 hover:grayscale-0 cursor-pointer'
+                                    : 'bg-[#141822] border-[#32384b] text-[#ded6c3] hover:border-[#6e7ba0] cursor-pointer'
+                            }`}
+                          >
+                            <div className="h-3.5 flex items-center justify-center w-full">
+                              {badgeLabel && (
+                                <span
+                                  className="px-1.5 py-0.5 font-pixel-display text-[7.5px] leading-none text-[#0b0d12] border border-black"
+                                  style={{ backgroundColor: char.uiHex }}
+                                >
+                                  {badgeLabel}
+                                </span>
+                              )}
+                            </div>
+
+                            <CharacterPortrait colorId={char.id} />
+
+                            <span
+                              className="font-pixel-display text-[8px] truncate max-w-full"
+                              style={{
+                                color:
+                                  soloSelected || coopOwnerIdx !== -1 ? char.uiHex : '#9fa6b8',
+                              }}
+                            >
+                              {char.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
-              )}
+
+                {/* Right Column: 2-Slot Weapon Switcher, Duration & Seed */}
+                <div className="flex flex-col gap-2">
+                  {(() => {
+                    const effectiveCoop =
+                      matchSetup.mode === 'coop' && (!isMobile || connectedGamepads.length > 0);
+                    const selectedW1: WeaponId = effectiveCoop
+                      ? matchSetup.coopWeapons?.[activeCoopSlot] ?? 'starter'
+                      : matchSetup.soloWeapon ?? 'starter';
+                    const selectedW2: WeaponId = effectiveCoop
+                      ? matchSetup.coopWeapons2?.[activeCoopSlot] ?? 'starter'
+                      : matchSetup.soloWeapon2 ?? 'starter';
+                    const activeCharId = effectiveCoop
+                      ? matchSetup.coopCharacters[activeCoopSlot] ?? matchSetup.soloCharacter
+                      : matchSetup.soloCharacter;
+                    const p1ColorHex = PLAYER_COLORS[activeCharId]?.uiHex ?? '#e0533c';
+
+                    const slotCards: Array<{ slot: 1 | 2; weaponId: WeaponId }> = [
+                      { slot: 1, weaponId: selectedW1 },
+                      { slot: 2, weaponId: selectedW2 },
+                    ];
+
+                    return (
+                      <div className="flex flex-col gap-1">
+                        <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                          {effectiveCoop ? `ARMAS · P${activeCoopSlot + 1}` : 'ARMAS'}
+                        </span>
+
+                        <div className="flex flex-col gap-1.5">
+                          {slotCards.map(({ slot, weaponId }) => {
+                            const def = getWeaponDefinition(weaponId);
+                            return (
+                              <div
+                                key={slot}
+                                style={{
+                                  borderColor: p1ColorHex,
+                                  outline: `2px solid ${p1ColorHex}`,
+                                  outlineOffset: '-2px',
+                                }}
+                                className="bg-[#12151e] border-2 px-1.5 py-1 flex items-center gap-1.5"
+                              >
+                                <span
+                                  className="w-4 h-4 flex items-center justify-center font-pixel-display text-[8px] text-[#0b0d12] border border-black shrink-0"
+                                  style={{ backgroundColor: p1ColorHex }}
+                                >
+                                  {slot}
+                                </span>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleCycleSlotWeapon(slot, -1)}
+                                  aria-label={`Arma anterior do slot ${slot}`}
+                                  className={`ui-focusable bg-[#1b202e] hover:bg-[#2a3247] border border-[#3a435c] text-[#ffcf70] font-pixel-display text-[11px] leading-none cursor-pointer shrink-0 flex items-center justify-center ${
+                                    isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
+                                  }`}
+                                >
+                                  &lt;
+                                </button>
+
+                                <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                                  <div className="w-7 h-7 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
+                                    <WeaponIconPreview weaponId={weaponId} size={24} />
+                                  </div>
+                                  <div className="flex flex-col min-w-0">
+                                    <span className="font-pixel-ui text-[9px] text-white truncate">
+                                      {def.name}
+                                    </span>
+                                    <span className="font-pixel-ui text-[7.5px] text-[#8d94a6] truncate tabular-nums">
+                                      {def.damage}D · {def.reloadSeconds.toFixed(1)}s
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleCycleSlotWeapon(slot, 1)}
+                                  aria-label={`Próxima arma do slot ${slot}`}
+                                  className={`ui-focusable bg-[#1b202e] hover:bg-[#2a3247] border border-[#3a435c] text-[#ffcf70] font-pixel-display text-[11px] leading-none cursor-pointer shrink-0 flex items-center justify-center ${
+                                    isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
+                                  }`}
+                                >
+                                  &gt;
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Duration Selector */}
+                  <div className="flex flex-col gap-1">
+                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">DURAÇÃO</span>
+                    {setupModalMode === 'custom' && sandboxRules.endlessSurvival ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSandboxRules((prev) => ({ ...prev, endlessSurvival: false }))
+                        }
+                        className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} px-2.5 bg-[#38181b] border-2 border-[#ff5959] text-[#ffcf70] font-pixel-ui text-[9px] flex items-center justify-between cursor-pointer`}
+                      >
+                        <span>MODO INFINITO</span>
+                        <span className="text-[8px] text-[#ded6c3]">TROCAR</span>
+                      </button>
+                    ) : (
+                      <div className={`grid ${setupModalMode === 'custom' ? 'grid-cols-6' : 'grid-cols-5'} gap-1`}>
+                        {DURATION_OPTIONS.map((mins) => (
+                          <button
+                            key={mins}
+                            type="button"
+                            onClick={() => setMatchSetup((prev) => ({ ...prev, durationMinutes: mins }))}
+                            className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[9px] border-2 cursor-pointer tabular-nums ${
+                              matchSetup.durationMinutes === mins
+                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                            }`}
+                          >
+                            {mins}m
+                          </button>
+                        ))}
+                        {setupModalMode === 'custom' && (
+                          <button
+                            type="button"
+                            title="Modo Infinito"
+                            onClick={() =>
+                              updateSandboxRules((prev) => ({ ...prev, endlessSurvival: true }))
+                            }
+                            className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[10px] border-2 cursor-pointer bg-[#12151e] border-[#32384b] text-[#ff8585] hover:border-[#ff5959] hover:text-white`}
+                          >
+                            &infin;
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Seed Input + Paste + Generate */}
+                  {setupModalMode !== 'custom' && (
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">SEED</span>
+                        {setupSeedNote && (
+                          <span className="font-pixel-ui text-[8px] text-[#86d49c]">
+                            {setupSeedNote}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={matchSetup.seedText}
+                          onChange={(e) =>
+                            setMatchSetup((prev) => ({ ...prev, seedText: e.target.value }))
+                          }
+                          placeholder="Seed..."
+                          maxLength={24}
+                          className={`ui-focusable flex-1 min-w-0 px-2.5 bg-[#0e1017] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#ffcf70] ${
+                            isMobile ? 'min-h-[44px]' : 'py-1.5'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={handlePasteSetupSeed}
+                          title="Colar seed"
+                          aria-label="Colar seed"
+                          className={`ui-focusable bg-[#1c2230] border-2 border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1 ${
+                            isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
+                          }`}
+                        >
+                          <PixelCopyIcon size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMatchSetup((prev) => ({ ...prev, seedText: generateRandomSeed() }))
+                          }
+                          title="Gerar seed"
+                          aria-label="Gerar seed"
+                          className={`ui-focusable bg-[#18261e] border-2 border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1 ${
+                            isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
+                          }`}
+                        >
+                          <PixelDiceIcon size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Fixed Bottom Footer for Thumb Access */}
+              <div className="shrink-0 pt-2 border-t-2 border-[#2a3040] grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSetupModalMode(null)}
+                  className={`ui-focusable w-full bg-[#282e3d] border-2 border-[#3c4459] font-pixel-display text-[10px] text-[#ded6c3] hover:text-white cursor-pointer ${
+                    isMobile ? 'min-h-[44px]' : 'py-2.5'
+                  }`}
+                >
+                  VOLTAR
+                </button>
+                <button
+                  type="button"
+                  data-default-focus="true"
+                  onClick={handleStartFromSetupModal}
+                  className={`ui-focusable w-full bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap ${
+                    isMobile ? 'min-h-[44px]' : 'py-2.5'
+                  }`}
+                >
+                  <PixelPlayIcon size={10} />
+                  <span>JOGAR</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
 
-        {/* Saved Arenas Modal inside Level Builder (NO Runs Tab) */}
+        {/* Saved Arenas Modal inside Level Builder (Icon-Based Counts & Touch Targets) */}
         {showSavedArenas && (
           <div
             data-nav-scope="active"
-            className="absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-4 py-5 z-50"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-4 py-3 sm:py-5 z-50"
           >
-            <div className="bg-[#181c26] px-5 sm:px-7 py-5 pixel-box w-full max-w-[660px] max-h-[90vh] flex flex-col gap-4">
-              <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-3">
-                <h2 className="font-pixel-display text-[14px] sm:text-[16px] text-[#ffcf70]">
+            <div className="bg-[#181c26] px-4 sm:px-6 py-4 pixel-box w-full max-w-[680px] max-h-[92%] flex flex-col gap-3">
+              <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-2.5">
+                <h2 className="font-pixel-display text-[13px] sm:text-[15px] text-[#ffcf70]">
                   ARENAS SALVAS ({presets.length})
                 </h2>
                 <button
                   type="button"
                   data-default-focus={presets.length === 0 ? 'true' : undefined}
                   onClick={() => setShowSavedArenas(false)}
-                  className="ui-focusable px-3 py-1.5 bg-[#282e3d] border border-[#3c4459] font-pixel-ui text-[11px] text-[#ded6c3] hover:text-white cursor-pointer"
+                  className={`ui-focusable px-3 bg-[#282e3d] border border-[#3c4459] font-pixel-ui text-[10px] text-[#ded6c3] hover:text-white cursor-pointer ${
+                    isMobile ? 'min-h-[44px]' : 'py-1.5'
+                  }`}
                 >
                   VOLTAR
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto flex flex-col gap-2.5 pr-1">
+              <div className="flex-1 overflow-y-auto flex flex-col gap-2 pr-1">
                 {presets.length === 0 ? (
-                  <div className="py-12 text-center font-pixel-ui text-[12px] text-[#858d9e]">
-                    Nenhuma arena salva neste dispositivo. Crie no Construtor e clique em SALVAR!
+                  <div className="py-10 text-center font-pixel-ui text-[11px] text-[#858d9e]">
+                    Nenhuma arena salva neste dispositivo.
                   </div>
                 ) : (
-                  presets.map((pr, idx) => (
-                    <div
-                      key={pr.id}
-                      className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap"
-                    >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <PresetThumbnail preset={pr} />
-                        <div className="flex flex-col gap-1 min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-pixel-display text-[11px] text-[#ffcf70] truncate">
-                              {pr.name}
-                            </span>
-                            <span
-                              className={`px-1.5 py-0.5 font-pixel-ui text-[7.5px] border shrink-0 ${
-                                (pr.layout.scenario ?? pr.layout.sandboxRules?.scenario) === 'graveyard'
-                                  ? 'bg-[#2c192b] border-[#a85ce6] text-[#e9c8ff]'
-                                  : (pr.layout.scenario ?? pr.layout.sandboxRules?.scenario) === 'city'
-                                    ? 'bg-[#192838] border-[#66b8ff] text-[#b8e2ff]'
-                                    : 'bg-[#18291f] border-[#2b4737] text-[#86d49c]'
-                              }`}
-                            >
-                              {(pr.layout.scenario ?? pr.layout.sandboxRules?.scenario) === 'graveyard'
-                                ? 'CEMITÉRIO'
-                                : (pr.layout.scenario ?? pr.layout.sandboxRules?.scenario) === 'city'
-                                  ? 'CIDADE NEVADA'
-                                  : 'FLORESTA'}
+                  presets.map((pr, idx) => {
+                    const scenario = pr.layout.scenario ?? pr.layout.sandboxRules?.scenario ?? 'forest';
+                    const spawnTotal =
+                      pr.layout.zombieSpawns.length +
+                      pr.layout.obstacles.filter((o) => o.kind === 'tombstone' && o.isGraveSpawner)
+                        .length;
+                    return (
+                      <div
+                        key={pr.id}
+                        className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2 flex items-center justify-between gap-2.5 flex-wrap sm:flex-nowrap"
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <PresetThumbnail preset={pr} />
+                          <div className="flex flex-col gap-1 min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-pixel-display text-[11px] text-[#ffcf70] truncate">
+                                {pr.name}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 font-pixel-ui text-[8px] border shrink-0 flex items-center gap-1 ${
+                                  scenario === 'graveyard'
+                                    ? 'bg-[#2c192b] border-[#a85ce6] text-[#e9c8ff]'
+                                    : scenario === 'city'
+                                      ? 'bg-[#192838] border-[#66b8ff] text-[#b8e2ff]'
+                                      : 'bg-[#18291f] border-[#2b4737] text-[#86d49c]'
+                                }`}
+                              >
+                                {scenario === 'graveyard' ? (
+                                  <PixelSkullIcon size={10} />
+                                ) : scenario === 'city' ? (
+                                  <PixelTorchIcon size={8} />
+                                ) : (
+                                  <PixelFlame level={4} size={9} />
+                                )}
+                                <span>
+                                  {scenario === 'graveyard'
+                                    ? 'CEMITÉRIO'
+                                    : scenario === 'city'
+                                      ? 'CIDADE'
+                                      : 'FLORESTA'}
+                                </span>
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-3 font-pixel-ui text-[9px] text-[#9fa6b8] tabular-nums">
+                              <span className="inline-flex items-center gap-1" title="Obstáculos">
+                                <PixelLogIcon size={11} />
+                                {pr.layout.obstacles.length}
+                              </span>
+                              <span className="inline-flex items-center gap-1" title="Itens">
+                                <PixelEmberIcon size={11} />
+                                {pr.layout.items.length}
+                              </span>
+                              <span className="inline-flex items-center gap-1" title="Spawns">
+                                <PixelSkullIcon size={11} />
+                                {spawnTotal}
+                              </span>
+                            </div>
+                            <span className="font-pixel-ui text-[8.5px] text-[#6d7487] truncate">
+                              {pr.layout.seedText || pr.layout.mapSeed}
                             </span>
                           </div>
-                          <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
-                            {pr.layout.obstacles.length} obstáculos · {pr.layout.items.length} itens ·{' '}
-                            {pr.layout.zombieSpawns.length +
-                              pr.layout.obstacles.filter((o) => o.kind === 'tombstone' && o.isGraveSpawner)
-                                .length}{' '}
-                            spawns
-                          </span>
-                          <span className="font-pixel-ui text-[9px] text-[#6d7487]">
-                            SEED: {pr.layout.seedText || pr.layout.mapSeed}
-                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            data-default-focus={idx === 0 ? 'true' : undefined}
+                            onClick={() => handlePlayPreset(pr)}
+                            className={`ui-focusable px-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[9px] pixel-btn cursor-pointer flex items-center gap-1 ${
+                              isMobile ? 'min-h-[44px]' : 'py-1.5'
+                            }`}
+                          >
+                            <PixelPlayIcon size={9} />
+                            <span>JOGAR</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleLoadPresetInEditor(pr)}
+                            className={`ui-focusable px-2.5 bg-[#18261e] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[10px] cursor-pointer ${
+                              isMobile ? 'min-h-[44px]' : 'py-1.5'
+                            }`}
+                          >
+                            EDITAR
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePreset(pr.id)}
+                            className={`ui-focusable px-2 bg-[#26181c] border border-[#572e35] text-[#f08585] hover:text-white cursor-pointer flex items-center justify-center ${
+                              isMobile ? 'min-w-[44px] min-h-[44px]' : 'p-1.5'
+                            }`}
+                            aria-label={`Excluir ${pr.name}`}
+                            title={`Excluir ${pr.name}`}
+                          >
+                            <PixelTrashIcon size={13} />
+                          </button>
                         </div>
                       </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          data-default-focus={idx === 0 ? 'true' : undefined}
-                          onClick={() => handlePlayPreset(pr)}
-                          className="ui-focusable px-3 py-1.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[9px] pixel-btn cursor-pointer flex items-center gap-1"
-                        >
-                          <PixelPlayIcon size={8} />
-                          <span>JOGAR</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleLoadPresetInEditor(pr)}
-                          className="ui-focusable px-2.5 py-1.5 bg-[#18261e] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[10px] cursor-pointer"
-                        >
-                          EDITAR
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeletePreset(pr.id)}
-                          className="ui-focusable p-1.5 bg-[#26181c] border border-[#572e35] text-[#f08585] hover:text-white cursor-pointer"
-                          aria-label={`Excluir ${pr.name}`}
-                          title={`Excluir ${pr.name}`}
-                        >
-                          <PixelTrashIcon size={12} />
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
           </div>
         )}
 
-        {/* Settings Screen Modal (4 Modern Tabs: Geral, Vídeo, Áudio, Controles + Read-Only Input Diagrams) */}
+        {/* Settings Screen Modal (Desktop: 2 Tabs + Input Diagrams | Mobile: Direct No-Tab Panel, Controls Hidden) */}
         {showSettings && (
           <div
             data-nav-scope="active"
-            className="absolute inset-0 flex items-center justify-center bg-black/80 px-3 sm:px-4 py-3 sm:py-4 overflow-y-auto z-50"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/80 px-3 sm:px-4 py-2 sm:py-3 overflow-y-auto z-50"
           >
-            <div className="bg-[#181c26] px-4 sm:px-6 py-4 sm:py-5 pixel-box w-full max-w-[760px] max-h-[94vh] flex flex-col gap-3">
+            <div
+              className={`bg-[#181c26] px-4 sm:px-6 py-3.5 sm:py-4 pixel-box w-full max-h-[95%] flex flex-col gap-2.5 ${
+                isMobile ? 'max-w-[580px]' : 'max-w-[740px]'
+              }`}
+            >
               {/* Top Header */}
-              <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-2.5 shrink-0">
+              <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-2 shrink-0">
                 <h2 className="font-pixel-display text-[13px] sm:text-[15px] text-[#ffcf70]">
                   CONFIGURAÇÕES
                 </h2>
                 <button
                   type="button"
                   onClick={handleResetDefaults}
-                  className="ui-focusable px-2.5 py-1 bg-[#12151e] border border-[#32384b] font-pixel-ui text-[10px] text-[#9fa6b8] hover:text-white cursor-pointer whitespace-nowrap"
+                  className={`ui-focusable px-2.5 bg-[#12151e] border border-[#32384b] font-pixel-ui text-[10px] text-[#9fa6b8] hover:text-white cursor-pointer whitespace-nowrap ${
+                    isMobile ? 'min-h-[40px]' : 'py-1'
+                  }`}
                 >
                   RESTAURAR PADRÃO
                 </button>
               </div>
 
-              {/* 4 Main Settings Tabs */}
-              <div className="grid grid-cols-4 gap-1.5 shrink-0">
-                {(
-                  [
-                    { id: 'general', label: 'GERAL' },
-                    { id: 'video', label: 'VÍDEO' },
-                    { id: 'audio', label: 'ÁUDIO' },
-                    { id: 'controls', label: 'CONTROLES' },
-                  ] as const
-                ).map((tab) => {
-                  const active = settingsTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => {
-                        setListeningKey(null);
-                        setKeyConflictMsg(null);
-                        setListeningGamepad(null);
-                        setGamepadConflictMsg(null);
-                        setSettingsTab(tab.id);
-                      }}
-                      className={`ui-focusable py-2 px-1.5 font-pixel-display text-[9px] sm:text-[10px] border-2 cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-[#d9531e] border-[#ffaa5e] text-[#fff8e7]'
-                          : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white hover:border-[#4b5573]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
+              {/* 2 Tabs on Desktop Only (Mobile hides Controls & Keyboard menus completely) */}
+              {!isMobile && (
+                <div className="grid grid-cols-2 gap-1.5 shrink-0">
+                  {(
+                    [
+                      { id: 'game_audio', label: 'JOGO & ÁUDIO' },
+                      { id: 'controls', label: 'CONTROLES' },
+                    ] as const
+                  ).map((tab) => {
+                    const active = settingsTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setListeningKey(null);
+                          setKeyConflictMsg(null);
+                          setListeningGamepad(null);
+                          setGamepadConflictMsg(null);
+                          setSettingsTab(tab.id);
+                        }}
+                        className={`ui-focusable py-2 px-2 font-pixel-display text-[9.5px] sm:text-[10px] border-2 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#d9531e] border-[#ffaa5e] text-[#fff8e7]'
+                            : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white hover:border-[#4b5573]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
-              {/* Scrollable Tab Body */}
-              <div className="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-3">
-                {/* TAB 1: GERAL */}
-                {settingsTab === 'general' && (
-                  <div className="flex flex-col gap-3">
-
-
-                    {/* Aim Mode */}
-                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2">
-                      <div className="flex items-center justify-between flex-wrap gap-1">
-                        <span className="font-pixel-ui text-[11px] text-[#ffcf70]">
-                          MIRA (SOLO / 1P NO TECLADO)
-                        </span>
-                        <span className="font-pixel-ui text-[9px] text-[#8d94a6]">
-                          No co-op Teclado + Controle, o P1 também usa esta mira
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleAimModeChange('mouse')}
-                          className={`ui-focusable py-2.5 px-3 font-pixel-ui text-[10px] border-2 cursor-pointer flex flex-col items-center gap-0.5 ${
-                            settings.aimMode === 'mouse'
-                              ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                          }`}
-                        >
-                          <span className="font-pixel-display text-[10px]">MOUSE</span>
-                          <span className="text-[8px] opacity-80">Aponta para o cursor</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleAimModeChange('nearest')}
-                          className={`ui-focusable py-2.5 px-3 font-pixel-ui text-[10px] border-2 cursor-pointer flex flex-col items-center gap-0.5 ${
-                            settings.aimMode === 'nearest'
-                              ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                          }`}
-                        >
-                          <span className="font-pixel-display text-[10px]">ALVO PRÓXIMO</span>
-                          <span className="text-[8px] opacity-80">Mira automática no zumbi</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Feedback Options */}
-                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2">
-                      <span className="font-pixel-ui text-[11px] text-[#ffcf70]">SENSAÇÃO E RESPOSTA</span>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSettings((prev) => ({ ...prev, screenShake: !prev.screenShake }))
-                          }
-                          className={`ui-focusable py-2.5 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex flex-col items-center gap-0.5 ${
-                            settings.screenShake
-                              ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                          }`}
-                        >
-                          <span>TREMOR DE TELA</span>
-                          <span className="text-[9px] opacity-85">
-                            {settings.screenShake ? 'LIGADO' : 'DESLIGADO'}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSettings((prev) => ({ ...prev, vibration: !prev.vibration }))
-                          }
-                          className={`ui-focusable py-2.5 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex flex-col items-center gap-0.5 ${
-                            settings.vibration
-                              ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                          }`}
-                        >
-                          <span>VIBRAÇÃO (CONTROLE)</span>
-                          <span className="text-[9px] opacity-85">
-                            {settings.vibration ? 'LIGADA' : 'DESLIGADA'}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* TAB 2: VÍDEO */}
-                {settingsTab === 'video' && (
-                  <div className="flex flex-col gap-3">
-                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2.5">
-                      <span className="font-pixel-ui text-[11px] text-[#ffcf70]">TELA E EXIBIÇÃO</span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextVal = !settings.fullscreen;
-                            setSettings((prev) => ({ ...prev, fullscreen: nextVal }));
-                            applyFullscreenSetting(nextVal);
-                          }}
-                          className={`ui-focusable py-3 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-between ${
-                            settings.fullscreen
-                              ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                              : 'bg-[#181c26] border-[#32384b] text-[#b8b2a2] hover:text-white'
-                          }`}
-                        >
-                          <div className="flex flex-col items-start gap-0.5">
-                            <span className="font-pixel-display text-[10px]">TELA CHEIA</span>
-                            <span className="text-[8px] opacity-80">Alternar janela / fullscreen</span>
-                          </div>
-                          <span className="font-pixel-display text-[9px]">
-                            {settings.fullscreen ? 'LIGADA' : 'JANELA'}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setSettings((prev) => ({ ...prev, showFps: !prev.showFps }))}
-                          className={`ui-focusable py-3 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-between ${
-                            settings.showFps
-                              ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                          }`}
-                        >
-                          <div className="flex flex-col items-start gap-0.5">
-                            <span className="font-pixel-display text-[10px]">CONTADOR FPS</span>
-                            <span className="text-[8px] opacity-80">Exibe taxa de quadros</span>
-                          </div>
-                          <span className="font-pixel-display text-[9px]">
-                            {settings.showFps ? 'VISÍVEL' : 'OCULTO'}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2.5">
-                      <span className="font-pixel-ui text-[11px] text-[#b8b2a2]">
-                        OPÇÕES GRÁFICAS EXPERIMENTAIS
-                      </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSettings((prev) => ({ ...prev, pixelOutline: !prev.pixelOutline }))
-                          }
-                          className={`ui-focusable py-2.5 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-between ${
-                            settings.pixelOutline
-                              ? 'bg-[#202638] border-[#5c72ad] text-[#c7d6ff]'
-                              : 'bg-[#181c26] border-[#2c3345] text-[#858d9e] hover:text-white'
-                          }`}
-                        >
-                          <span>CONTORNO PIXEL</span>
-                          <span className="text-[9px] opacity-80">
-                            {settings.pixelOutline ? 'ON (EM BREVE)' : 'OFF (EM BREVE)'}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setSettings((prev) => ({ ...prev, vsync: !prev.vsync }))}
-                          className={`ui-focusable py-2.5 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-between ${
-                            settings.vsync
-                              ? 'bg-[#202638] border-[#5c72ad] text-[#c7d6ff]'
-                              : 'bg-[#181c26] border-[#2c3345] text-[#858d9e] hover:text-white'
-                          }`}
-                        >
-                          <span>V-SYNC</span>
-                          <span className="text-[9px] opacity-80">
-                            {settings.vsync ? 'ON (EM BREVE)' : 'OFF (EM BREVE)'}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* TAB 3: ÁUDIO */}
-                {settingsTab === 'audio' && (
-                  <div className="flex flex-col gap-3">
-                    <div className="bg-[#12151e] border border-[#2a3040] p-3.5 flex flex-col gap-3.5">
-                      <div className="flex items-center justify-between">
-                        <div className="flex flex-col gap-0.5">
-                          <span className="font-pixel-ui text-[11px] text-[#ffcf70]">MIXAGEM DE ÁUDIO</span>
-                          <span className="font-pixel-ui text-[9px] text-[#8d94a6]">
-                            Controle independente de música e efeitos sonoros
-                          </span>
+              {/* Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col gap-2.5">
+                {/* TAB 1 (OR MOBILE DIRECT PANEL): JOGO & ÁUDIO */}
+                {(settingsTab === 'game_audio' || isMobile) && (
+                  <div className="flex flex-col gap-2.5">
+                    {/* Desktop-Only Aim Mode */}
+                    {!isMobile && (
+                      <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1.5">
+                        <span className="font-pixel-ui text-[10px] text-[#ffcf70]">MIRA</span>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleAimModeChange('mouse')}
+                            className={`ui-focusable py-2 px-3 font-pixel-display text-[10px] border-2 cursor-pointer ${
+                              settings.aimMode === 'mouse'
+                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                            }`}
+                          >
+                            MOUSE
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAimModeChange('nearest')}
+                            className={`ui-focusable py-2 px-3 font-pixel-display text-[10px] border-2 cursor-pointer ${
+                              settings.aimMode === 'nearest'
+                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                            }`}
+                          >
+                            ALVO PRÓXIMO
+                          </button>
                         </div>
+                      </div>
+                    )}
+
+                    {/* Interface Scale / Resolution (Desktop & Mobile, with Auto mode) */}
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 sm:p-3 flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="font-pixel-ui text-[10px] text-[#ffcf70]">
+                          ESCALA DA INTERFACE / RESOLUÇÃO
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSettings((prev) => ({
+                              ...prev,
+                              uiScaleMode: prev.uiScaleMode === 'auto' ? 'manual' : 'auto',
+                              uiScale:
+                                prev.uiScaleMode === 'auto'
+                                  ? autoUiScale
+                                  : prev.uiScale,
+                            }))
+                          }
+                          className={`ui-focusable px-3 border-2 font-pixel-display text-[9px] cursor-pointer tabular-nums ${
+                            isMobile ? 'min-h-[44px]' : 'py-1.5'
+                          } ${
+                            (settings.uiScaleMode ?? 'auto') === 'auto'
+                              ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          {(settings.uiScaleMode ?? 'auto') === 'auto'
+                            ? `AUTO (${Math.round(autoUiScale * 100)}%)`
+                            : 'AUTOMÁTICO: OFF'}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-2 bg-[#161a26] border border-[#283044] p-2">
+                        <button
+                          type="button"
+                          aria-label="Diminuir interface"
+                          onClick={() =>
+                            setSettings((prev) => ({
+                              ...prev,
+                              uiScaleMode: 'manual',
+                              uiScale: clampUiScale(effectiveUiScale - 0.05, isMobile),
+                            }))
+                          }
+                          className={`ui-focusable ${
+                            isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-3 py-1.5'
+                          } bg-[#1e2433] border border-[#3c4459] text-[#f5efe0] hover:border-[#ffaa5e] font-pixel-display text-[11px] cursor-pointer`}
+                        >
+                          -
+                        </button>
+
+                        <input
+                          type="range"
+                          min={Math.round(uiScaleBounds.min * 100)}
+                          max={Math.round(uiScaleBounds.max * 100)}
+                          step={5}
+                          value={Math.round(effectiveUiScale * 100)}
+                          onChange={(e) =>
+                            setSettings((prev) => ({
+                              ...prev,
+                              uiScaleMode: 'manual',
+                              uiScale: clampUiScale(Number(e.target.value) / 100, isMobile),
+                            }))
+                          }
+                          className={`ui-focusable flex-1 accent-[#d9531e] cursor-pointer ${
+                            isMobile ? 'h-8' : ''
+                          }`}
+                        />
+
+                        <button
+                          type="button"
+                          aria-label="Aumentar interface"
+                          onClick={() =>
+                            setSettings((prev) => ({
+                              ...prev,
+                              uiScaleMode: 'manual',
+                              uiScale: clampUiScale(effectiveUiScale + 0.05, isMobile),
+                            }))
+                          }
+                          className={`ui-focusable ${
+                            isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-3 py-1.5'
+                          } bg-[#1e2433] border border-[#3c4459] text-[#f5efe0] hover:border-[#ffaa5e] font-pixel-display text-[11px] cursor-pointer`}
+                        >
+                          +
+                        </button>
+
+                        <span className="font-pixel-display text-[10px] text-[#ffcf70] tabular-nums min-w-[48px] text-right">
+                          {Math.round(effectiveUiScale * 100)}%
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Audio Controls */}
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 sm:p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-pixel-ui text-[10px] text-[#ffcf70]">ÁUDIO</span>
                         <button
                           type="button"
                           onClick={() => setSettings((prev) => ({ ...prev, muted: !prev.muted }))}
-                          className={`ui-focusable px-3 py-1.5 border-2 font-pixel-display text-[9px] cursor-pointer ${
+                          className={`ui-focusable px-3 border-2 font-pixel-display text-[9px] cursor-pointer ${
+                            isMobile ? 'min-h-[44px]' : 'py-1.5'
+                          } ${
                             settings.muted
                               ? 'bg-[#9c2a2a] border-[#ff6b6b] text-white'
                               : 'bg-[#18261e] border-[#2b4737] text-[#86d49c]'
@@ -3911,133 +4183,175 @@ export default function App() {
                         </button>
                       </div>
 
-                      <div className="flex flex-col gap-1.5 bg-[#161a26] border border-[#283044] p-3">
-                        <div className="flex items-center justify-between">
-                          <span className="font-pixel-ui text-[10px] text-[#ded6c3]">MÚSICA DO JOGO</span>
-                          <span className="font-pixel-display text-[10px] text-[#ffcf70]">
-                            {Math.round(settings.musicVolume * 100)}%
-                          </span>
+                      <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'} gap-2`}>
+                        <div className="flex flex-col gap-1 bg-[#161a26] border border-[#283044] p-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="font-pixel-ui text-[10px] text-[#ded6c3]">MÚSICA</span>
+                            <span className="font-pixel-display text-[10px] text-[#ffcf70] tabular-nums">
+                              {Math.round(settings.musicVolume * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={Math.round(settings.musicVolume * 100)}
+                            onChange={(e) =>
+                              setSettings((prev) => ({
+                                ...prev,
+                                musicVolume: Number(e.target.value) / 100,
+                                muted: false,
+                              }))
+                            }
+                            className={`ui-focusable w-full accent-[#d9531e] cursor-pointer ${
+                              isMobile ? 'h-8' : ''
+                            }`}
+                          />
                         </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          value={Math.round(settings.musicVolume * 100)}
-                          onChange={(e) =>
-                            setSettings((prev) => ({
-                              ...prev,
-                              musicVolume: Number(e.target.value) / 100,
-                              muted: false,
-                            }))
-                          }
-                          className="ui-focusable w-full accent-[#d9531e] cursor-pointer"
-                        />
-                      </div>
 
-                      <div className="flex flex-col gap-1.5 bg-[#161a26] border border-[#283044] p-3">
-                        <div className="flex items-center justify-between">
-                          <span className="font-pixel-ui text-[10px] text-[#ded6c3]">EFEITOS SONOROS</span>
-                          <span className="font-pixel-display text-[10px] text-[#ffcf70]">
-                            {Math.round(settings.sfxVolume * 100)}%
-                          </span>
+                        <div className="flex flex-col gap-1 bg-[#161a26] border border-[#283044] p-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="font-pixel-ui text-[10px] text-[#ded6c3]">EFEITOS</span>
+                            <span className="font-pixel-display text-[10px] text-[#ffcf70] tabular-nums">
+                              {Math.round(settings.sfxVolume * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={Math.round(settings.sfxVolume * 100)}
+                            onChange={(e) =>
+                              setSettings((prev) => ({
+                                ...prev,
+                                sfxVolume: Number(e.target.value) / 100,
+                                muted: false,
+                              }))
+                            }
+                            className={`ui-focusable w-full accent-[#d9531e] cursor-pointer ${
+                              isMobile ? 'h-8' : ''
+                            }`}
+                          />
                         </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          value={Math.round(settings.sfxVolume * 100)}
-                          onChange={(e) =>
-                            setSettings((prev) => ({
-                              ...prev,
-                              sfxVolume: Number(e.target.value) / 100,
-                              muted: false,
-                            }))
-                          }
-                          className="ui-focusable w-full accent-[#d9531e] cursor-pointer"
-                        />
                       </div>
+                    </div>
+
+                    {/* Display & Feedback Toggles (No Fullscreen on Mobile; No Experimental "Em breve" items anywhere) */}
+                    <div
+                      className={`grid gap-2 ${
+                        isMobile ? 'grid-cols-3' : 'grid-cols-2'
+                      }`}
+                    >
+                      {!isMobile && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextVal = !settings.fullscreen;
+                            setSettings((prev) => ({ ...prev, fullscreen: nextVal }));
+                            applyFullscreenSetting(nextVal);
+                          }}
+                          className={`ui-focusable py-2.5 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-between ${
+                            settings.fullscreen
+                              ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                              : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          <span>TELA CHEIA</span>
+                          <span className="font-pixel-display text-[9px]">
+                            {settings.fullscreen ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setSettings((prev) => ({ ...prev, showFps: !prev.showFps }))}
+                        className={`ui-focusable px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex ${
+                          isMobile
+                            ? 'min-h-[48px] flex-col items-center justify-center gap-0.5'
+                            : 'py-2.5 items-center justify-between'
+                        } ${
+                          settings.showFps
+                            ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                            : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                        }`}
+                      >
+                        <span>CONTADOR FPS</span>
+                        <span className="font-pixel-display text-[9px]">
+                          {settings.showFps ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettings((prev) => ({ ...prev, screenShake: !prev.screenShake }))
+                        }
+                        className={`ui-focusable px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex ${
+                          isMobile
+                            ? 'min-h-[48px] flex-col items-center justify-center gap-0.5'
+                            : 'py-2.5 items-center justify-between'
+                        } ${
+                          settings.screenShake
+                            ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                            : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                        }`}
+                      >
+                        <span>TREMOR DE TELA</span>
+                        <span className="font-pixel-display text-[9px]">
+                          {settings.screenShake ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettings((prev) => ({ ...prev, vibration: !prev.vibration }))
+                        }
+                        className={`ui-focusable px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex ${
+                          isMobile
+                            ? 'min-h-[48px] flex-col items-center justify-center gap-0.5'
+                            : 'py-2.5 items-center justify-between'
+                        } ${
+                          settings.vibration
+                            ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                            : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                        }`}
+                      >
+                        <span>VIBRAÇÃO</span>
+                        <span className="font-pixel-display text-[9px]">
+                          {settings.vibration ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
                     </div>
                   </div>
                 )}
 
-                {/* TAB 4: CONTROLES (Teclado + Controle + Prévia Visual Somente Leitura) */}
-                {settingsTab === 'controls' && (
+                {/* TAB 2: CONTROLES (Desktop Only — KeyboardDiagram + ControllerDiagram kept intact) */}
+                {!isMobile && settingsTab === 'controls' && (
                   <div className="flex flex-col gap-2.5">
-                    {/* Connected Gamepads & Quick Multi-Device Presets */}
-                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
-                      <div className="flex items-center justify-between flex-wrap gap-2">
-                        <span className="font-pixel-ui text-[10px] text-[#86d49c]">
-                          {connectedGamepads.length > 0
-                            ? `${connectedGamepads.length} CONTROLE(S) CONECTADO(S)`
-                            : 'NENHUM CONTROLE DETECTADO (APERTE UM BOTÃO NO CONTROLE)'}
-                        </span>
-                        <div className="flex items-center gap-1 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSettings((prev) => ({
-                                ...prev,
-                                playerInputTypes: ['keyboard', 'gamepad', 'gamepad', 'gamepad'],
-                                gamepadIndices: [0, 0, 1, 2],
-                              }))
-                            }
-                            className="ui-focusable px-2 py-1 bg-[#182230] border border-[#3a4b69] text-[#c7d6ff] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
-                            title="P1 no teclado + P2..P4 nos controles conectados"
-                          >
-                            TECLADO + CONTROLES
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSettings((prev) => ({
-                                ...prev,
-                                playerInputTypes: ['gamepad', 'gamepad', 'gamepad', 'gamepad'],
-                                gamepadIndices: [0, 1, 2, 3],
-                              }))
-                            }
-                            className="ui-focusable px-2 py-1 bg-[#18261e] border border-[#2b4737] text-[#9ef0bc] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
-                            title="Todos os jogadores usando controles separados"
-                          >
-                            SÓ CONTROLES
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSettings((prev) => ({
-                                ...prev,
-                                playerInputTypes: ['auto', 'auto', 'auto', 'auto'],
-                                gamepadIndices: [0, 1, 2, 3],
-                              }))
-                            }
-                            className="ui-focusable px-2 py-1 bg-[#1b202e] border border-[#32384b] text-[#cfc8b8] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
-                            title="Teclado e controles funcionam juntos"
-                          >
-                            AMBOS (AUTO)
-                          </button>
-                        </div>
-                      </div>
-
+                    {/* Connected Gamepads Badge */}
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2 flex items-center justify-between flex-wrap gap-1.5">
+                      <span className="font-pixel-ui text-[10px] text-[#86d49c]">
+                        {connectedGamepads.length > 0
+                          ? `${connectedGamepads.length} CONTROLE(S) CONECTADO(S)`
+                          : 'NENHUM CONTROLE CONECTADO'}
+                      </span>
                       {connectedGamepads.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="flex flex-wrap gap-1">
                           {connectedGamepads.map((gp) => (
                             <span
                               key={gp.index}
                               className="px-2 py-0.5 bg-[#18261e] border border-[#2b4737] font-pixel-ui text-[8px] text-[#9ef0bc]"
                             >
-                              C{gp.index + 1}: {gp.shortName} (
-                              {gp.family === 'xbox'
-                                ? 'Xbox'
-                                : gp.family === 'playstation'
-                                  ? 'PlayStation'
-                                  : 'Genérico'}
-                              )
+                              C{gp.index + 1}: {gp.shortName}
                             </span>
                           ))}
                         </div>
                       )}
                     </div>
 
-                    {/* Player Selector Cards (P1..P4) with Color & Current Input Mode */}
+                    {/* Player Selector Cards (P1..P4) */}
                     <div className="grid grid-cols-4 gap-1.5">
                       {[0, 1, 2, 3].map((idx) => {
                         const charId = matchSetup.coopCharacters[idx] ?? CHARACTER_LIST[idx].id;
@@ -4045,8 +4359,9 @@ export default function App() {
                         const mode = settings.playerInputTypes[idx] ?? 'auto';
                         const port = (settings.gamepadIndices[idx] ?? idx) + 1;
                         const isSel = selectedConfigPlayer === idx;
-                        const modeLabel =
-                          mode === 'keyboard'
+                        const modeLabel = isMobile
+                          ? `C${port}`
+                          : mode === 'keyboard'
                             ? 'TECLADO'
                             : mode === 'gamepad'
                               ? `CONTR. C${port}`
@@ -4087,44 +4402,46 @@ export default function App() {
                       })}
                     </div>
 
-                    {/* Selected Player Device & Port + Sub-tab Switch (Teclado / Controle) */}
+                    {/* Selected Player Device & Port + Sub-tabs (Desktop) or Gamepad Only (Mobile) */}
                     <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <div className="flex flex-col gap-1">
-                          <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                            DISPOSITIVO DO P{selectedConfigPlayer + 1}
-                          </span>
-                          <div className="grid grid-cols-3 gap-1">
-                            {(
-                              [
-                                { id: 'auto', label: 'AMBOS' },
-                                { id: 'keyboard', label: 'TECLADO' },
-                                { id: 'gamepad', label: 'CONTROLE' },
-                              ] as Array<{ id: PlayerInputMode; label: string }>
-                            ).map((opt) => (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => {
-                                  setSettings((prev) => {
-                                    const next = [...prev.playerInputTypes];
-                                    next[selectedConfigPlayer] = opt.id;
-                                    return { ...prev, playerInputTypes: next };
-                                  });
-                                  if (opt.id === 'keyboard') setControlsSubTab('keyboard');
-                                  if (opt.id === 'gamepad') setControlsSubTab('gamepad');
-                                }}
-                                className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
-                                  (settings.playerInputTypes[selectedConfigPlayer] ?? 'auto') === opt.id
-                                    ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                    : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
+                      <div className={`grid grid-cols-1 ${isMobile ? '' : 'sm:grid-cols-2'} gap-2`}>
+                        {!isMobile && (
+                          <div className="flex flex-col gap-1">
+                            <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                              DISPOSITIVO DO P{selectedConfigPlayer + 1}
+                            </span>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(
+                                [
+                                  { id: 'auto', label: 'AMBOS' },
+                                  { id: 'keyboard', label: 'TECLADO' },
+                                  { id: 'gamepad', label: 'CONTROLE' },
+                                ] as Array<{ id: PlayerInputMode; label: string }>
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setSettings((prev) => {
+                                      const next = [...prev.playerInputTypes];
+                                      next[selectedConfigPlayer] = opt.id;
+                                      return { ...prev, playerInputTypes: next };
+                                    });
+                                    if (opt.id === 'keyboard') setControlsSubTab('keyboard');
+                                    if (opt.id === 'gamepad') setControlsSubTab('gamepad');
+                                  }}
+                                  className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                                    (settings.playerInputTypes[selectedConfigPlayer] ?? 'auto') === opt.id
+                                      ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                      : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
                           </div>
-                        </div>
+                        )}
 
                         <div className="flex flex-col gap-1">
                           <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
@@ -4147,7 +4464,7 @@ export default function App() {
                                       return { ...prev, gamepadIndices: next };
                                     })
                                   }
-                                  className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                                  className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[8px] border cursor-pointer ${
                                     assigned
                                       ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
                                       : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
@@ -4162,47 +4479,49 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Sub-tabs: Remapear Teclado vs Remapear Controle */}
-                      <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[#222838]">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setListeningGamepad(null);
-                            setGamepadConflictMsg(null);
-                            setControlsSubTab('keyboard');
-                          }}
-                          className={`ui-focusable py-1.5 font-pixel-display text-[9px] border cursor-pointer ${
-                            controlsSubTab === 'keyboard'
-                              ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
-                              : 'bg-[#161a24] border-[#2d3346] text-[#9fa6b8] hover:text-white'
-                          }`}
-                        >
-                          TECLAS (TECLADO)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setListeningKey(null);
-                            setKeyConflictMsg(null);
-                            setControlsSubTab('gamepad');
-                          }}
-                          className={`ui-focusable py-1.5 font-pixel-display text-[9px] border cursor-pointer ${
-                            controlsSubTab === 'gamepad'
-                              ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
-                              : 'bg-[#161a24] border-[#2d3346] text-[#9fa6b8] hover:text-white'
-                          }`}
-                        >
-                          BOTÕES (CONTROLE)
-                        </button>
-                      </div>
+                      {/* Sub-tabs on Desktop Only */}
+                      {!isMobile && (
+                        <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[#222838]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setListeningGamepad(null);
+                              setGamepadConflictMsg(null);
+                              setControlsSubTab('keyboard');
+                            }}
+                            className={`ui-focusable py-1.5 font-pixel-display text-[9px] border cursor-pointer ${
+                              controlsSubTab === 'keyboard'
+                                ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
+                                : 'bg-[#161a24] border-[#2d3346] text-[#9fa6b8] hover:text-white'
+                            }`}
+                          >
+                            TECLAS (TECLADO)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setListeningKey(null);
+                              setKeyConflictMsg(null);
+                              setControlsSubTab('gamepad');
+                            }}
+                            className={`ui-focusable py-1.5 font-pixel-display text-[9px] border cursor-pointer ${
+                              controlsSubTab === 'gamepad'
+                                ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
+                                : 'bg-[#161a24] border-[#2d3346] text-[#9fa6b8] hover:text-white'
+                            }`}
+                          >
+                            BOTÕES (CONTROLE)
+                          </button>
+                        </div>
+                      )}
 
-                      {/* SUB-TAB A: KEYBOARD REMAPPING + READ-ONLY KEYBOARD DIAGRAM */}
-                      {controlsSubTab === 'keyboard' && (
+                      {/* SUB-TAB A (Desktop Only): KEYBOARD REMAPPING + INTACT KEYBOARD DIAGRAM */}
+                      {!isMobile && controlsSubTab === 'keyboard' && (
                         <div className="flex flex-col gap-2">
                           {matchSetup.mode === 'solo' && selectedConfigPlayer === 0 && (
                             <div className="flex flex-col gap-1 bg-[#12151e] border border-[#2a3040] p-2">
                               <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                                MOVIMENTAÇÃO P1 (MODO SOLO)
+                                MOVIMENTAÇÃO P1
                               </span>
                               <div className="grid grid-cols-2 gap-1.5">
                                 <button
@@ -4235,12 +4554,7 @@ export default function App() {
                             </div>
                           )}
 
-                          <div className="flex items-center justify-between">
-                            <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                              CLIQUE PARA REMAPEAR P{selectedConfigPlayer + 1} (TECLA EM USO REMOVE DO OUTRO JOGADOR)
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-3 sm:grid-cols-9 gap-1.5">
+                          <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
                             {KEY_ACTION_LABELS.map(({ field, label }) => {
                               const isListening =
                                 listeningKey?.playerIndex === selectedConfigPlayer &&
@@ -4300,8 +4614,8 @@ export default function App() {
                         </div>
                       )}
 
-                      {/* SUB-TAB B: GAMEPAD REMAPPING + READ-ONLY CONTROLLER DIAGRAM */}
-                      {controlsSubTab === 'gamepad' && (
+                      {/* SUB-TAB B: GAMEPAD REMAPPING + INTACT CONTROLLER DIAGRAM */}
+                      {(isMobile || controlsSubTab === 'gamepad') && (
                         <div className="flex flex-col gap-2">
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <div className="flex flex-col gap-1">
@@ -4323,7 +4637,7 @@ export default function App() {
                                     onClick={() =>
                                       setSettings((prev) => ({ ...prev, gamepadProfile: prof.id }))
                                     }
-                                    className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                                    className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[8px] border cursor-pointer ${
                                       settings.gamepadProfile === prof.id
                                         ? 'bg-[#262c3d] border-[#ffcf70] text-white'
                                         : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
@@ -4340,7 +4654,7 @@ export default function App() {
                                 <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
                                   ZONA MORTA ANALÓGICO
                                 </span>
-                                <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                                <span className="font-pixel-ui text-[9px] text-[#ffcf70] tabular-nums">
                                   {Math.round((settings.gamepadDeadzone ?? 0.2) * 100)}%
                                 </span>
                               </div>
@@ -4389,7 +4703,7 @@ export default function App() {
                                       field,
                                     });
                                   }}
-                                  className={`ui-focusable py-1.5 px-1 flex flex-col items-center gap-0.5 border cursor-pointer ${
+                                  className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} px-1 flex flex-col items-center justify-center gap-0.5 border cursor-pointer ${
                                     isListeningGp
                                       ? 'bg-[#d9531e] border-[#ffd480] text-white'
                                       : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
@@ -4453,7 +4767,7 @@ export default function App() {
                 )}
               </div>
 
-              {/* Footer Done Button */}
+              {/* Fixed Footer Done Button */}
               <button
                 type="button"
                 data-default-focus="true"
@@ -4464,7 +4778,9 @@ export default function App() {
                   setGamepadConflictMsg(null);
                   setShowSettings(false);
                 }}
-                className="ui-focusable shrink-0 w-full py-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
+                className={`ui-focusable shrink-0 w-full bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap ${
+                  isMobile ? 'min-h-[44px]' : 'py-3'
+                }`}
               >
                 PRONTO
               </button>
@@ -4476,37 +4792,37 @@ export default function App() {
         {hud.status === 'PAUSED' && !showSettings && (
           <div
             data-nav-scope="active"
-            className="absolute inset-0 flex items-center justify-center bg-black/60 px-6 z-25"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/60 px-4 z-25"
           >
-            <div className="bg-[#181c26] px-8 py-7 pixel-box flex flex-col items-center text-center min-w-[270px]">
-              <h2 className="font-pixel-display text-[18px] text-[#f5efe0]">PAUSADO</h2>
-              <div className="mt-6 flex flex-col gap-3 w-full">
+            <div className="bg-[#181c26] px-6 sm:px-8 py-5 sm:py-6 pixel-box flex flex-col items-center text-center min-w-[270px]">
+              <h2 className="font-pixel-display text-[16px] sm:text-[18px] text-[#f5efe0]">PAUSADO</h2>
+              <div className="mt-4 sm:mt-5 flex flex-col gap-2.5 w-full">
                 <button
                   type="button"
                   data-default-focus="true"
                   onClick={() => engineRef.current?.togglePause()}
-                  className="ui-focusable w-full px-6 py-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
+                  className="ui-focusable w-full min-h-[44px] px-6 py-2.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
                 >
                   CONTINUAR
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowSettings(true)}
-                  className="ui-focusable w-full px-6 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-ui text-[12px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+                  className="ui-focusable w-full min-h-[44px] px-6 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-ui text-[12px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
                 >
                   CONFIGURAÇÕES
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.restartCurrentMode()}
-                  className="ui-focusable w-full px-6 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-ui text-[12px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+                  className="ui-focusable w-full min-h-[44px] px-6 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-ui text-[12px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
                 >
                   REINICIAR
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.returnToTitle()}
-                  className="ui-focusable w-full px-6 py-2 bg-[#141720] text-[#9fa6b8] hover:text-white font-pixel-ui text-[11px] border-2 border-[#2a3040] cursor-pointer whitespace-nowrap"
+                  className="ui-focusable w-full min-h-[44px] px-6 py-2 bg-[#141720] text-[#9fa6b8] hover:text-white font-pixel-ui text-[11px] border-2 border-[#2a3040] cursor-pointer whitespace-nowrap"
                 >
                   {hud.activeMatchMode === 'custom' ? 'VOLTAR AO EDITOR' : 'MENU INICIAL'}
                 </button>
@@ -4515,177 +4831,149 @@ export default function App() {
           </div>
         )}
 
-        {/* Round Clear (06:00) & Delayed Slide-Up Game Over Screen — Visual Summary for Solo & Multiplayer */}
+        {/* Round Clear (06:00) & Game Over Screen — Compact Horizontal Layout */}
         {showEndOverlay && (
           <div
             data-nav-scope="active"
-            className="animate-darken-backdrop absolute inset-0 flex items-center justify-center px-4 py-4 z-30 overflow-y-auto"
+            className="pointer-events-auto animate-darken-backdrop absolute inset-0 flex items-center justify-center px-3 sm:px-4 py-2 sm:py-4 z-30 overflow-y-auto"
           >
-            <div className="animate-slide-up bg-[#181c26] px-6 sm:px-9 py-6 sm:py-7 pixel-box flex flex-col items-center text-center w-full max-w-[660px] max-h-[93vh] overflow-y-auto">
+            <div className="animate-slide-up bg-[#181c26] px-4 sm:px-7 py-4 sm:py-5 pixel-box flex flex-col items-center text-center w-full max-w-[660px] max-h-[95%] overflow-y-auto">
               {/* Visual Hero Header */}
-              <div className="flex flex-col items-center gap-2">
+              <div className="flex flex-col items-center gap-1.5">
                 <div
-                  className={`p-3 border-2 ${
+                  className={`p-2 sm:p-2.5 border-2 ${
                     hud.status === 'ROUND_CLEAR'
                       ? 'bg-[#2b2010] border-[#ffcf70] shadow-[0_0_24px_rgba(255,207,112,0.28)]'
                       : 'bg-[#291215] border-[#e05248] shadow-[0_0_24px_rgba(224,82,72,0.28)]'
                   }`}
                 >
                   {hud.status === 'ROUND_CLEAR' ? (
-                    <PixelFlame level={6} size={34} />
+                    <PixelFlame level={6} size={isMobile ? 24 : 30} />
                   ) : (
-                    <PixelSkullIcon size={34} />
+                    <PixelSkullIcon size={isMobile ? 24 : 30} />
                   )}
                 </div>
 
-                {hud.status === 'ROUND_CLEAR' ? (
-                  <>
-                    <h2 className="font-pixel-display text-[22px] sm:text-[26px] text-[#ffd466] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)]">
-                      06:00 · AMANHECEU!
-                    </h2>
-                    <p className="font-pixel-ui text-[14px] sm:text-[15px] text-[#ded6c3]">
-                      {isCoop ? 'O grupo sobreviveu até o amanhecer!' : 'Você sobreviveu até o amanhecer!'}
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <h2
-                      className={`font-pixel-display text-[22px] sm:text-[26px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] ${
-                        hud.graveyardRedLineActive ? 'text-[#ffd466]' : 'text-[#e05248]'
-                      }`}
-                    >
-                      {hud.graveyardRedLineActive ? 'LINHA VERMELHA · VITORIA!' : 'FIM DE JOGO'}
-                    </h2>
-                    <p className="font-pixel-ui text-[14px] sm:text-[15px] text-[#ded6c3]">
-                      {hud.isEndlessClock
-                        ? hud.gameOverReason === 'darkness'
-                          ? `A escuridão venceu após ${hud.clockText}`
-                          : `Sobreviveu por ${hud.clockText}`
-                        : hud.gameOverReason === 'darkness'
-                          ? `A escuridão venceu às ${hud.clockText}`
-                          : `Caiu às ${hud.clockText}`}
-                    </p>
-                    {hud.isEndlessClock && hud.graveyardStarsEarned > 0 && (
-                      <div className="mt-1 flex items-center gap-1.5 bg-[#12151e] border border-[#3a4056] px-3 py-1.5">
-                        {Array.from({ length: 7 }).map((_, idx) => (
-                          <PixelStarIcon
-                            key={idx}
-                            filled={idx < hud.graveyardStarsEarned}
-                            size={15}
-                            redLine={idx < hud.graveyardStarsEarned && hud.graveyardRedLineActive}
-                          />
-                        ))}
-                        {hud.graveyardRedLineActive && (
-                          <span className="ml-1.5 font-pixel-display text-[10px] text-[#7dff7a]">
-                            CEMITÉRIO VENCIDO
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </>
+                <h2
+                  className={`font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] ${
+                    hud.status === 'ROUND_CLEAR' || hud.graveyardRedLineActive
+                      ? 'text-[#ffd466]'
+                      : 'text-[#e05248]'
+                  }`}
+                >
+                  {hud.status === 'ROUND_CLEAR'
+                    ? '06:00 · AMANHECEU!'
+                    : hud.graveyardRedLineActive
+                      ? 'LINHA VERMELHA · VITÓRIA!'
+                      : 'FIM DE JOGO'}
+                </h2>
+
+                {hud.isEndlessClock && hud.graveyardStarsEarned > 0 && (
+                  <div className="flex items-center gap-1.5 bg-[#12151e] border border-[#3a4056] px-2.5 py-1">
+                    {Array.from({ length: 7 }).map((_, idx) => (
+                      <PixelStarIcon
+                        key={idx}
+                        filled={idx < hud.graveyardStarsEarned}
+                        size={14}
+                        redLine={idx < hud.graveyardStarsEarned && hud.graveyardRedLineActive}
+                      />
+                    ))}
+                  </div>
                 )}
               </div>
 
-              {/* 4 Big Visual Match Stat Tiles */}
-              <div className="mt-4 w-full grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2.5 flex flex-col items-center gap-1">
-                  <PixelSkullIcon size={20} />
-                  <span className="font-pixel-display text-[16px] sm:text-[18px] text-[#f5efe0]">
+              {/* 4 Visual Stat Tiles Always Horizontal (grid-cols-4) */}
+              <div className="mt-3 w-full grid grid-cols-4 gap-1.5 sm:gap-2.5">
+                <div className="bg-[#12151e] border-2 border-[#2a3040] px-2 py-2 flex flex-col items-center gap-0.5">
+                  <PixelSkullIcon size={18} />
+                  <span className="font-pixel-display text-[13px] sm:text-[17px] text-[#f5efe0] tabular-nums">
                     {hud.kills}
                   </span>
-                  <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">ZUMBIS</span>
+                  <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">ZUMBIS</span>
                 </div>
-                <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2.5 flex flex-col items-center gap-1">
+                <div className="bg-[#12151e] border-2 border-[#2a3040] px-2 py-2 flex flex-col items-center gap-0.5">
                   {hud.activeScenario === 'graveyard' ? (
-                    <PixelCharcoalIcon size={22} />
+                    <PixelCharcoalIcon size={18} />
                   ) : hud.activeScenario === 'city' ? (
-                    <PixelBoneFuelIcon size={22} />
+                    <PixelBoneFuelIcon size={18} />
                   ) : (
-                    <PixelLogIcon size={22} />
+                    <PixelLogIcon size={18} />
                   )}
-                  <span className="font-pixel-display text-[16px] sm:text-[18px] text-[#f2d08a]">
+                  <span className="font-pixel-display text-[13px] sm:text-[17px] text-[#f2d08a] tabular-nums">
                     {hud.itemsCollected}
                   </span>
-                  <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">ITENS</span>
+                  <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">ITENS</span>
                 </div>
-                <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2.5 flex flex-col items-center gap-1">
-                  <PixelFlame level={5} size={20} />
-                  <span className="font-pixel-display text-[16px] sm:text-[18px] text-[#ffaa33]">
+                <div className="bg-[#12151e] border-2 border-[#2a3040] px-2 py-2 flex flex-col items-center gap-0.5">
+                  <PixelFlame level={5} size={18} />
+                  <span className="font-pixel-display text-[13px] sm:text-[17px] text-[#ffaa33] tabular-nums">
                     {hud.completedHordes}
                   </span>
-                  <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">HORDAS</span>
+                  <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">HORDAS</span>
                 </div>
-                <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-2.5 flex flex-col items-center gap-1">
-                  <PixelTorchIcon size={15} />
+                <div className="bg-[#12151e] border-2 border-[#2a3040] px-2 py-2 flex flex-col items-center gap-0.5">
+                  <PixelTorchIcon size={14} />
                   <span
-                    className={`font-pixel-display text-[16px] sm:text-[18px] ${
+                    className={`font-pixel-display text-[13px] sm:text-[17px] tabular-nums ${
                       hud.isEndlessClock ? 'text-[#ff5959]' : 'text-[#7ce0ff]'
                     }`}
                   >
                     {hud.clockText}
                   </span>
-                  <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">
-                    {hud.isEndlessClock ? 'SOBREVIVEU' : 'HORÁRIO'}
+                  <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
+                    {hud.isEndlessClock ? 'TEMPO' : 'HORÁRIO'}
                   </span>
                 </div>
               </div>
 
-              {/* Solo Player Visual Card */}
+              {/* Solo Player Visual Card (No archetype subtitle) */}
               {hud.lastMatchSummary && !isCoop && hud.lastMatchSummary.players[0] && (() => {
                 const soloPl = hud.lastMatchSummary.players[0];
                 const theme = PLAYER_COLORS[soloPl.colorId] ?? PLAYER_COLORS.red;
                 return (
-                  <div className="mt-3.5 w-full bg-[#12151e] border-2 border-[#2e3548] px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="bg-[#181c26] border-2 border-[#2a3040] p-1">
+                  <div className="mt-2.5 w-full bg-[#12151e] border-2 border-[#2e3548] px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="bg-[#181c26] border border-[#2a3040] p-0.5 shrink-0">
                         <CharacterPortrait colorId={soloPl.colorId} />
                       </div>
                       <div className="flex flex-col items-start text-left gap-0.5">
                         <span
-                          className="font-pixel-display text-[13px]"
+                          className="font-pixel-display text-[11px] sm:text-[13px]"
                           style={{ color: theme.uiHex }}
                         >
                           {theme.name}
                         </span>
-                        <span className="font-pixel-ui text-[11px] text-[#9fa6b8]">
-                          {theme.archetype}
-                        </span>
-                        <span className="font-pixel-display text-[15px] text-[#ffd466] mt-0.5">
+                        <span className="font-pixel-display text-[13px] sm:text-[15px] text-[#ffd466] tabular-nums">
                           {soloPl.score} PTS
                         </span>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-4 font-pixel-ui text-[12px]">
-                      <div className="flex flex-col items-center gap-1">
+                    <div className="flex items-center gap-4 font-pixel-ui text-[11px] tabular-nums">
+                      <div className="flex items-center gap-1.5">
                         {hud.activeScenario === 'graveyard' ? (
-                          <PixelCharcoalIcon size={18} />
+                          <PixelCharcoalIcon size={16} />
                         ) : hud.activeScenario === 'city' ? (
-                          <PixelBoneFuelIcon size={18} />
+                          <PixelBoneFuelIcon size={16} />
                         ) : (
-                          <PixelLogIcon size={18} />
+                          <PixelLogIcon size={16} />
                         )}
-                        <span className="text-[#f2d08a]">
-                          {soloPl.fuelDelivered}{' '}
-                          {hud.activeScenario === 'graveyard' || hud.activeScenario === 'city'
-                            ? 'fogo'
-                            : 'lenha'}
-                        </span>
+                        <span className="text-[#f2d08a]">{soloPl.fuelDelivered}</span>
                       </div>
-                      <div className="flex flex-col items-center gap-1">
-                        <PixelEmberIcon size={16} />
-                        <span className="text-[#ffae42]">{soloPl.rekindles} reac.</span>
+                      <div className="flex items-center gap-1.5">
+                        <PixelEmberIcon size={15} />
+                        <span className="text-[#ffae42]">{soloPl.rekindles}</span>
                       </div>
                     </div>
                   </div>
                 );
               })()}
 
-              {/* Co-op Individual Scoreboard & Awards with Portraits and Bigger Icons */}
+              {/* Co-op Individual Scoreboard & Awards */}
               {hud.lastMatchSummary && isCoop && (
-                <div className="mt-4 w-full flex flex-col gap-3 text-left">
-                  <div className="bg-[#12151e] border-2 border-[#2a3040] p-3 flex flex-col gap-2">
-                    <span className="font-pixel-display text-[11px] text-[#ffcf70]">PLACAR CO-OP</span>
+                <div className="mt-3 w-full flex flex-col gap-2 text-left">
+                  <div className="bg-[#12151e] border-2 border-[#2a3040] p-2.5 flex flex-col gap-1.5">
+                    <span className="font-pixel-display text-[10px] text-[#ffcf70]">PLACAR CO-OP</span>
                     {[...hud.lastMatchSummary.players]
                       .sort((a, b) => b.score - a.score || b.kills - a.kills || a.id - b.id)
                       .map((pl, rankIdx) => {
@@ -4693,54 +4981,47 @@ export default function App() {
                         return (
                           <div
                             key={pl.id}
-                            className="bg-[#181c26] border border-[#2a3040] px-3 py-2 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap"
+                            className="bg-[#181c26] border border-[#2a3040] px-2.5 py-1.5 flex items-center justify-between gap-2"
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="font-pixel-display text-[11px] text-[#9fa6b8] w-6">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-pixel-display text-[10px] text-[#9fa6b8] w-5 tabular-nums">
                                 #{rankIdx + 1}
                               </span>
-                              <div className="w-9 h-10 overflow-hidden bg-[#12151e] border border-[#2e3548] flex items-center justify-center shrink-0">
-                                <div className="scale-[0.58] origin-center">
+                              <div className="w-8 h-9 overflow-hidden bg-[#12151e] border border-[#2e3548] flex items-center justify-center shrink-0">
+                                <div className="scale-[0.54] origin-center">
                                   <CharacterPortrait colorId={pl.colorId} />
                                 </div>
                               </div>
                               <div className="flex flex-col">
                                 <span
                                   style={{ color: theme.uiHex }}
-                                  className="font-pixel-display text-[11px]"
+                                  className="font-pixel-display text-[10px]"
                                 >
                                   P{pl.id} · {theme.name}
                                 </span>
-                                <span className="font-pixel-display text-[12px] text-[#ffd466]">
+                                <span className="font-pixel-display text-[11px] text-[#ffd466] tabular-nums">
                                   {pl.score} PTS
                                 </span>
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-3.5 font-pixel-ui text-[12px] text-[#ded6c3]">
-                              <span className="inline-flex items-center gap-1.5" title="Zumbis eliminados">
-                                <PixelSkullIcon size={16} />
+                            <div className="flex items-center gap-3 font-pixel-ui text-[11px] text-[#ded6c3] tabular-nums">
+                              <span className="inline-flex items-center gap-1">
+                                <PixelSkullIcon size={14} />
                                 {pl.kills}
                               </span>
-                              <span
-                                className="inline-flex items-center gap-1.5"
-                                title={
-                                  hud.activeScenario === 'graveyard' || hud.activeScenario === 'city'
-                                    ? 'Fogo alimentado'
-                                    : 'Lenha entregue'
-                                }
-                              >
+                              <span className="inline-flex items-center gap-1">
                                 {hud.activeScenario === 'graveyard' ? (
-                                  <PixelCharcoalIcon size={18} />
+                                  <PixelCharcoalIcon size={15} />
                                 ) : hud.activeScenario === 'city' ? (
-                                  <PixelBoneFuelIcon size={18} />
+                                  <PixelBoneFuelIcon size={15} />
                                 ) : (
-                                  <PixelLogIcon size={18} />
+                                  <PixelLogIcon size={15} />
                                 )}
                                 {pl.fuelDelivered}
                               </span>
-                              <span className="inline-flex items-center gap-1.5" title="Aliados revividos">
-                                <PixelHeart size={16} filled />
+                              <span className="inline-flex items-center gap-1">
+                                <PixelHeart size={14} filled />
                                 {pl.revives}
                               </span>
                             </div>
@@ -4748,109 +5029,73 @@ export default function App() {
                         );
                       })}
                   </div>
-
-                  {hud.lastMatchSummary.awards.length > 0 && (
-                    <div className="bg-[#12151e] border-2 border-[#2a3040] p-3 flex flex-col gap-2">
-                      <span className="font-pixel-display text-[11px] text-[#ffcf70]">
-                        PREMIAÇÕES DA PARTIDA
-                      </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {hud.lastMatchSummary.awards.map((aw) => {
-                          const pInfo = hud.lastMatchSummary?.players.find(
-                            (p) => p.id === aw.playerId
-                          );
-                          const theme = pInfo ? PLAYER_COLORS[pInfo.colorId] : PLAYER_COLORS.red;
-                          return (
-                            <div
-                              key={aw.id}
-                              className="bg-[#181c26] border border-[#2c3345] px-3 py-2 flex items-center justify-between gap-2"
-                            >
-                              <div className="flex flex-col">
-                                <span className="font-pixel-display text-[10px] text-[#ffcf70]">
-                                  {aw.label}
-                                </span>
-                                <span className="font-pixel-ui text-[10px] text-[#9fa6b8]">
-                                  {aw.detail}
-                                </span>
-                              </div>
-                              <span
-                                className="font-pixel-display text-[11px] shrink-0"
-                                style={{ color: theme.uiHex }}
-                              >
-                                P{aw.playerId}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 
-              {/* Active Map Seed + Copy Button */}
-              {hud.activeSeed && (
-                <div className="mt-3.5 w-full max-w-[380px] bg-[#12151e] border border-[#2a3040] px-3 py-2 flex items-center justify-between gap-2">
-                  <span className="font-pixel-ui text-[11px] text-[#ded6c3] truncate">
-                    SEED: <span className="text-[#ffcf70]">{hud.activeSeed}</span>
-                  </span>
+              {/* Compact Seed Bar + Action Buttons */}
+              <div className="mt-3 w-full flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                {hud.activeSeed && (
+                  <div className="bg-[#12151e] border border-[#2a3040] px-2.5 py-1.5 flex items-center justify-between gap-2 shrink-0">
+                    <span className="font-pixel-ui text-[10px] text-[#ffcf70] truncate max-w-[140px]">
+                      {hud.activeSeed}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopyDeathSeed}
+                      title="Copiar seed"
+                      aria-label="Copiar seed"
+                      className={`ui-focusable px-2 py-1 border font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1 shrink-0 ${
+                        seedCopied
+                          ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                          : 'bg-[#1c2230] border-[#3a435c] text-[#ded6c3] hover:text-white'
+                      }`}
+                    >
+                      <PixelCopyIcon size={11} />
+                      <span>{seedCopied ? 'OK' : 'SEED'}</span>
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex-1 grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={handleCopyDeathSeed}
-                    className={`ui-focusable px-3 py-1.5 border font-pixel-ui text-[10px] cursor-pointer flex items-center gap-1.5 shrink-0 ${
-                      seedCopied
-                        ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                        : 'bg-[#1c2230] border-[#3a435c] text-[#ded6c3] hover:text-white'
-                    }`}
+                    data-default-focus="true"
+                    onClick={handlePlayAgainToSelection}
+                    className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] sm:text-[11px] pixel-btn cursor-pointer whitespace-nowrap"
                   >
-                    <PixelCopyIcon size={12} />
-                    <span>{seedCopied ? 'COPIADA!' : 'COPIAR'}</span>
+                    JOGAR NOVAMENTE
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.returnToTitle()}
+                    className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+                  >
+                    {hud.activeMatchMode === 'custom' ? 'EDITOR' : 'MENU INICIAL'}
                   </button>
                 </div>
-              )}
-
-              <div className="mt-5 flex flex-col sm:flex-row gap-3 w-full max-w-[420px]">
-                <button
-                  type="button"
-                  data-default-focus="true"
-                  onClick={handlePlayAgainToSelection}
-                  className="ui-focusable flex-1 px-6 py-3.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[13px] pixel-btn cursor-pointer whitespace-nowrap"
-                >
-                  JOGAR NOVAMENTE
-                </button>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.returnToTitle()}
-                  className="ui-focusable flex-1 px-6 py-3 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-display text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
-                >
-                  {hud.activeMatchMode === 'custom' ? 'VOLTAR AO EDITOR' : 'MENU INICIAL'}
-                </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* Sandbox & Per-Zombie Horde Configurator Modal */}
+        {/* Unified Rules & Hordes Modal (Icon-Driven Grids) */}
         {showSandboxModal && (
           <div
             data-nav-scope="active"
-            className="absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-4 z-[60] overflow-y-auto"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[60] overflow-y-auto"
           >
-            <div className="bg-[#181c26] px-4 sm:px-6 py-4 pixel-box w-full max-w-[740px] max-h-[94vh] flex flex-col gap-3">
-              <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-2.5">
-                <div className="flex flex-col gap-0.5">
-                  <h2 className="font-pixel-display text-[13px] sm:text-[15px] text-[#e9c8ff]">
-                    SANDBOX & CONTROLE DE HORDAS
-                  </h2>
-                  <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
-                    Configure exatamente quais zumbis surgem, em qual horda, quantidade e regras livres
-                  </span>
-                </div>
+            <div className="bg-[#181c26] px-4 sm:px-6 py-3.5 pixel-box w-full max-w-[740px] max-h-[94%] flex flex-col gap-2.5">
+              <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-2">
+                <h2 className="font-pixel-display text-[13px] sm:text-[15px] text-[#e9c8ff]">
+                  REGRAS &amp; HORDAS
+                </h2>
                 <button
                   type="button"
                   data-default-focus="true"
                   onClick={() => setShowSandboxModal(false)}
-                  className="ui-focusable px-3.5 py-1.5 bg-[#2d3852] border-2 border-[#566994] font-pixel-display text-[10px] text-white cursor-pointer"
+                  className={`ui-focusable px-3.5 bg-[#2d3852] border-2 border-[#566994] font-pixel-display text-[10px] text-white cursor-pointer ${
+                    isMobile ? 'min-h-[44px]' : 'py-1.5'
+                  }`}
                 >
                   FECHAR
                 </button>
@@ -4861,115 +5106,112 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSandboxModalTab('zombies')}
-                  className={`ui-focusable py-2 font-pixel-display text-[10px] border-2 cursor-pointer ${
+                  className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-2'} font-pixel-display text-[10px] border-2 cursor-pointer ${
                     sandboxModalTab === 'zombies'
                       ? 'bg-[#361c38] border-[#d478ff] text-white'
                       : 'bg-[#12151e] border-[#2e354a] text-[#9fa6b8] hover:text-white'
                   }`}
                 >
-                  ZUMBIS & HORDAS
+                  ZUMBIS &amp; HORDAS
                 </button>
                 <button
                   type="button"
                   onClick={() => setSandboxModalTab('rules')}
-                  className={`ui-focusable py-2 font-pixel-display text-[10px] border-2 cursor-pointer ${
+                  className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-2'} font-pixel-display text-[10px] border-2 cursor-pointer ${
                     sandboxModalTab === 'rules'
                       ? 'bg-[#381d14] border-[#ffaa5e] text-white'
                       : 'bg-[#12151e] border-[#2e354a] text-[#9fa6b8] hover:text-white'
                   }`}
                 >
-                  REGRAS LIVRES & ITENS
+                  REGRAS &amp; ITENS
                 </button>
               </div>
 
               {sandboxModalTab === 'zombies' && (
-                <div className="flex-1 overflow-y-auto flex flex-col gap-3 pr-1">
+                <div className="flex-1 overflow-y-auto flex flex-col gap-2.5 pr-1">
                   {/* Quick Presets */}
-                  <div className="flex items-center justify-between gap-2 flex-wrap bg-[#12151e] border border-[#2a3040] p-2">
-                    <span className="font-pixel-ui text-[9px] text-[#ffcf70]">ATALHOS:</span>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateSandboxRules((prev) => ({
-                            ...getDefaultSandboxRules(prev.scenario),
-                            scenario: prev.scenario,
-                            lightSourceKind: prev.lightSourceKind,
-                          }))
-                        }
-                        className="px-2 py-1 bg-[#1c2230] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer"
-                      >
-                        Padrão
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateSandboxRules((prev) => {
-                            const nextRules = { ...prev.zombieRules };
-                            for (const def of ZOMBIE_LIST) {
-                              nextRules[def.id] = {
-                                ...nextRules[def.id],
-                                enabled: true,
-                                startHorde: 1,
-                              };
-                            }
-                            return { ...prev, zombieRules: nextRules };
-                          })
-                        }
-                        className="px-2 py-1 bg-[#2c192b] border border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer"
-                      >
-                        Todos na Horda 1
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateSandboxRules((prev) => {
-                            const nextRules = { ...prev.zombieRules };
-                            for (const def of ZOMBIE_LIST) {
-                              nextRules[def.id] = {
-                                enabled: def.id === 'normal',
-                                startHorde: def.id === 'normal' ? 1 : null,
-                                countPerHorde: def.id === 'normal' ? 6 : 0,
-                              };
-                            }
-                            return { ...prev, zombieRules: nextRules };
-                          })
-                        }
-                        className="px-2 py-1 bg-[#18261e] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer"
-                      >
-                        Só Comuns
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateSandboxRules((prev) => {
-                            const nextRules = { ...prev.zombieRules };
-                            for (const def of ZOMBIE_LIST) {
-                              nextRules[def.id] = {
-                                enabled: true,
-                                startHorde: 1,
-                                countPerHorde: def.id === 'normal' ? 10 : 3,
-                              };
-                            }
-                            return {
-                              ...prev,
-                              hordeIntervalSeconds: 3,
-                              maxConcurrentZombies: 50,
-                              zombieRules: nextRules,
+                  <div className="grid grid-cols-4 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSandboxRules((prev) => ({
+                          ...getDefaultSandboxRules(prev.scenario),
+                          scenario: prev.scenario,
+                          lightSourceKind: prev.lightSourceKind,
+                        }))
+                      }
+                      className={`${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 bg-[#1c2230] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer`}
+                    >
+                      Padrão
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSandboxRules((prev) => {
+                          const nextRules = { ...prev.zombieRules };
+                          for (const def of ZOMBIE_LIST) {
+                            nextRules[def.id] = {
+                              ...nextRules[def.id],
+                              enabled: true,
+                              startHorde: 1,
                             };
-                          })
-                        }
-                        className="px-2 py-1 bg-[#38181b] border border-[#ff5959] text-[#ffcf70] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer"
-                      >
-                        Caos Máximo
-                      </button>
-                    </div>
+                          }
+                          return { ...prev, zombieRules: nextRules };
+                        })
+                      }
+                      className={`${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 bg-[#2c192b] border border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer`}
+                    >
+                      Todos Horda 1
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSandboxRules((prev) => {
+                          const nextRules = { ...prev.zombieRules };
+                          for (const def of ZOMBIE_LIST) {
+                            nextRules[def.id] = {
+                              enabled: def.id === 'normal',
+                              startHorde: def.id === 'normal' ? 1 : null,
+                              countPerHorde: def.id === 'normal' ? 6 : 0,
+                            };
+                          }
+                          return { ...prev, zombieRules: nextRules };
+                        })
+                      }
+                      className={`${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 bg-[#18261e] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer`}
+                    >
+                      Só Comuns
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSandboxRules((prev) => {
+                          const nextRules = { ...prev.zombieRules };
+                          for (const def of ZOMBIE_LIST) {
+                            nextRules[def.id] = {
+                              enabled: true,
+                              startHorde: 1,
+                              countPerHorde: def.id === 'normal' ? 10 : 3,
+                            };
+                          }
+                          return {
+                            ...prev,
+                            hordeIntervalSeconds: 3,
+                            maxConcurrentZombies: 50,
+                            zombieRules: nextRules,
+                          };
+                        })
+                      }
+                      className={`${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 bg-[#38181b] border border-[#ff5959] text-[#ffcf70] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer`}
+                    >
+                      Caos Máximo
+                    </button>
                   </div>
 
                   {/* Global Horde Parameters */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-3 gap-2">
                     <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1">
-                      <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8]">INTERVALO HORDAS</span>
+                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">INTERVALO</span>
                       <select
                         value={sandboxRules.hordeIntervalSeconds}
                         onChange={(e) =>
@@ -4978,18 +5220,18 @@ export default function App() {
                             hordeIntervalSeconds: Number(e.target.value),
                           }))
                         }
-                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1 outline-none"
+                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1.5 outline-none"
                       >
                         {[2, 4, 6, 8, 12, 16].map((sec) => (
                           <option key={sec} value={sec}>
-                            {sec} segundos
+                            {sec}s
                           </option>
                         ))}
                       </select>
                     </div>
 
                     <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1">
-                      <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8]">MÁX. SIMULTÂNEOS</span>
+                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">MÁX. ZUMBIS</span>
                       <select
                         value={sandboxRules.maxConcurrentZombies ?? 'auto'}
                         onChange={(e) =>
@@ -4999,19 +5241,19 @@ export default function App() {
                               e.target.value === 'auto' ? null : Number(e.target.value),
                           }))
                         }
-                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1 outline-none"
+                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1.5 outline-none"
                       >
-                        <option value="auto">Auto (por cenário)</option>
+                        <option value="auto">Auto</option>
                         {[8, 15, 24, 35, 50, 75].map((cap) => (
                           <option key={cap} value={cap}>
-                            Até {cap} zumbis
+                            {cap}
                           </option>
                         ))}
                       </select>
                     </div>
 
                     <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1">
-                      <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8]">VELOC. ZUMBIS</span>
+                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">VELOCIDADE</span>
                       <select
                         value={sandboxRules.zombieSpeedMultiplier}
                         onChange={(e) =>
@@ -5020,7 +5262,7 @@ export default function App() {
                             zombieSpeedMultiplier: Number(e.target.value),
                           }))
                         }
-                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1 outline-none"
+                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1.5 outline-none"
                       >
                         {[0.6, 0.8, 1.0, 1.25, 1.5, 2.0].map((mult) => (
                           <option key={mult} value={mult}>
@@ -5038,7 +5280,7 @@ export default function App() {
                       return (
                         <div
                           key={def.id}
-                          className={`border p-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                          className={`border p-2 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap ${
                             zRule.enabled
                               ? 'bg-[#12151e] border-[#2e354a]'
                               : 'bg-[#0c0e14] border-[#1f2433] opacity-60'
@@ -5059,7 +5301,7 @@ export default function App() {
                                   },
                                 }))
                               }
-                              className={`px-2 py-1 font-pixel-display text-[8px] border cursor-pointer shrink-0 ${
+                              className={`${isMobile ? 'min-w-[44px] min-h-[40px]' : 'px-2 py-1'} font-pixel-display text-[8px] border cursor-pointer shrink-0 ${
                                 zRule.enabled
                                   ? 'bg-[#1b2b22] border-[#86d49c] text-[#86d49c]'
                                   : 'bg-[#26181c] border-[#572e35] text-[#f08585]'
@@ -5074,72 +5316,68 @@ export default function App() {
                               <span className="font-pixel-ui text-[10px] text-[#f5efe0] truncate">
                                 {def.name}
                               </span>
-                              <span className="font-pixel-ui text-[8px] text-[#858d9e]">
-                                Padrão: {def.availableFromLabel} · {def.hp ?? '—'}HP
+                              <span className="font-pixel-ui text-[8px] text-[#858d9e] tabular-nums">
+                                {def.availableFromLabel} · {def.hp ?? '—'}HP
                               </span>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                            <label className="flex items-center gap-1 font-pixel-ui text-[8.5px] text-[#b8b2a2]">
-                              <span>Aparece:</span>
-                              <select
-                                disabled={!zRule.enabled}
-                                value={zRule.startHorde ?? 'auto'}
-                                onChange={(e) => {
-                                  const val =
-                                    e.target.value === 'auto' ? null : Number(e.target.value);
-                                  updateSandboxRules((prev) => ({
-                                    ...prev,
-                                    zombieRules: {
-                                      ...prev.zombieRules,
-                                      [def.id]: {
-                                        ...prev.zombieRules[def.id],
-                                        startHorde: val,
-                                      },
+                          <div className="flex items-center gap-2 shrink-0">
+                            <select
+                              disabled={!zRule.enabled}
+                              aria-label={`Horda inicial ${def.name}`}
+                              value={zRule.startHorde ?? 'auto'}
+                              onChange={(e) => {
+                                const val =
+                                  e.target.value === 'auto' ? null : Number(e.target.value);
+                                updateSandboxRules((prev) => ({
+                                  ...prev,
+                                  zombieRules: {
+                                    ...prev.zombieRules,
+                                    [def.id]: {
+                                      ...prev.zombieRules[def.id],
+                                      startHorde: val,
                                     },
-                                  }));
-                                }}
-                                className="bg-[#0a0c12] border border-[#32384b] text-[#ffcf70] font-pixel-ui text-[9px] px-1.5 py-1 outline-none"
-                              >
-                                <option value="auto">Auto (Hora)</option>
-                                {Array.from({ length: 20 }, (_, i) => i + 1).map((h) => (
-                                  <option key={h} value={h}>
-                                    Horda {h}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
+                                  },
+                                }));
+                              }}
+                              className="bg-[#0a0c12] border border-[#32384b] text-[#ffcf70] font-pixel-ui text-[9px] px-1.5 py-1.5 outline-none"
+                            >
+                              <option value="auto">Horda: Auto</option>
+                              {Array.from({ length: 20 }, (_, i) => i + 1).map((h) => (
+                                <option key={h} value={h}>
+                                  Horda {h}
+                                </option>
+                              ))}
+                            </select>
 
-                            <label className="flex items-center gap-1 font-pixel-ui text-[8.5px] text-[#b8b2a2]">
-                              <span>Qtd/Horda:</span>
-                              <select
-                                disabled={!zRule.enabled}
-                                value={zRule.countPerHorde ?? 'auto'}
-                                onChange={(e) => {
-                                  const val =
-                                    e.target.value === 'auto' ? null : Number(e.target.value);
-                                  updateSandboxRules((prev) => ({
-                                    ...prev,
-                                    zombieRules: {
-                                      ...prev.zombieRules,
-                                      [def.id]: {
-                                        ...prev.zombieRules[def.id],
-                                        countPerHorde: val,
-                                      },
+                            <select
+                              disabled={!zRule.enabled}
+                              aria-label={`Quantidade por horda ${def.name}`}
+                              value={zRule.countPerHorde ?? 'auto'}
+                              onChange={(e) => {
+                                const val =
+                                  e.target.value === 'auto' ? null : Number(e.target.value);
+                                updateSandboxRules((prev) => ({
+                                  ...prev,
+                                  zombieRules: {
+                                    ...prev.zombieRules,
+                                    [def.id]: {
+                                      ...prev.zombieRules[def.id],
+                                      countPerHorde: val,
                                     },
-                                  }));
-                                }}
-                                className="bg-[#0a0c12] border border-[#32384b] text-[#86d49c] font-pixel-ui text-[9px] px-1.5 py-1 outline-none"
-                              >
-                                <option value="auto">Auto</option>
-                                {[0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25].map((cnt) => (
-                                  <option key={cnt} value={cnt}>
-                                    {cnt}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
+                                  },
+                                }));
+                              }}
+                              className="bg-[#0a0c12] border border-[#32384b] text-[#86d49c] font-pixel-ui text-[9px] px-1.5 py-1.5 outline-none"
+                            >
+                              <option value="auto">Qtd: Auto</option>
+                              {[0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25].map((cnt) => (
+                                <option key={cnt} value={cnt}>
+                                  {cnt}x
+                                </option>
+                              ))}
+                            </select>
                           </div>
                         </div>
                       );
@@ -5149,191 +5387,197 @@ export default function App() {
               )}
 
               {sandboxModalTab === 'rules' && (
-                <div className="flex-1 overflow-y-auto flex flex-col gap-3 pr-1">
-                  {/* Scenario & Light Source */}
+                <div className="flex-1 overflow-y-auto flex flex-col gap-2.5 pr-1">
+                  {/* Scenario, Light Source & Player Tuning */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1.5">
-                      <span className="font-pixel-ui text-[9px] text-[#ffcf70]">CENÁRIO DA ARENA</span>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            engineRef.current?.setEditorScenario('forest', false);
-                            if (engineRef.current) {
-                              setSandboxRules(engineRef.current.getEditorSandboxRules());
-                            }
-                          }}
-                          className={`py-1.5 font-pixel-ui text-[8.5px] border cursor-pointer ${
-                            sandboxRules.scenario === 'forest'
-                              ? 'bg-[#1a2e21] border-[#86d49c] text-white'
-                              : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
-                          }`}
-                        >
-                          FLORESTA
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            engineRef.current?.setEditorScenario('graveyard', false);
-                            if (engineRef.current) {
-                              setSandboxRules(engineRef.current.getEditorSandboxRules());
-                            }
-                          }}
-                          className={`py-1.5 font-pixel-ui text-[8.5px] border cursor-pointer ${
-                            sandboxRules.scenario === 'graveyard'
-                              ? 'bg-[#2c192b] border-[#d478ff] text-white'
-                              : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
-                          }`}
-                        >
-                          CEMITÉRIO
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            engineRef.current?.setEditorScenario('city', false);
-                            if (engineRef.current) {
-                              setSandboxRules(engineRef.current.getEditorSandboxRules());
-                            }
-                          }}
-                          className={`py-1.5 font-pixel-ui text-[8.5px] border cursor-pointer ${
-                            sandboxRules.scenario === 'city'
-                              ? 'bg-[#192838] border-[#66b8ff] text-white'
-                              : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
-                          }`}
-                        >
-                          CIDADE NEVADA
-                        </button>
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1.5">
+                      <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">CENÁRIO &amp; LUZ</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { id: 'forest', label: 'FLORESTA', cls: 'bg-[#1a2e21] border-[#86d49c] text-white' },
+                            { id: 'graveyard', label: 'CEMITÉRIO', cls: 'bg-[#2c192b] border-[#d478ff] text-white' },
+                            { id: 'city', label: 'CIDADE', cls: 'bg-[#192838] border-[#66b8ff] text-white' },
+                          ] as const
+                        ).map((sc) => (
+                          <button
+                            key={sc.id}
+                            type="button"
+                            onClick={() => {
+                              engineRef.current?.setEditorScenario(sc.id, false);
+                              if (engineRef.current) {
+                                setSandboxRules(engineRef.current.getEditorSandboxRules());
+                              }
+                            }}
+                            className={`py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                              sandboxRules.scenario === sc.id
+                                ? sc.cls
+                                : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                            }`}
+                          >
+                            {sc.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            { id: 'campfire', label: 'FOGUEIRA' },
+                            { id: 'lamp_post', label: 'POSTE' },
+                          ] as const
+                        ).map((ls) => (
+                          <button
+                            key={ls.id}
+                            type="button"
+                            onClick={() => {
+                              engineRef.current?.setEditorLightSourceKind(ls.id);
+                              if (engineRef.current) {
+                                setSandboxRules(engineRef.current.getEditorSandboxRules());
+                              }
+                            }}
+                            className={`py-1.5 font-pixel-ui text-[8.5px] border cursor-pointer ${
+                              sandboxRules.lightSourceKind === ls.id
+                                ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                                : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                            }`}
+                          >
+                            {ls.label}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
-                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1.5">
-                      <span className="font-pixel-ui text-[9px] text-[#ffcf70]">LUZ CENTRAL</span>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            engineRef.current?.setEditorLightSourceKind('campfire');
-                            if (engineRef.current) {
-                              setSandboxRules(engineRef.current.getEditorSandboxRules());
-                            }
-                          }}
-                          className={`py-1.5 font-pixel-ui text-[9px] border cursor-pointer ${
-                            sandboxRules.lightSourceKind === 'campfire'
-                              ? 'bg-[#381d14] border-[#ffaa5e] text-white'
-                              : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
-                          }`}
-                        >
-                          FOGUEIRA
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            engineRef.current?.setEditorLightSourceKind('lamp_post');
-                            if (engineRef.current) {
-                              setSandboxRules(engineRef.current.getEditorSandboxRules());
-                            }
-                          }}
-                          className={`py-1.5 font-pixel-ui text-[9px] border cursor-pointer ${
-                            sandboxRules.lightSourceKind === 'lamp_post'
-                              ? 'bg-[#381d14] border-[#ffaa5e] text-white'
-                              : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
-                          }`}
-                        >
-                          POSTE
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Player Tuning */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1">
-                      <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">VIDA INICIAL JOGADOR</span>
-                      <select
-                        value={sandboxRules.playerMaxHp}
-                        onChange={(e) =>
-                          updateSandboxRules((prev) => ({
-                            ...prev,
-                            playerMaxHp: Number(e.target.value),
-                          }))
-                        }
-                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1 outline-none"
-                      >
-                        {[1, 2, 3, 5, 7, 10].map((hp) => (
-                          <option key={hp} value={hp}>
-                            {hp} {hp === 1 ? 'Coração' : 'Corações'}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1">
-                      <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">VELOCIDADE JOGADOR</span>
-                      <select
-                        value={sandboxRules.playerSpeedMultiplier}
-                        onChange={(e) =>
-                          updateSandboxRules((prev) => ({
-                            ...prev,
-                            playerSpeedMultiplier: Number(e.target.value),
-                          }))
-                        }
-                        className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1 outline-none"
-                      >
-                        {[0.7, 0.85, 1.0, 1.25, 1.5, 1.8].map((mult) => (
-                          <option key={mult} value={mult}>
-                            {mult}x
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Boolean Sandbox Mechanics */}
-                  <div className="bg-[#12151e] border border-[#2a3040] p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {(
-                      [
-                        {
-                          key: 'endlessSurvival',
-                          label: 'Sobrevivência Infinita (relógio vermelho até morrer)',
-                        },
-                        { key: 'infiniteFire', label: 'Fogo Infinito (não consome lenha)' },
-                        { key: 'noDarknessDefeat', label: 'Sem derrota por escuridão' },
-                        {
-                          key: 'spawnFromGraves',
-                          label: 'Todas as covas spawnam zumbis (1s tremor)',
-                        },
-                        { key: 'spawnFromEdges', label: 'Zumbis também nascem nas bordas' },
-                        { key: 'zombieDrops', label: 'Drop de zumbis habilitado' },
-                      ] as const
-                    ).map((flag) => (
-                      <label
-                        key={flag.key}
-                        className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9px] text-[#ded6c3] hover:text-white select-none"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={sandboxRules[flag.key]}
+                    <div className="bg-[#12151e] border border-[#2a3040] p-2 grid grid-cols-2 gap-2 items-center">
+                      <div className="flex flex-col gap-1">
+                        <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8] flex items-center gap-1">
+                          <PixelHeart filled size={11} />
+                          <span>VIDA</span>
+                        </span>
+                        <select
+                          value={sandboxRules.playerMaxHp}
                           onChange={(e) =>
                             updateSandboxRules((prev) => ({
                               ...prev,
-                              [flag.key]: e.target.checked,
+                              playerMaxHp: Number(e.target.value),
                             }))
                           }
-                          className="w-3.5 h-3.5 accent-[#ffaa5e] cursor-pointer shrink-0"
-                        />
-                        <span>{flag.label}</span>
-                      </label>
-                    ))}
+                          className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1.5 outline-none"
+                        >
+                          {[1, 2, 3, 5, 7, 10].map((hp) => (
+                            <option key={hp} value={hp}>
+                              {hp} HP
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8]">VELOCIDADE</span>
+                        <select
+                          value={sandboxRules.playerSpeedMultiplier}
+                          onChange={(e) =>
+                            updateSandboxRules((prev) => ({
+                              ...prev,
+                              playerSpeedMultiplier: Number(e.target.value),
+                            }))
+                          }
+                          className="bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] px-2 py-1.5 outline-none"
+                        >
+                          {[0.7, 0.85, 1.0, 1.25, 1.5, 1.8].map((mult) => (
+                            <option key={mult} value={mult}>
+                              {mult}x
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
                   </div>
 
-                  {/* Item Generation Checkboxes */}
+                  {/* Visual Sandbox Rules Grid (Unified from Editor Sidebar + Modal) */}
                   <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
-                    <label className="flex items-center gap-2 cursor-pointer font-pixel-ui text-[9.5px] text-[#86d49c] select-none">
-                      <input
-                        type="checkbox"
-                        checked={sandboxRules.itemGeneration}
-                        onChange={(e) => {
-                          const enabled = e.target.checked;
+                    <span className="font-pixel-ui text-[9px] text-[#ffcf70]">REGRAS DO MAPA</span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          {
+                            key: 'endlessSurvival',
+                            label: 'Modo Infinito',
+                            icon: <PixelStarIcon filled size={14} redLine />,
+                          },
+                          {
+                            key: 'infiniteFire',
+                            label: 'Fogo Infinito',
+                            icon: <PixelFlame level={6} size={14} />,
+                          },
+                          {
+                            key: 'noDarknessDefeat',
+                            label: 'Sem Escuridão',
+                            icon: <PixelTorchIcon size={12} />,
+                          },
+                          {
+                            key: 'spawnFromGraves',
+                            label: 'Covas Spawnam',
+                            icon: <PixelSkullIcon size={14} />,
+                          },
+                          {
+                            key: 'spawnFromEdges',
+                            label: 'Spawn Bordas',
+                            icon: <PixelMoveIcon size={13} />,
+                          },
+                          {
+                            key: 'zombieDrops',
+                            label: 'Drop Zumbis',
+                            icon: <PixelBoneFuelIcon size={14} />,
+                          },
+                          {
+                            key: 'allowSnowstorm',
+                            label: 'Chuva Neve',
+                            icon: <PixelTorchIcon size={12} />,
+                          },
+                          {
+                            key: 'allowRedImpala',
+                            label: 'Impala Verm.',
+                            icon: <PixelFlame level={3} size={14} />,
+                          },
+                        ] as const
+                      ).map((flag) => {
+                        const active = Boolean(sandboxRules[flag.key]);
+                        return (
+                          <button
+                            key={flag.key}
+                            type="button"
+                            onClick={() =>
+                              updateSandboxRules((prev) => ({
+                                ...prev,
+                                [flag.key]: !prev[flag.key],
+                              }))
+                            }
+                            className={`min-h-[44px] px-2 py-1.5 border-2 flex items-center gap-2 cursor-pointer text-left ${
+                              active
+                                ? 'bg-[#183825] border-[#52b878] text-[#e9fff1]'
+                                : 'bg-[#0e1118] border-[#262c3d] text-[#858d9e] hover:text-white'
+                            }`}
+                          >
+                            <span className="shrink-0">{flag.icon}</span>
+                            <span className="font-pixel-ui text-[8.5px] leading-tight">
+                              {flag.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Item Generation Visual Icon Grid */}
+                  <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-pixel-ui text-[9px] text-[#86d49c]">
+                        GERAÇÃO DE ITENS
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const enabled = !sandboxRules.itemGeneration;
                           updateSandboxRules((prev) => ({
                             ...prev,
                             itemGeneration: enabled,
@@ -5347,33 +5591,68 @@ export default function App() {
                             spawnHearts: enabled,
                           }));
                         }}
-                        className="w-3.5 h-3.5 accent-[#86d49c] cursor-pointer"
-                      />
-                      <span>GERAÇÃO AUTOMÁTICA DE ITENS E DROPS</span>
-                    </label>
+                        className={`px-2.5 py-1 border font-pixel-display text-[8px] cursor-pointer ${
+                          sandboxRules.itemGeneration
+                            ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                            : 'bg-[#26181c] border-[#572e35] text-[#f08585]'
+                        }`}
+                      >
+                        {sandboxRules.itemGeneration ? 'TODOS ON' : 'TODOS OFF'}
+                      </button>
+                    </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div className="grid grid-cols-4 gap-1.5">
                       {(
                         [
-                          { key: 'spawnBranches', label: 'Galhos' },
-                          { key: 'spawnTrunks', label: 'Troncos' },
-                          { key: 'spawnEmbers', label: 'Brasas' },
-                          { key: 'spawnZombieRemnants', label: 'Restos Zumbi' },
-                          { key: 'spawnTreeDrops', label: 'Drop Árvores' },
-                          { key: 'spawnMatches', label: 'Fósforos' },
-                          { key: 'spawnCharcoal', label: 'Carvão' },
-                          { key: 'spawnHearts', label: 'Corações' },
+                          {
+                            key: 'spawnBranches',
+                            label: 'Galhos',
+                            icon: <EditorSpritePreview tool="branch" />,
+                          },
+                          {
+                            key: 'spawnTrunks',
+                            label: 'Troncos',
+                            icon: <EditorSpritePreview tool="trunk" />,
+                          },
+                          {
+                            key: 'spawnEmbers',
+                            label: 'Brasas',
+                            icon: <PixelEmberIcon size={20} />,
+                          },
+                          {
+                            key: 'spawnZombieRemnants',
+                            label: 'Restos',
+                            icon: <PixelBoneFuelIcon size={20} />,
+                          },
+                          {
+                            key: 'spawnTreeDrops',
+                            label: 'Árvores',
+                            icon: <EditorSpritePreview tool="pine" />,
+                          },
+                          {
+                            key: 'spawnMatches',
+                            label: 'Fósforos',
+                            icon: <PixelMatchIcon size={20} />,
+                          },
+                          {
+                            key: 'spawnCharcoal',
+                            label: 'Carvão',
+                            icon: <PixelCharcoalIcon size={20} />,
+                          },
+                          {
+                            key: 'spawnHearts',
+                            label: 'Corações',
+                            icon: <PixelHeart filled size={20} />,
+                          },
                         ] as const
-                      ).map((itemFlag) => (
-                        <label
-                          key={itemFlag.key}
-                          className="flex items-center gap-1.5 cursor-pointer font-pixel-ui text-[8.5px] text-[#cfc8b8] hover:text-white select-none"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={sandboxRules[itemFlag.key]}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
+                      ).map((itemFlag) => {
+                        const active = sandboxRules[itemFlag.key];
+                        return (
+                          <button
+                            key={itemFlag.key}
+                            type="button"
+                            onClick={() => {
+                              const checked = !sandboxRules[itemFlag.key];
                               updateSandboxRules((prev) => {
                                 const next = { ...prev, [itemFlag.key]: checked };
                                 const anyOn =
@@ -5388,11 +5667,21 @@ export default function App() {
                                 return { ...next, itemGeneration: anyOn };
                               });
                             }}
-                            className="w-3 h-3 accent-[#ffaa5e] cursor-pointer"
-                          />
-                          <span>{itemFlag.label}</span>
-                        </label>
-                      ))}
+                            className={`min-h-[54px] p-1.5 border-2 flex flex-col items-center justify-center gap-1 cursor-pointer ${
+                              active
+                                ? 'bg-[#2b1f14] border-[#ffaa5e] text-white'
+                                : 'bg-[#0e1118] border-[#262c3d] text-[#6d7487] opacity-60 hover:opacity-90'
+                            }`}
+                          >
+                            <div className="w-7 h-7 flex items-center justify-center">
+                              {itemFlag.icon}
+                            </div>
+                            <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
+                              {itemFlag.label}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -5400,6 +5689,7 @@ export default function App() {
             </div>
           </div>
         )}
+        </div>
       </div>
     </main>
   );

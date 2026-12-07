@@ -226,6 +226,8 @@ export interface GameSettings {
   gamepadBindings: GamepadBindings[]; // P1..P4 gamepad button mappings
   gamepadProfile: GamepadProfile;
   gamepadDeadzone: number;
+  uiScaleMode: 'auto' | 'manual';
+  uiScale: number;
 }
 
 export type MatchModifierId =

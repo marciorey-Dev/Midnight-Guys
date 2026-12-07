@@ -1,6 +1,6 @@
 [package]
 name = "midnight-guys"
-version = "1.0.0"
+version = "1.1.0"
 description = "Midnight Guys - Topdown voxel campfire survival shooter"
 authors = ["Midnight Guys"]
 edition = "2021"
@@ -18,6 +18,6 @@ tauri = { version = "2", features = [] }
 [profile.release]
 panic = "abort"
 codegen-units = 1
-lto = true
+lto = "thin"
 opt-level = "s"
 strip = true

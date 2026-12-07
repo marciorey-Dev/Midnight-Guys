@@ -504,3 +504,49 @@ export function PixelStarIcon({
     </svg>
   );
 }
+
+export function PixelPauseIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="1" y="1" width="2" height="6" fill="currentColor" />
+      <rect x="5" y="1" width="2" height="6" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PixelDropIcon({ size = 22 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 10 10" className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]" shapeRendering="crispEdges" aria-hidden="true">
+      {/* Downward arrow */}
+      <rect x="4" y="0" width="2" height="4" fill="#ffcf70" />
+      <rect x="2" y="3" width="6" height="1" fill="#ffcf70" />
+      <rect x="3" y="4" width="4" height="1" fill="#ffcf70" />
+      <rect x="4" y="5" width="2" height="1" fill="#ffcf70" />
+      {/* Grounded crate/bundle bar */}
+      <rect x="1" y="7" width="8" height="2" fill="#d9a15b" />
+      <rect x="2" y="7" width="6" height="1" fill="#f2d08a" />
+    </svg>
+  );
+}
+
+export function PixelCrosshairIcon({ size = 50 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" className="shrink-0 pointer-events-none" shapeRendering="crispEdges" aria-hidden="true">
+      {/* Top / Bottom / Left / Right reticle ticks */}
+      <rect x="7" y="0" width="2" height="3" fill="currentColor" />
+      <rect x="7" y="13" width="2" height="3" fill="currentColor" />
+      <rect x="0" y="7" width="3" height="2" fill="currentColor" />
+      <rect x="13" y="7" width="3" height="2" fill="currentColor" />
+      {/* Corner ring hints */}
+      <rect x="3" y="2" width="2" height="1" fill="currentColor" opacity="0.5" />
+      <rect x="11" y="2" width="2" height="1" fill="currentColor" opacity="0.5" />
+      <rect x="3" y="13" width="2" height="1" fill="currentColor" opacity="0.5" />
+      <rect x="11" y="13" width="2" height="1" fill="currentColor" opacity="0.5" />
+      <rect x="2" y="3" width="1" height="2" fill="currentColor" opacity="0.5" />
+      <rect x="13" y="3" width="1" height="2" fill="currentColor" opacity="0.5" />
+      <rect x="2" y="11" width="1" height="2" fill="currentColor" opacity="0.5" />
+      <rect x="13" y="11" width="1" height="2" fill="currentColor" opacity="0.5" />
+    </svg>
+  );
+}
+
