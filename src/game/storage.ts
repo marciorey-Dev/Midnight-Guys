@@ -1,7 +1,16 @@
-import { ArenaPreset, ArenaPresetLayout, PersistedGameData } from './types';
+import { ArenaPreset, ArenaPresetLayout, CampaignAreaId, PersistedGameData, StageProgressData } from './types';
 
 const PRESETS_KEY = 'midnight_guys_arena_presets_v1';
 const GAME_DATA_KEY = 'midnight_guys_game_data_v1';
+const STAGE_PROGRESS_KEY = 'midnight_guys_stage_progress_v1';
+
+/**
+ * Enquanto os níveis estão em teste, todos os 6 estágios de cada mapa ficam liberados.
+ * Basta alterar para `false` quando quiser ativar o bloqueio progressivo cinzento.
+ */
+export const UNLOCK_ALL_STAGES_FOR_NOW = true;
+export const CEMETERY_UNLOCK_STARS_REQUIRED = 3;
+export const CEMETERY_MAX_STARS = 7;
 
 export function loadArenaPresets(): ArenaPreset[] {
   if (typeof window === 'undefined') return [];
@@ -117,6 +126,126 @@ export function recordMatchData(won: boolean, kills: number): PersistedGameData 
     }
   }
   return next;
+}
+
+function getDefaultStageProgress(): StageProgressData {
+  return {
+    clearedStages: {
+      clearing_1: [],
+      pines_2: [],
+      heart_3: [],
+    },
+    graveyardBestStars: {},
+  };
+}
+
+export function loadStageProgress(): StageProgressData {
+  const fallback = getDefaultStageProgress();
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(STAGE_PROGRESS_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<StageProgressData>;
+    const sanitizeStageArray = (arr: unknown): number[] =>
+      Array.isArray(arr)
+        ? Array.from(
+            new Set(
+              arr.filter(
+                (n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 6
+              )
+            )
+          ).sort((a, b) => a - b)
+        : [];
+    const graveyardBestStars: Record<number, number> = {};
+    if (parsed.graveyardBestStars && typeof parsed.graveyardBestStars === 'object') {
+      for (let s = 1; s <= 6; s++) {
+        const val = (parsed.graveyardBestStars as Record<string, unknown>)[String(s)];
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          graveyardBestStars[s] = Math.max(0, Math.min(CEMETERY_MAX_STARS, Math.floor(val)));
+        }
+      }
+    }
+    return {
+      clearedStages: {
+        clearing_1: sanitizeStageArray(parsed.clearedStages?.clearing_1),
+        pines_2: sanitizeStageArray(parsed.clearedStages?.pines_2),
+        heart_3: sanitizeStageArray(parsed.clearedStages?.heart_3),
+      },
+      graveyardBestStars,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function persistStageProgress(data: StageProgressData): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STAGE_PROGRESS_KEY, JSON.stringify(data));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function recordCampaignStageClear(areaId: CampaignAreaId, stage: number): StageProgressData {
+  const cleanStage = Math.max(1, Math.min(6, Math.floor(stage)));
+  const current = loadStageProgress();
+  const existing = current.clearedStages[areaId] ?? [];
+  if (!existing.includes(cleanStage)) {
+    current.clearedStages[areaId] = [...existing, cleanStage].sort((a, b) => a - b);
+    persistStageProgress(current);
+  }
+  return current;
+}
+
+export function recordGraveyardStageStars(stage: number, starsEarned: number): StageProgressData {
+  const cleanStage = Math.max(1, Math.min(6, Math.floor(stage)));
+  const cleanStars = Math.max(0, Math.min(CEMETERY_MAX_STARS, Math.floor(starsEarned)));
+  const current = loadStageProgress();
+  const prevStars = current.graveyardBestStars[cleanStage] ?? 0;
+  let changed = false;
+  if (cleanStars > prevStars) {
+    current.graveyardBestStars[cleanStage] = cleanStars;
+    changed = true;
+  }
+  if (
+    cleanStars >= CEMETERY_UNLOCK_STARS_REQUIRED &&
+    !current.clearedStages.clearing_1.includes(cleanStage)
+  ) {
+    current.clearedStages.clearing_1 = [...current.clearedStages.clearing_1, cleanStage].sort(
+      (a, b) => a - b
+    );
+    changed = true;
+  }
+  if (changed) {
+    persistStageProgress(current);
+  }
+  return current;
+}
+
+export function isCampaignStageNaturallyUnlocked(
+  areaId: CampaignAreaId,
+  stage: number,
+  progress: StageProgressData
+): boolean {
+  if (stage <= 1) return true;
+  const prevStage = stage - 1;
+  if (areaId === 'clearing_1') {
+    return (
+      (progress.graveyardBestStars[prevStage] ?? 0) >= CEMETERY_UNLOCK_STARS_REQUIRED ||
+      progress.clearedStages.clearing_1.includes(prevStage)
+    );
+  }
+  return (progress.clearedStages[areaId] ?? []).includes(prevStage);
+}
+
+export function isCampaignStageUnlocked(
+  areaId: CampaignAreaId,
+  stage: number,
+  progress: StageProgressData
+): boolean {
+  if (UNLOCK_ALL_STAGES_FOR_NOW) return true;
+  return isCampaignStageNaturallyUnlocked(areaId, stage, progress);
 }
 
 const LAST_TITLE_ARENA_KEY = 'midnight_guys_last_title_arena_v1';

@@ -1,6 +1,14 @@
 import { getGamepadButtonLabel } from './gamepad';
 import { formatKeyCode, PLAYER_COLORS } from './settings';
-import { GamepadBindings, GamepadFamily, GamepadProfile, PlayerColorId, PlayerKeybinds } from './types';
+import {
+  GamepadBindings,
+  GamepadFamily,
+  GamepadProfile,
+  MobileControlId,
+  MobileControlsConfig,
+  PlayerColorId,
+  PlayerKeybinds,
+} from './types';
 
 interface KeyDef {
   code: string;
@@ -827,3 +835,309 @@ export function ControllerDiagram({
     </div>
   );
 }
+
+const MOBILE_CONTROL_LABELS: Record<MobileControlId, { short: string; color: string; baseR: number }> = {
+  move: { short: 'MOVER', color: '#4fd1ff', baseR: 34 },
+  shoot: { short: 'ATIRAR', color: '#ff8c3b', baseR: 22 },
+  action: { short: 'AÇÃO', color: '#ffd480', baseR: 17 },
+  ember: { short: 'BRASA', color: '#ffae42', baseR: 15 },
+  drop: { short: 'SOLTAR', color: '#9fb6d1', baseR: 14 },
+  pause: { short: 'PAUSA', color: '#cfd6e6', baseR: 12 },
+};
+
+export function MobileScreenDiagram({
+  config,
+  selectedControl,
+  onSelectControl,
+  playerColorId = 'red',
+}: {
+  config: MobileControlsConfig;
+  selectedControl?: MobileControlId | null;
+  onSelectControl?: (id: MobileControlId) => void;
+  playerColorId?: PlayerColorId;
+}) {
+  const themeHex = (PLAYER_COLORS[playerColorId] ?? PLAYER_COLORS.red).uiHex;
+  const screenX = 36;
+  const screenY = 18;
+  const screenW = 528;
+  const screenH = 264;
+
+  const controlIds: MobileControlId[] = ['move', 'shoot', 'action', 'ember', 'drop', 'pause'];
+
+  return (
+    <div className="select-none bg-[#0d1017] border border-[#283044] p-2.5 flex flex-col gap-1.5">
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
+          PRÉVIA DA TELA DO CELULAR (TOQUE)
+        </span>
+        <div className="flex items-center gap-2 font-pixel-ui text-[8px] text-[#8e96a8]">
+          <span className="text-[#4fd1ff]">
+            {config.moveStyle === 'dpad' ? 'SETAS (D-PAD)' : 'ANALÓGICO'}
+          </span>
+          <span>·</span>
+          <span>OPACIDADE {Math.round(config.opacity * 100)}%</span>
+        </div>
+      </div>
+
+      <svg
+        viewBox="0 0 600 300"
+        className="w-full h-auto block"
+        aria-label="Diagrama visual da tela do celular"
+      >
+        <defs>
+          <radialGradient id="mob-campfire-glow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#ff9b38" stopOpacity="0.45" />
+            <stop offset="55%" stopColor="#d9531e" stopOpacity="0.14" />
+            <stop offset="100%" stopColor="#090d11" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+
+        {/* Phone Horizontal Chassis */}
+        <rect
+          x="8"
+          y="6"
+          width="584"
+          height="288"
+          rx="22"
+          fill="#151a26"
+          stroke="#3b455e"
+          strokeWidth="2.5"
+        />
+        {/* Left Camera / Speaker Notch */}
+        <rect x="17" y="118" width="8" height="64" rx="4" fill="#0b0e14" stroke="#2a3245" strokeWidth="1" />
+        <circle cx="21" cy="102" r="3" fill="#232b3d" />
+        {/* Right Side Power Bar */}
+        <rect x="575" y="128" width="4" height="44" rx="2" fill="#2c354c" />
+
+        {/* Screen Area */}
+        <rect
+          x={screenX}
+          y={screenY}
+          width={screenW}
+          height={screenH}
+          rx="6"
+          fill="#0a0e12"
+          stroke="#2c354c"
+          strokeWidth="1.5"
+        />
+
+        {/* Mini Arena Preview Inside Screen */}
+        <g clipPath="inset(0)">
+          <rect x={screenX} y={screenY} width={screenW} height={screenH} rx="6" fill="#0b110f" />
+          {/* Campfire ambient glow */}
+          <ellipse
+            cx={screenX + screenW * 0.5}
+            cy={screenY + screenH * 0.5}
+            rx="165"
+            ry="110"
+            fill="url(#mob-campfire-glow)"
+          />
+          {/* Subtle Tree Silhouettes */}
+          {[
+            [95, 64],
+            [142, 224],
+            [478, 72],
+            [446, 208],
+            [218, 56],
+            [385, 60],
+          ].map(([tx, ty], i) => (
+            <g key={i} opacity="0.55">
+              <circle cx={tx} cy={ty} r="14" fill="#132218" stroke="#1e3625" strokeWidth="1" />
+              <circle cx={tx - 2} cy={ty - 3} r="8" fill="#192e20" />
+            </g>
+          ))}
+          {/* Campfire Pixel Art */}
+          <rect x={screenX + screenW * 0.5 - 8} y={screenY + screenH * 0.5 + 2} width="16" height="6" fill="#6b3e22" />
+          <polygon
+            points={`${screenX + screenW * 0.5 - 6},${screenY + screenH * 0.5 + 2} ${screenX + screenW * 0.5},${screenY + screenH * 0.5 - 12} ${screenX + screenW * 0.5 + 6},${screenY + screenH * 0.5 + 2}`}
+            fill="#ff9124"
+          />
+          <polygon
+            points={`${screenX + screenW * 0.5 - 3},${screenY + screenH * 0.5 + 2} ${screenX + screenW * 0.5},${screenY + screenH * 0.5 - 7} ${screenX + screenW * 0.5 + 3},${screenY + screenH * 0.5 + 2}`}
+            fill="#ffe075"
+          />
+          {/* Player dot */}
+          <rect
+            x={screenX + screenW * 0.5 - 5}
+            y={screenY + screenH * 0.5 + 16}
+            width="10"
+            height="10"
+            rx="2"
+            fill={themeHex}
+            stroke="#fff"
+            strokeWidth="1"
+          />
+
+          {/* Top-left Mini HUD Preview */}
+          <rect x={screenX + 10} y={screenY + 8} width="46" height="12" rx="1" fill="#0e1118" stroke="#2a3040" />
+          <rect x={screenX + 14} y={screenY + 11} width="8" height="6" fill="#ff9d24" />
+          <rect x={screenX + 25} y={screenY + 12} width="26" height="4" fill="#ffcf70" opacity="0.8" />
+          {/* Clock top-right */}
+          <text
+            x={screenX + screenW - 58}
+            y={screenY + 20}
+            fill="#f5efe0"
+            fontSize="9"
+            fontFamily="monospace"
+            fontWeight="bold"
+            opacity="0.7"
+          >
+            21:00
+          </text>
+        </g>
+
+        {/* Positioned Touch Controls */}
+        {controlIds.map((id) => {
+          const layout = config.controls[id];
+          const meta = MOBILE_CONTROL_LABELS[id];
+          const cx = screenX + (layout.x / 100) * screenW;
+          const cy = screenY + (layout.y / 100) * screenH;
+          const r = meta.baseR * layout.scale;
+          const isSelected = selectedControl === id;
+
+          return (
+            <g
+              key={id}
+              onClick={onSelectControl ? () => onSelectControl(id) : undefined}
+              style={{ cursor: onSelectControl ? 'pointer' : 'default' }}
+              opacity={Math.max(0.45, config.opacity)}
+            >
+              {isSelected && (
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={r + 5}
+                  fill="none"
+                  stroke="#ffcf70"
+                  strokeWidth="1.6"
+                  strokeDasharray="4 3"
+                />
+              )}
+
+              {id === 'move' ? (
+                config.moveStyle === 'dpad' ? (
+                  <g>
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={r}
+                      fill="#12161f"
+                      fillOpacity="0.82"
+                      stroke={isSelected ? '#ffcf70' : '#4fd1ff'}
+                      strokeWidth={isSelected ? 2 : 1.5}
+                    />
+                    {/* D-pad cross */}
+                    <path
+                      d={`M ${cx - r * 0.25} ${cy - r * 0.72} h ${r * 0.5} v ${r * 0.47} h ${r * 0.47} v ${r * 0.5} h ${-r * 0.47} v ${r * 0.47} h ${-r * 0.5} v ${-r * 0.47} h ${-r * 0.47} v ${-r * 0.5} h ${r * 0.47} z`}
+                      fill="#232b3d"
+                      stroke="#6c7894"
+                      strokeWidth="1.2"
+                    />
+                    <text x={cx} y={cy - r * 0.4} textAnchor="middle" fill="#9be8ff" fontSize={7 * layout.scale} fontWeight="bold">▲</text>
+                    <text x={cx} y={cy + r * 0.56} textAnchor="middle" fill="#9be8ff" fontSize={7 * layout.scale} fontWeight="bold">▼</text>
+                    <text x={cx - r * 0.48} y={cy + 3} textAnchor="middle" fill="#9be8ff" fontSize={7 * layout.scale} fontWeight="bold">◀</text>
+                    <text x={cx + r * 0.48} y={cy + 3} textAnchor="middle" fill="#9be8ff" fontSize={7 * layout.scale} fontWeight="bold">▶</text>
+                  </g>
+                ) : (
+                  <g>
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={r}
+                      fill="#12161f"
+                      fillOpacity="0.82"
+                      stroke={isSelected ? '#ffcf70' : '#4fd1ff'}
+                      strokeWidth={isSelected ? 2 : 1.5}
+                    />
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={r * 0.6}
+                      fill="none"
+                      stroke="#39445e"
+                      strokeWidth="1"
+                    />
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={r * 0.38}
+                      fill="#283145"
+                      stroke="#6c7894"
+                      strokeWidth="1.5"
+                    />
+                  </g>
+                )
+              ) : (
+                <g>
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={r}
+                    fill={
+                      id === 'shoot'
+                        ? '#d9531e'
+                        : id === 'ember'
+                          ? '#c96f16'
+                          : '#1c2230'
+                    }
+                    fillOpacity="0.9"
+                    stroke={isSelected ? '#ffcf70' : meta.color}
+                    strokeWidth={isSelected ? 2 : 1.5}
+                  />
+                  <text
+                    x={cx}
+                    y={cy + 2.5}
+                    textAnchor="middle"
+                    fill="#fff8e7"
+                    fontSize={Math.max(5.5, 6.8 * layout.scale)}
+                    fontFamily="monospace"
+                    fontWeight="bold"
+                  >
+                    {meta.short.slice(0, 5)}
+                  </text>
+                </g>
+              )}
+
+              {/* Subtle tag below control */}
+              <rect
+                x={cx - 19}
+                y={cy + r + 3}
+                width="38"
+                height="10"
+                rx="2"
+                fill="#0b0e14"
+                fillOpacity="0.88"
+                stroke={isSelected ? '#ffcf70' : '#2c344a'}
+                strokeWidth="0.9"
+              />
+              <text
+                x={cx}
+                y={cy + r + 10}
+                textAnchor="middle"
+                fill={isSelected ? '#ffcf70' : '#cfd6e6'}
+                fontSize="5.8"
+                fontFamily="monospace"
+                fontWeight="bold"
+              >
+                {meta.short}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Home swipe bar */}
+        <rect x="255" y="274" width="90" height="3" rx="1.5" fill="#46506b" opacity="0.6" />
+      </svg>
+
+      <div className="flex items-center justify-between flex-wrap gap-2 text-[8.5px] font-pixel-ui text-[#9fa6b8]">
+        <span>
+          {selectedControl
+            ? `Selecionado: ${MOBILE_CONTROL_LABELS[selectedControl].short} (${Math.round(config.controls[selectedControl].scale * 100)}%)`
+            : 'Toque em EDITAR CONTROLES para mover, redimensionar e alternar Analógico/Setas'}
+        </span>
+        <span className="text-[#ffcf70]">6 BOTÕES CONFIGURÁVEIS</span>
+      </div>
+    </div>
+  );
+}
+

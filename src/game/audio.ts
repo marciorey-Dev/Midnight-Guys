@@ -243,6 +243,104 @@ class SoundEngine {
     osc.stop(now + 0.07);
   }
 
+  public playWeaponSwap(weaponId?: string) {
+    this.emitTap('playWeaponSwap', weaponId ? [weaponId] : []);
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    const triggerClickNoise = (
+      startOffset: number,
+      dur: number,
+      freqStart: number,
+      freqEnd: number,
+      qVal: number,
+      peakGain: number
+    ) => {
+      const t = now + startOffset;
+      const len = Math.max(64, Math.floor(ctx.sampleRate * dur));
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.8);
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buf;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(freqStart, t);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(120, freqEnd), t + dur);
+      filter.Q.setValueAtTime(qVal, t);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(peakGain, t);
+      g.gain.exponentialRampToValueAtTime(0.002, t + dur);
+
+      noise.connect(filter);
+      filter.connect(g);
+      g.connect(out);
+      noise.start(t);
+    };
+
+    const isMeleeOrBow =
+      weaponId === 'axe' ||
+      weaponId === 'spear' ||
+      weaponId === 'pan' ||
+      weaponId === 'bow' ||
+      weaponId === 'slingshot' ||
+      weaponId === 'torch';
+
+    if (isMeleeOrBow) {
+      // Crisp holster draw / latch snap for melee or bow
+      triggerClickNoise(0, 0.04, 1500, 750, 2.2, 0.12);
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(280, now + 0.02);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.08);
+      g.gain.setValueAtTime(0.08, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.002, now + 0.095);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now + 0.02);
+      osc.stop(now + 0.1);
+      return;
+    }
+
+    // 1) Magazine insert / catch click ("clack")
+    triggerClickNoise(0, 0.032, 2200, 1100, 3.0, 0.15);
+    const magOsc = ctx.createOscillator();
+    const magGain = ctx.createGain();
+    magOsc.type = 'triangle';
+    magOsc.frequency.setValueAtTime(240, now + 0.035);
+    magOsc.frequency.exponentialRampToValueAtTime(115, now + 0.085);
+    magGain.gain.setValueAtTime(0.14, now + 0.035);
+    magGain.gain.exponentialRampToValueAtTime(0.003, now + 0.09);
+    magOsc.connect(magGain);
+    magGain.connect(out);
+    magOsc.start(now + 0.035);
+    magOsc.stop(now + 0.095);
+    triggerClickNoise(0.042, 0.038, 1650, 880, 2.8, 0.18);
+
+    // 2) Twin slide-rack / chambering snap ("chk-chk!")
+    triggerClickNoise(0.11, 0.036, 2600, 3300, 3.6, 0.17);
+    triggerClickNoise(0.16, 0.048, 3100, 1750, 3.2, 0.2);
+
+    const boltOsc = ctx.createOscillator();
+    const boltGain = ctx.createGain();
+    boltOsc.type = 'square';
+    boltOsc.frequency.setValueAtTime(760, now + 0.115);
+    boltOsc.frequency.setValueAtTime(980, now + 0.165);
+    boltGain.gain.setValueAtTime(0.045, now + 0.115);
+    boltGain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+    boltOsc.connect(boltGain);
+    boltGain.connect(out);
+    boltOsc.start(now + 0.115);
+    boltOsc.stop(now + 0.215);
+  }
+
   public playZombieHit() {
     this.emitTap('playZombieHit');
     const ctx = this.ensureContext();

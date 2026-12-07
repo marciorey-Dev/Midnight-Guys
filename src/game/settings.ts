@@ -6,6 +6,9 @@ import {
   GameSettings,
   MatchModifierId,
   MatchSetupConfig,
+  MobileControlId,
+  MobileControlsConfig,
+  MobileControlSlotLayout,
   PlayerColorId,
   PlayerColorTheme,
   PlayerInputMode,
@@ -167,6 +170,54 @@ export function getDefaultGamepadBindings(): GamepadBindings[] {
   return [base(), base(), base(), base()];
 }
 
+export function getDefaultMobileControls(): MobileControlsConfig {
+  return {
+    moveStyle: 'joystick',
+    opacity: 0.92,
+    controls: {
+      move: { x: 14, y: 74, scale: 1 },
+      shoot: { x: 88, y: 76, scale: 1 },
+      action: { x: 74, y: 81, scale: 1 },
+      ember: { x: 63, y: 82, scale: 1 },
+      drop: { x: 53, y: 83, scale: 1 },
+      pause: { x: 92, y: 11, scale: 1 },
+    },
+  };
+}
+
+export function normalizeMobileControls(
+  raw?: Partial<MobileControlsConfig> | null
+): MobileControlsConfig {
+  const def = getDefaultMobileControls();
+  const ids: MobileControlId[] = ['move', 'shoot', 'action', 'ember', 'drop', 'pause'];
+  const controls = { ...def.controls };
+  for (const id of ids) {
+    const src = raw?.controls?.[id];
+    const base = def.controls[id];
+    const x =
+      typeof src?.x === 'number' && Number.isFinite(src.x)
+        ? Math.max(6, Math.min(94, Math.round(src.x * 10) / 10))
+        : base.x;
+    const y =
+      typeof src?.y === 'number' && Number.isFinite(src.y)
+        ? Math.max(8, Math.min(92, Math.round(src.y * 10) / 10))
+        : base.y;
+    const scale =
+      typeof src?.scale === 'number' && Number.isFinite(src.scale)
+        ? Math.max(0.65, Math.min(1.5, Math.round(src.scale * 100) / 100))
+        : base.scale;
+    controls[id] = { x, y, scale } as MobileControlSlotLayout;
+  }
+  return {
+    moveStyle: raw?.moveStyle === 'dpad' ? 'dpad' : 'joystick',
+    opacity:
+      typeof raw?.opacity === 'number' && Number.isFinite(raw.opacity)
+        ? Math.max(0.4, Math.min(1, Math.round(raw.opacity * 100) / 100))
+        : def.opacity,
+    controls,
+  };
+}
+
 export function getDefaultSettings(): GameSettings {
   return {
     aimMode: 'mouse',
@@ -189,6 +240,7 @@ export function getDefaultSettings(): GameSettings {
     gamepadDeadzone: 0.2,
     uiScaleMode: 'auto',
     uiScale: 1,
+    mobileControls: getDefaultMobileControls(),
   };
 }
 
@@ -520,6 +572,7 @@ export function loadSettings(): GameSettings {
         parsed.uiScale <= 1.6
           ? Math.round(parsed.uiScale * 100) / 100
           : defaults.uiScale,
+      mobileControls: normalizeMobileControls(parsed.mobileControls),
     };
   } catch {
     return defaults;

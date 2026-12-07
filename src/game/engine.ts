@@ -40,7 +40,13 @@ import {
   drawZombie,
   PixelLightRenderer,
 } from './sprites';
-import { loadLastTitleArena, recordMatchData, saveLastTitleArena } from './storage';
+import {
+  loadLastTitleArena,
+  recordCampaignStageClear,
+  recordGraveyardStageStars,
+  recordMatchData,
+  saveLastTitleArena,
+} from './storage';
 import {
   AcidSpit,
   ArenaPreset,
@@ -374,7 +380,33 @@ export class GameEngine {
   private matchRng: () => number = createSeededRng(this.mapSeed);
   private activePresetId: string | null = null;
   private activeArenaName: string | null = null;
+  private activeStage = 1;
   private runRecorded = false;
+
+  private getActiveCampaignStage(): number {
+    const raw = this.lastMatchSetup.selectedStage ?? this.activeStage ?? 1;
+    return Math.max(1, Math.min(6, Math.floor(raw)));
+  }
+
+  private isForestStage(stage: number): boolean {
+    return (
+      (this.activeMatchMode === 'solo' || this.activeMatchMode === 'coop') &&
+      this.getActiveCampaignStage() === stage
+    );
+  }
+
+  private isGraveyardStage(stage: number): boolean {
+    return this.activeMatchMode === 'graveyard' && this.getActiveCampaignStage() === stage;
+  }
+
+  private isCityStage(stage: number): boolean {
+    return this.activeMatchMode === 'city' && this.getActiveCampaignStage() === stage;
+  }
+
+  private isRedLineGraveyardStage(): boolean {
+    const st = this.getActiveCampaignStage();
+    return this.activeMatchMode === 'graveyard' && (st === 5 || st === 6);
+  }
 
   private spawnTimer = 1.6;
   private branchSpawnTimer = 9.0;
@@ -465,6 +497,14 @@ export class GameEngine {
   private onHudUpdate: (hud: HudSnapshot) => void;
   private lastHudPush = 0;
 
+  // Controls Preview Sandbox (fullscreen non-hostile arena for testing repositioned mobile controls)
+  private controlsPreviewActive = false;
+  private previewPrevStatus: GameStatus = 'TITLE';
+  private previewPlayer: Player | null = null;
+  private previewBullets: Bullet[] = [];
+  private previewPrevShootDown = false;
+  private previewPrevActionDown = false;
+
   // LAN Multiplayer synchronization state
   private lanRole: LanRole = 'none';
   private lanLocalPlayerId = 1;
@@ -546,13 +586,13 @@ export class GameEngine {
     );
   }
 
-  private buildCityTitleScene(seedText: string) {
+  private buildCityTitleScene(seedText: string, cityStage = 1) {
     this.editorScenario = 'city';
     this.editorLightSourceKind = 'campfire';
     this.seedText = seedText || generateRandomSeed();
     this.mapSeed = hashSeedString(this.seedText);
     const rng = createSeededRng(this.mapSeed ^ 0x517cc1b7);
-    this.initCityStatuesAndSnow(this.mapSeed, 540, true);
+    this.initCityStatuesAndSnow(this.mapSeed, 540, true, cityStage);
     const cityObstacles = this.generateCityObstacles(rng);
     this.graves = [];
     this.editorWoodpiles = [];
@@ -949,7 +989,7 @@ export class GameEngine {
     this.startCustomMatch(setup ?? this.lastMatchSetup, preset.id, preset.name);
   }
 
-  public generateProceduralEditorMap(customSeed?: string, recordUndo = true) {
+  public generateProceduralEditorMap(customSeed?: string, recordUndo = true, forestStage = 1) {
     if (recordUndo && this.status === 'EDITOR') {
       this.pushEditorUndoSnapshot();
     }
@@ -1095,30 +1135,103 @@ export class GameEngine {
       }
     }
 
-    const interiorSpecs: Array<{ kind: Obstacle['kind']; r: number }> = [
-      { kind: 'pine', r: 16 },
-      { kind: 'pine', r: 16 },
-      { kind: 'pine', r: 16 },
-      { kind: 'rock', r: 14 },
-      { kind: 'rock', r: 14 },
-      { kind: 'rock', r: 14 },
-      { kind: 'stump', r: 10 },
-      { kind: 'stump', r: 10 },
-      { kind: 'bush', r: 12 },
-      { kind: 'bush', r: 12 },
-      { kind: 'bush', r: 12 },
-    ];
+    const interiorSpecs: Array<{ kind: Obstacle['kind']; r: number }> =
+      forestStage === 4
+        ? [
+            // Nível 4: Triplo da densidade de árvores (3 -> 9) e arbustos (3 -> 9)
+            { kind: 'pine', r: 16 },
+            { kind: 'pine', r: 16 },
+            { kind: 'pine', r: 16 },
+            { kind: 'pine', r: 16 },
+            { kind: 'pine', r: 16 },
+            { kind: 'pine', r: 16 },
+            { kind: 'pine', r: 16 },
+            { kind: 'pine', r: 16 },
+            { kind: 'pine', r: 16 },
+            { kind: 'rock', r: 14 },
+            { kind: 'rock', r: 14 },
+            { kind: 'rock', r: 14 },
+            { kind: 'stump', r: 10 },
+            { kind: 'stump', r: 10 },
+            { kind: 'bush', r: 12 },
+            { kind: 'bush', r: 12 },
+            { kind: 'bush', r: 12 },
+            { kind: 'bush', r: 12 },
+            { kind: 'bush', r: 12 },
+            { kind: 'bush', r: 12 },
+            { kind: 'bush', r: 12 },
+            { kind: 'bush', r: 12 },
+            { kind: 'bush', r: 12 },
+          ]
+        : [
+            { kind: 'pine', r: 16 },
+            { kind: 'pine', r: 16 },
+            { kind: 'pine', r: 16 },
+            { kind: 'rock', r: 14 },
+            { kind: 'rock', r: 14 },
+            { kind: 'rock', r: 14 },
+            { kind: 'stump', r: 10 },
+            { kind: 'stump', r: 10 },
+            { kind: 'bush', r: 12 },
+            { kind: 'bush', r: 12 },
+            { kind: 'bush', r: 12 },
+          ];
+
+    if (forestStage === 3) {
+      // Nível 3: 4 troncos largos e compridos rodeando o jogador num quadrado com passagens largas nos 4 cantos
+      obs.push(
+        { x: cx, y: cy - 114, radius: 72, halfW: 72, halfH: 12, kind: 'fallen_trunk', variant: 0 },
+        { x: cx, y: cy + 114, radius: 72, halfW: 72, halfH: 12, kind: 'fallen_trunk', variant: 1 },
+        { x: cx - 122, y: cy, radius: 66, halfW: 12, halfH: 66, kind: 'fallen_trunk', variant: 2 },
+        { x: cx + 122, y: cy, radius: 66, halfW: 12, halfH: 66, kind: 'fallen_trunk', variant: 3 }
+      );
+    } else if (forestStage === 6) {
+      // Nível 6: Círculo de árvores ao redor do centro com 4 passagens livres formando uma cruz (+)
+      const ringRadius = 132;
+      const quadrantOffsetsDeg = [19, 36, 54, 71];
+      for (let q = 0; q < 4; q++) {
+        const baseDeg = q * 90;
+        for (let k = 0; k < quadrantOffsetsDeg.length; k++) {
+          const rad = ((baseDeg + quadrantOffsetsDeg[k]) * Math.PI) / 180;
+          obs.push({
+            x: Math.round(cx + Math.cos(rad) * ringRadius),
+            y: Math.round(cy + Math.sin(rad) * ringRadius),
+            radius: 16,
+            kind: 'pine',
+            variant: q * 4 + k,
+          });
+        }
+      }
+    }
 
     const edgePad = 72;
+    const minCenterClear = forestStage === 3 || forestStage === 6 ? 174 : forestStage === 4 ? 104 : 116;
+    const maxAttempts = forestStage === 4 ? 85 : 40;
+    const minObstacleGapPad = forestStage === 4 ? 14 : 36;
     interiorSpecs.forEach((spec, idx) => {
-      for (let attempt = 0; attempt < 40; attempt++) {
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         const px = edgePad + rng() * Math.max(40, this.width - edgePad * 2);
         const py = edgePad + rng() * Math.max(40, this.height - edgePad * 2);
 
-        if (Math.hypot(px - cx, py - cy) < 116 + spec.r) continue;
+        if (Math.hypot(px - cx, py - cy) < minCenterClear + spec.r) continue;
+        if (
+          forestStage === 6 &&
+          Math.hypot(px - cx, py - cy) < 225 &&
+          (Math.abs(px - cx) < 38 || Math.abs(py - cy) < 38)
+        ) {
+          continue;
+        }
 
         const tooClose = obs.some((other) => {
-          const minGap = other.radius + spec.r + 36;
+          if (other.kind === 'fallen_trunk') {
+            const hw = other.halfW ?? 72;
+            const hh = other.halfH ?? 12;
+            return (
+              Math.abs(px - other.x) < hw + spec.r + 28 &&
+              Math.abs(py - other.y) < hh + spec.r + 28
+            );
+          }
+          const minGap = other.radius + spec.r + minObstacleGapPad;
           return Math.hypot(px - other.x, py - other.y) < minGap;
         });
         if (tooClose) continue;
@@ -1695,10 +1808,15 @@ export class GameEngine {
     return { valid: true };
   }
 
-  private getCityStatueMaxSeconds(durationSeconds = this.roundDurationSeconds): number {
+  private getCityStatueMaxSeconds(durationSeconds = this.roundDurationSeconds, cityStage = 1): number {
     const isEndless =
       this.activeMatchMode === 'custom' && this.activeSandboxRules.endlessSurvival;
-    return isEndless ? 180 : Math.max(45, (durationSeconds || 540) / 3);
+    if (isEndless) return 180;
+    if (cityStage === 6) {
+      // Nível 6 possui apenas 1 estátua para a noite inteira
+      return Math.max(60, durationSeconds || 540);
+    }
+    return Math.max(45, (durationSeconds || 540) / 3);
   }
 
   private isCityScenario(): boolean {
@@ -1708,32 +1826,73 @@ export class GameEngine {
     );
   }
 
-  private initCityStatuesAndSnow(seed: number, durationSeconds: number, syncEditor = false) {
-    const maxSec = this.getCityStatueMaxSeconds(durationSeconds);
-    const statues: CityStatueState[] = [
-      { id: 1, corner: 'tl', x: 96, y: 88, lit: false, lightFuel: 0, remainingSeconds: maxSec, maxSeconds: maxSec, igniteProgress: 0, bounceTimer: 0, destroyed: false },
-      { id: 2, corner: 'tr', x: this.width - 96, y: 88, lit: true, lightFuel: 100, remainingSeconds: maxSec, maxSeconds: maxSec, igniteProgress: 0, bounceTimer: 0, destroyed: false },
-      { id: 3, corner: 'bl', x: 96, y: this.height - 88, lit: false, lightFuel: 0, remainingSeconds: maxSec, maxSeconds: maxSec, igniteProgress: 0, bounceTimer: 0, destroyed: false },
-      { id: 4, corner: 'br', x: this.width - 96, y: this.height - 88, lit: false, lightFuel: 0, remainingSeconds: maxSec, maxSeconds: maxSec, igniteProgress: 0, bounceTimer: 0, destroyed: false },
-    ];
+  private initCityStatuesAndSnow(
+    seed: number,
+    durationSeconds: number,
+    syncEditor = false,
+    cityStage = 1
+  ) {
+    const maxSec = this.getCityStatueMaxSeconds(durationSeconds, cityStage);
     const rng = createSeededRng(seed + 911);
+    let statues: CityStatueState[];
+
+    if (cityStage === 6) {
+      // Nível 6: apenas 1 estátua no mapa e começa apagada
+      statues = [
+        {
+          id: 1,
+          corner: 'tr',
+          x: this.width - 96,
+          y: 88,
+          lit: false,
+          lightFuel: 0,
+          remainingSeconds: maxSec,
+          maxSeconds: maxSec,
+          igniteProgress: 0,
+          bounceTimer: 0,
+          destroyed: false,
+        },
+      ];
+    } else {
+      statues = [
+        { id: 1, corner: 'tl', x: 96, y: 88, lit: false, lightFuel: 0, remainingSeconds: maxSec, maxSeconds: maxSec, igniteProgress: 0, bounceTimer: 0, destroyed: false },
+        { id: 2, corner: 'tr', x: this.width - 96, y: 88, lit: true, lightFuel: 100, remainingSeconds: maxSec, maxSeconds: maxSec, igniteProgress: 0, bounceTimer: 0, destroyed: false },
+        { id: 3, corner: 'bl', x: 96, y: this.height - 88, lit: false, lightFuel: 0, remainingSeconds: maxSec, maxSeconds: maxSec, igniteProgress: 0, bounceTimer: 0, destroyed: false },
+        { id: 4, corner: 'br', x: this.width - 96, y: this.height - 88, lit: false, lightFuel: 0, remainingSeconds: maxSec, maxSeconds: maxSec, igniteProgress: 0, bounceTimer: 0, destroyed: false },
+      ];
+      if (cityStage === 5) {
+        // Nível 5: começa com 1 estátua já quebrada (mantendo a inicial acesa intacta)
+        const unlitIndices = [0, 2, 3];
+        const brokenIdx = unlitIndices[Math.floor(rng() * unlitIndices.length)] ?? 3;
+        statues[brokenIdx] = {
+          ...statues[brokenIdx],
+          lit: false,
+          lightFuel: 0,
+          remainingSeconds: 0,
+          destroyed: true,
+        };
+      }
+    }
+
     const patches: CitySnowPatch[] = [];
-    const candidateCenters = [
-      { x: 250, y: 175, rx: 58, ry: 34 },
-      { x: 485, y: 265, rx: 72, ry: 42 },
-      { x: 690, y: 195, rx: 56, ry: 32 },
-      { x: 330, y: 365, rx: 64, ry: 36 },
-      { x: 640, y: 375, rx: 66, ry: 34 },
-      { x: 475, y: 58, rx: 60, ry: 22 },
-      { x: 510, y: 484, rx: 62, ry: 22 },
-    ];
-    for (const c of candidateCenters) {
-      patches.push({
-        x: Math.round(c.x + (rng() - 0.5) * 34),
-        y: Math.round(c.y + (rng() - 0.5) * 18),
-        rx: Math.round(c.rx + (rng() - 0.5) * 10),
-        ry: Math.round(c.ry + (rng() - 0.5) * 6),
-      });
+    if (cityStage !== 1) {
+      const candidateCenters = [
+        { x: 250, y: 175, rx: 58, ry: 34 },
+        { x: 485, y: 265, rx: 72, ry: 42 },
+        { x: 690, y: 195, rx: 56, ry: 32 },
+        { x: 330, y: 365, rx: 64, ry: 36 },
+        { x: 640, y: 375, rx: 66, ry: 34 },
+        { x: 475, y: 58, rx: 60, ry: 22 },
+        { x: 510, y: 484, rx: 62, ry: 22 },
+      ];
+      for (const c of candidateCenters) {
+        patches.push({
+          x: Math.round(c.x + (rng() - 0.5) * 34),
+          y: Math.round(c.y + (rng() - 0.5) * 18),
+          rx: Math.round(c.rx + (rng() - 0.5) * 10),
+          ry: Math.round(c.ry + (rng() - 0.5) * 6),
+        });
+      }
     }
     const bones: CityBoneDecal[] = [];
     for (let i = 0; i < 24; i++) {
@@ -1925,17 +2084,21 @@ export class GameEngine {
       this.startCityMatch(setup);
       return;
     }
-    this.lastMatchSetup = { ...setup, coopCharacters: [...setup.coopCharacters] };
+    const stage = Math.max(1, Math.min(6, Math.floor(setup.selectedStage ?? 1)));
+    this.activeStage = stage;
+    this.lastMatchSetup = {
+      ...setup,
+      selectedAreaId: 'pines_2',
+      selectedStage: stage,
+      coopCharacters: [...setup.coopCharacters],
+    };
     this.editorScenario = 'forest';
     this.editorLightSourceKind = 'campfire';
     const cleanSeed = setup.seedText.trim() || generateRandomSeed();
     saveLastTitleArena({ kind: 'forest', seedText: cleanSeed });
-    this.generateProceduralEditorMap(cleanSeed, false);
+    this.generateProceduralEditorMap(cleanSeed, false, stage);
 
-    let areaTitle = 'Pinheirais Sombrios (Fogueira Nível 2)';
-    if (setup.selectedAreaId === 'pines_2') {
-      areaTitle = 'Pinheirais Sombrios (Fogueira Nível 2)';
-    }
+    const areaTitle = `Fogueira · Nível ${stage}`;
 
     if (setup.mode === 'solo') {
       this.activeMatchMode = 'solo';
@@ -1964,9 +2127,12 @@ export class GameEngine {
   }
 
   public startCityMatch(setup: MatchSetupConfig) {
+    const stage = Math.max(1, Math.min(6, Math.floor(setup.selectedStage ?? 1)));
+    this.activeStage = stage;
     this.lastMatchSetup = {
       ...setup,
       selectedAreaId: 'heart_3',
+      selectedStage: stage,
       coopCharacters: [...setup.coopCharacters],
     };
     this.activeMatchMode = 'city';
@@ -1976,8 +2142,8 @@ export class GameEngine {
     this.activePresetId = null;
     this.activeArenaName =
       setup.mode === 'coop'
-        ? `Cidade Nevada (${setup.coopPlayerCount}P Co-op)`
-        : 'Cidade Nevada';
+        ? `Cidade · Nível ${stage} (${setup.coopPlayerCount}P Co-op)`
+        : `Cidade · Nível ${stage}`;
     this.activePlayerCount = setup.mode === 'coop' ? setup.coopPlayerCount : 1;
     this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
 
@@ -1996,7 +2162,7 @@ export class GameEngine {
     this.status = 'PLAYING';
     this.gameOverReason = null;
 
-    this.initCityStatuesAndSnow(this.mapSeed, this.roundDurationSeconds);
+    this.initCityStatuesAndSnow(this.mapSeed, this.roundDurationSeconds, false, stage);
     const cityObstacles = this.generateCityObstacles(this.matchRng);
 
     this.graves = [];
@@ -2011,7 +2177,7 @@ export class GameEngine {
     this.editorObstacles = cityObstacles;
     this.obstacles = cityObstacles.map((o) => ({ ...o }));
     this.lanObstacleRev += 1;
-    // Anchor helper campfire coordinate at top-right lit statue initially
+    // Anchor helper campfire coordinate at top-right statue
     this.editorCampfire = { x: this.width - 96, y: 88 };
 
     const count = this.activePlayerCount;
@@ -2051,8 +2217,9 @@ export class GameEngine {
 
     this.roundElapsed = 0;
     this.dawnFactor = 0;
-    this.fireFuel = MAX_FIRE_FUEL;
-    this.visualFireFuel = MAX_FIRE_FUEL;
+    // Nível 6 inicia com a única estátua apagada
+    this.fireFuel = stage === 6 ? 0 : MAX_FIRE_FUEL;
+    this.visualFireFuel = stage === 6 ? 0 : MAX_FIRE_FUEL;
     this.blueFlameTimer = 0;
     this.blueFlameNoDecayTimer = 0;
     this.resetGraveyardEscalationState();
@@ -2084,10 +2251,21 @@ export class GameEngine {
     this.redImpalas = [];
     const hourSec = this.getGameHourSeconds();
     this.redImpalaCooldownTimer = 32 + this.matchRng() * 24;
-    this.snowstormTimer = 0;
-    this.snowstormIntensity = 0;
-    this.snowstormSoundTimer = 0;
-    this.snowstormCooldownTimer = (1.35 + this.matchRng() * 1.45) * hourSec;
+    if (stage === 2) {
+      // Nível 2: primeira chuva de neve aparece logo no início
+      const hours = this.matchRng() < 0.55 ? 1 : 2;
+      this.snowstormTimer = hours * hourSec;
+      this.snowstormIntensity = 0.72;
+      this.snowstormSoundTimer = 0.35;
+      this.snowstormCooldownTimer = 0;
+      soundEngine.playSnowstormGust();
+      this.spawnFloatingText(this.width / 2, 72, `CHUVA DE NEVE! (${hours}H)`, '#bae6fd');
+    } else {
+      this.snowstormTimer = 0;
+      this.snowstormIntensity = 0;
+      this.snowstormSoundTimer = 0;
+      this.snowstormCooldownTimer = (1.35 + this.matchRng() * 1.45) * hourSec;
+    }
 
     this.groundCanvas = buildCityGroundCanvas(
       this.width,
@@ -2102,9 +2280,12 @@ export class GameEngine {
   }
 
   public startGraveyardMatch(setup: MatchSetupConfig) {
+    const stage = Math.max(1, Math.min(6, Math.floor(setup.selectedStage ?? 1)));
+    this.activeStage = stage;
     this.lastMatchSetup = {
       ...setup,
       selectedAreaId: 'clearing_1',
+      selectedStage: stage,
       coopCharacters: [...setup.coopCharacters],
     };
     this.activeMatchMode = 'graveyard';
@@ -2112,7 +2293,7 @@ export class GameEngine {
     this.editorLightSourceKind = 'lamp_post';
     soundEngine.unlock();
     this.activePresetId = null;
-    this.activeArenaName = 'Cemitério';
+    this.activeArenaName = `Cemitério · Nível ${stage}`;
     this.activePlayerCount = setup.mode === 'coop' ? setup.coopPlayerCount : 1;
     this.activeFriendlyFire = setup.friendlyFire;
     const cleanSeed = setup.seedText.trim() || generateRandomSeed();
@@ -2233,25 +2414,31 @@ export class GameEngine {
     ];
 
     const entries: Array<{ kind: EnemyKind; isRed: boolean }> =
-      this.roundElapsed >= 300
-        ? this.buildEscalatedHordeEntries(allKinds, count)
-        : Array.from({ length: count }, () => {
-            const r = this.matchRng();
-            let kind: EnemyKind = 'normal';
-            if (this.completedHordes >= 3) {
-              if (r < 0.14) kind = 'brute';
-              else if (r < 0.28) kind = 'spitter';
-              else if (r < 0.42) kind = 'runner';
-              else if (r < 0.54) kind = 'tracker';
-              else if (r < 0.64) kind = 'extinguisher';
-            } else if (this.completedHordes >= 1) {
-              if (r < 0.22) kind = 'spitter';
-              else if (r < 0.44) kind = 'runner';
-            } else if (r < 0.22) {
-              kind = 'runner';
-            }
-            return { kind, isRed: false };
-          });
+      this.isRedLineGraveyardStage()
+        ? Array.from({ length: count }, () => ({
+            kind: pickSpawnerZombieKind(allKinds, this.matchRng),
+            // Níveis 5 e 6 do Cemitério: iniciam na Linha Vermelha com 40% zumbis vermelhos e 60% modo verde
+            isRed: this.matchRng() < 0.4,
+          }))
+        : this.roundElapsed >= 300
+          ? this.buildEscalatedHordeEntries(allKinds, count)
+          : Array.from({ length: count }, () => {
+              const r = this.matchRng();
+              let kind: EnemyKind = 'normal';
+              if (this.completedHordes >= 3) {
+                if (r < 0.14) kind = 'brute';
+                else if (r < 0.28) kind = 'spitter';
+                else if (r < 0.42) kind = 'runner';
+                else if (r < 0.54) kind = 'tracker';
+                else if (r < 0.64) kind = 'extinguisher';
+              } else if (this.completedHordes >= 1) {
+                if (r < 0.22) kind = 'spitter';
+                else if (r < 0.44) kind = 'runner';
+              } else if (r < 0.22) {
+                kind = 'runner';
+              }
+              return { kind, isRed: false };
+            });
 
     for (const entry of entries) {
       const g = this.graves[Math.floor(this.matchRng() * this.graves.length)];
@@ -2619,6 +2806,21 @@ export class GameEngine {
   }
 
   public selectPlayerWeaponSlot(playerId: number, slotIndex: number) {
+    if (this.controlsPreviewActive && this.previewPlayer) {
+      if (slotIndex >= 0 && slotIndex <= 3) {
+        const slotWeapon = this.previewPlayer.slots[slotIndex];
+        this.previewPlayer.activeWeaponSlot = slotIndex;
+        if (slotWeapon === 'torch') {
+          this.previewPlayer.torchActive = true;
+        } else if (slotWeapon !== 'axe') {
+          this.previewPlayer.activeSecondaryIndex = slotIndex >= 2 ? slotIndex - 2 : 0;
+          this.previewPlayer.secondaryWeapon = slotWeapon;
+        }
+        soundEngine.playWeaponSwap(slotWeapon);
+        this.pushHud(true);
+      }
+      return;
+    }
     if (this.lanRole === 'client') {
       if (slotIndex >= 0 && slotIndex <= 3 && this.status === 'PLAYING') {
         this.lanLocalSelectSlot = slotIndex;
@@ -2652,7 +2854,7 @@ export class GameEngine {
         p.activeSecondaryIndex = slotIndex >= 2 ? slotIndex - 2 : 0;
         p.secondaryWeapon = slotWeapon;
       }
-      soundEngine.playReloadReady();
+      soundEngine.playWeaponSwap(slotWeapon);
       this.pushHud(true);
     }
   }
@@ -2735,6 +2937,7 @@ export class GameEngine {
 
     const setup = buildLanRoomToMatchSetup(room);
     this.setMatchSetup(setup);
+    this.activeStage = room.map.source === 'campaign' ? room.map.stage : 1;
     this.seedText = room.seedText || generateRandomSeed();
     this.mapSeed = hashSeedString(this.seedText);
 
@@ -2759,12 +2962,14 @@ export class GameEngine {
       this.buildGraveyardTitleScene(this.seedText);
       this.activeMatchMode = 'graveyard';
     } else if (room.map.scenario === 'city') {
-      this.buildCityTitleScene(this.seedText);
+      const stage = room.map.source === 'campaign' ? room.map.stage : 1;
+      this.buildCityTitleScene(this.seedText, stage);
       this.activeMatchMode = 'city';
     } else {
+      const stage = room.map.source === 'campaign' ? room.map.stage : 1;
       this.editorScenario = 'forest';
       this.editorLightSourceKind = 'campfire';
-      this.generateProceduralEditorMap(this.seedText, false);
+      this.generateProceduralEditorMap(this.seedText, false, stage);
       this.activeMatchMode = 'coop';
     }
 
@@ -3440,7 +3645,289 @@ export class GameEngine {
     this.virtualActionDown = down;
   }
 
+  public startControlsPreview(setup?: MatchSetupConfig) {
+    soundEngine.unlock();
+    if (!this.controlsPreviewActive) {
+      this.previewPrevStatus = this.status;
+    }
+    this.controlsPreviewActive = true;
+    const activeSetup = setup ?? this.lastMatchSetup;
+    if (this.previewPrevStatus === 'TITLE') {
+      this.editorScenario = 'forest';
+      this.editorLightSourceKind = 'campfire';
+      this.fireFuel = MAX_FIRE_FUEL;
+      this.visualFireFuel = MAX_FIRE_FUEL;
+      this.dawnFactor = 0;
+      if (this.obstacles.length === 0) {
+        this.generateProceduralEditorMap(activeSetup.seedText || '123456', false);
+      }
+    }
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
+    const p = this.createPlayerInstance(1, activeSetup.soloCharacter ?? 'red', cx, cy + 56);
+    p.slots = ['axe', 'torch', 'starter', 'shotgun'];
+    p.secondaryWeapon = 'starter';
+    p.activeWeaponSlot = 2;
+    p.activeSecondaryIndex = 0;
+    p.pocketEmbers = 3;
+    p.carriedBranches = 2;
+    p.reloadTimer = 0;
+    p.reloadDuration = getWeaponDefinition('starter').reloadSeconds;
+    this.previewPlayer = p;
+    this.previewBullets = [];
+    this.previewPrevShootDown = false;
+    this.previewPrevActionDown = false;
+    this.clearInputs();
+    this.pushHud(true);
+  }
+
+  public stopControlsPreview() {
+    if (!this.controlsPreviewActive) return;
+    this.controlsPreviewActive = false;
+    this.previewPlayer = null;
+    this.previewBullets = [];
+    this.previewPrevShootDown = false;
+    this.previewPrevActionDown = false;
+    this.status = this.previewPrevStatus;
+    this.clearInputs();
+    this.pushHud(true);
+  }
+
+  private updateControlsPreview(dt: number) {
+    const p = this.previewPlayer;
+    if (!p) return;
+
+    this.time += dt;
+    if (this.screenShake > 0) {
+      this.screenShake = Math.max(0, this.screenShake - dt * 36);
+    }
+
+    if (p.reloadTimer > 0) {
+      p.reloadTimer = Math.max(0, p.reloadTimer - dt);
+      if (p.reloadTimer === 0) soundEngine.playReloadReady();
+    }
+    if (p.recoilOffset > 0) p.recoilOffset = Math.max(0, p.recoilOffset - dt * 32);
+    if (p.axeSwingTimer > 0) p.axeSwingTimer = Math.max(0, p.axeSwingTimer - dt);
+    if (p.meleeHitCooldown > 0) p.meleeHitCooldown = Math.max(0, p.meleeHitCooldown - dt);
+
+    p.knockVx *= Math.pow(0.01, dt);
+    p.knockVy *= Math.pow(0.01, dt);
+
+    const margin = 24;
+    const keysCfg = this.settings.playerKeys[0];
+    let ix = this.virtualMoveX;
+    let iy = this.virtualMoveY;
+    if (keysCfg) {
+      const useArrows = this.settings.soloMovementProfile === 'arrows';
+      if (this.keys.has(useArrows ? 'ArrowUp' : keysCfg.up)) iy -= 1;
+      if (this.keys.has(useArrows ? 'ArrowDown' : keysCfg.down)) iy += 1;
+      if (this.keys.has(useArrows ? 'ArrowLeft' : keysCfg.left)) ix -= 1;
+      if (this.keys.has(useArrows ? 'ArrowRight' : keysCfg.right)) ix += 1;
+    }
+    const mag = Math.hypot(ix, iy);
+    if (mag > 1) {
+      ix /= mag;
+      iy /= mag;
+    }
+
+    const baseSpeed = 132;
+    p.vx = ix * baseSpeed;
+    p.vy = iy * baseSpeed;
+    if (Math.hypot(p.vx, p.vy) > 6) {
+      p.walkPhase += dt * 11;
+      p.lastMoveAngle = Math.atan2(p.vy, p.vx);
+    }
+    p.aimAngle = p.lastMoveAngle;
+
+    p.x = Math.max(margin, Math.min(this.width - margin, p.x + (p.vx + p.knockVx) * dt));
+    p.y = Math.max(margin + 8, Math.min(this.height - margin, p.y + (p.vy + p.knockVy) * dt));
+    this.resolveSolidCollisions(p, 10, true);
+
+    const wantAction =
+      this.virtualActionDown || Boolean(keysCfg && this.keys.has(keysCfg.action));
+    const actionJustPressed = wantAction && !this.previewPrevActionDown;
+    this.previewPrevActionDown = wantAction;
+
+    if (actionJustPressed && p.meleeHitCooldown <= 0) {
+      p.axeSwingTimer = 0.22;
+      p.meleeHitCooldown = 0.36;
+      soundEngine.playChop();
+      const cos = Math.cos(p.aimAngle);
+      const sin = Math.sin(p.aimAngle);
+      for (let i = 0; i < 4; i++) {
+        this.particles.push({
+          x: p.x + cos * 26 + (Math.random() - 0.5) * 8,
+          y: p.y - 10 + sin * 26 + (Math.random() - 0.5) * 8,
+          z: 4,
+          vx: cos * 65 + (Math.random() - 0.5) * 40,
+          vy: sin * 65 + (Math.random() - 0.5) * 40,
+          vz: 16 + Math.random() * 14,
+          color: '#ffd98a',
+          size: 2,
+          life: 0.2,
+          maxLife: 0.2,
+          kind: 'spark',
+        });
+      }
+    }
+
+    const wantShoot =
+      this.mouseDown || Boolean(keysCfg && this.keys.has(keysCfg.shoot));
+    this.previewPrevShootDown = wantShoot;
+
+    if (wantShoot) {
+      p.shootHoldTimer += dt;
+      if (p.shootHoldTimer >= 0.6 && !p.shootSwitchTriggered) {
+        p.shootSwitchTriggered = true;
+        p.shootHoldTimer = 0;
+        const switchable = this.getSwitchableSecondarySlots(p);
+        if (switchable.length > 1) {
+          const curPos = switchable.findIndex((s) => s.slotIndex === p.activeWeaponSlot);
+          const nextPos = curPos >= 0 ? (curPos + 1) % switchable.length : 0;
+          const nextSlot = switchable[nextPos];
+          p.activeWeaponSlot = nextSlot.slotIndex;
+          p.activeSecondaryIndex = nextSlot.slotIndex - 2;
+          p.secondaryWeapon = nextSlot.weaponId;
+          p.reloadTimer = 0;
+          p.reloadDuration = getWeaponDefinition(nextSlot.weaponId).reloadSeconds;
+          soundEngine.playWeaponSwap(nextSlot.weaponId);
+          this.spawnFloatingText(
+            p.x,
+            p.y - 30,
+            getWeaponDefinition(nextSlot.weaponId).name.toUpperCase(),
+            '#ffcf70'
+          );
+          this.pushHud(true);
+        }
+      }
+    } else {
+      p.shootHoldTimer = 0;
+      p.shootSwitchTriggered = false;
+    }
+
+    if (wantShoot && !p.shootSwitchTriggered && p.axeSwingTimer <= 0 && p.reloadTimer <= 0) {
+      const weaponId: WeaponId = p.secondaryWeapon ?? 'starter';
+      const def = getWeaponDefinition(weaponId);
+      p.reloadDuration = def.reloadSeconds;
+      p.reloadTimer = def.reloadSeconds;
+      const mx = p.x + Math.cos(p.aimAngle) * 24;
+      const my = p.y - 14 + Math.sin(p.aimAngle) * 24;
+      const bulletSpeed = WEAPON_PROJECTILE_SPEED_CANVAS_PX;
+      if (weaponId === 'shotgun') {
+        soundEngine.playShotgunShoot();
+        p.recoilOffset = 9.2;
+        this.applyPreparedWeaponRecoil(p, 'shotgun');
+        if (this.settings.screenShake) {
+          this.screenShake = Math.max(this.screenShake, 7.0);
+        }
+        const angles = this.getPreparedShotgunSpreadAngles(
+          p.aimAngle,
+          def.pellets ?? 3,
+          def.spreadConeDeg ?? 35
+        );
+        const shotgunRange = SHOOT_MAX_RANGE * 0.62;
+        for (const ang of angles) {
+          this.previewBullets.push({
+            ownerPlayerId: p.id,
+            x: mx,
+            y: my,
+            prevX: mx,
+            prevY: my,
+            vx: Math.cos(ang) * bulletSpeed,
+            vy: Math.sin(ang) * bulletSpeed,
+            life: shotgunRange / bulletSpeed,
+            weaponId: 'shotgun',
+            isPellet: true,
+            damage: def.damage,
+          });
+        }
+      } else {
+        soundEngine.playShot();
+        p.recoilOffset = 6.4;
+        if (this.settings.screenShake) {
+          this.screenShake = Math.max(this.screenShake, 3.5);
+        }
+        this.previewBullets.push({
+          ownerPlayerId: p.id,
+          x: mx,
+          y: my,
+          prevX: mx,
+          prevY: my,
+          vx: Math.cos(p.aimAngle) * bulletSpeed,
+          vy: Math.sin(p.aimAngle) * bulletSpeed,
+          life: SHOOT_MAX_RANGE / bulletSpeed,
+          weaponId: 'starter',
+          damage: def.damage,
+        });
+      }
+      for (let i = 0; i < 6; i++) {
+        const spread = p.aimAngle + (Math.random() - 0.5) * 0.7;
+        const spd = 60 + Math.random() * 120;
+        this.particles.push({
+          x: mx,
+          y: my,
+          z: 2,
+          vx: Math.cos(spread) * spd,
+          vy: Math.sin(spread) * spd,
+          vz: Math.random() * 22,
+          color: i < 3 ? '#fff3a1' : '#ff8c2b',
+          size: i < 2 ? 3 : 2,
+          life: 0.14,
+          maxLife: 0.2,
+          kind: 'muzzle',
+        });
+      }
+      this.pushHud(true);
+    }
+
+    const aliveBullets: Bullet[] = [];
+    for (const b of this.previewBullets) {
+      b.prevX = b.x;
+      b.prevY = b.y;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.life -= dt;
+      if (b.life <= 0 || b.x < -20 || b.x > this.width + 20 || b.y < -20 || b.y > this.height + 20) {
+        continue;
+      }
+      let hitSolid = false;
+      for (const obs of this.obstacles) {
+        const hitR = obs.kind === 'pine' ? 9 : obs.radius;
+        const dx = b.x - obs.x;
+        const dy = b.y - obs.y;
+        if (dx * dx + dy * dy <= hitR * hitR) {
+          hitSolid = true;
+          this.spawnHitSparks(b.x, b.y, '#855836');
+          break;
+        }
+      }
+      if (!hitSolid) {
+        aliveBullets.push(b);
+      }
+    }
+    this.previewBullets = aliveBullets;
+
+    this.updateParticles(dt);
+    this.updateLightPulses(dt);
+    this.updateFloatingTexts(dt);
+    this.pushHud(false);
+  }
+
   public triggerMobileEmber() {
+    if (this.controlsPreviewActive && this.previewPlayer) {
+      soundEngine.playEmberPulse();
+      this.lightPulses.push({
+        x: this.previewPlayer.x,
+        y: this.previewPlayer.y,
+        radius: 16,
+        maxRadius: 110,
+        life: 0.45,
+        maxLife: 0.45,
+      });
+      this.spawnFloatingText(this.previewPlayer.x, this.previewPlayer.y - 28, 'BRASA!', '#ffae42');
+      this.pushHud(true);
+      return;
+    }
     if (this.lanRole === 'client') {
       const localPlayer =
         this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
@@ -3456,6 +3943,12 @@ export class GameEngine {
   }
 
   public triggerMobileDrop() {
+    if (this.controlsPreviewActive && this.previewPlayer) {
+      soundEngine.playPickup(0);
+      this.spawnFloatingText(this.previewPlayer.x, this.previewPlayer.y - 28, 'SOLTAR!', '#f2d08a');
+      this.pushHud(true);
+      return;
+    }
     if (this.lanRole === 'client') {
       const localPlayer =
         this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
@@ -3695,9 +4188,17 @@ export class GameEngine {
   }
 
   private pushHud(force = false) {
-    if (!force && this.time - this.lastHudPush < 0.08) return;
+    const hudSourcePlayers =
+      this.controlsPreviewActive && this.previewPlayer ? [this.previewPlayer] : this.players;
+    const needsSmoothProgress =
+      this.controlsPreviewActive ||
+      hudSourcePlayers.some(
+        (p) => p.reloadTimer > 0 || p.shootHoldTimer > 0 || p.weaponChargeTimer > 0
+      );
+    const minInterval = needsSmoothProgress ? 0.032 : 0.08;
+    if (!force && this.time - this.lastHudPush < minInterval) return;
     this.lastHudPush = this.time;
-    soundEngine.setTitleMusicActive(this.status === 'TITLE');
+    soundEngine.setTitleMusicActive(this.status === 'TITLE' && !this.controlsPreviewActive);
     const stage = getFireStage(this.fireFuel);
     const hourIdx = this.getCurrentHourIndex();
     const isEndlessClock = this.isEndlessMatch();
@@ -3721,39 +4222,55 @@ export class GameEngine {
             : 'campfire';
     this.onHudUpdate({
       status: this.status,
+      controlsPreviewActive: this.controlsPreviewActive,
       activeMatchMode: this.activeMatchMode,
-      players: this.players.map((p) => ({
-        id: p.id,
-        colorId: p.colorId,
-        hp: p.hp,
-        maxHp: p.maxHp,
-        alive: p.alive,
-        downed: p.downed,
-        eliminated: p.eliminated,
-        stunned: p.stunTimer > 0,
-        score: p.score,
-        carryingPlayerId: p.carryingPlayerId,
-        carriedBranches: p.carriedBranches,
-        carriedTrunks: p.carriedTrunks,
-        carriedCharcoal: p.carriedCharcoal,
-        carriedMotoParts: p.carriedMotoParts,
-        pocketEmbers: p.pocketEmbers,
-        torchActive: p.torchActive,
-        activeWeaponSlot: p.activeWeaponSlot,
-        activeWeaponId:
-          p.axeSwingTimer > 0
-            ? 'axe'
-            : p.torchSwingTimer > 0
-              ? 'torch'
-              : p.activeWeaponSlot === 0
-                ? 'axe'
-                : p.activeWeaponSlot === 1
-                  ? 'torch'
-                  : (p.secondaryWeapon ?? 'axe'),
-        secondaryWeapon: p.secondaryWeapon,
-        shootHoldProgress: Math.min(1, p.shootHoldTimer / 0.6),
-        slots: [...p.slots],
-      })),
+      players: hudSourcePlayers.map((p) => {
+        const isReloading = p.reloadTimer > 0 && p.reloadDuration > 0;
+        const reloadProgress = isReloading
+          ? Math.max(0, Math.min(1, 1 - p.reloadTimer / p.reloadDuration))
+          : 0;
+        const bowChargeNeeded = getWeaponDefinition('bow').chargeSeconds ?? 0.35;
+        const bowChargeProgress =
+          p.secondaryWeapon === 'bow' && p.weaponChargeTimer > 0
+            ? Math.max(0, Math.min(1, p.weaponChargeTimer / bowChargeNeeded))
+            : 0;
+        return {
+          id: p.id,
+          colorId: p.colorId,
+          hp: p.hp,
+          maxHp: p.maxHp,
+          alive: p.alive,
+          downed: p.downed,
+          eliminated: p.eliminated,
+          stunned: p.stunTimer > 0,
+          score: p.score,
+          carryingPlayerId: p.carryingPlayerId,
+          carriedBranches: p.carriedBranches,
+          carriedTrunks: p.carriedTrunks,
+          carriedCharcoal: p.carriedCharcoal,
+          carriedMotoParts: p.carriedMotoParts,
+          pocketEmbers: p.pocketEmbers,
+          torchActive: p.torchActive,
+          activeWeaponSlot: p.activeWeaponSlot,
+          activeWeaponId:
+            p.axeSwingTimer > 0
+              ? 'axe'
+              : p.torchSwingTimer > 0
+                ? 'torch'
+                : p.activeWeaponSlot === 0
+                  ? 'axe'
+                  : p.activeWeaponSlot === 1
+                    ? 'torch'
+                    : (p.secondaryWeapon ?? 'axe'),
+          secondaryWeapon: p.secondaryWeapon,
+          shootHoldProgress: Math.min(1, p.shootHoldTimer / 0.6),
+          isReloading,
+          reloadProgress,
+          reloadRemainingSeconds: isReloading ? p.reloadTimer : 0,
+          bowChargeProgress,
+          slots: [...p.slots],
+        };
+      }),
       fireFuel: Math.ceil(this.fireFuel),
       fireStageId: stage.id,
       fireStageLabel: stage.label,
@@ -3802,6 +4319,7 @@ export class GameEngine {
           this.completedHordes > 0),
       friendlyFire: this.isFriendlyFireActive(),
       activeArenaName: this.activeArenaName,
+      activeStage: this.getActiveCampaignStage(),
       activeSeed: this.seedText,
       kills: this.kills,
       itemsCollected: this.itemsCollected,
@@ -3929,6 +4447,11 @@ export class GameEngine {
 
     if (this.screenShake > 0) {
       this.screenShake = Math.max(0, this.screenShake - clampedDt * 36);
+    }
+
+    if (this.controlsPreviewActive) {
+      this.updateControlsPreview(clampedDt);
+      return;
     }
 
     if (this.status === 'TITLE' || this.status === 'EDITOR') {
@@ -4272,6 +4795,9 @@ export class GameEngine {
       this.runRecorded = true;
       const reachedRedLineVictory =
         this.isGraveyardEscalationActive() && this.graveyardStarsEarned >= 7;
+      if (this.activeMatchMode === 'graveyard') {
+        recordGraveyardStageStars(this.getActiveCampaignStage(), this.graveyardStarsEarned);
+      }
       this.finalizeMatchResults(reachedRedLineVictory);
     }
     this.keys.clear();
@@ -4287,6 +4813,13 @@ export class GameEngine {
     this.showGameOverOverlay = false;
     if (!this.runRecorded) {
       this.runRecorded = true;
+      if (this.activeMatchMode === 'solo' || this.activeMatchMode === 'coop') {
+        recordCampaignStageClear('pines_2', this.getActiveCampaignStage());
+      } else if (this.activeMatchMode === 'city') {
+        recordCampaignStageClear('heart_3', this.getActiveCampaignStage());
+      } else if (this.activeMatchMode === 'graveyard') {
+        recordGraveyardStageStars(this.getActiveCampaignStage(), this.graveyardStarsEarned);
+      }
       this.finalizeMatchResults(true);
     }
     soundEngine.playDawn();
@@ -4780,7 +5313,7 @@ export class GameEngine {
           p.reloadDuration = getWeaponDefinition(other.weaponId).reloadSeconds;
           p.shootHoldTimer = 0;
           p.shootSwitchTriggered = false;
-          soundEngine.playReloadReady();
+          soundEngine.playWeaponSwap(other.weaponId);
           this.pushHud(true);
         }
       } else if (isChainsawPriority) {
@@ -4807,7 +5340,7 @@ export class GameEngine {
               p.activeWeaponSlot = nextSlot.slotIndex;
               p.activeSecondaryIndex = nextSlot.slotIndex - 2;
               p.secondaryWeapon = nextSlot.weaponId;
-              soundEngine.playReloadReady();
+              soundEngine.playWeaponSwap(nextSlot.weaponId);
               this.pushHud(true);
             }
           }
@@ -4949,9 +5482,10 @@ export class GameEngine {
               );
 
         const allowTreeDrop =
-          this.activeMatchMode === 'custom'
+          !this.isForestStage(6) &&
+          (this.activeMatchMode === 'custom'
             ? this.activeSandboxRules.itemGeneration && this.activeSandboxRules.spawnTreeDrops
-            : this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops;
+            : this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops);
         if (allowTreeDrop) {
           this.items.push({
             id: this.nextEntityId++,
@@ -5272,9 +5806,10 @@ export class GameEngine {
             );
 
       const allowTreeDrop =
-        this.activeMatchMode === 'custom'
+        !this.isForestStage(6) &&
+        (this.activeMatchMode === 'custom'
           ? this.activeSandboxRules.itemGeneration && this.activeSandboxRules.spawnTreeDrops
-          : this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops;
+          : this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops);
       if (allowTreeDrop) {
         this.items.push({
           id: this.nextEntityId++,
@@ -6185,6 +6720,7 @@ export class GameEngine {
       let hitSolid = false;
       for (let oi = 0; oi < this.obstacles.length; oi++) {
         const obs = this.obstacles[oi];
+        if (obs.kind === 'fallen_trunk') continue;
         const hitR = obs.kind === 'pine' ? 9 : obs.radius;
         const dx = b.x - obs.x;
         const dy = b.y - obs.y;
@@ -6553,6 +7089,11 @@ export class GameEngine {
   }
 
   private updateSnowstorm(dt: number) {
+    if (this.isCityStage(1)) {
+      this.snowstormTimer = 0;
+      this.snowstormIntensity = 0;
+      return;
+    }
     const enabled =
       this.isCityScenario() ||
       (this.activeMatchMode === 'custom' && Boolean(this.activeSandboxRules.allowSnowstorm));
@@ -6611,13 +7152,14 @@ export class GameEngine {
       }
     }
     const runnerSpeed = (getZombieDefinition('runner').speedDesignPx ?? 62) * ARENA_RENDER_SCALE;
-    const targetSpeed = runnerSpeed + 5 * ARENA_RENDER_SCALE; // Corredor + 5
+    const speedMult = this.isCityStage(3) ? 2 : 1;
+    const targetSpeed = (runnerSpeed + 5 * ARENA_RENDER_SCALE) * speedMult; // Corredor + 5 (2x no Nível 3)
     const car: RedImpala = {
       id: this.nextEntityId++,
       x: dir === 1 ? -54 : this.width + 54,
       y: Math.round(laneY),
       dir,
-      speed: 52,
+      speed: 52 * speedMult,
       targetSpeed,
       warningTimer: 0.95,
       hitZombieIds: [],
@@ -6655,6 +7197,7 @@ export class GameEngine {
     const remaining: RedImpala[] = [];
     let smashedStaticObstacle = false;
     const isCity = this.isCityScenario();
+    const impalaAccel = this.isCityStage(3) ? 390 : 195;
 
     for (const car of this.redImpalas) {
       if (car.warningTimer > 0) {
@@ -6663,7 +7206,7 @@ export class GameEngine {
         continue;
       }
 
-      car.speed = Math.min(car.targetSpeed, car.speed + 195 * dt);
+      car.speed = Math.min(car.targetSpeed, car.speed + impalaAccel * dt);
       car.x += car.dir * car.speed * dt;
 
       if (Math.random() < dt * 26) {
@@ -7313,7 +7856,24 @@ export class GameEngine {
     const maxDist = maxDistDesignPx * ARENA_RENDER_SCALE;
 
     for (const obs of this.obstacles) {
-      if (obs.kind !== 'pine' && obs.kind !== 'rock' && obs.kind !== 'tombstone') continue;
+      if (
+        obs.kind !== 'pine' &&
+        obs.kind !== 'rock' &&
+        obs.kind !== 'tombstone' &&
+        obs.kind !== 'fallen_trunk'
+      ) {
+        continue;
+      }
+      if (obs.kind === 'fallen_trunk') {
+        const hw = obs.halfW ?? 72;
+        const hh = obs.halfH ?? 12;
+        const px = z.x + nx * 24;
+        const py = z.y + ny * 24;
+        if (Math.abs(px - obs.x) <= hw + 14 && Math.abs(py - obs.y) <= hh + 14) {
+          return true;
+        }
+        continue;
+      }
       const dx = obs.x - z.x;
       const dy = obs.y - z.y;
       const forwardDot = dx * nx + dy * ny;
@@ -7683,16 +8243,17 @@ export class GameEngine {
   }
 
   private getEffectiveMaxConcurrent(milestone: NightMilestone): number {
-    return milestone.maxConcurrent + (this.activePlayerCount - 1) * 2;
+    return milestone.maxConcurrent + (this.activePlayerCount - 1) * 2 + (this.isForestStage(5) ? 4 : 0);
   }
 
   private startHordeForMilestone(milestone: NightMilestone, progress: number, hourIndex: number) {
     const coopScale = 1 + (this.activePlayerCount - 1) * 0.28;
     const baseSize = 2 + Math.floor(progress * 4);
     const maxCap = this.getEffectiveMaxConcurrent(milestone);
+    const stage5Extra = this.isForestStage(5) ? 4 : 0;
     this.currentHordeRemainingToSpawn = Math.min(
       maxCap,
-      Math.max(2, Math.round(baseSize * coopScale))
+      Math.max(2, Math.round(baseSize * coopScale)) + stage5Extra
     );
     const maxSpecialsBase = hourIndex < 2 ? 0 : hourIndex < 4 ? 1 : 2;
     this.currentHordeSpecialsRemaining = Math.min(
@@ -7759,6 +8320,19 @@ export class GameEngine {
 
     if (!this.isGraveyardEscalationActive()) {
       return { hp: baseHp, damage: baseDamage, isRed: false, isGreenGlowing: false };
+    }
+
+    // Cemitério Níveis 5 e 6: já iniciam na Linha Vermelha (40% Vermelhos 2x, 60% Modo Verde 5 HP / 4 Dano)
+    if (this.isRedLineGraveyardStage()) {
+      if (isRedRequested) {
+        return {
+          hp: kind === 'brute' ? 22 : 10,
+          damage: 8,
+          isRed: true,
+          isGreenGlowing: false,
+        };
+      }
+      return { hp: 5, damage: 4, isRed: false, isGreenGlowing: true };
     }
 
     // 18+ min (7 stars): All zombies turn glowing bright green with 5 HP and 4 damage
@@ -8022,6 +8596,9 @@ export class GameEngine {
     this.graveyardStarsEarned = newStarCount;
     this.graveyardStarsVisible = true;
     this.graveyardStarRattleTimer = 1.15;
+    if (this.activeMatchMode === 'graveyard') {
+      recordGraveyardStageStars(this.getActiveCampaignStage(), newStarCount);
+    }
     const isFinal = newStarCount >= 7;
     soundEngine.playStarMilestone(isFinal);
 
@@ -8068,19 +8645,21 @@ export class GameEngine {
     } else if (isFinal) {
       // 7/7 Stars: Red Line! All zombies turn bright glowing green with 5 HP and 4 damage
       this.graveyardStarsAllCompleteHoldTimer = 3.2;
-      for (const z of this.zombies) {
-        z.isGreenGlowing = true;
-        z.isRed = false;
-        z.hp = 5;
-        z.maxHp = 5;
-        z.damage = 4;
-        z.hitFlash = Math.max(z.hitFlash, 0.12);
-      }
-      for (const gs of this.graveyardSpawns) {
-        gs.isRed = false;
-      }
-      for (const cq of this.customSpawnQueue) {
-        cq.isRed = false;
+      if (!this.isRedLineGraveyardStage()) {
+        for (const z of this.zombies) {
+          z.isGreenGlowing = true;
+          z.isRed = false;
+          z.hp = 5;
+          z.maxHp = 5;
+          z.damage = 4;
+          z.hitFlash = Math.max(z.hitFlash, 0.12);
+        }
+        for (const gs of this.graveyardSpawns) {
+          gs.isRed = false;
+        }
+        for (const cq of this.customSpawnQueue) {
+          cq.isRed = false;
+        }
       }
       this.spawnFloatingText(
         this.editorCampfire.x,
@@ -9120,6 +9699,36 @@ export class GameEngine {
         }
       }
 
+      // Contorna troncos caídos (Nível 3) pelos espaços das arestas para nunca travar
+      const vMag = Math.hypot(z.vx, z.vy);
+      if (vMag > 1) {
+        const zRad = z.kind === 'brute' ? 14 : 10;
+        for (const obs of this.obstacles) {
+          if (obs.kind !== 'fallen_trunk') continue;
+          const hw = (obs.halfW ?? 72) + zRad + 12;
+          const hh = (obs.halfH ?? 12) + zRad + 12;
+          if (Math.abs(z.x - obs.x) < hw && Math.abs(z.y - obs.y) < hh) {
+            const isHorizontal = (obs.halfW ?? 72) >= (obs.halfH ?? 12);
+            if (isHorizontal) {
+              const exitX = z.x >= obs.x ? obs.x + hw + 10 : obs.x - hw - 10;
+              const sdx = exitX - z.x;
+              const sdy = (z.y >= obs.y ? obs.y + hh : obs.y - hh) - z.y;
+              const sm = Math.hypot(sdx, sdy) || 1;
+              z.vx = (sdx / sm) * vMag;
+              z.vy = (sdy / sm) * vMag * 0.35;
+            } else {
+              const exitY = z.y >= obs.y ? obs.y + hh + 10 : obs.y - hh - 10;
+              const sdx = (z.x >= obs.x ? obs.x + hw : obs.x - hw) - z.x;
+              const sdy = exitY - z.y;
+              const sm = Math.hypot(sdx, sdy) || 1;
+              z.vx = (sdx / sm) * vMag * 0.35;
+              z.vy = (sdy / sm) * vMag;
+            }
+            break;
+          }
+        }
+      }
+
       if (
         z.kind !== 'brute' &&
         !(z.kind === 'spitter' && (z.specialTimer ?? 0) > 0) &&
@@ -10125,7 +10734,7 @@ export class GameEngine {
             p.reloadDuration = def.reloadSeconds;
             p.reloadTimer = 0;
             p.weaponChargeTimer = 0;
-            soundEngine.playPickup(2);
+            soundEngine.playWeaponSwap(gw.weaponId);
             this.spawnFloatingText(p.x, p.y - 26, def.name.toUpperCase(), '#ffcf70');
             picked = true;
             break;
@@ -10153,6 +10762,11 @@ export class GameEngine {
       const ly = Math.max(56, Math.min(this.height - 56, cy + Math.sin(angle) * dist));
 
       const blocked = this.obstacles.some((o) => {
+        if (o.kind === 'fallen_trunk') {
+          const hw = (o.halfW ?? 72) + 18;
+          const hh = (o.halfH ?? 12) + 18;
+          return Math.abs(lx - o.x) < hw && Math.abs(ly - o.y) < hh;
+        }
         const dx = lx - o.x;
         const dy = ly - o.y;
         return dx * dx + dy * dy < (o.radius + 18) * (o.radius + 18);
@@ -10183,6 +10797,11 @@ export class GameEngine {
       const ly = Math.max(56, Math.min(this.height - 56, cy + Math.sin(angle) * dist));
 
       const blocked = this.obstacles.some((o) => {
+        if (o.kind === 'fallen_trunk') {
+          const hw = (o.halfW ?? 72) + 16;
+          const hh = (o.halfH ?? 12) + 16;
+          return Math.abs(lx - o.x) < hw && Math.abs(ly - o.y) < hh;
+        }
         const dx = lx - o.x;
         const dy = ly - o.y;
         return dx * dx + dy * dy < (o.radius + 16) * (o.radius + 16);
@@ -10461,6 +11080,38 @@ export class GameEngine {
     this.pushHud(true);
   }
 
+  private pushCircleOutOfRect(
+    entity: { x: number; y: number },
+    radius: number,
+    cx: number,
+    cy: number,
+    halfW: number,
+    halfH: number
+  ) {
+    const closestX = Math.max(cx - halfW, Math.min(cx + halfW, entity.x));
+    const closestY = Math.max(cy - halfH, Math.min(cy + halfH, entity.y));
+    const dx = entity.x - closestX;
+    const dy = entity.y - closestY;
+    const d2 = dx * dx + dy * dy;
+    if (d2 >= radius * radius) return;
+    if (d2 > 0.0001) {
+      const d = Math.sqrt(d2);
+      entity.x = closestX + (dx / d) * radius;
+      entity.y = closestY + (dy / d) * radius;
+    } else {
+      // Centro dentro do retângulo: empurra pela menor saída
+      const penLeft = Math.abs(entity.x - (cx - halfW));
+      const penRight = Math.abs(cx + halfW - entity.x);
+      const penTop = Math.abs(entity.y - (cy - halfH));
+      const penBottom = Math.abs(cy + halfH - entity.y);
+      const minPen = Math.min(penLeft, penRight, penTop, penBottom);
+      if (minPen === penLeft) entity.x = cx - halfW - radius;
+      else if (minPen === penRight) entity.x = cx + halfW + radius;
+      else if (minPen === penTop) entity.y = cy - halfH - radius;
+      else entity.y = cy + halfH + radius;
+    }
+  }
+
   private resolveSolidCollisions(entity: { x: number; y: number }, radius: number, includeObstacles = true) {
     let dx = 0;
     let dy = 0;
@@ -10497,6 +11148,12 @@ export class GameEngine {
       }
     }
 
+    // Troncos caídos (Fogueira Nível 3) bloqueiam tanto jogadores quanto mobs, obrigando a contornar pelas arestas
+    for (const obs of this.obstacles) {
+      if (obs.kind !== 'fallen_trunk') continue;
+      this.pushCircleOutOfRect(entity, radius, obs.x, obs.y, obs.halfW ?? 72, obs.halfH ?? 12);
+    }
+
     if (includeObstacles) {
       for (const wp of this.editorWoodpiles) {
         const woodR = 18;
@@ -10512,6 +11169,7 @@ export class GameEngine {
       }
 
       for (const obs of this.obstacles) {
+        if (obs.kind === 'fallen_trunk') continue;
         dx = entity.x - obs.x;
         dy = entity.y - obs.y;
         d2 = dx * dx + dy * dy;
@@ -10740,11 +11398,13 @@ export class GameEngine {
     const cy = this.editorCampfire.y;
     const isCoop = this.isCoopSession();
     const isRedFlame =
+      !this.controlsPreviewActive &&
       this.isGraveyardEscalationActive() &&
       this.graveyardStarsEarned >= 7 &&
       this.status !== 'EDITOR' &&
       this.status !== 'TITLE';
     const isBlueFlame =
+      !this.controlsPreviewActive &&
       !isRedFlame &&
       this.blueFlameTimer > 0 &&
       this.status !== 'EDITOR' &&
@@ -10780,7 +11440,9 @@ export class GameEngine {
                 ctx,
                 cx,
                 cy,
-                this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.visualFireFuel,
+                this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE'
+                  ? MAX_FIRE_FUEL
+                  : this.visualFireFuel,
                 this.time,
                 isBlueFlame,
                 this.fireBounceTimer,
@@ -10790,7 +11452,9 @@ export class GameEngine {
                 ctx,
                 cx,
                 cy,
-                this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.visualFireFuel,
+                this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE'
+                  ? MAX_FIRE_FUEL
+                  : this.visualFireFuel,
                 this.time,
                 isBlueFlame,
                 this.fireBounceTimer,
@@ -10800,7 +11464,7 @@ export class GameEngine {
     }
 
     const woodpilesToDraw =
-      this.status === 'EDITOR' || this.status === 'TITLE'
+      this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE'
         ? this.editorWoodpiles.map((w) => ({ x: w.x, y: w.y, fuel: 36 }))
         : this.matchWoodpiles;
     for (const wp of woodpilesToDraw) {
@@ -10942,31 +11606,39 @@ export class GameEngine {
       }
     }
 
-    if (this.status !== 'TITLE' && this.status !== 'EDITOR') {
-      for (const p of this.players) {
-        const carried =
-          p.carryingPlayerId !== null
-            ? this.players.find((pl) => pl.id === p.carryingPlayerId)?.colorId
-            : undefined;
+    if (this.controlsPreviewActive && this.previewPlayer) {
+      const pp = this.previewPlayer;
+      drawList.push({
+        y: pp.y,
+        draw: () => drawPlayer(ctx, pp, this.time, false, undefined),
+      });
+    } else {
+      if (this.status !== 'TITLE' && this.status !== 'EDITOR') {
+        for (const p of this.players) {
+          const carried =
+            p.carryingPlayerId !== null
+              ? this.players.find((pl) => pl.id === p.carryingPlayerId)?.colorId
+              : undefined;
+          drawList.push({
+            y: p.y,
+            draw: () => drawPlayer(ctx, p, this.time, isCoop, carried),
+          });
+        }
+      }
+
+      for (const z of this.zombies) {
         drawList.push({
-          y: p.y,
-          draw: () => drawPlayer(ctx, p, this.time, isCoop, carried),
+          y: z.y,
+          draw: () => drawZombie(ctx, z, this.time),
         });
       }
-    }
 
-    for (const z of this.zombies) {
-      drawList.push({
-        y: z.y,
-        draw: () => drawZombie(ctx, z, this.time),
-      });
-    }
-
-    for (const car of this.redImpalas) {
-      drawList.push({
-        y: car.y,
-        draw: () => drawRedImpala(ctx, car, this.time, this.width),
-      });
+      for (const car of this.redImpalas) {
+        drawList.push({
+          y: car.y,
+          draw: () => drawRedImpala(ctx, car, this.time, this.width),
+        });
+      }
     }
 
     if (this.status === 'EDITOR') {
@@ -11011,11 +11683,13 @@ export class GameEngine {
       entry.draw();
     }
 
-    for (const b of this.bullets) {
+    for (const b of this.controlsPreviewActive ? this.previewBullets : this.bullets) {
       drawBullet(ctx, b);
     }
-    for (const s of this.acidSpits) {
-      drawAcidSpit(ctx, s, this.time);
+    if (!this.controlsPreviewActive) {
+      for (const s of this.acidSpits) {
+        drawAcidSpit(ctx, s, this.time);
+      }
     }
     for (const p of this.particles) {
       drawParticle(ctx, p);
@@ -11023,7 +11697,17 @@ export class GameEngine {
     drawLightPulses(ctx, this.lightPulses);
 
     const lightPlayers =
-      this.status === 'EDITOR'
+      this.controlsPreviewActive && this.previewPlayer
+        ? [
+            {
+              x: this.previewPlayer.x,
+              y: this.previewPlayer.y,
+              radius: this.previewPlayer.torchActive
+                ? TORCH_LIGHT_RADIUS
+                : LIT_FIRE_PLAYER_RADIUS,
+            },
+          ]
+        : this.status === 'EDITOR'
         ? [
             { x: cx, y: cy, radius: 120 },
             ...this.editorWoodpiles.map((w) => ({ x: w.x, y: w.y, radius: 68 })),
@@ -11071,7 +11755,9 @@ export class GameEngine {
           ];
 
     const activeFuel =
-      this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.fireFuel;
+      this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE'
+        ? MAX_FIRE_FUEL
+        : this.fireFuel;
     const activeStage = getFireStage(activeFuel);
 
     const stormRadiusScale = 1 - 0.58 * this.snowstormIntensity;

@@ -209,6 +209,15 @@ export function buildGroundCanvas(
   for (const obs of obstacles) {
     const ox = Math.round(obs.x);
     const oy = Math.round(obs.y);
+    if (obs.kind === 'fallen_trunk') {
+      const hw = Math.round((obs.halfW ?? 72) + 5);
+      const hh = Math.round((obs.halfH ?? 12) + 4);
+      ctx.fillStyle = 'rgba(4, 7, 6, 0.36)';
+      ctx.fillRect(ox - hw, oy - hh + 2, hw * 2, hh * 2 + 2);
+      ctx.fillStyle = 'rgba(4, 7, 6, 0.25)';
+      ctx.fillRect(ox - hw + 4, oy - hh + 4, Math.max(4, hw * 2 - 8), Math.max(4, hh * 2 - 2));
+      continue;
+    }
     const r = Math.round(obs.radius + 6);
     ctx.fillStyle = 'rgba(4, 7, 6, 0.36)';
     ctx.fillRect(ox - r, oy - Math.floor(r * 0.42), r * 2, Math.floor(r * 0.92));
@@ -1148,6 +1157,77 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
     const hatTilt = hp <= 1 ? 2 : 0;
     drawVoxel(ctx, sx - 8 + hatTilt, sy - 33, 16, 5, 2, '#222630', '#12151c', '#3d4557');
     drawVoxel(ctx, sx - 5 + hatTilt, sy - 38, 10, 5, 6, '#292e3b', '#161922', '#c9e1f7');
+  } else if (obs.kind === 'fallen_trunk') {
+    const hw = Math.round(obs.halfW ?? 72);
+    const hh = Math.round(obs.halfH ?? 12);
+    const isHorizontal = hw >= hh;
+
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fillRect(x - hw - 4, y - hh + 2, hw * 2 + 8, hh * 2 + 4);
+
+    if (isHorizontal) {
+      // Long fallen horizontal trunk with bark ridges, moss, and cut wood ends
+      drawVoxel(ctx, x - hw, y - hh, hw * 2, hh * 2, 11, '#754626', '#452511', '#915a34', '#2e1608');
+
+      // Longitudinal bark ridges on top & front faces
+      ctx.fillStyle = '#5c3318';
+      ctx.fillRect(x - hw + 8, y - hh - 7, hw * 2 - 16, 3);
+      ctx.fillRect(x - hw + 14, y - hh - 2, hw * 2 - 28, 3);
+      ctx.fillStyle = '#381c0b';
+      ctx.fillRect(x - hw + 6, y - 1, hw * 2 - 12, 3);
+      ctx.fillRect(x - hw + 18, y + 4, hw * 2 - 36, 2);
+
+      // Small branch stubs & knot holes
+      drawVoxel(ctx, x - Math.round(hw * 0.45), y - hh - 4, 8, 5, 4, '#6e4122', '#3d2110', '#8a5531');
+      drawVoxel(ctx, x + Math.round(hw * 0.35), y + hh - 3, 7, 5, 3, '#63391e', '#381d0e');
+
+      // Moss patches
+      ctx.fillStyle = '#386b36';
+      ctx.fillRect(x - Math.round(hw * 0.65), y - hh - 9, 14, 5);
+      ctx.fillRect(x + Math.round(hw * 0.15), y - hh - 6, 16, 4);
+      ctx.fillStyle = '#4e8c4a';
+      ctx.fillRect(x - Math.round(hw * 0.65) + 2, y - hh - 9, 8, 2);
+      ctx.fillRect(x + Math.round(hw * 0.15) + 3, y - hh - 6, 9, 2);
+
+      // Cut timber growth-ring ends (left & right)
+      ctx.fillStyle = '#d9a86c';
+      ctx.fillRect(x - hw, y - hh - 10, 5, hh * 2 + 8);
+      ctx.fillRect(x + hw - 5, y - hh - 10, 5, hh * 2 + 8);
+      ctx.fillStyle = '#b37b45';
+      ctx.fillRect(x - hw + 1, y - hh - 6, 3, hh * 2);
+      ctx.fillRect(x + hw - 4, y - hh - 6, 3, hh * 2);
+    } else {
+      // Long fallen vertical trunk with bark ridges, moss, and cut wood ends
+      drawVoxel(ctx, x - hw, y - hh, hw * 2, hh * 2, 11, '#754626', '#452511', '#915a34', '#2e1608');
+
+      // Vertical bark grooves along the top & front
+      ctx.fillStyle = '#5c3318';
+      ctx.fillRect(x - hw + 4, y - hh - 6, 3, hh * 2 - 8);
+      ctx.fillRect(x + 2, y - hh - 4, 3, hh * 2 - 12);
+      ctx.fillStyle = '#381c0b';
+      ctx.fillRect(x - 3, y - hh + 6, 2, hh * 2 - 10);
+
+      // Side branch stubs
+      drawVoxel(ctx, x - hw - 4, y - Math.round(hh * 0.35), 5, 7, 4, '#6e4122', '#3d2110', '#8a5531');
+      drawVoxel(ctx, x + hw - 1, y + Math.round(hh * 0.28), 5, 7, 4, '#63391e', '#381d0e');
+
+      // Moss patches
+      ctx.fillStyle = '#386b36';
+      ctx.fillRect(x - hw + 3, y - Math.round(hh * 0.55), hw * 2 - 6, 12);
+      ctx.fillRect(x - hw + 4, y + Math.round(hh * 0.15), hw * 2 - 8, 10);
+      ctx.fillStyle = '#4e8c4a';
+      ctx.fillRect(x - hw + 5, y - Math.round(hh * 0.55) + 2, hw * 2 - 10, 4);
+
+      // Cut timber growth-ring faces (top rim & front cut face)
+      ctx.fillStyle = '#d9a86c';
+      ctx.fillRect(x - hw + 2, y - hh - 10, hw * 2 - 4, 5);
+      ctx.fillRect(x - hw + 2, y + hh - 10, hw * 2 - 4, 9);
+      ctx.fillStyle = '#b37b45';
+      ctx.fillRect(x - hw + 5, y + hh - 8, hw * 2 - 10, 5);
+      ctx.fillStyle = '#8f5d32';
+      ctx.fillRect(x - hw + 8, y + hh - 7, Math.max(2, hw * 2 - 16), 3);
+    }
   } else {
     // 32x32 Detailed Tree Stump with growth rings & bark ridges
     ctx.fillStyle = 'rgba(0,0,0,0.36)';

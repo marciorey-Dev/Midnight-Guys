@@ -44,11 +44,13 @@ import {
   DURATION_OPTIONS,
   formatKeyCode,
   generateRandomSeed,
+  getDefaultMobileControls,
   getDefaultSandboxRules,
   getDefaultSettings,
   getUiScaleBounds,
   loadMatchSetup,
   loadSettings,
+  normalizeMobileControls,
   normalizeSandboxRules,
   PLAYER_COLORS,
   saveMatchSetup,
@@ -65,7 +67,15 @@ import {
   PixelLightRenderer,
   renderArenaThumbnail,
 } from './game/sprites';
-import { deleteArenaPreset, loadArenaPresets, saveArenaPreset } from './game/storage';
+import {
+  CEMETERY_MAX_STARS,
+  CEMETERY_UNLOCK_STARS_REQUIRED,
+  deleteArenaPreset,
+  isCampaignStageUnlocked,
+  loadArenaPresets,
+  loadStageProgress,
+  saveArenaPreset,
+} from './game/storage';
 import {
   AimMode,
   ArenaPreset,
@@ -81,6 +91,8 @@ import {
   HudSnapshot,
   LightSourceKind,
   MatchSetupConfig,
+  MobileControlId,
+  MobileControlsConfig,
   Obstacle,
   PlayerColorId,
   PlayerInputMode,
@@ -93,7 +105,7 @@ import {
   getWeaponDefinition,
 } from './game/weapons';
 import { getImplementedBuildZombies, ZOMBIE_LIST } from './game/zombies';
-import { ControllerDiagram, KeyboardDiagram } from './game/InputDiagrams';
+import { ControllerDiagram, KeyboardDiagram, MobileScreenDiagram } from './game/InputDiagrams';
 import { focusDefaultInActiveScope, moveSpatialFocus } from './game/uiNav';
 import {
   createInitialLanSlots,
@@ -233,6 +245,24 @@ const KEY_ACTION_LABELS: Array<{ field: keyof PlayerKeybinds; label: string }> =
   { field: 'action', label: 'Ação' },
   { field: 'useEmber', label: 'Brasa' },
   { field: 'dropItem', label: 'Soltar' },
+];
+
+const MOBILE_CONTROL_LABELS: Record<MobileControlId, string> = {
+  move: 'Movimento',
+  shoot: 'Atirar / Trocar',
+  action: 'Machado / Ação',
+  ember: 'Usar Brasa',
+  drop: 'Soltar Item',
+  pause: 'Pausar',
+};
+
+const MOBILE_CONTROL_ORDER: MobileControlId[] = [
+  'move',
+  'shoot',
+  'action',
+  'ember',
+  'drop',
+  'pause',
 ];
 
 const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string }> = [
@@ -385,139 +415,181 @@ function StageNodeButton({
   areaType,
   unlocked,
   defaultFocus,
+  starProgress,
   onClick,
 }: {
   stageNum: number;
   areaType: 'graveyard' | 'campfire' | 'city';
   unlocked: boolean;
   defaultFocus?: boolean;
+  starProgress?: {
+    earned: number;
+    total: number;
+    unlockThreshold?: number;
+  };
   onClick: () => void;
 }) {
+  const lockedVisualClass = !unlocked ? 'grayscale brightness-75' : '';
+  const hasStars = Boolean(starProgress && starProgress.total > 0);
+  const earnedCount = starProgress?.earned ?? 0;
+  const totalCount = starProgress?.total ?? 0;
+
   return (
     <button
       type="button"
       data-default-focus={defaultFocus ? 'true' : undefined}
       onClick={onClick}
-      aria-label={unlocked ? `Nível ${stageNum}` : `Nível ${stageNum} trancado`}
-      className={`ui-focusable group relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center cursor-pointer transition-transform duration-150 ${
-        unlocked ? 'hover:scale-110 focus:scale-110 active:scale-95' : 'hover:scale-105 opacity-90'
+      aria-label={
+        unlocked
+          ? hasStars
+            ? `Nível ${stageNum} (${earnedCount} de ${totalCount} estrelas)`
+            : `Nível ${stageNum}`
+          : `Nível ${stageNum} trancado`
+      }
+      className={`ui-focusable group relative flex flex-col items-center justify-center cursor-pointer transition-transform duration-150 ${
+        unlocked ? 'hover:scale-110 focus:scale-110 active:scale-95' : 'hover:scale-105 opacity-85'
       }`}
     >
-      {areaType === 'graveyard' ? (
-        <svg
-          viewBox="0 0 64 64"
-          className="w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)]"
-          shapeRendering="crispEdges"
-        >
-          {/* Dirt grave mound */}
-          <rect x="8" y="48" width="48" height="10" fill="#2a1f1a" stroke="#120c09" strokeWidth="2" />
-          <rect x="12" y="45" width="40" height="6" fill="#423026" />
-          <rect x="18" y="47" width="28" height="4" fill="#574033" />
-          {/* Tombstone arch */}
-          <path
-            d="M16 47 V20 L22 12 H42 L48 20 V47 Z"
-            fill={unlocked ? '#6e7787' : '#434954'}
-            stroke="#161922"
-            strokeWidth="2.5"
-          />
-          <path
-            d="M20 45 V21 L24 15 H40 L44 21 V45 Z"
-            fill={unlocked ? '#8792a6' : '#525966'}
-          />
-          <rect x="20" y="18" width="4" height="22" fill={unlocked ? '#a4b0c7' : '#636b7a'} opacity="0.55" />
-          {/* Chiseled stone border & cracks */}
-          <rect x="21" y="21" width="22" height="20" fill={unlocked ? '#555e6e' : '#3a404a'} />
-          <rect x="38" y="13" width="3" height="5" fill="#161922" opacity="0.5" />
-          <rect x="17" y="34" width="5" height="2" fill="#2d4a35" opacity="0.7" />
-        </svg>
-      ) : areaType === 'city' ? (
-        <svg
-          viewBox="0 0 64 64"
-          className="w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)]"
-          shapeRendering="crispEdges"
-        >
-          {/* Building silhouette */}
-          <rect
-            x="12"
-            y="14"
-            width="40"
-            height="44"
-            fill={unlocked ? '#394357' : '#282e3b'}
-            stroke="#11151f"
-            strokeWidth="2.5"
-          />
-          {/* Right shadow side */}
-          <rect x="44" y="15" width="7" height="42" fill={unlocked ? '#252c3b' : '#1b2029'} />
-          {/* Rooftop parapet & snow */}
-          <rect x="10" y="10" width="44" height="6" fill={unlocked ? '#505e78' : '#363e4f'} stroke="#11151f" strokeWidth="2" />
-          <rect x="11" y="8" width="42" height="4" fill={unlocked ? '#dcebfa' : '#8592a3'} />
-          {/* Upper lit windows */}
-          <rect x="17" y="19" width="6" height="6" fill={unlocked ? '#f5b951' : '#2b3240'} />
-          <rect x="29" y="19" width="6" height="6" fill={unlocked ? '#ffe082' : '#2b3240'} />
-          <rect x="41" y="19" width="2" height="6" fill={unlocked ? '#f5b951' : '#2b3240'} />
-          {/* Lower windows & door */}
-          <rect x="17" y="44" width="6" height="6" fill={unlocked ? '#ffe082' : '#2b3240'} />
-          <rect x="28" y="47" width="8" height="10" fill="#1a1e29" />
-          <rect x="41" y="44" width="2" height="6" fill={unlocked ? '#252c3b' : '#1b2029'} />
-          {/* Center number plaque */}
-          <rect x="16" y="27" width="28" height="15" fill="#141824" stroke={unlocked ? '#6ea8f0' : '#3a4254'} strokeWidth="1.5" />
-        </svg>
-      ) : (
-        <svg
-          viewBox="0 0 64 64"
-          className="w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)]"
-          shapeRendering="crispEdges"
-        >
-          {/* Jagged outer bark silhouette */}
-          <path
-            d="M20 4 h24 l6 4 l4 6 l4 8 v20 l-4 8 l-5 6 l-7 4 H22 l-7 -4 l-5 -6 l-4 -8 V22 l4 -8 l4 -6 z"
-            fill={unlocked ? '#4e2b15' : '#32363f'}
-            stroke="#140c06"
-            strokeWidth="2.5"
-          />
-          <path
-            d="M22 7 h20 l6 5 l4 7 v22 l-4 8 l-6 5 H22 l-6 -5 l-4 -8 V19 l4 -7 z"
-            fill={unlocked ? '#6e3d1e' : '#454b57'}
-          />
-          {/* Cut wood face */}
-          <path
-            d="M22 10 h20 l6 6 l2 6 v18 l-3 7 l-5 5 H22 l-5 -5 l-3 -7 V22 l2 -6 z"
-            fill={unlocked ? '#cfa06b' : '#737a87'}
-          />
-          {/* Annual growth rings */}
-          <ellipse cx="32" cy="31" rx="16" ry="15" fill="none" stroke={unlocked ? '#b8824d' : '#5e6470'} strokeWidth="1.5" />
-          <ellipse cx="32" cy="31" rx="12" ry="11.5" fill={unlocked ? '#e5be8a' : '#8e95a3'} stroke={unlocked ? '#b8824d' : '#5e6470'} strokeWidth="1.2" />
-          <ellipse cx="32" cy="31" rx="8" ry="7.5" fill="none" stroke={unlocked ? '#b8824d' : '#5e6470'} strokeWidth="1.2" />
-          <circle cx="32" cy="31" r="3.5" fill={unlocked ? '#945f32' : '#4a4f59'} opacity="0.55" />
-          {/* Natural wood radial check / crack */}
-          <path d="M32 31 L42 44 M32 31 L20 18" stroke={unlocked ? '#4e2b15' : '#32363f'} strokeWidth="1.4" opacity="0.55" />
-        </svg>
-      )}
-
-      <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-        <span
-          className={`font-pixel-display text-[17px] sm:text-[19px] leading-none drop-shadow-[0_2px_0_#000] ${
-            areaType === 'city' ? 'mt-0.5 ' : areaType === 'graveyard' ? '-mt-1 ' : ''
-          }${
-            unlocked
-              ? 'text-[#fff7e2] group-hover:text-[#ffcf70] group-focus:text-[#ffcf70]'
-              : 'text-[#d4d8e0]'
-          }`}
-        >
-          {stageNum}
-        </span>
-        {!unlocked && (
+      <div className="relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center">
+        {areaType === 'graveyard' ? (
           <svg
-            viewBox="0 0 12 14"
-            className="w-3.5 h-3.5 mt-1 drop-shadow-[0_1px_0_#000]"
+            viewBox="0 0 64 64"
+            className={`w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)] ${lockedVisualClass}`}
             shapeRendering="crispEdges"
           >
-            <path d="M3 6 V4 a3 3 0 0 1 6 0 V6" fill="none" stroke="#c8ced9" strokeWidth="1.8" />
-            <rect x="1.5" y="6" width="9" height="6.5" fill="#707885" stroke="#181c24" strokeWidth="1" />
-            <rect x="5" y="8" width="2" height="2.5" fill="#181c24" />
+            {/* Dirt grave mound */}
+            <rect x="8" y="48" width="48" height="10" fill="#2a1f1a" stroke="#120c09" strokeWidth="2" />
+            <rect x="12" y="45" width="40" height="6" fill="#423026" />
+            <rect x="18" y="47" width="28" height="4" fill="#574033" />
+            {/* Tombstone arch */}
+            <path
+              d="M16 47 V20 L22 12 H42 L48 20 V47 Z"
+              fill={unlocked ? '#6e7787' : '#434954'}
+              stroke="#161922"
+              strokeWidth="2.5"
+            />
+            <path
+              d="M20 45 V21 L24 15 H40 L44 21 V45 Z"
+              fill={unlocked ? '#8792a6' : '#525966'}
+            />
+            <rect x="20" y="18" width="4" height="22" fill={unlocked ? '#a4b0c7' : '#636b7a'} opacity="0.55" />
+            {/* Chiseled stone border & cracks */}
+            <rect x="21" y="21" width="22" height="20" fill={unlocked ? '#555e6e' : '#3a404a'} />
+            <rect x="38" y="13" width="3" height="5" fill="#161922" opacity="0.5" />
+            <rect x="17" y="34" width="5" height="2" fill="#2d4a35" opacity="0.7" />
+          </svg>
+        ) : areaType === 'city' ? (
+          <svg
+            viewBox="0 0 64 64"
+            className={`w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)] ${lockedVisualClass}`}
+            shapeRendering="crispEdges"
+          >
+            {/* Building silhouette */}
+            <rect
+              x="12"
+              y="14"
+              width="40"
+              height="44"
+              fill={unlocked ? '#394357' : '#282e3b'}
+              stroke="#11151f"
+              strokeWidth="2.5"
+            />
+            {/* Right shadow side */}
+            <rect x="44" y="15" width="7" height="42" fill={unlocked ? '#252c3b' : '#1b2029'} />
+            {/* Rooftop parapet & snow */}
+            <rect x="10" y="10" width="44" height="6" fill={unlocked ? '#505e78' : '#363e4f'} stroke="#11151f" strokeWidth="2" />
+            <rect x="11" y="8" width="42" height="4" fill={unlocked ? '#dcebfa' : '#8592a3'} />
+            {/* Upper lit windows */}
+            <rect x="17" y="19" width="6" height="6" fill={unlocked ? '#f5b951' : '#2b3240'} />
+            <rect x="29" y="19" width="6" height="6" fill={unlocked ? '#ffe082' : '#2b3240'} />
+            <rect x="41" y="19" width="2" height="6" fill={unlocked ? '#f5b951' : '#2b3240'} />
+            {/* Lower windows & door */}
+            <rect x="17" y="44" width="6" height="6" fill={unlocked ? '#ffe082' : '#2b3240'} />
+            <rect x="28" y="47" width="8" height="10" fill="#1a1e29" />
+            <rect x="41" y="44" width="2" height="6" fill={unlocked ? '#252c3b' : '#1b2029'} />
+            {/* Center number plaque */}
+            <rect x="16" y="27" width="28" height="15" fill="#141824" stroke={unlocked ? '#6ea8f0' : '#3a4254'} strokeWidth="1.5" />
+          </svg>
+        ) : (
+          <svg
+            viewBox="0 0 64 64"
+            className={`w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)] ${lockedVisualClass}`}
+            shapeRendering="crispEdges"
+          >
+            {/* Jagged outer bark silhouette */}
+            <path
+              d="M20 4 h24 l6 4 l4 6 l4 8 v20 l-4 8 l-5 6 l-7 4 H22 l-7 -4 l-5 -6 l-4 -8 V22 l4 -8 l4 -6 z"
+              fill={unlocked ? '#4e2b15' : '#32363f'}
+              stroke="#140c06"
+              strokeWidth="2.5"
+            />
+            <path
+              d="M22 7 h20 l6 5 l4 7 v22 l-4 8 l-6 5 H22 l-6 -5 l-4 -8 V19 l4 -7 z"
+              fill={unlocked ? '#6e3d1e' : '#454b57'}
+            />
+            {/* Cut wood face */}
+            <path
+              d="M22 10 h20 l6 6 l2 6 v18 l-3 7 l-5 5 H22 l-5 -5 l-3 -7 V22 l2 -6 z"
+              fill={unlocked ? '#cfa06b' : '#737a87'}
+            />
+            {/* Annual growth rings */}
+            <ellipse cx="32" cy="31" rx="16" ry="15" fill="none" stroke={unlocked ? '#b8824d' : '#5e6470'} strokeWidth="1.5" />
+            <ellipse cx="32" cy="31" rx="12" ry="11.5" fill={unlocked ? '#e5be8a' : '#8e95a3'} stroke={unlocked ? '#b8824d' : '#5e6470'} strokeWidth="1.2" />
+            <ellipse cx="32" cy="31" rx="8" ry="7.5" fill="none" stroke={unlocked ? '#b8824d' : '#5e6470'} strokeWidth="1.2" />
+            <circle cx="32" cy="31" r="3.5" fill={unlocked ? '#945f32' : '#4a4f59'} opacity="0.55" />
+            {/* Natural wood radial check / crack */}
+            <path d="M32 31 L42 44 M32 31 L20 18" stroke={unlocked ? '#4e2b15' : '#32363f'} strokeWidth="1.4" opacity="0.55" />
           </svg>
         )}
+
+        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+          <span
+            className={`font-pixel-display text-[17px] sm:text-[19px] leading-none drop-shadow-[0_2px_0_#000] ${
+              areaType === 'city' ? 'mt-0.5 ' : areaType === 'graveyard' ? '-mt-1 ' : ''
+            }${
+              unlocked
+                ? 'text-[#fff7e2] group-hover:text-[#ffcf70] group-focus:text-[#ffcf70]'
+                : 'text-[#9aa3b2]'
+            }`}
+          >
+            {stageNum}
+          </span>
+          {!unlocked && (
+            <svg
+              viewBox="0 0 12 14"
+              className="w-3.5 h-3.5 mt-1 drop-shadow-[0_1px_0_#000]"
+              shapeRendering="crispEdges"
+            >
+              <path d="M3 6 V4 a3 3 0 0 1 6 0 V6" fill="none" stroke="#c8ced9" strokeWidth="1.8" />
+              <rect x="1.5" y="6" width="9" height="6.5" fill="#707885" stroke="#181c24" strokeWidth="1" />
+              <rect x="5" y="8" width="2" height="2.5" fill="#181c24" />
+            </svg>
+          )}
+        </div>
       </div>
+
+      {hasStars && (
+        <div
+          className={`mt-1 px-1.5 py-0.5 bg-[#0a0d14]/90 border border-[#2c3448] flex items-center gap-[2px] shadow-[0_2px_0_rgba(0,0,0,0.8)] ${lockedVisualClass}`}
+          title={`${earnedCount}/${totalCount} estrelas`}
+        >
+          {Array.from({ length: totalCount }, (_, i) => {
+            const idx = i + 1;
+            const filled = idx <= earnedCount;
+            const isRedSeventh = idx === totalCount && earnedCount >= totalCount;
+            const afterThreshold =
+              starProgress?.unlockThreshold !== undefined && idx === starProgress.unlockThreshold + 1;
+            return (
+              <span
+                key={idx}
+                className={`inline-flex items-center ${afterThreshold ? 'ml-[2px] pl-[2px] border-l border-[#404b66]' : ''}`}
+              >
+                <PixelStarIcon filled={filled} size={8} redLine={isRedSeventh} />
+              </span>
+            );
+          })}
+        </div>
+      )}
     </button>
   );
 }
@@ -534,6 +606,7 @@ function DirectArenaLevelSelector({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoveredNode, setHoveredNode] = useState<string | null>(matchSetup.selectedAreaId ?? 'clearing_1');
   const [alertMsg, setAlertMsg] = useState<string | null>(null);
+  const stageProgress = useMemo(() => loadStageProgress(), []);
 
   const levelNodes = WORLD_MAP_NODES;
 
@@ -823,31 +896,56 @@ function DirectArenaLevelSelector({
               {selectedNodeForStages.name}
             </span>
 
-            <div className="grid grid-cols-3 gap-5 sm:gap-7">
-              {Array.from({ length: 6 }, (_, i) => i + 1).map((stageNum) => (
-                <StageNodeButton
-                  key={stageNum}
-                  stageNum={stageNum}
-                  areaType={selectedNodeForStages.type}
-                  unlocked={selectedNodeForStages.enabled}
-                  defaultFocus={stageNum === (matchSetup.selectedStage || 1)}
-                  onClick={() => {
-                    if (!selectedNodeForStages.enabled) {
-                      setAlertMsg(`${selectedNodeForStages.name} está trancado!`);
-                      window.setTimeout(() => setAlertMsg(null), 2600);
-                      return;
-                    }
-                    const chosenId = selectedNodeForStages.id;
-                    setSelectedNodeForStages(null);
-                    onSelectStage(chosenId, stageNum);
-                  }}
-                />
-              ))}
+            <div className="grid grid-cols-3 gap-x-5 gap-y-4 sm:gap-x-7 sm:gap-y-5">
+              {Array.from({ length: 6 }, (_, i) => i + 1).map((stageNum) => {
+                const isStageUnlocked =
+                  selectedNodeForStages.enabled &&
+                  isCampaignStageUnlocked(selectedNodeForStages.id, stageNum, stageProgress);
+                const graveyardStars =
+                  selectedNodeForStages.id === 'clearing_1'
+                    ? {
+                        earned: stageProgress.graveyardBestStars[stageNum] ?? 0,
+                        total: CEMETERY_MAX_STARS,
+                        unlockThreshold: CEMETERY_UNLOCK_STARS_REQUIRED,
+                      }
+                    : undefined;
+                return (
+                  <StageNodeButton
+                    key={stageNum}
+                    stageNum={stageNum}
+                    areaType={selectedNodeForStages.type}
+                    unlocked={isStageUnlocked}
+                    defaultFocus={stageNum === (matchSetup.selectedStage || 1)}
+                    starProgress={graveyardStars}
+                    onClick={() => {
+                      if (!selectedNodeForStages.enabled) {
+                        setAlertMsg(`${selectedNodeForStages.name} está trancado!`);
+                        window.setTimeout(() => setAlertMsg(null), 2600);
+                        return;
+                      }
+                      if (!isStageUnlocked) {
+                        const msg =
+                          selectedNodeForStages.id === 'clearing_1'
+                            ? `Ganhe ${CEMETERY_UNLOCK_STARS_REQUIRED} estrelas no nível ${stageNum - 1} para desbloquear!`
+                            : `Conclua o nível ${stageNum - 1} para desbloquear!`;
+                        setAlertMsg(msg);
+                        window.setTimeout(() => setAlertMsg(null), 2600);
+                        return;
+                      }
+                      const chosenId = selectedNodeForStages.id;
+                      setSelectedNodeForStages(null);
+                      onSelectStage(chosenId, stageNum);
+                    }}
+                  />
+                );
+              })}
             </div>
 
-            <span className="font-pixel-ui text-[9px] text-[#cbd5e1] drop-shadow-[0_2px_0_#000]">
+            <span className="font-pixel-ui text-[9px] text-[#cbd5e1] drop-shadow-[0_2px_0_#000] text-center">
               {selectedNodeForStages.enabled
-                ? 'Escolha um estágio ou pressione ESC para voltar'
+                ? selectedNodeForStages.id === 'clearing_1'
+                  ? 'Ganhe 3 de 7 estrelas para abrir o próximo nível • ESC para voltar'
+                  : 'Escolha um estágio ou pressione ESC para voltar'
                 : 'Área bloqueada — pressione ESC para fechar'}
             </span>
           </div>
@@ -918,7 +1016,29 @@ export default function App() {
 
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'game_audio' | 'controls'>('game_audio');
-  const [controlsSubTab, setControlsSubTab] = useState<'keyboard' | 'gamepad'>('keyboard');
+  const [controlsSubTab, setControlsSubTab] = useState<'keyboard' | 'gamepad' | 'mobile'>(() =>
+    detectMobileDevice() ? 'mobile' : 'keyboard'
+  );
+  const [mobileLayoutEditorOpen, setMobileLayoutEditorOpen] = useState(false);
+  const [mobileArenaPreviewOpen, setMobileArenaPreviewOpen] = useState(false);
+  const [selectedMobileControl, setSelectedMobileControl] = useState<MobileControlId>('shoot');
+  const [mobileEditorDockTop, setMobileEditorDockTop] = useState(false);
+  const [draggingMobileControl, setDraggingMobileControl] = useState<MobileControlId | null>(null);
+  const mobileEditorCanvasRef = useRef<HTMLDivElement | null>(null);
+  const mobileDragRef = useRef<{
+    controlId: MobileControlId;
+    pointerId: number;
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
+  const dpadRef = useRef<HTMLDivElement | null>(null);
+  const dpadPointerIdRef = useRef<number | null>(null);
+  const [dpadDirs, setDpadDirs] = useState<{
+    up: boolean;
+    down: boolean;
+    left: boolean;
+    right: boolean;
+  }>({ up: false, down: false, left: false, right: false });
   const [showSavedArenas, setShowSavedArenas] = useState(false);
   const [showSandboxModal, setShowSandboxModal] = useState(false);
   const [sandboxModalTab, setSandboxModalTab] = useState<'zombies' | 'rules'>('zombies');
@@ -1007,6 +1127,16 @@ export default function App() {
   });
   const [shootHeld, setShootHeld] = useState(false);
   const [actionHeld, setActionHeld] = useState(false);
+  const [emberHeld, setEmberHeld] = useState(false);
+  const [dropHeld, setDropHeld] = useState(false);
+  const [pauseHeld, setPauseHeld] = useState(false);
+  const [shootPopTick, setShootPopTick] = useState(0);
+  const [actionPopTick, setActionPopTick] = useState(0);
+  const [emberPopTick, setEmberPopTick] = useState(0);
+  const [dropPopTick, setDropPopTick] = useState(0);
+  const [pausePopTick, setPausePopTick] = useState(0);
+  const [reloadReadyPopTick, setReloadReadyPopTick] = useState(0);
+  const wasReloadingRef = useRef(false);
 
   const [hud, setHud] = useState<HudSnapshot>({
     status: 'TITLE',
@@ -1033,6 +1163,10 @@ export default function App() {
         activeWeaponId: 'starter',
         secondaryWeapon: 'starter',
         shootHoldProgress: 0,
+        isReloading: false,
+        reloadProgress: 0,
+        reloadRemainingSeconds: 0,
+        bowChargeProgress: 0,
         slots: ['axe', 'torch', 'starter', 'starter'],
       },
     ],
@@ -1232,8 +1366,8 @@ export default function App() {
   }, [hud.status]);
 
   useEffect(() => {
-    soundEngine.setTitleMusicActive(hud.status === 'TITLE');
-  }, [hud.status]);
+    soundEngine.setTitleMusicActive(hud.status === 'TITLE' && !mobileArenaPreviewOpen);
+  }, [hud.status, mobileArenaPreviewOpen]);
 
   // Track connected controllers (Xbox, PlayStation, generic)
   useEffect(() => {
@@ -1251,10 +1385,10 @@ export default function App() {
   }, [showSettings, hud.status, setupModalMode]);
 
   useEffect(() => {
-    if (isMobile && settingsTab !== 'game_audio') {
-      setSettingsTab('game_audio');
+    if (isMobile && controlsSubTab === 'keyboard') {
+      setControlsSubTab('mobile');
     }
-  }, [isMobile, settingsTab]);
+  }, [isMobile, controlsSubTab]);
 
   // Capture keybind rebinding (steals key from previous player/action with warning, without blocking)
   useEffect(() => {
@@ -1582,6 +1716,7 @@ export default function App() {
   }, [editingPresetId, presetNameInput, presets.length]);
 
   const activeScopeKey = useMemo(() => {
+    if (mobileArenaPreviewOpen || mobileLayoutEditorOpen) return 'none';
     if (lanBrowserNoticeOpen) return 'lan_browser_notice';
     if (lanGuestDroppedModal) return 'lan_dropped';
     if (lanClientMenuOpen) return 'lan_client_menu';
@@ -1596,6 +1731,8 @@ export default function App() {
     if (hud.status === 'TITLE') return 'title';
     return 'none';
   }, [
+    mobileArenaPreviewOpen,
+    mobileLayoutEditorOpen,
     lanBrowserNoticeOpen,
     lanGuestDroppedModal,
     lanClientMenuOpen,
@@ -1769,6 +1906,22 @@ export default function App() {
         }
       }
 
+      // Allow exiting live mobile arena preview or touch layout editor with Escape
+      if (e.code === 'Escape' && mobileArenaPreviewOpen) {
+        e.preventDefault();
+        engineRef.current?.stopControlsPreview();
+        if (engineRef.current) {
+          engineRef.current.isTouchMode = isMobile;
+        }
+        setMobileArenaPreviewOpen(false);
+        return;
+      }
+      if (e.code === 'Escape' && mobileLayoutEditorOpen) {
+        e.preventDefault();
+        setMobileLayoutEditorOpen(false);
+        return;
+      }
+
       // Allow LAN client ESC to open/close client menu during match
       if (e.code === 'Escape' && hud.lanRole === 'client' && hud.status === 'PLAYING' && !showSettings) {
         e.preventDefault();
@@ -1847,6 +2000,7 @@ export default function App() {
     handleSavePreset,
     hud.lanRole,
     hud.status,
+    isMobile,
     lanBrowserNoticeOpen,
     lanClientMenuOpen,
     lanModalOpen,
@@ -1854,6 +2008,8 @@ export default function App() {
     lanTab,
     listeningKey,
     matchSetup.mode,
+    mobileArenaPreviewOpen,
+    mobileLayoutEditorOpen,
     setupModalMode,
     showSandboxModal,
     showSavedArenas,
@@ -1950,6 +2106,88 @@ export default function App() {
     engineRef.current?.setVirtualMove(0, 0);
     setStickState({ x: 0, y: 0, active: false });
   };
+
+  const updateDpadFromPointer = (clientX: number, clientY: number) => {
+    const pad = dpadRef.current;
+    const engine = engineRef.current;
+    if (!pad || !engine) return;
+    const rect = pad.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const rawX = clientX - cx;
+    const rawY = clientY - cy;
+    const dead = Math.max(10, rect.width * 0.11);
+    const up = rawY < -dead && Math.abs(rawY) > Math.abs(rawX) * 0.36;
+    const down = rawY > dead && Math.abs(rawY) > Math.abs(rawX) * 0.36;
+    const left = rawX < -dead && Math.abs(rawX) > Math.abs(rawY) * 0.36;
+    const right = rawX > dead && Math.abs(rawX) > Math.abs(rawY) * 0.36;
+
+    let dx = (right ? 1 : 0) - (left ? 1 : 0);
+    let dy = (down ? 1 : 0) - (up ? 1 : 0);
+    if (dx !== 0 && dy !== 0) {
+      const inv = 1 / Math.SQRT2;
+      dx *= inv;
+      dy *= inv;
+    }
+    engine.setVirtualMove(dx, dy);
+    setDpadDirs({ up, down, left, right });
+  };
+
+  const releaseDpad = () => {
+    dpadPointerIdRef.current = null;
+    engineRef.current?.setVirtualMove(0, 0);
+    setDpadDirs({ up: false, down: false, left: false, right: false });
+  };
+
+  const triggerButtonHaptic = useCallback(
+    (ms = 10) => {
+      if (!settings.vibration) return;
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(ms);
+        } catch {
+          // Ignore unsupported haptic calls
+        }
+      }
+    },
+    [settings.vibration]
+  );
+
+  const updateMobileControls = useCallback(
+    (updater: (prev: MobileControlsConfig) => MobileControlsConfig) => {
+      setSettings((prev) => {
+        const current = normalizeMobileControls(prev.mobileControls);
+        return {
+          ...prev,
+          mobileControls: normalizeMobileControls(updater(current)),
+        };
+      });
+    },
+    []
+  );
+
+  const openMobileArenaPreview = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setMobileLayoutEditorOpen(false);
+    setMobileArenaPreviewOpen(true);
+    engine.isTouchMode = true;
+    engine.startControlsPreview(matchSetup);
+  }, [matchSetup]);
+
+  const closeMobileArenaPreview = useCallback(
+    (reopenLayoutEditor = false) => {
+      engineRef.current?.stopControlsPreview();
+      if (engineRef.current) {
+        engineRef.current.isTouchMode = isMobile;
+      }
+      setMobileArenaPreviewOpen(false);
+      if (reopenLayoutEditor) {
+        setMobileLayoutEditorOpen(true);
+      }
+    },
+    [isMobile]
+  );
 
   const handleAimModeChange = (mode: AimMode) => {
     setSettings((prev) => ({ ...prev, aimMode: mode }));
@@ -2546,20 +2784,43 @@ export default function App() {
   };
 
   const isPlaying = hud.status === 'PLAYING';
+  const showMobileHudControls = (isMobile && isPlaying) || mobileArenaPreviewOpen;
+  const mobileControlsCfg = useMemo(
+    () => normalizeMobileControls(settings.mobileControls),
+    [settings.mobileControls]
+  );
+  const localMobilePlayer =
+    hud.lanRole === 'client'
+      ? hud.players.find((pl) => pl.id === hud.lanLocalPlayerId) ?? hud.players[0]
+      : hud.players[0];
 
   useEffect(() => {
-    if (!isPlaying) {
+    const isRel = Boolean(localMobilePlayer?.isReloading);
+    if (wasReloadingRef.current && !isRel && showMobileHudControls) {
+      setReloadReadyPopTick((t) => t + 1);
+      triggerButtonHaptic(14);
+    }
+    wasReloadingRef.current = isRel;
+  }, [localMobilePlayer?.isReloading, showMobileHudControls, triggerButtonHaptic]);
+
+  useEffect(() => {
+    if (!isPlaying && !mobileArenaPreviewOpen) {
       stickPointerIdRef.current = null;
+      dpadPointerIdRef.current = null;
       setStickState({ x: 0, y: 0, active: false });
+      setDpadDirs({ up: false, down: false, left: false, right: false });
       setShootHeld(false);
       setActionHeld(false);
+      setEmberHeld(false);
+      setDropHeld(false);
+      setPauseHeld(false);
       if (engineRef.current) {
         engineRef.current.setVirtualMove(0, 0);
         engineRef.current.setVirtualAction(false);
         engineRef.current.mouseDown = false;
       }
     }
-  }, [isPlaying]);
+  }, [isPlaying, mobileArenaPreviewOpen]);
   const isEditor = hud.status === 'EDITOR';
   const isCoop = hud.players.length > 1;
   const activePlayerKeys = settings.playerKeys[selectedConfigPlayer] ?? settings.playerKeys[0];
@@ -3541,7 +3802,10 @@ export default function App() {
         )}
 
         {/* Top-Left HUD (Icon + Quantity only: Campfire level, Hearts, Embers, Branches, Trunks) */}
-        {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
+        {hud.status !== 'TITLE' &&
+          hud.status !== 'EDITOR' &&
+          !mobileLayoutEditorOpen &&
+          !mobileArenaPreviewOpen && (
           <div
             style={isMobile ? { top: mobileTopSafe, left: mobileLeftSafe } : undefined}
             className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2.5"
@@ -3733,54 +3997,97 @@ export default function App() {
           </div>
         )}
 
-        {/* Top-Right Clock, LAN Ping, Optional FPS & Mobile Pause */}
-        <div
-          style={isMobile ? { top: mobileTopSafe, right: mobileRightSafe } : undefined}
-          className="absolute top-4 right-5 flex items-center gap-3 z-20 pointer-events-auto"
-        >
-          {hud.lanRole === 'client' && lanPingMs !== null && isPlaying && (
-            <span className="px-2 py-0.5 bg-[#0e1118]/80 border border-[#2a3040] font-pixel-ui text-[9px] text-[#7dd3fc] tabular-nums">
-              {lanPingMs}ms
-            </span>
-          )}
+        {/* Top-Right Clock, LAN Ping & Optional FPS */}
+        {!mobileArenaPreviewOpen && (
+          <div
+            style={isMobile ? { top: mobileTopSafe, right: mobileRightSafe } : undefined}
+            className="absolute top-4 right-5 flex items-center gap-3 z-20 pointer-events-auto"
+          >
+            {hud.lanRole === 'client' && lanPingMs !== null && isPlaying && (
+              <span className="px-2 py-0.5 bg-[#0e1118]/80 border border-[#2a3040] font-pixel-ui text-[9px] text-[#7dd3fc] tabular-nums">
+                {lanPingMs}ms
+              </span>
+            )}
 
-          {settings.showFps && (
-            <span className="px-2 py-0.5 bg-[#0e1118]/80 border border-[#2a3040] font-pixel-ui text-[10px] text-[#86d49c]">
-              {fpsValue} FPS
-            </span>
-          )}
+            {settings.showFps && (
+              <span className="px-2 py-0.5 bg-[#0e1118]/80 border border-[#2a3040] font-pixel-ui text-[10px] text-[#86d49c]">
+                {fpsValue} FPS
+              </span>
+            )}
 
-          {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
-            <div
-              className={`font-pixel-display text-[15px] sm:text-[18px] tracking-wider drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
-                hud.isEndlessClock ? 'text-[#ff4d4d]' : 'text-[#f5efe0]'
-              }`}
-              aria-live="off"
-            >
-              {hud.clockText}
+            {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
+              <div
+                className={`font-pixel-display text-[15px] sm:text-[18px] tracking-wider drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
+                  hud.isEndlessClock ? 'text-[#ff4d4d]' : 'text-[#f5efe0]'
+                }`}
+                aria-live="off"
+              >
+                {hud.clockText}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Fullscreen Live Arena Preview Top Bar */}
+        {mobileArenaPreviewOpen && (
+          <div className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-40 max-w-[94%] bg-[#121620]/95 border-2 border-[#ffaa5e] px-2.5 py-1.5 flex items-center gap-2 flex-wrap justify-center shadow-[0_6px_22px_rgba(0,0,0,0.75)]">
+            <div className="flex flex-col leading-tight pr-1">
+              <span className="font-pixel-display text-[9px] text-[#ffcf70]">
+                PRÉVIA NA ARENA
+              </span>
+              <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">
+                Teste mover, atirar, recarregar e segurar 0.6s para trocar arma
+              </span>
             </div>
-          )}
 
-          {isMobile && isPlaying && (
+            {localMobilePlayer && (
+              <div className="flex items-center gap-1">
+                {([2, 3] as const).map((slotIdx) => {
+                  const wid = localMobilePlayer.slots[slotIdx] ?? 'starter';
+                  const active = localMobilePlayer.activeWeaponSlot === slotIdx;
+                  return (
+                    <button
+                      key={slotIdx}
+                      type="button"
+                      onClick={() => {
+                        triggerButtonHaptic(8);
+                        engineRef.current?.selectPlayerWeaponSlot(localMobilePlayer.id, slotIdx);
+                      }}
+                      className={`px-2 py-1 border flex items-center gap-1 cursor-pointer ${
+                        active
+                          ? 'bg-[#381d14] border-[#ffaa5e] text-[#fff8e7]'
+                          : 'bg-[#1a1f2d] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                      }`}
+                    >
+                      <WeaponIconPreview weaponId={wid} size={18} />
+                      <span className="font-pixel-ui text-[8px] hidden sm:inline">
+                        {getWeaponDefinition(wid).name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <button
               type="button"
-              onClick={() => {
-                if (hud.lanRole === 'client') {
-                  setLanClientMenuOpen((prev) => !prev);
-                } else {
-                  engineRef.current?.togglePause();
-                }
-              }}
-              aria-label="Pausar jogo"
-              className="w-[44px] h-[44px] rounded-full bg-[#181c26]/85 border-2 border-[#4d5670] text-[#f5efe0] flex items-center justify-center shadow-[0_3px_0_#0b0e14] active:translate-y-0.5 cursor-pointer touch-none select-none"
+              onClick={() => closeMobileArenaPreview(true)}
+              className="px-2.5 py-1.5 bg-[#1b3556] border border-[#6ea8f0] text-[#dbeeff] hover:text-white font-pixel-display text-[8px] cursor-pointer"
             >
-              <PixelPauseIcon size={16} />
+              EDITAR LAYOUT
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={() => closeMobileArenaPreview(false)}
+              className="px-2.5 py-1.5 bg-[#d9531e] border border-[#ffaa5e] text-[#fff8e7] font-pixel-display text-[8px] cursor-pointer"
+            >
+              SAIR
+            </button>
+          </div>
+        )}
 
         {/* Wave-break Horde Counter */}
-        {isPlaying && (
+        {isPlaying && !mobileArenaPreviewOpen && (
           <div
             className={`pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-700 ${
               hud.waveBreakActive && hud.completedHordes > 0 ? 'opacity-100' : 'opacity-0'
@@ -3794,159 +4101,449 @@ export default function App() {
           </div>
         )}
 
-        {/* Mobile Touch Controls (Circular Icon Buttons) */}
-        {isMobile && isPlaying && (
-          <>
-            <div
-              ref={stickRef}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                if (stickPointerIdRef.current !== null && stickPointerIdRef.current !== e.pointerId) {
-                  return;
-                }
-                stickPointerIdRef.current = e.pointerId;
-                try {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                } catch {}
-                updateStickFromPointer(e.clientX, e.clientY);
-              }}
-              onPointerMove={(e) => {
-                if (stickPointerIdRef.current !== e.pointerId) return;
-                e.stopPropagation();
-                updateStickFromPointer(e.clientX, e.clientY);
-              }}
-              onPointerUp={(e) => {
-                if (stickPointerIdRef.current !== null && stickPointerIdRef.current !== e.pointerId) {
-                  return;
-                }
-                e.stopPropagation();
-                releaseStick();
-              }}
-              onPointerCancel={(e) => {
-                if (stickPointerIdRef.current !== null && stickPointerIdRef.current !== e.pointerId) {
-                  return;
-                }
-                e.stopPropagation();
-                releaseStick();
-              }}
-              style={{ bottom: mobileBottomSafe, left: mobileLeftSafe }}
-              className={`pointer-events-auto absolute w-[138px] h-[138px] rounded-full border-2 flex items-center justify-center touch-none select-none z-20 transition-colors ${
-                stickState.active
-                  ? 'bg-[#151923]/85 border-[#d9531e]/80 shadow-[0_0_18px_rgba(217,83,30,0.28),0_4px_0_#0b0e14]'
-                  : 'bg-[#12161f]/75 border-[#3a4056] shadow-[0_4px_0_#0b0e14]'
-              }`}
-              aria-label="Analógico de movimento"
-            >
-              <div className="w-[82px] h-[82px] rounded-full border border-[#2f364b]/80 pointer-events-none relative flex items-center justify-center">
-                <span className="absolute top-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
-                <span className="absolute bottom-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
-                <span className="absolute left-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
-                <span className="absolute right-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
-              </div>
+        {/* Mobile Touch Controls (Customizable Position, Scale, Style, Tactile Feedback & Reload Sweep) */}
+        {showMobileHudControls &&
+          !mobileLayoutEditorOpen &&
+          (() => {
+            const slots = mobileControlsCfg.controls;
+            const moveSlot = slots.move;
+            const shootSlot = slots.shoot;
+            const actionSlot = slots.action;
+            const emberSlot = slots.ember;
+            const dropSlot = slots.drop;
+            const pauseSlot = slots.pause;
+            const hasDroppableItem = Boolean(
+              localMobilePlayer &&
+                (localMobilePlayer.carriedTrunks > 0 ||
+                  localMobilePlayer.carriedBranches > 0 ||
+                  localMobilePlayer.carriedCharcoal > 0 ||
+                  localMobilePlayer.carriedMotoParts > 0 ||
+                  localMobilePlayer.pocketEmbers > 0)
+            );
+            const hasEmbers = Boolean(localMobilePlayer && localMobilePlayer.pocketEmbers > 0);
+            const shootHoldProg = localMobilePlayer?.shootHoldProgress ?? 0;
+            const reloadProg = localMobilePlayer?.reloadProgress ?? 0;
+            const isReloading = Boolean(localMobilePlayer?.isReloading);
+            const bowProg = localMobilePlayer?.bowChargeProgress ?? 0;
+            const ringRadius = 35;
+            const ringCircumference = 2 * Math.PI * ringRadius;
+            const ringActiveProgress =
+              shootHoldProg > 0
+                ? shootHoldProg
+                : isReloading
+                  ? reloadProg
+                  : bowProg > 0
+                    ? bowProg
+                    : 0;
+            const ringDashOffset = ringCircumference * (1 - Math.max(0, Math.min(1, ringActiveProgress)));
 
-              <div
-                style={{
-                  transform: `translate3d(${stickState.x.toFixed(1)}px, ${stickState.y.toFixed(1)}px, 0)`,
-                }}
-                className={`absolute w-[54px] h-[54px] rounded-full border-2 pointer-events-none flex items-center justify-center ${
-                  stickState.active
-                    ? 'bg-[#d9531e] border-[#ffcf70] shadow-[0_0_14px_rgba(255,170,94,0.45)]'
-                    : 'bg-[#252b3b]/95 border-[#6c7894] shadow-[0_3px_0_#0f1219]'
-                }`}
-              >
+            return (
+              <>
+                {/* MOVE: Analog Stick OR Directional D-Pad Arrows */}
                 <div
-                  className={`w-4 h-4 rounded-full ${
-                    stickState.active ? 'bg-[#ffe4ad]/90' : 'bg-[#46506b]'
-                  }`}
-                />
-              </div>
-            </div>
-
-            {(() => {
-              const localMobilePlayer =
-                hud.lanRole === 'client'
-                  ? hud.players.find((pl) => pl.id === hud.lanLocalPlayerId) ?? hud.players[0]
-                  : hud.players[0];
-              return (
-                <div
-                  style={{ bottom: mobileBottomSafe, right: mobileRightSafe }}
-                  className="pointer-events-auto absolute flex items-end gap-3 z-20"
+                  style={{
+                    left: `${moveSlot.x}%`,
+                    top: `${moveSlot.y}%`,
+                    opacity: mobileControlsCfg.opacity,
+                    transform: `translate(-50%, -50%) scale(${moveSlot.scale})`,
+                  }}
+                  className="pointer-events-auto absolute z-20 touch-none select-none"
                 >
-                  {localMobilePlayer &&
-                    (localMobilePlayer.carriedTrunks > 0 ||
-                      localMobilePlayer.carriedBranches > 0 ||
-                      localMobilePlayer.carriedCharcoal > 0 ||
-                      localMobilePlayer.carriedMotoParts > 0 ||
-                      localMobilePlayer.pocketEmbers > 0) && (
-                      <button
-                        type="button"
-                        aria-label="Soltar item"
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          engineRef.current?.triggerMobileDrop();
+                  {mobileControlsCfg.moveStyle === 'joystick' ? (
+                    <div
+                      ref={stickRef}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        if (
+                          stickPointerIdRef.current !== null &&
+                          stickPointerIdRef.current !== e.pointerId
+                        ) {
+                          return;
+                        }
+                        stickPointerIdRef.current = e.pointerId;
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {}
+                        updateStickFromPointer(e.clientX, e.clientY);
+                      }}
+                      onPointerMove={(e) => {
+                        if (stickPointerIdRef.current !== e.pointerId) return;
+                        e.stopPropagation();
+                        updateStickFromPointer(e.clientX, e.clientY);
+                      }}
+                      onPointerUp={(e) => {
+                        if (
+                          stickPointerIdRef.current !== null &&
+                          stickPointerIdRef.current !== e.pointerId
+                        ) {
+                          return;
+                        }
+                        e.stopPropagation();
+                        releaseStick();
+                      }}
+                      onPointerCancel={(e) => {
+                        if (
+                          stickPointerIdRef.current !== null &&
+                          stickPointerIdRef.current !== e.pointerId
+                        ) {
+                          return;
+                        }
+                        e.stopPropagation();
+                        releaseStick();
+                      }}
+                      className={`relative w-[138px] h-[138px] rounded-full border-2 flex items-center justify-center touch-none select-none transition-colors ${
+                        stickState.active
+                          ? 'bg-[#151923]/85 border-[#d9531e]/85 shadow-[0_0_18px_rgba(217,83,30,0.32),0_4px_0_#0b0e14]'
+                          : 'bg-[#12161f]/75 border-[#3a4056] shadow-[0_4px_0_#0b0e14]'
+                      }`}
+                      aria-label="Analógico de movimento"
+                    >
+                      <div className="w-[82px] h-[82px] rounded-full border border-[#2f364b]/80 pointer-events-none relative flex items-center justify-center">
+                        <span className="absolute top-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
+                        <span className="absolute bottom-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
+                        <span className="absolute left-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
+                        <span className="absolute right-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
+                      </div>
+
+                      <div
+                        style={{
+                          transform: `translate3d(${stickState.x.toFixed(1)}px, ${stickState.y.toFixed(1)}px, 0) scale(${
+                            stickState.active ? 1.07 : 1
+                          })`,
                         }}
-                        className="w-[52px] h-[52px] rounded-full border-2 bg-[#232938]/90 border-[#6c7894] text-[#f2d08a] flex items-center justify-center touch-none select-none shadow-[0_4px_0_#10131a] active:translate-y-0.5 cursor-pointer"
+                        className={`absolute w-[54px] h-[54px] rounded-full border-2 pointer-events-none flex items-center justify-center transition-transform duration-75 ${
+                          stickState.active
+                            ? 'bg-[#d9531e] border-[#ffcf70] shadow-[0_0_14px_rgba(255,170,94,0.45)]'
+                            : 'bg-[#252b3b]/95 border-[#6c7894] shadow-[0_3px_0_#0f1219]'
+                        }`}
+                      >
+                        <div
+                          className={`w-4 h-4 rounded-full ${
+                            stickState.active ? 'bg-[#ffe4ad]/90' : 'bg-[#46506b]'
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      ref={dpadRef}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        if (
+                          dpadPointerIdRef.current !== null &&
+                          dpadPointerIdRef.current !== e.pointerId
+                        ) {
+                          return;
+                        }
+                        dpadPointerIdRef.current = e.pointerId;
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {}
+                        triggerButtonHaptic(8);
+                        updateDpadFromPointer(e.clientX, e.clientY);
+                      }}
+                      onPointerMove={(e) => {
+                        if (dpadPointerIdRef.current !== e.pointerId) return;
+                        e.stopPropagation();
+                        updateDpadFromPointer(e.clientX, e.clientY);
+                      }}
+                      onPointerUp={(e) => {
+                        if (
+                          dpadPointerIdRef.current !== null &&
+                          dpadPointerIdRef.current !== e.pointerId
+                        ) {
+                          return;
+                        }
+                        e.stopPropagation();
+                        releaseDpad();
+                      }}
+                      onPointerCancel={(e) => {
+                        if (
+                          dpadPointerIdRef.current !== null &&
+                          dpadPointerIdRef.current !== e.pointerId
+                        ) {
+                          return;
+                        }
+                        e.stopPropagation();
+                        releaseDpad();
+                      }}
+                      aria-label="Setas direcionais de movimento"
+                      className="relative w-[142px] h-[142px] rounded-full bg-[#0e121b]/60 border border-[#2f364b]/80 flex items-center justify-center touch-none select-none shadow-[0_4px_0_#0b0e14]"
+                    >
+                      {/* Center Hub */}
+                      <div className="w-[38px] h-[38px] bg-[#191f2d] border-2 border-[#3d465e] flex items-center justify-center pointer-events-none">
+                        <div className="w-2.5 h-2.5 rounded-full bg-[#4b5673]" />
+                      </div>
+                      {/* UP */}
+                      <div
+                        className={`absolute top-[7px] left-1/2 -translate-x-1/2 w-[42px] h-[42px] border-2 flex items-center justify-center pointer-events-none transition-transform duration-75 ${
+                          dpadDirs.up
+                            ? 'bg-[#d9531e] border-[#ffcf70] text-white scale-90 shadow-[0_0_12px_rgba(255,170,94,0.45)]'
+                            : 'bg-[#202636]/95 border-[#5a6582] text-[#ded6c3]'
+                        }`}
+                      >
+                        <PixelChevronIcon dir="up" size={16} />
+                      </div>
+                      {/* DOWN */}
+                      <div
+                        className={`absolute bottom-[7px] left-1/2 -translate-x-1/2 w-[42px] h-[42px] border-2 flex items-center justify-center pointer-events-none transition-transform duration-75 ${
+                          dpadDirs.down
+                            ? 'bg-[#d9531e] border-[#ffcf70] text-white scale-90 shadow-[0_0_12px_rgba(255,170,94,0.45)]'
+                            : 'bg-[#202636]/95 border-[#5a6582] text-[#ded6c3]'
+                        }`}
+                      >
+                        <PixelChevronIcon dir="down" size={16} />
+                      </div>
+                      {/* LEFT */}
+                      <div
+                        className={`absolute left-[7px] top-1/2 -translate-y-1/2 w-[42px] h-[42px] border-2 flex items-center justify-center pointer-events-none transition-transform duration-75 ${
+                          dpadDirs.left
+                            ? 'bg-[#d9531e] border-[#ffcf70] text-white scale-90 shadow-[0_0_12px_rgba(255,170,94,0.45)]'
+                            : 'bg-[#202636]/95 border-[#5a6582] text-[#ded6c3]'
+                        }`}
+                      >
+                        <PixelChevronIcon dir="left" size={16} />
+                      </div>
+                      {/* RIGHT */}
+                      <div
+                        className={`absolute right-[7px] top-1/2 -translate-y-1/2 w-[42px] h-[42px] border-2 flex items-center justify-center pointer-events-none transition-transform duration-75 ${
+                          dpadDirs.right
+                            ? 'bg-[#d9531e] border-[#ffcf70] text-white scale-90 shadow-[0_0_12px_rgba(255,170,94,0.45)]'
+                            : 'bg-[#202636]/95 border-[#5a6582] text-[#ded6c3]'
+                        }`}
+                      >
+                        <PixelChevronIcon dir="right" size={16} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* PAUSE */}
+                <div
+                  style={{
+                    left: `${pauseSlot.x}%`,
+                    top: `${pauseSlot.y}%`,
+                    opacity: mobileControlsCfg.opacity,
+                    transform: `translate(-50%, -50%) scale(${pauseSlot.scale})`,
+                  }}
+                  className="pointer-events-auto absolute z-20"
+                >
+                  <button
+                    type="button"
+                    aria-label="Pausar jogo"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {}
+                      setPauseHeld(true);
+                      triggerButtonHaptic(8);
+                    }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      setPauseHeld(false);
+                      setPausePopTick((t) => t + 1);
+                      if (mobileArenaPreviewOpen) return;
+                      if (hud.lanRole === 'client') {
+                        setLanClientMenuOpen((prev) => !prev);
+                      } else {
+                        engineRef.current?.togglePause();
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      setPauseHeld(false);
+                    }}
+                    className="w-[46px] h-[46px] cursor-pointer touch-none select-none bg-transparent border-0 p-0 flex items-center justify-center"
+                  >
+                    <div
+                      key={pausePopTick}
+                      className={`mobile-btn-tactile w-full h-full rounded-full bg-[#181c26]/90 border-2 border-[#5a6582] text-[#f5efe0] flex items-center justify-center shadow-[0_3px_0_#0b0e14] ${
+                        pauseHeld
+                          ? 'mobile-btn-pressed border-[#ffcf70]'
+                          : pausePopTick > 0
+                            ? 'mobile-btn-rebound'
+                            : ''
+                      }`}
+                    >
+                      <PixelPauseIcon size={16} />
+                    </div>
+                  </button>
+                </div>
+
+                {/* DROP ITEM */}
+                {(hasDroppableItem || mobileArenaPreviewOpen) && (
+                  <div
+                    style={{
+                      left: `${dropSlot.x}%`,
+                      top: `${dropSlot.y}%`,
+                      opacity: mobileControlsCfg.opacity * (hasDroppableItem ? 1 : 0.45),
+                      transform: `translate(-50%, -50%) scale(${dropSlot.scale})`,
+                    }}
+                    className="pointer-events-auto absolute z-20"
+                  >
+                    <button
+                      type="button"
+                      aria-label="Soltar item"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {}
+                        setDropHeld(true);
+                        triggerButtonHaptic(10);
+                        engineRef.current?.triggerMobileDrop();
+                      }}
+                      onPointerUp={() => {
+                        setDropHeld(false);
+                        setDropPopTick((t) => t + 1);
+                      }}
+                      onPointerCancel={() => {
+                        setDropHeld(false);
+                      }}
+                      className="w-[52px] h-[52px] cursor-pointer touch-none select-none bg-transparent border-0 p-0 flex items-center justify-center"
+                    >
+                      <div
+                        key={dropPopTick}
+                        className={`mobile-btn-tactile w-full h-full rounded-full border-2 flex items-center justify-center shadow-[0_4px_0_#10131a] ${
+                          dropHeld
+                            ? 'mobile-btn-pressed bg-[#333c52] border-[#ffcf70] text-white'
+                            : dropPopTick > 0
+                              ? 'mobile-btn-rebound bg-[#232938]/90 border-[#6c7894] text-[#f2d08a]'
+                              : 'bg-[#232938]/90 border-[#6c7894] text-[#f2d08a]'
+                        }`}
                       >
                         <PixelDropIcon size={24} />
-                      </button>
-                    )}
+                      </div>
+                    </button>
+                  </div>
+                )}
 
-                  {localMobilePlayer && localMobilePlayer.pocketEmbers > 0 && (
+                {/* USE EMBER */}
+                {(hasEmbers || mobileArenaPreviewOpen) && (
+                  <div
+                    style={{
+                      left: `${emberSlot.x}%`,
+                      top: `${emberSlot.y}%`,
+                      opacity: mobileControlsCfg.opacity * (hasEmbers ? 1 : 0.45),
+                      transform: `translate(-50%, -50%) scale(${emberSlot.scale})`,
+                    }}
+                    className="pointer-events-auto absolute z-20"
+                  >
                     <button
                       type="button"
                       aria-label="Usar brasa"
                       onPointerDown={(e) => {
                         e.stopPropagation();
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {}
+                        setEmberHeld(true);
+                        triggerButtonHaptic(12);
                         engineRef.current?.triggerMobileEmber();
                       }}
-                      className="relative w-[56px] h-[56px] rounded-full border-2 bg-[#c96f16]/90 border-[#ffe075] text-[#fff8e7] flex items-center justify-center touch-none select-none shadow-[0_4px_0_#260d04] active:translate-y-0.5 cursor-pointer"
+                      onPointerUp={() => {
+                        setEmberHeld(false);
+                        setEmberPopTick((t) => t + 1);
+                      }}
+                      onPointerCancel={() => {
+                        setEmberHeld(false);
+                      }}
+                      className="relative w-[56px] h-[56px] cursor-pointer touch-none select-none bg-transparent border-0 p-0 flex items-center justify-center"
                     >
-                      <PixelEmberIcon size={26} />
-                      <span className="absolute -bottom-1 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1b120b] border border-[#ffe075] font-pixel-display text-[8px] text-[#ffe075] flex items-center justify-center tabular-nums">
-                        {localMobilePlayer.pocketEmbers}
-                      </span>
+                      <div
+                        key={emberPopTick}
+                        className={`mobile-btn-tactile relative w-full h-full rounded-full border-2 flex items-center justify-center shadow-[0_4px_0_#260d04] ${
+                          emberHeld
+                            ? 'mobile-btn-pressed bg-[#eb861f] border-[#fff1b5] text-white shadow-[0_0_14px_rgba(255,200,90,0.55),0_2px_0_#260d04]'
+                            : emberPopTick > 0
+                              ? 'mobile-btn-rebound bg-[#c96f16]/92 border-[#ffe075] text-[#fff8e7]'
+                              : 'bg-[#c96f16]/92 border-[#ffe075] text-[#fff8e7]'
+                        }`}
+                      >
+                        <PixelEmberIcon size={26} />
+                        <span className="absolute -bottom-1 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1b120b] border border-[#ffe075] font-pixel-display text-[8px] text-[#ffe075] flex items-center justify-center tabular-nums">
+                          {localMobilePlayer?.pocketEmbers ?? 0}
+                        </span>
+                      </div>
                     </button>
-                  )}
+                  </div>
+                )}
 
+                {/* ACTION / AXE */}
+                <div
+                  style={{
+                    left: `${actionSlot.x}%`,
+                    top: `${actionSlot.y}%`,
+                    opacity: mobileControlsCfg.opacity,
+                    transform: `translate(-50%, -50%) scale(${actionSlot.scale})`,
+                  }}
+                  className="pointer-events-auto absolute z-20"
+                >
                   <button
                     type="button"
                     aria-label="Machado e ação"
                     onPointerDown={(e) => {
                       e.stopPropagation();
-                      e.currentTarget.setPointerCapture(e.pointerId);
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {}
                       setActionHeld(true);
+                      triggerButtonHaptic(11);
                       engineRef.current?.setVirtualAction(true);
                     }}
                     onPointerUp={() => {
                       setActionHeld(false);
+                      setActionPopTick((t) => t + 1);
                       engineRef.current?.setVirtualAction(false);
                     }}
                     onPointerCancel={() => {
                       setActionHeld(false);
                       engineRef.current?.setVirtualAction(false);
                     }}
-                    className={`w-[60px] h-[60px] rounded-full border-2 flex items-center justify-center touch-none select-none cursor-pointer ${
-                      actionHeld
-                        ? 'bg-[#8f6a3b] border-[#ffcf70] text-white translate-y-0.5'
-                        : 'bg-[#2a3142]/90 border-[#6c7894] text-[#f5efe0]'
-                    } shadow-[0_4px_0_#10131a]`}
+                    className="w-[62px] h-[62px] cursor-pointer touch-none select-none bg-transparent border-0 p-0 flex items-center justify-center"
                   >
-                    <WeaponIconPreview weaponId="axe" size={36} />
+                    <div
+                      key={actionPopTick}
+                      className={`mobile-btn-tactile w-full h-full rounded-full border-2 flex items-center justify-center shadow-[0_4px_0_#10131a] ${
+                        actionHeld
+                          ? 'mobile-btn-pressed bg-[#9e7440] border-[#ffcf70] text-white shadow-[0_0_12px_rgba(255,207,112,0.35),0_2px_0_#10131a]'
+                          : actionPopTick > 0
+                            ? 'mobile-btn-rebound bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
+                            : 'bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
+                      }`}
+                    >
+                      <WeaponIconPreview weaponId="axe" size={36} />
+                    </div>
                   </button>
+                </div>
 
+                {/* SHOOT / RELOAD RING / HOLD-SWAP RING */}
+                <div
+                  style={{
+                    left: `${shootSlot.x}%`,
+                    top: `${shootSlot.y}%`,
+                    opacity: mobileControlsCfg.opacity,
+                    transform: `translate(-50%, -50%) scale(${shootSlot.scale})`,
+                  }}
+                  className="pointer-events-auto absolute z-20"
+                >
                   <button
                     type="button"
                     aria-label="Atirar ou atacar"
                     onPointerDown={(e) => {
                       e.stopPropagation();
-                      e.currentTarget.setPointerCapture(e.pointerId);
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {}
                       setShootHeld(true);
+                      triggerButtonHaptic(12);
                       if (engineRef.current) {
                         engineRef.current.mouseDown = true;
                       }
                     }}
                     onPointerUp={() => {
                       setShootHeld(false);
+                      setShootPopTick((t) => t + 1);
                       if (engineRef.current) {
                         engineRef.current.mouseDown = false;
                       }
@@ -3957,28 +4554,117 @@ export default function App() {
                         engineRef.current.mouseDown = false;
                       }
                     }}
-                    className={`relative w-[78px] h-[78px] rounded-full border-2 flex items-center justify-center touch-none select-none cursor-pointer ${
-                      shootHeld
-                        ? 'bg-[#ff7235] border-[#ffd480] text-white translate-y-0.5 shadow-[0_0_16px_rgba(255,170,94,0.45),0_2px_0_#260d04]'
-                        : 'bg-[#d9531e]/90 border-[#ffaa5e] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
-                    }`}
+                    className="relative w-[82px] h-[82px] cursor-pointer touch-none select-none bg-transparent border-0 p-0 flex items-center justify-center"
                   >
-                    <div className="absolute inset-0 flex items-center justify-center text-[#ffe4ad]/35">
-                      <PixelCrosshairIcon size={58} />
-                    </div>
-                    <div className="relative z-10 flex items-center justify-center">
-                      <WeaponIconPreview weaponId={localMobilePlayer?.activeWeaponId ?? 'starter'} size={44} />
+                    <div
+                      key={shootPopTick}
+                      className={`mobile-btn-tactile relative w-full h-full rounded-full border-2 flex items-center justify-center overflow-visible ${
+                        shootHeld
+                          ? 'mobile-btn-pressed bg-[#ff7235] border-[#ffd480] text-white shadow-[0_0_18px_rgba(255,170,94,0.5),0_2px_0_#260d04]'
+                          : isReloading
+                            ? 'bg-[#7d3618]/92 border-[#f59e0b] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
+                            : shootPopTick > 0
+                              ? 'mobile-btn-rebound bg-[#d9531e]/92 border-[#ffaa5e] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
+                              : 'bg-[#d9531e]/92 border-[#ffaa5e] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
+                      }`}
+                    >
+                      {/* Radial reload clock sweep overlay */}
+                      {isReloading && (
+                        <div
+                          className="absolute inset-0 rounded-full pointer-events-none"
+                          style={{
+                            background: `conic-gradient(rgba(10, 14, 22, 0.55) ${(
+                              (1 - reloadProg) *
+                              360
+                            ).toFixed(1)}deg, rgba(255, 212, 128, 0.14) 0deg)`,
+                          }}
+                        />
+                      )}
+
+                      {/* Reload-complete flash ring */}
+                      {reloadReadyPopTick > 0 && (
+                        <div
+                          key={reloadReadyPopTick}
+                          className="mobile-reload-pop absolute -inset-1 rounded-full border-2 border-[#6ee7b7] pointer-events-none"
+                        />
+                      )}
+
+                      {/* Circular SVG Progress Ring (Reload / Weapon Swap / Bow Draw) */}
+                      {(isReloading || shootHoldProg > 0 || bowProg > 0) && (
+                        <svg
+                          viewBox="0 0 84 84"
+                          className="absolute -inset-[3px] w-[calc(100%+6px)] h-[calc(100%+6px)] -rotate-90 pointer-events-none"
+                        >
+                          <circle
+                            cx="42"
+                            cy="42"
+                            r={ringRadius}
+                            fill="none"
+                            stroke="rgba(12, 16, 26, 0.55)"
+                            strokeWidth="5"
+                          />
+                          <circle
+                            cx="42"
+                            cy="42"
+                            r={ringRadius}
+                            fill="none"
+                            stroke={
+                              shootHoldProg > 0
+                                ? '#38bdf8'
+                                : bowProg > 0
+                                  ? '#7dd3fc'
+                                  : reloadProg > 0.8
+                                    ? '#6ee7b7'
+                                    : '#fbbf24'
+                            }
+                            strokeWidth="5"
+                            strokeLinecap="round"
+                            strokeDasharray={ringCircumference}
+                            strokeDashoffset={ringDashOffset}
+                          />
+                        </svg>
+                      )}
+
+                      <div className="absolute inset-0 flex items-center justify-center text-[#ffe4ad]/35 pointer-events-none">
+                        <PixelCrosshairIcon size={58} />
+                      </div>
+
+                      <div
+                        className={`relative z-10 flex items-center justify-center transition-opacity ${
+                          isReloading ? 'opacity-80' : 'opacity-100'
+                        }`}
+                      >
+                        <WeaponIconPreview
+                          weaponId={localMobilePlayer?.activeWeaponId ?? 'starter'}
+                          size={44}
+                        />
+                      </div>
+
+                      {/* Weapon-Swap Hold Badge (0.6s hold) */}
+                      {shootHoldProg > 0.04 && (
+                        <span className="absolute -top-2 right-0 px-1.5 py-0.5 rounded-full bg-[#0e1726] border border-[#38bdf8] font-pixel-display text-[7px] text-[#7dd3fc] shadow-md pointer-events-none">
+                          TROCA
+                        </span>
+                      )}
+
+                      {/* Reload Remaining Timer Badge */}
+                      {isReloading && (localMobilePlayer?.reloadRemainingSeconds ?? 0) > 0.05 && (
+                        <span className="absolute -bottom-2 px-1.5 py-0.5 rounded-full bg-[#121622] border border-[#fbbf24] font-pixel-display text-[8px] text-[#fde68a] tabular-nums shadow-md pointer-events-none">
+                          {(localMobilePlayer?.reloadRemainingSeconds ?? 0).toFixed(1)}s
+                        </span>
+                      )}
                     </div>
                   </button>
                 </div>
-              );
-            })()}
-          </>
-        )}
+              </>
+            );
+          })()}
 
         {/* Title Screen Overlay */}
         {hud.status === 'TITLE' &&
           !showSettings &&
+          !mobileLayoutEditorOpen &&
+          !mobileArenaPreviewOpen &&
           !setupModalMode &&
           !showSavedArenas &&
           !lanModalOpen &&
@@ -4727,15 +5413,15 @@ export default function App() {
           </div>
         )}
 
-        {/* Settings Screen Modal (Desktop: 2 Tabs + Input Diagrams | Mobile: Direct No-Tab Panel, Controls Hidden) */}
-        {showSettings && (
+        {/* Settings Screen Modal (2 Tabs on both Desktop & Mobile: Jogo & Áudio + Controles) */}
+        {showSettings && !mobileLayoutEditorOpen && !mobileArenaPreviewOpen && (
           <div
             data-nav-scope="active"
             className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/80 px-3 sm:px-4 py-2 sm:py-3 overflow-y-auto z-50"
           >
             <div
               className={`bg-[#181c26] px-4 sm:px-6 py-3.5 sm:py-4 pixel-box w-full max-h-[95%] flex flex-col gap-2.5 ${
-                isMobile ? 'max-w-[580px]' : 'max-w-[740px]'
+                isMobile ? 'max-w-[600px]' : 'max-w-[760px]'
               }`}
             >
               {/* Top Header */}
@@ -4754,44 +5440,44 @@ export default function App() {
                 </button>
               </div>
 
-              {/* 2 Tabs on Desktop Only (Mobile hides Controls & Keyboard menus completely) */}
-              {!isMobile && (
-                <div className="grid grid-cols-2 gap-1.5 shrink-0">
-                  {(
-                    [
-                      { id: 'game_audio', label: 'JOGO & ÁUDIO' },
-                      { id: 'controls', label: 'CONTROLES' },
-                    ] as const
-                  ).map((tab) => {
-                    const active = settingsTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => {
-                          setListeningKey(null);
-                          setKeyConflictMsg(null);
-                          setListeningGamepad(null);
-                          setGamepadConflictMsg(null);
-                          setSettingsTab(tab.id);
-                        }}
-                        className={`ui-focusable py-2 px-2 font-pixel-display text-[9.5px] sm:text-[10px] border-2 cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-[#d9531e] border-[#ffaa5e] text-[#fff8e7]'
-                            : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white hover:border-[#4b5573]'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+              {/* 2 Main Tabs (Both Desktop & Mobile) */}
+              <div className="grid grid-cols-2 gap-1.5 shrink-0">
+                {(
+                  [
+                    { id: 'game_audio', label: 'JOGO & ÁUDIO' },
+                    { id: 'controls', label: 'CONTROLES' },
+                  ] as const
+                ).map((tab) => {
+                  const active = settingsTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        setListeningKey(null);
+                        setKeyConflictMsg(null);
+                        setListeningGamepad(null);
+                        setGamepadConflictMsg(null);
+                        setSettingsTab(tab.id);
+                      }}
+                      className={`ui-focusable ${
+                        isMobile ? 'min-h-[42px]' : 'py-2'
+                      } px-2 font-pixel-display text-[9.5px] sm:text-[10px] border-2 cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#d9531e] border-[#ffaa5e] text-[#fff8e7]'
+                          : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white hover:border-[#4b5573]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
 
               {/* Body */}
               <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col gap-2.5">
-                {/* TAB 1 (OR MOBILE DIRECT PANEL): JOGO & ÁUDIO */}
-                {(settingsTab === 'game_audio' || isMobile) && (
+                {/* TAB 1: JOGO & ÁUDIO */}
+                {settingsTab === 'game_audio' && (
                   <div className="flex flex-col gap-2.5">
                     {/* Desktop-Only Aim Mode */}
                     {!isMobile && (
@@ -5078,442 +5764,664 @@ export default function App() {
                   </div>
                 )}
 
-                {/* TAB 2: CONTROLES (Desktop Only — KeyboardDiagram + ControllerDiagram kept intact) */}
-                {!isMobile && settingsTab === 'controls' && (
+                {/* TAB 2: CONTROLES (Keyboard / Gamepad / Mobile Touch Controls) */}
+                {settingsTab === 'controls' && (
                   <div className="flex flex-col gap-2.5">
-                    {/* Connected Gamepads Badge */}
-                    <div className="bg-[#12151e] border border-[#2a3040] p-2 flex items-center justify-between flex-wrap gap-1.5">
-                      <span className="font-pixel-ui text-[10px] text-[#86d49c]">
-                        {connectedGamepads.length > 0
-                          ? `${connectedGamepads.length} CONTROLE(S) CONECTADO(S)`
-                          : 'NENHUM CONTROLE CONECTADO'}
-                      </span>
-                      {connectedGamepads.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {connectedGamepads.map((gp) => (
-                            <span
-                              key={gp.index}
-                              className="px-2 py-0.5 bg-[#18261e] border border-[#2b4737] font-pixel-ui text-[8px] text-[#9ef0bc]"
-                            >
-                              C{gp.index + 1}: {gp.shortName}
-                            </span>
-                          ))}
-                        </div>
+                    {/* Sub-tabs: Mobile Touch, Gamepad, and Keyboard (Desktop) */}
+                    <div className={`grid gap-1.5 ${isMobile ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                      {!isMobile && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setListeningGamepad(null);
+                            setGamepadConflictMsg(null);
+                            setControlsSubTab('keyboard');
+                          }}
+                          className={`ui-focusable py-2 font-pixel-display text-[9px] border-2 cursor-pointer ${
+                            controlsSubTab === 'keyboard'
+                              ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
+                              : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          TECLAS (TECLADO)
+                        </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setListeningKey(null);
+                          setKeyConflictMsg(null);
+                          setListeningGamepad(null);
+                          setGamepadConflictMsg(null);
+                          setControlsSubTab('mobile');
+                        }}
+                        className={`ui-focusable ${
+                          isMobile ? 'min-h-[42px]' : 'py-2'
+                        } font-pixel-display text-[9px] border-2 cursor-pointer ${
+                          controlsSubTab === 'mobile'
+                            ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
+                            : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white'
+                        }`}
+                      >
+                        TOQUE (CELULAR)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setListeningKey(null);
+                          setKeyConflictMsg(null);
+                          setControlsSubTab('gamepad');
+                        }}
+                        className={`ui-focusable ${
+                          isMobile ? 'min-h-[42px]' : 'py-2'
+                        } font-pixel-display text-[9px] border-2 cursor-pointer ${
+                          controlsSubTab === 'gamepad'
+                            ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
+                            : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white'
+                        }`}
+                      >
+                        {isMobile ? 'GAMEPAD' : 'BOTÕES (CONTROLE)'}
+                      </button>
                     </div>
 
-                    {/* Player Selector Cards (P1..P4) */}
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {[0, 1, 2, 3].map((idx) => {
-                        const charId = matchSetup.coopCharacters[idx] ?? CHARACTER_LIST[idx].id;
-                        const charMeta = PLAYER_COLORS[charId] ?? PLAYER_COLORS.red;
-                        const mode = settings.playerInputTypes[idx] ?? 'auto';
-                        const port = (settings.gamepadIndices[idx] ?? idx) + 1;
-                        const isSel = selectedConfigPlayer === idx;
-                        const modeLabel = isMobile
-                          ? `C${port}`
-                          : mode === 'keyboard'
-                            ? 'TECLADO'
-                            : mode === 'gamepad'
-                              ? `CONTR. C${port}`
-                              : `AMBOS · C${port}`;
+                    {/* SUB-TAB: MOBILE TOUCH CONTROLS + PHONE PREVIEW DIAGRAM */}
+                    {controlsSubTab === 'mobile' && (
+                      <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2.5">
+                        <MobileScreenDiagram
+                          config={mobileControlsCfg}
+                          selectedControl={selectedMobileControl}
+                          onSelectControl={setSelectedMobileControl}
+                          playerColorId={matchSetup.soloCharacter}
+                        />
 
-                        return (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => {
-                              setListeningKey(null);
-                              setKeyConflictMsg(null);
-                              setListeningGamepad(null);
-                              setGamepadConflictMsg(null);
-                              setSelectedConfigPlayer(idx);
-                            }}
-                            className={`ui-focusable py-1.5 px-2 border-2 flex flex-col items-center gap-0.5 cursor-pointer ${
-                              isSel
-                                ? 'bg-[#23293a] text-white'
-                                : 'bg-[#12151e] border-[#2c3345] text-[#9fa6b8] hover:text-white'
-                            }`}
-                            style={{
-                              borderColor: isSel ? charMeta.uiHex : undefined,
-                            }}
-                          >
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className="inline-block w-2.5 h-2.5 border border-black/40"
-                                style={{ backgroundColor: charMeta.uiHex }}
-                              />
-                              <span className="font-pixel-display text-[9px]">P{idx + 1}</span>
-                            </div>
-                            <span className="font-pixel-ui text-[8px] opacity-85 truncate max-w-full">
-                              {modeLabel}
+                        {/* Quick Movement Style + Selected Control Readout + Opacity */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="bg-[#161a26] border border-[#283044] p-2 flex flex-col gap-1.5">
+                            <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                              ESTILO DE MOVIMENTO
                             </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Selected Player Device & Port + Sub-tabs (Desktop) or Gamepad Only (Mobile) */}
-                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
-                      <div className={`grid grid-cols-1 ${isMobile ? '' : 'sm:grid-cols-2'} gap-2`}>
-                        {!isMobile && (
-                          <div className="flex flex-col gap-1">
-                            <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                              DISPOSITIVO DO P{selectedConfigPlayer + 1}
-                            </span>
-                            <div className="grid grid-cols-3 gap-1">
-                              {(
-                                [
-                                  { id: 'auto', label: 'AMBOS' },
-                                  { id: 'keyboard', label: 'TECLADO' },
-                                  { id: 'gamepad', label: 'CONTROLE' },
-                                ] as Array<{ id: PlayerInputMode; label: string }>
-                              ).map((opt) => (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  onClick={() => {
-                                    setSettings((prev) => {
-                                      const next = [...prev.playerInputTypes];
-                                      next[selectedConfigPlayer] = opt.id;
-                                      return { ...prev, playerInputTypes: next };
-                                    });
-                                    if (opt.id === 'keyboard') setControlsSubTab('keyboard');
-                                    if (opt.id === 'gamepad') setControlsSubTab('gamepad');
-                                  }}
-                                  className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
-                                    (settings.playerInputTypes[selectedConfigPlayer] ?? 'auto') === opt.id
-                                      ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                      : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              ))}
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateMobileControls((prev) => ({ ...prev, moveStyle: 'joystick' }))
+                                }
+                                className={`ui-focusable ${
+                                  isMobile ? 'min-h-[40px]' : 'py-1.5'
+                                } font-pixel-ui text-[9px] border-2 cursor-pointer ${
+                                  mobileControlsCfg.moveStyle === 'joystick'
+                                    ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                    : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                }`}
+                              >
+                                ANALÓGICO
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateMobileControls((prev) => ({ ...prev, moveStyle: 'dpad' }))
+                                }
+                                className={`ui-focusable ${
+                                  isMobile ? 'min-h-[40px]' : 'py-1.5'
+                                } font-pixel-ui text-[9px] border-2 cursor-pointer ${
+                                  mobileControlsCfg.moveStyle === 'dpad'
+                                    ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                    : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                }`}
+                              >
+                                SETAS (D-PAD)
+                              </button>
                             </div>
                           </div>
-                        )}
 
-                        <div className="flex flex-col gap-1">
-                          <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                            PORTA DO CONTROLE P{selectedConfigPlayer + 1}
-                          </span>
-                          <div className="grid grid-cols-4 gap-1">
-                            {[0, 1, 2, 3].map((slot) => {
-                              const assigned =
-                                (settings.gamepadIndices[selectedConfigPlayer] ?? selectedConfigPlayer) ===
-                                slot;
-                              const isOnline = connectedGamepads.some((g) => g.index === slot);
-                              return (
+                          <div className="bg-[#161a26] border border-[#283044] p-2 flex flex-col gap-1.5 justify-center">
+                            <div className="flex items-center justify-between">
+                              <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                                OPACIDADE DOS BOTÕES
+                              </span>
+                              <span className="font-pixel-display text-[9px] text-[#ffcf70] tabular-nums">
+                                {Math.round(mobileControlsCfg.opacity * 100)}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={40}
+                              max={100}
+                              step={5}
+                              value={Math.round(mobileControlsCfg.opacity * 100)}
+                              onChange={(e) =>
+                                updateMobileControls((prev) => ({
+                                  ...prev,
+                                  opacity: Number(e.target.value) / 100,
+                                }))
+                              }
+                              className={`ui-focusable w-full accent-[#d9531e] cursor-pointer ${
+                                isMobile ? 'h-8' : ''
+                              }`}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Selected Control Quick Scale Bar */}
+                        {(() => {
+                          const selSlot = mobileControlsCfg.controls[selectedMobileControl];
+                          return (
+                            <div className="bg-[#161a26] border border-[#283044] p-2 flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex flex-col">
+                                <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                                  SELECIONADO: {MOBILE_CONTROL_LABELS[selectedMobileControl].toUpperCase()}
+                                </span>
+                                <span className="font-pixel-ui text-[8px] text-[#9fa6b8] tabular-nums">
+                                  Posição {Math.round(selSlot.x)}%, {Math.round(selSlot.y)}% · Tamanho{' '}
+                                  {Math.round(selSlot.scale * 100)}%
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
                                 <button
-                                  key={slot}
                                   type="button"
+                                  aria-label="Diminuir botão selecionado"
                                   onClick={() =>
-                                    setSettings((prev) => {
-                                      const next = [...prev.gamepadIndices];
-                                      next[selectedConfigPlayer] = slot;
-                                      return { ...prev, gamepadIndices: next };
-                                    })
+                                    updateMobileControls((prev) => ({
+                                      ...prev,
+                                      controls: {
+                                        ...prev.controls,
+                                        [selectedMobileControl]: {
+                                          ...prev.controls[selectedMobileControl],
+                                          scale: prev.controls[selectedMobileControl].scale - 0.1,
+                                        },
+                                      },
+                                    }))
                                   }
-                                  className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[8px] border cursor-pointer ${
-                                    assigned
-                                      ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                                      : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                                  }`}
+                                  className="ui-focusable min-w-[38px] min-h-[36px] bg-[#1e2433] border border-[#3c4459] text-[#f5efe0] hover:border-[#ffaa5e] font-pixel-display text-[11px] cursor-pointer"
                                 >
-                                  C{slot + 1}
-                                  {isOnline ? '●' : ''}
+                                  -
                                 </button>
-                              );
-                            })}
-                          </div>
+                                <button
+                                  type="button"
+                                  aria-label="Aumentar botão selecionado"
+                                  onClick={() =>
+                                    updateMobileControls((prev) => ({
+                                      ...prev,
+                                      controls: {
+                                        ...prev.controls,
+                                        [selectedMobileControl]: {
+                                          ...prev.controls[selectedMobileControl],
+                                          scale: prev.controls[selectedMobileControl].scale + 0.1,
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  className="ui-focusable min-w-[38px] min-h-[36px] bg-[#1e2433] border border-[#3c4459] text-[#f5efe0] hover:border-[#ffaa5e] font-pixel-display text-[11px] cursor-pointer"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {/* Primary Touch Actions: Fullscreen Layout Editor + Fullscreen Live Arena Preview + Reset */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setMobileLayoutEditorOpen(true)}
+                            className={`ui-focusable ${
+                              isMobile ? 'min-h-[44px]' : 'py-2.5'
+                            } px-3 bg-[#1b3556] border-2 border-[#6ea8f0] text-[#fff8e7] hover:bg-[#23456e] font-pixel-display text-[9px] cursor-pointer`}
+                          >
+                            EDITAR NA TELA
+                          </button>
+                          <button
+                            type="button"
+                            onClick={openMobileArenaPreview}
+                            className={`ui-focusable ${
+                              isMobile ? 'min-h-[44px]' : 'py-2.5'
+                            } px-3 bg-[#183825] border-2 border-[#52b878] text-[#e9fff1] hover:bg-[#204a31] font-pixel-display text-[9px] cursor-pointer flex items-center justify-center gap-1.5`}
+                          >
+                            <PixelPlayIcon size={10} />
+                            <span>TESTAR NA ARENA</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSettings((prev) => ({
+                                ...prev,
+                                mobileControls: getDefaultMobileControls(),
+                              }))
+                            }
+                            className={`ui-focusable ${
+                              isMobile ? 'min-h-[44px]' : 'py-2.5'
+                            } px-3 bg-[#26181c] border-2 border-[#572e35] text-[#f08585] hover:text-white font-pixel-display text-[9px] cursor-pointer`}
+                          >
+                            RESTAURAR TOQUE
+                          </button>
                         </div>
                       </div>
+                    )}
 
-                      {/* Sub-tabs on Desktop Only */}
-                      {!isMobile && (
-                        <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[#222838]">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setListeningGamepad(null);
-                              setGamepadConflictMsg(null);
-                              setControlsSubTab('keyboard');
-                            }}
-                            className={`ui-focusable py-1.5 font-pixel-display text-[9px] border cursor-pointer ${
-                              controlsSubTab === 'keyboard'
-                                ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
-                                : 'bg-[#161a24] border-[#2d3346] text-[#9fa6b8] hover:text-white'
-                            }`}
-                          >
-                            TECLAS (TECLADO)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setListeningKey(null);
-                              setKeyConflictMsg(null);
-                              setControlsSubTab('gamepad');
-                            }}
-                            className={`ui-focusable py-1.5 font-pixel-display text-[9px] border cursor-pointer ${
-                              controlsSubTab === 'gamepad'
-                                ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
-                                : 'bg-[#161a24] border-[#2d3346] text-[#9fa6b8] hover:text-white'
-                            }`}
-                          >
-                            BOTÕES (CONTROLE)
-                          </button>
-                        </div>
-                      )}
-
-                      {/* SUB-TAB A (Desktop Only): KEYBOARD REMAPPING + INTACT KEYBOARD DIAGRAM */}
-                      {!isMobile && controlsSubTab === 'keyboard' && (
-                        <div className="flex flex-col gap-2">
-                          {matchSetup.mode === 'solo' && selectedConfigPlayer === 0 && (
-                            <div className="flex flex-col gap-1 bg-[#12151e] border border-[#2a3040] p-2">
-                              <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                                MOVIMENTAÇÃO P1
-                              </span>
-                              <div className="grid grid-cols-2 gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSettings((prev) => ({ ...prev, soloMovementProfile: 'wasd' }));
-                                  }}
-                                  className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
-                                    (settings.soloMovementProfile ?? 'wasd') === 'wasd'
-                                      ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                      : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                                  }`}
+                    {/* Keyboard & Gamepad Shared Player/Port Header (hidden on Mobile Touch sub-tab) */}
+                    {controlsSubTab !== 'mobile' && (
+                      <>
+                        {/* Connected Gamepads Badge */}
+                        <div className="bg-[#12151e] border border-[#2a3040] p-2 flex items-center justify-between flex-wrap gap-1.5">
+                          <span className="font-pixel-ui text-[10px] text-[#86d49c]">
+                            {connectedGamepads.length > 0
+                              ? `${connectedGamepads.length} CONTROLE(S) CONECTADO(S)`
+                              : 'NENHUM CONTROLE CONECTADO'}
+                          </span>
+                          {connectedGamepads.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {connectedGamepads.map((gp) => (
+                                <span
+                                  key={gp.index}
+                                  className="px-2 py-0.5 bg-[#18261e] border border-[#2b4737] font-pixel-ui text-[8px] text-[#9ef0bc]"
                                 >
-                                  WASD (W, A, S, D)
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSettings((prev) => ({ ...prev, soloMovementProfile: 'arrows' }));
-                                  }}
-                                  className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
-                                    (settings.soloMovementProfile ?? 'wasd') === 'arrows'
-                                      ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                      : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                                  }`}
-                                >
-                                  SETAS (↑, ←, ↓, →)
-                                </button>
-                              </div>
+                                  C{gp.index + 1}: {gp.shortName}
+                                </span>
+                              ))}
                             </div>
                           )}
-
-                          <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
-                            {KEY_ACTION_LABELS.map(({ field, label }) => {
-                              const isListening =
-                                listeningKey?.playerIndex === selectedConfigPlayer &&
-                                listeningKey?.field === field;
-                              const code = activePlayerKeys[field];
-                              const isDup = code ? duplicateCodes.has(code) : false;
-                              const isUnassigned = !code;
-
-                              return (
-                                <button
-                                  key={field}
-                                  type="button"
-                                  onClick={() => {
-                                    setListeningGamepad(null);
-                                    setGamepadConflictMsg(null);
-                                    setKeyConflictMsg(null);
-                                    setListeningKey({ playerIndex: selectedConfigPlayer, field });
-                                  }}
-                                  className={`ui-focusable py-2 px-1 flex flex-col items-center gap-1 border-2 cursor-pointer ${
-                                    isListening
-                                      ? 'bg-[#d9531e] border-[#ffd480] text-white'
-                                      : isUnassigned
-                                        ? 'bg-[#332018] border-[#d97706] text-[#ffd480]'
-                                        : isDup
-                                          ? 'bg-[#3d1616] border-[#ff5252] text-[#ffb0b0]'
-                                          : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
-                                  }`}
-                                >
-                                  <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate max-w-full">
-                                    {label}
-                                  </span>
-                                  <span className="font-pixel-display text-[8px] leading-none truncate max-w-full">
-                                    {isListening ? '...' : isUnassigned ? 'SEM TECLA' : formatKeyCode(code)}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {listeningKey && (
-                            <p className="font-pixel-ui text-[10px] text-[#ffcf70] text-center">
-                              Pressione uma tecla no teclado (ESC cancela)
-                            </p>
-                          )}
-                          {keyConflictMsg && (
-                            <p className="font-pixel-ui text-[10px] text-[#ff7070] text-center font-bold">
-                              {keyConflictMsg}
-                            </p>
-                          )}
-
-                          <KeyboardDiagram
-                            playerKeys={settings.playerKeys}
-                            selectedPlayer={selectedConfigPlayer}
-                            playerColors={matchSetup.coopCharacters}
-                            soloMovementProfile={settings.soloMovementProfile}
-                            isSolo={matchSetup.mode === 'solo'}
-                          />
                         </div>
-                      )}
 
-                      {/* SUB-TAB B: GAMEPAD REMAPPING + INTACT CONTROLLER DIAGRAM */}
-                      {(isMobile || controlsSubTab === 'gamepad') && (
-                        <div className="flex flex-col gap-2">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {/* Player Selector Cards (P1..P4) */}
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {[0, 1, 2, 3].map((idx) => {
+                            const charId = matchSetup.coopCharacters[idx] ?? CHARACTER_LIST[idx].id;
+                            const charMeta = PLAYER_COLORS[charId] ?? PLAYER_COLORS.red;
+                            const mode = settings.playerInputTypes[idx] ?? 'auto';
+                            const port = (settings.gamepadIndices[idx] ?? idx) + 1;
+                            const isSel = selectedConfigPlayer === idx;
+                            const modeLabel = isMobile
+                              ? `C${port}`
+                              : mode === 'keyboard'
+                                ? 'TECLADO'
+                                : mode === 'gamepad'
+                                  ? `CONTR. C${port}`
+                                  : `AMBOS · C${port}`;
+
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => {
+                                  setListeningKey(null);
+                                  setKeyConflictMsg(null);
+                                  setListeningGamepad(null);
+                                  setGamepadConflictMsg(null);
+                                  setSelectedConfigPlayer(idx);
+                                }}
+                                className={`ui-focusable py-1.5 px-2 border-2 flex flex-col items-center gap-0.5 cursor-pointer ${
+                                  isSel
+                                    ? 'bg-[#23293a] text-white'
+                                    : 'bg-[#12151e] border-[#2c3345] text-[#9fa6b8] hover:text-white'
+                                }`}
+                                style={{
+                                  borderColor: isSel ? charMeta.uiHex : undefined,
+                                }}
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className="inline-block w-2.5 h-2.5 border border-black/40"
+                                    style={{ backgroundColor: charMeta.uiHex }}
+                                  />
+                                  <span className="font-pixel-display text-[9px]">P{idx + 1}</span>
+                                </div>
+                                <span className="font-pixel-ui text-[8px] opacity-85 truncate max-w-full">
+                                  {modeLabel}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
+                          <div className={`grid grid-cols-1 ${isMobile ? '' : 'sm:grid-cols-2'} gap-2`}>
+                            {!isMobile && (
+                              <div className="flex flex-col gap-1">
+                                <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                                  DISPOSITIVO DO P{selectedConfigPlayer + 1}
+                                </span>
+                                <div className="grid grid-cols-3 gap-1">
+                                  {(
+                                    [
+                                      { id: 'auto', label: 'AMBOS' },
+                                      { id: 'keyboard', label: 'TECLADO' },
+                                      { id: 'gamepad', label: 'CONTROLE' },
+                                    ] as Array<{ id: PlayerInputMode; label: string }>
+                                  ).map((opt) => (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setSettings((prev) => {
+                                          const next = [...prev.playerInputTypes];
+                                          next[selectedConfigPlayer] = opt.id;
+                                          return { ...prev, playerInputTypes: next };
+                                        });
+                                        if (opt.id === 'keyboard') setControlsSubTab('keyboard');
+                                        if (opt.id === 'gamepad') setControlsSubTab('gamepad');
+                                      }}
+                                      className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                                        (settings.playerInputTypes[selectedConfigPlayer] ?? 'auto') ===
+                                        opt.id
+                                          ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                          : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
                             <div className="flex flex-col gap-1">
                               <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                                PADRÃO DE ÍCONES
+                                PORTA DO CONTROLE P{selectedConfigPlayer + 1}
                               </span>
                               <div className="grid grid-cols-4 gap-1">
-                                {(
-                                  [
-                                    { id: 'auto', label: 'AUTO' },
-                                    { id: 'xbox', label: 'XBOX' },
-                                    { id: 'playstation', label: 'PS' },
-                                    { id: 'generic', label: 'GEN' },
-                                  ] as Array<{ id: GamepadProfile; label: string }>
-                                ).map((prof) => (
-                                  <button
-                                    key={prof.id}
-                                    type="button"
-                                    onClick={() =>
-                                      setSettings((prev) => ({ ...prev, gamepadProfile: prof.id }))
-                                    }
-                                    className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[8px] border cursor-pointer ${
-                                      settings.gamepadProfile === prof.id
-                                        ? 'bg-[#262c3d] border-[#ffcf70] text-white'
-                                        : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                                    }`}
-                                  >
-                                    {prof.label}
-                                  </button>
-                                ))}
+                                {[0, 1, 2, 3].map((slot) => {
+                                  const assigned =
+                                    (settings.gamepadIndices[selectedConfigPlayer] ??
+                                      selectedConfigPlayer) === slot;
+                                  const isOnline = connectedGamepads.some((g) => g.index === slot);
+                                  return (
+                                    <button
+                                      key={slot}
+                                      type="button"
+                                      onClick={() =>
+                                        setSettings((prev) => {
+                                          const next = [...prev.gamepadIndices];
+                                          next[selectedConfigPlayer] = slot;
+                                          return { ...prev, gamepadIndices: next };
+                                        })
+                                      }
+                                      className={`ui-focusable ${
+                                        isMobile ? 'min-h-[40px]' : 'py-1.5'
+                                      } font-pixel-ui text-[8px] border cursor-pointer ${
+                                        assigned
+                                          ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
+                                          : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                      }`}
+                                    >
+                                      C{slot + 1}
+                                      {isOnline ? '●' : ''}
+                                    </button>
+                                  );
+                                })}
                               </div>
-                            </div>
-
-                            <div className="flex flex-col gap-1">
-                              <div className="flex items-center justify-between">
-                                <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                                  ZONA MORTA ANALÓGICO
-                                </span>
-                                <span className="font-pixel-ui text-[9px] text-[#ffcf70] tabular-nums">
-                                  {Math.round((settings.gamepadDeadzone ?? 0.2) * 100)}%
-                                </span>
-                              </div>
-                              <input
-                                type="range"
-                                min={8}
-                                max={42}
-                                value={Math.round((settings.gamepadDeadzone ?? 0.2) * 100)}
-                                onChange={(e) =>
-                                  setSettings((prev) => ({
-                                    ...prev,
-                                    gamepadDeadzone: Number(e.target.value) / 100,
-                                  }))
-                                }
-                                className="ui-focusable w-full accent-[#d9531e] cursor-pointer"
-                              />
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                            {GAMEPAD_ACTION_FIELDS.map(({ field, label }) => {
-                              const gpSlot =
-                                settings.gamepadIndices[selectedConfigPlayer] ?? selectedConfigPlayer;
-                              const gpInfo =
-                                connectedGamepads.find((g) => g.index === gpSlot) ??
-                                connectedGamepads[0];
-                              const activeFamily = gpInfo?.family ?? 'xbox';
-                              const gpBindings =
-                                settings.gamepadBindings[selectedConfigPlayer] ??
-                                settings.gamepadBindings[0];
-                              const btnIdx = gpBindings?.[field] ?? 0;
-                              const isListeningGp =
-                                listeningGamepad?.playerIndex === selectedConfigPlayer &&
-                                listeningGamepad?.field === field;
-
-                              return (
-                                <button
-                                  key={field}
-                                  type="button"
-                                  onClick={() => {
-                                    setListeningKey(null);
-                                    setKeyConflictMsg(null);
-                                    setGamepadConflictMsg(null);
-                                    setListeningGamepad({
-                                      playerIndex: selectedConfigPlayer,
-                                      field,
-                                    });
-                                  }}
-                                  className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} px-1 flex flex-col items-center justify-center gap-0.5 border cursor-pointer ${
-                                    isListeningGp
-                                      ? 'bg-[#d9531e] border-[#ffd480] text-white'
-                                      : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
-                                  }`}
-                                >
-                                  <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate max-w-full">
-                                    {label}
+                          {/* SUB-TAB A (Desktop Only): KEYBOARD REMAPPING + INTACT KEYBOARD DIAGRAM */}
+                          {!isMobile && controlsSubTab === 'keyboard' && (
+                            <div className="flex flex-col gap-2">
+                              {matchSetup.mode === 'solo' && selectedConfigPlayer === 0 && (
+                                <div className="flex flex-col gap-1 bg-[#12151e] border border-[#2a3040] p-2">
+                                  <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                                    MOVIMENTAÇÃO P1
                                   </span>
-                                  <span className="font-pixel-display text-[9px] leading-none truncate max-w-full">
-                                    {isListeningGp
-                                      ? '...'
-                                      : getGamepadButtonLabel(
-                                          btnIdx,
-                                          activeFamily,
-                                          settings.gamepadProfile
-                                        )}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {listeningGamepad && (
-                            <p className="font-pixel-ui text-[9px] text-[#ffcf70] text-center">
-                              Pressione um botão no controle (ESC cancela)
-                            </p>
-                          )}
-                          {gamepadConflictMsg && (
-                            <p className="font-pixel-ui text-[9px] text-[#ff7070] text-center">
-                              {gamepadConflictMsg}
-                            </p>
-                          )}
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSettings((prev) => ({
+                                          ...prev,
+                                          soloMovementProfile: 'wasd',
+                                        }));
+                                      }}
+                                      className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                                        (settings.soloMovementProfile ?? 'wasd') === 'wasd'
+                                          ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                          : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                      }`}
+                                    >
+                                      WASD (W, A, S, D)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSettings((prev) => ({
+                                          ...prev,
+                                          soloMovementProfile: 'arrows',
+                                        }));
+                                      }}
+                                      className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                                        (settings.soloMovementProfile ?? 'wasd') === 'arrows'
+                                          ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                          : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                      }`}
+                                    >
+                                      SETAS (↑, ←, ↓, →)
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
 
-                          {(() => {
-                            const gpSlot =
-                              settings.gamepadIndices[selectedConfigPlayer] ?? selectedConfigPlayer;
-                            const gpInfo =
-                              connectedGamepads.find((g) => g.index === gpSlot) ??
-                              connectedGamepads[0];
-                            const activeFamily = gpInfo?.family ?? 'xbox';
-                            const gpBindings =
-                              settings.gamepadBindings[selectedConfigPlayer] ??
-                              settings.gamepadBindings[0];
-                            const charId =
-                              matchSetup.coopCharacters[selectedConfigPlayer] ??
-                              CHARACTER_LIST[selectedConfigPlayer]?.id ??
-                              'red';
-                            return (
-                              <ControllerDiagram
-                                bindings={gpBindings}
+                              <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                                {KEY_ACTION_LABELS.map(({ field, label }) => {
+                                  const isListening =
+                                    listeningKey?.playerIndex === selectedConfigPlayer &&
+                                    listeningKey?.field === field;
+                                  const code = activePlayerKeys[field];
+                                  const isDup = code ? duplicateCodes.has(code) : false;
+                                  const isUnassigned = !code;
+
+                                  return (
+                                    <button
+                                      key={field}
+                                      type="button"
+                                      onClick={() => {
+                                        setListeningGamepad(null);
+                                        setGamepadConflictMsg(null);
+                                        setKeyConflictMsg(null);
+                                        setListeningKey({ playerIndex: selectedConfigPlayer, field });
+                                      }}
+                                      className={`ui-focusable py-2 px-1 flex flex-col items-center gap-1 border-2 cursor-pointer ${
+                                        isListening
+                                          ? 'bg-[#d9531e] border-[#ffd480] text-white'
+                                          : isUnassigned
+                                            ? 'bg-[#332018] border-[#d97706] text-[#ffd480]'
+                                            : isDup
+                                              ? 'bg-[#3d1616] border-[#ff5252] text-[#ffb0b0]'
+                                              : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
+                                      }`}
+                                    >
+                                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate max-w-full">
+                                        {label}
+                                      </span>
+                                      <span className="font-pixel-display text-[8px] leading-none truncate max-w-full">
+                                        {isListening
+                                          ? '...'
+                                          : isUnassigned
+                                            ? 'SEM TECLA'
+                                            : formatKeyCode(code)}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {listeningKey && (
+                                <p className="font-pixel-ui text-[10px] text-[#ffcf70] text-center">
+                                  Pressione uma tecla no teclado (ESC cancela)
+                                </p>
+                              )}
+                              {keyConflictMsg && (
+                                <p className="font-pixel-ui text-[10px] text-[#ff7070] text-center font-bold">
+                                  {keyConflictMsg}
+                                </p>
+                              )}
+
+                              <KeyboardDiagram
+                                playerKeys={settings.playerKeys}
                                 selectedPlayer={selectedConfigPlayer}
-                                playerColorId={charId}
-                                family={activeFamily}
-                                profile={settings.gamepadProfile}
+                                playerColors={matchSetup.coopCharacters}
+                                soloMovementProfile={settings.soloMovementProfile}
+                                isSolo={matchSetup.mode === 'solo'}
                               />
-                            );
-                          })()}
+                            </div>
+                          )}
+
+                          {/* SUB-TAB B: GAMEPAD REMAPPING + INTACT CONTROLLER DIAGRAM */}
+                          {controlsSubTab === 'gamepad' && (
+                            <div className="flex flex-col gap-2">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div className="flex flex-col gap-1">
+                                  <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                                    PADRÃO DE ÍCONES
+                                  </span>
+                                  <div className="grid grid-cols-4 gap-1">
+                                    {(
+                                      [
+                                        { id: 'auto', label: 'AUTO' },
+                                        { id: 'xbox', label: 'XBOX' },
+                                        { id: 'playstation', label: 'PS' },
+                                        { id: 'generic', label: 'GEN' },
+                                      ] as Array<{ id: GamepadProfile; label: string }>
+                                    ).map((prof) => (
+                                      <button
+                                        key={prof.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setSettings((prev) => ({
+                                            ...prev,
+                                            gamepadProfile: prof.id,
+                                          }))
+                                        }
+                                        className={`ui-focusable ${
+                                          isMobile ? 'min-h-[40px]' : 'py-1.5'
+                                        } font-pixel-ui text-[8px] border cursor-pointer ${
+                                          settings.gamepadProfile === prof.id
+                                            ? 'bg-[#262c3d] border-[#ffcf70] text-white'
+                                            : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                        }`}
+                                      >
+                                        {prof.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-col gap-1">
+                                  <div className="flex items-center justify-between">
+                                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                                      ZONA MORTA ANALÓGICO
+                                    </span>
+                                    <span className="font-pixel-ui text-[9px] text-[#ffcf70] tabular-nums">
+                                      {Math.round((settings.gamepadDeadzone ?? 0.2) * 100)}%
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={8}
+                                    max={42}
+                                    value={Math.round((settings.gamepadDeadzone ?? 0.2) * 100)}
+                                    onChange={(e) =>
+                                      setSettings((prev) => ({
+                                        ...prev,
+                                        gamepadDeadzone: Number(e.target.value) / 100,
+                                      }))
+                                    }
+                                    className="ui-focusable w-full accent-[#d9531e] cursor-pointer"
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                                {GAMEPAD_ACTION_FIELDS.map(({ field, label }) => {
+                                  const gpSlot =
+                                    settings.gamepadIndices[selectedConfigPlayer] ??
+                                    selectedConfigPlayer;
+                                  const gpInfo =
+                                    connectedGamepads.find((g) => g.index === gpSlot) ??
+                                    connectedGamepads[0];
+                                  const activeFamily = gpInfo?.family ?? 'xbox';
+                                  const gpBindings =
+                                    settings.gamepadBindings[selectedConfigPlayer] ??
+                                    settings.gamepadBindings[0];
+                                  const btnIdx = gpBindings?.[field] ?? 0;
+                                  const isListeningGp =
+                                    listeningGamepad?.playerIndex === selectedConfigPlayer &&
+                                    listeningGamepad?.field === field;
+
+                                  return (
+                                    <button
+                                      key={field}
+                                      type="button"
+                                      onClick={() => {
+                                        setListeningKey(null);
+                                        setKeyConflictMsg(null);
+                                        setGamepadConflictMsg(null);
+                                        setListeningGamepad({
+                                          playerIndex: selectedConfigPlayer,
+                                          field,
+                                        });
+                                      }}
+                                      className={`ui-focusable ${
+                                        isMobile ? 'min-h-[44px]' : 'py-1.5'
+                                      } px-1 flex flex-col items-center justify-center gap-0.5 border cursor-pointer ${
+                                        isListeningGp
+                                          ? 'bg-[#d9531e] border-[#ffd480] text-white'
+                                          : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
+                                      }`}
+                                    >
+                                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate max-w-full">
+                                        {label}
+                                      </span>
+                                      <span className="font-pixel-display text-[9px] leading-none truncate max-w-full">
+                                        {isListeningGp
+                                          ? '...'
+                                          : getGamepadButtonLabel(
+                                              btnIdx,
+                                              activeFamily,
+                                              settings.gamepadProfile
+                                            )}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {listeningGamepad && (
+                                <p className="font-pixel-ui text-[9px] text-[#ffcf70] text-center">
+                                  Pressione um botão no controle (ESC cancela)
+                                </p>
+                              )}
+                              {gamepadConflictMsg && (
+                                <p className="font-pixel-ui text-[9px] text-[#ff7070] text-center">
+                                  {gamepadConflictMsg}
+                                </p>
+                              )}
+
+                              {(() => {
+                                const gpSlot =
+                                  settings.gamepadIndices[selectedConfigPlayer] ??
+                                  selectedConfigPlayer;
+                                const gpInfo =
+                                  connectedGamepads.find((g) => g.index === gpSlot) ??
+                                  connectedGamepads[0];
+                                const activeFamily = gpInfo?.family ?? 'xbox';
+                                const gpBindings =
+                                  settings.gamepadBindings[selectedConfigPlayer] ??
+                                  settings.gamepadBindings[0];
+                                const charId =
+                                  matchSetup.coopCharacters[selectedConfigPlayer] ??
+                                  CHARACTER_LIST[selectedConfigPlayer]?.id ??
+                                  'red';
+                                return (
+                                  <ControllerDiagram
+                                    bindings={gpBindings}
+                                    selectedPlayer={selectedConfigPlayer}
+                                    playerColorId={charId}
+                                    family={activeFamily}
+                                    profile={settings.gamepadProfile}
+                                  />
+                                );
+                              })()}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -5539,8 +6447,363 @@ export default function App() {
           </div>
         )}
 
+        {/* Fullscreen Interactive Touch Controls Layout Editor */}
+        {mobileLayoutEditorOpen && (
+          <div
+            ref={mobileEditorCanvasRef}
+            onPointerMove={(e) => {
+              const drag = mobileDragRef.current;
+              const container = mobileEditorCanvasRef.current;
+              if (!drag || !container || drag.pointerId !== e.pointerId) return;
+              const rect = container.getBoundingClientRect();
+              const xPct = ((e.clientX - drag.offsetX - rect.left) / Math.max(1, rect.width)) * 100;
+              const yPct = ((e.clientY - drag.offsetY - rect.top) / Math.max(1, rect.height)) * 100;
+              updateMobileControls((prev) => ({
+                ...prev,
+                controls: {
+                  ...prev.controls,
+                  [drag.controlId]: {
+                    ...prev.controls[drag.controlId],
+                    x: xPct,
+                    y: yPct,
+                  },
+                },
+              }));
+            }}
+            onPointerUp={(e) => {
+              if (mobileDragRef.current?.pointerId === e.pointerId) {
+                mobileDragRef.current = null;
+                setDraggingMobileControl(null);
+              }
+            }}
+            onPointerCancel={(e) => {
+              if (mobileDragRef.current?.pointerId === e.pointerId) {
+                mobileDragRef.current = null;
+                setDraggingMobileControl(null);
+              }
+            }}
+            className="pointer-events-auto absolute inset-0 z-[75] bg-[#06090f]/78 overflow-hidden select-none touch-none"
+          >
+            {/* Subtle alignment grid */}
+            <div
+              className="absolute inset-0 pointer-events-none opacity-20"
+              style={{
+                backgroundImage:
+                  'linear-gradient(to right, #3a4460 1px, transparent 1px), linear-gradient(to bottom, #3a4460 1px, transparent 1px)',
+                backgroundSize: '48px 48px',
+              }}
+            />
+
+            {/* Draggable Visual Controls */}
+            {MOBILE_CONTROL_ORDER.map((id) => {
+              const slot = mobileControlsCfg.controls[id];
+              const isSelected = selectedMobileControl === id;
+              const isDragging = draggingMobileControl === id;
+
+              return (
+                <div
+                  key={id}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    const container = mobileEditorCanvasRef.current;
+                    if (!container) return;
+                    const rect = container.getBoundingClientRect();
+                    const curPxX = rect.left + (slot.x / 100) * rect.width;
+                    const curPxY = rect.top + (slot.y / 100) * rect.height;
+                    mobileDragRef.current = {
+                      controlId: id,
+                      pointerId: e.pointerId,
+                      offsetX: e.clientX - curPxX,
+                      offsetY: e.clientY - curPxY,
+                    };
+                    setSelectedMobileControl(id);
+                    setDraggingMobileControl(id);
+                    triggerButtonHaptic(8);
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {}
+                  }}
+                  style={{
+                    left: `${slot.x}%`,
+                    top: `${slot.y}%`,
+                    opacity: mobileControlsCfg.opacity,
+                    transform: `translate(-50%, -50%) scale(${slot.scale})`,
+                  }}
+                  className={`absolute cursor-grab active:cursor-grabbing touch-none ${
+                    isSelected ? 'z-30' : 'z-20'
+                  }`}
+                >
+                  {isSelected && (
+                    <div
+                      className={`absolute -inset-2 rounded-full border-2 border-dashed pointer-events-none ${
+                        isDragging ? 'border-[#ffcf70] bg-[#ffcf70]/10' : 'border-[#7dd3fc]'
+                      }`}
+                    />
+                  )}
+
+                  {id === 'move' &&
+                    (mobileControlsCfg.moveStyle === 'joystick' ? (
+                      <div className="relative w-[138px] h-[138px] rounded-full border-2 bg-[#12161f]/80 border-[#4d5670] flex items-center justify-center shadow-lg">
+                        <div className="w-[82px] h-[82px] rounded-full border border-[#2f364b]" />
+                        <div className="absolute w-[54px] h-[54px] rounded-full border-2 bg-[#252b3b] border-[#6c7894]" />
+                      </div>
+                    ) : (
+                      <div className="relative w-[142px] h-[142px] rounded-full bg-[#0e121b]/70 border border-[#3a435c] flex items-center justify-center shadow-lg">
+                        <div className="w-[38px] h-[38px] bg-[#191f2d] border-2 border-[#3d465e]" />
+                        <div className="absolute top-[7px] left-1/2 -translate-x-1/2 w-[42px] h-[42px] border-2 bg-[#202636] border-[#5a6582] text-[#ded6c3] flex items-center justify-center">
+                          <PixelChevronIcon dir="up" size={16} />
+                        </div>
+                        <div className="absolute bottom-[7px] left-1/2 -translate-x-1/2 w-[42px] h-[42px] border-2 bg-[#202636] border-[#5a6582] text-[#ded6c3] flex items-center justify-center">
+                          <PixelChevronIcon dir="down" size={16} />
+                        </div>
+                        <div className="absolute left-[7px] top-1/2 -translate-y-1/2 w-[42px] h-[42px] border-2 bg-[#202636] border-[#5a6582] text-[#ded6c3] flex items-center justify-center">
+                          <PixelChevronIcon dir="left" size={16} />
+                        </div>
+                        <div className="absolute right-[7px] top-1/2 -translate-y-1/2 w-[42px] h-[42px] border-2 bg-[#202636] border-[#5a6582] text-[#ded6c3] flex items-center justify-center">
+                          <PixelChevronIcon dir="right" size={16} />
+                        </div>
+                      </div>
+                    ))}
+
+                  {id === 'shoot' && (
+                    <div className="relative w-[82px] h-[82px] rounded-full border-2 bg-[#d9531e]/92 border-[#ffaa5e] text-[#fff8e7] flex items-center justify-center shadow-lg">
+                      <div className="absolute inset-0 flex items-center justify-center text-[#ffe4ad]/35">
+                        <PixelCrosshairIcon size={58} />
+                      </div>
+                      <WeaponIconPreview weaponId="starter" size={42} />
+                    </div>
+                  )}
+
+                  {id === 'action' && (
+                    <div className="w-[62px] h-[62px] rounded-full border-2 bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0] flex items-center justify-center shadow-lg">
+                      <WeaponIconPreview weaponId="axe" size={36} />
+                    </div>
+                  )}
+
+                  {id === 'ember' && (
+                    <div className="w-[56px] h-[56px] rounded-full border-2 bg-[#c96f16]/92 border-[#ffe075] text-[#fff8e7] flex items-center justify-center shadow-lg">
+                      <PixelEmberIcon size={26} />
+                    </div>
+                  )}
+
+                  {id === 'drop' && (
+                    <div className="w-[52px] h-[52px] rounded-full border-2 bg-[#232938]/92 border-[#6c7894] text-[#f2d08a] flex items-center justify-center shadow-lg">
+                      <PixelDropIcon size={24} />
+                    </div>
+                  )}
+
+                  {id === 'pause' && (
+                    <div className="w-[46px] h-[46px] rounded-full border-2 bg-[#181c26]/92 border-[#5a6582] text-[#f5efe0] flex items-center justify-center shadow-lg">
+                      <PixelPauseIcon size={16} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Dockable Compact Layout Editor Toolbar */}
+            {(() => {
+              const selSlot = mobileControlsCfg.controls[selectedMobileControl];
+              return (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className={`absolute left-1/2 -translate-x-1/2 z-40 w-[95%] max-w-[660px] bg-[#141822]/96 border-2 border-[#3c4660] p-2.5 flex flex-col gap-2 shadow-[0_8px_28px_rgba(0,0,0,0.8)] ${
+                    mobileEditorDockTop ? 'top-2.5' : 'bottom-2.5'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex flex-col">
+                      <span className="font-pixel-display text-[10px] text-[#ffcf70]">
+                        {MOBILE_CONTROL_LABELS[selectedMobileControl].toUpperCase()}
+                      </span>
+                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8] tabular-nums">
+                        Arraste na tela · X:{Math.round(selSlot.x)}% Y:{Math.round(selSlot.y)}% ·{' '}
+                        {Math.round(selSlot.scale * 100)}%
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setMobileEditorDockTop((v) => !v)}
+                        className="px-2 py-1.5 bg-[#1b202e] border border-[#3a435c] text-[#cbd5e1] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
+                      >
+                        {mobileEditorDockTop ? 'DESCE PAINEL' : 'SOBE PAINEL'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openMobileArenaPreview}
+                        className="px-2.5 py-1.5 bg-[#183825] border border-[#52b878] text-[#9ef0bc] hover:text-white font-pixel-display text-[8px] cursor-pointer flex items-center gap-1"
+                      >
+                        <PixelPlayIcon size={9} />
+                        <span>ARENA</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettings((prev) => ({
+                            ...prev,
+                            mobileControls: getDefaultMobileControls(),
+                          }))
+                        }
+                        className="px-2 py-1.5 bg-[#26181c] border border-[#572e35] text-[#f08585] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
+                      >
+                        RESETAR
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMobileLayoutEditorOpen(false)}
+                        className="px-3 py-1.5 bg-[#d9531e] border border-[#ffaa5e] text-[#fff8e7] font-pixel-display text-[9px] cursor-pointer"
+                      >
+                        PRONTO
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick Control Selector Chips */}
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
+                    {MOBILE_CONTROL_ORDER.map((cid) => (
+                      <button
+                        key={cid}
+                        type="button"
+                        onClick={() => setSelectedMobileControl(cid)}
+                        className={`py-1 px-1.5 font-pixel-ui text-[8px] border cursor-pointer truncate ${
+                          selectedMobileControl === cid
+                            ? 'bg-[#262e42] border-[#7dd3fc] text-white'
+                            : 'bg-[#10141c] border-[#293042] text-[#9fa6b8] hover:text-white'
+                        }`}
+                      >
+                        {MOBILE_CONTROL_LABELS[cid]}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Selected Control Size + Opacity + Move Style */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                    <div className="flex items-center gap-1.5 bg-[#10141c] border border-[#293042] px-2 py-1">
+                      <span className="font-pixel-ui text-[8px] text-[#b8b2a2] shrink-0">
+                        TAMANHO
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateMobileControls((prev) => ({
+                            ...prev,
+                            controls: {
+                              ...prev.controls,
+                              [selectedMobileControl]: {
+                                ...prev.controls[selectedMobileControl],
+                                scale: prev.controls[selectedMobileControl].scale - 0.05,
+                              },
+                            },
+                          }))
+                        }
+                        className="min-w-[28px] min-h-[28px] bg-[#1e2433] border border-[#3c4459] text-white font-pixel-display text-[10px] cursor-pointer"
+                      >
+                        -
+                      </button>
+                      <input
+                        type="range"
+                        min={65}
+                        max={150}
+                        step={5}
+                        value={Math.round(selSlot.scale * 100)}
+                        onChange={(e) =>
+                          updateMobileControls((prev) => ({
+                            ...prev,
+                            controls: {
+                              ...prev.controls,
+                              [selectedMobileControl]: {
+                                ...prev.controls[selectedMobileControl],
+                                scale: Number(e.target.value) / 100,
+                              },
+                            },
+                          }))
+                        }
+                        className="flex-1 accent-[#d9531e] cursor-pointer"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateMobileControls((prev) => ({
+                            ...prev,
+                            controls: {
+                              ...prev.controls,
+                              [selectedMobileControl]: {
+                                ...prev.controls[selectedMobileControl],
+                                scale: prev.controls[selectedMobileControl].scale + 0.05,
+                              },
+                            },
+                          }))
+                        }
+                        className="min-w-[28px] min-h-[28px] bg-[#1e2433] border border-[#3c4459] text-white font-pixel-display text-[10px] cursor-pointer"
+                      >
+                        +
+                      </button>
+                    </div>
+
+                    {selectedMobileControl === 'move' ? (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateMobileControls((prev) => ({ ...prev, moveStyle: 'joystick' }))
+                          }
+                          className={`py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                            mobileControlsCfg.moveStyle === 'joystick'
+                              ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                              : 'bg-[#10141c] border-[#293042] text-[#9fa6b8]'
+                          }`}
+                        >
+                          ANALÓGICO
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateMobileControls((prev) => ({ ...prev, moveStyle: 'dpad' }))
+                          }
+                          className={`py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                            mobileControlsCfg.moveStyle === 'dpad'
+                              ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                              : 'bg-[#10141c] border-[#293042] text-[#9fa6b8]'
+                          }`}
+                        >
+                          SETAS (D-PAD)
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 bg-[#10141c] border border-[#293042] px-2 py-1">
+                        <span className="font-pixel-ui text-[8px] text-[#b8b2a2] shrink-0">
+                          OPACIDADE {Math.round(mobileControlsCfg.opacity * 100)}%
+                        </span>
+                        <input
+                          type="range"
+                          min={40}
+                          max={100}
+                          step={5}
+                          value={Math.round(mobileControlsCfg.opacity * 100)}
+                          onChange={(e) =>
+                            updateMobileControls((prev) => ({
+                              ...prev,
+                              opacity: Number(e.target.value) / 100,
+                            }))
+                          }
+                          className="flex-1 accent-[#d9531e] cursor-pointer"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        )}
+
         {/* Pause Overlay */}
-        {hud.status === 'PAUSED' && !showSettings && (
+        {hud.status === 'PAUSED' &&
+          !showSettings &&
+          !mobileLayoutEditorOpen &&
+          !mobileArenaPreviewOpen && (
           <div
             data-nav-scope="active"
             className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/60 px-4 z-25"

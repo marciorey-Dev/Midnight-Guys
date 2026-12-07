@@ -207,6 +207,22 @@ export interface GamepadBindings {
   pause: number;
 }
 
+export type MobileMoveStyle = 'joystick' | 'dpad';
+
+export type MobileControlId = 'move' | 'shoot' | 'action' | 'ember' | 'drop' | 'pause';
+
+export interface MobileControlSlotLayout {
+  x: number; // percentage 0..100 (center X)
+  y: number; // percentage 0..100 (center Y)
+  scale: number; // 0.65..1.5
+}
+
+export interface MobileControlsConfig {
+  moveStyle: MobileMoveStyle;
+  opacity: number; // 0.4..1.0
+  controls: Record<MobileControlId, MobileControlSlotLayout>;
+}
+
 export interface GameSettings {
   aimMode: AimMode;
   fullscreen: boolean;
@@ -228,6 +244,7 @@ export interface GameSettings {
   gamepadDeadzone: number;
   uiScaleMode: 'auto' | 'manual';
   uiScale: number;
+  mobileControls: MobileControlsConfig;
 }
 
 export type MatchModifierId =
@@ -268,6 +285,13 @@ export interface PersistedGameData {
   totalWins: number;
   totalKills: number;
   lastPlayedAt: number;
+}
+
+export type CampaignAreaId = 'clearing_1' | 'pines_2' | 'heart_3';
+
+export interface StageProgressData {
+  clearedStages: Record<CampaignAreaId, number[]>;
+  graveyardBestStars: Record<number, number>;
 }
 
 export interface Player {
@@ -555,7 +579,16 @@ export interface BoneDebris {
   maxLife: number;
 }
 
-export type ObstacleKind = 'pine' | 'rock' | 'stump' | 'bush' | 'tombstone' | 'car' | 'moto' | 'snowman';
+export type ObstacleKind =
+  | 'pine'
+  | 'rock'
+  | 'stump'
+  | 'bush'
+  | 'tombstone'
+  | 'car'
+  | 'moto'
+  | 'snowman'
+  | 'fallen_trunk';
 
 export interface Obstacle {
   x: number;
@@ -563,6 +596,8 @@ export interface Obstacle {
   radius: number;
   kind: ObstacleKind;
   variant: number;
+  halfW?: number;
+  halfH?: number;
   angle?: number;
   isWreck?: boolean;
   hp?: number;
@@ -649,11 +684,16 @@ export interface HudPlayerState {
   activeWeaponId: WeaponId;
   secondaryWeapon: WeaponId | null;
   shootHoldProgress: number;
+  isReloading: boolean;
+  reloadProgress: number;
+  reloadRemainingSeconds: number;
+  bowChargeProgress: number;
   slots: [WeaponId, WeaponId, WeaponId, WeaponId];
 }
 
 export interface HudSnapshot {
   status: GameStatus;
+  controlsPreviewActive?: boolean;
   activeMatchMode: 'solo' | 'coop' | 'custom' | 'graveyard' | 'city';
   players: HudPlayerState[];
   fireFuel: number;
@@ -685,6 +725,7 @@ export interface HudSnapshot {
   waveBreakActive: boolean;
   friendlyFire: boolean;
   activeArenaName: string | null;
+  activeStage?: number;
   activeSeed: string;
   kills: number;
   itemsCollected: number;
