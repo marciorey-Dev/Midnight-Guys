@@ -1180,7 +1180,8 @@ export function drawCityStatue(
   ctx: CanvasRenderingContext2D,
   statue: CityStatueState,
   time: number,
-  blueFlame = false
+  blueFlame = false,
+  redFlame = false
 ) {
   const rx = Math.round(statue.x);
   const ry = Math.round(statue.y);
@@ -1209,13 +1210,17 @@ export function drawCityStatue(
 
   ctx.save();
 
-  // Warm (or blue) ground glow around burning vegetation
+  // Warm (blue, or red-line crimson) ground glow around burning vegetation
   if (statue.lit) {
     const flicker = Math.sin(time * 11 + statue.id * 1.9) * 5;
-    const glowR = 36 + ratio * 30 + flicker + (blueFlame ? 8 : 0);
+    const glowR = 36 + ratio * 30 + flicker + (blueFlame || redFlame ? 8 : 0);
     ctx.beginPath();
     ctx.arc(rx, ry - 4, glowR, 0, Math.PI * 2);
-    ctx.fillStyle = blueFlame ? 'rgba(48, 178, 255, 0.28)' : 'rgba(255, 132, 28, 0.24)';
+    ctx.fillStyle = redFlame
+      ? 'rgba(235, 36, 36, 0.30)'
+      : blueFlame
+        ? 'rgba(48, 178, 255, 0.28)'
+        : 'rgba(255, 132, 28, 0.24)';
     ctx.fill();
   }
 
@@ -1299,12 +1304,12 @@ export function drawCityStatue(
       const fx = rx + fp.dx;
       const fy = ry + fp.dy;
       const flick = Math.sin(time * 15 + fp.phase + statue.id) * 2.5;
-      const h = Math.max(5, Math.round(7 + ratio * 7 + flick + (blueFlame ? 3 : 0)));
-      ctx.fillStyle = blueFlame ? '#1a6dff' : '#e04819';
+      const h = Math.max(5, Math.round(7 + ratio * 7 + flick + (blueFlame || redFlame ? 3 : 0)));
+      ctx.fillStyle = redFlame ? '#a80d18' : blueFlame ? '#1a6dff' : '#e04819';
       ctx.fillRect(fx - 4, fy - h, 8, h);
-      ctx.fillStyle = blueFlame ? '#47c8ff' : '#ffa224';
+      ctx.fillStyle = redFlame ? '#ff3333' : blueFlame ? '#47c8ff' : '#ffa224';
       ctx.fillRect(fx - 3, fy - Math.round(h * 0.72), 6, Math.round(h * 0.72));
-      ctx.fillStyle = blueFlame ? '#dcf8ff' : '#fff39c';
+      ctx.fillStyle = redFlame ? '#ffb3b3' : blueFlame ? '#dcf8ff' : '#fff39c';
       ctx.fillRect(fx - 1, fy - Math.round(h * 0.42), 2, Math.max(2, Math.round(h * 0.42)));
     }
   } else if (statue.igniteProgress > 0) {
@@ -1381,7 +1386,8 @@ export function drawCampfire(
   fireFuel: number,
   time: number,
   blueFlame = false,
-  bounceTimer = 0
+  bounceTimer = 0,
+  redFlame = false
 ) {
   const x = Math.round(cx);
   const y = Math.round(cy);
@@ -1392,12 +1398,18 @@ export function drawCampfire(
     ? 1 + Math.sin(bounceTimer * Math.PI * 4) * (bounceTimer / 0.45) * 0.28 
     : 1;
 
-  // Warm (or blue) circular ground glow ring directly under stones
+  // Warm (blue, or red-line crimson) circular ground glow ring directly under stones
   if (!isOut) {
     ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, 24, 0, Math.PI * 2);
-    ctx.fillStyle = blueFlame ? 'rgba(48, 178, 255, 0.28)' : intensity >= 4 ? 'rgba(255, 118, 24, 0.24)' : 'rgba(220, 80, 15, 0.14)';
+    ctx.fillStyle = redFlame
+      ? 'rgba(235, 36, 36, 0.30)'
+      : blueFlame
+        ? 'rgba(48, 178, 255, 0.28)'
+        : intensity >= 4
+          ? 'rgba(255, 118, 24, 0.24)'
+          : 'rgba(220, 80, 15, 0.14)';
     ctx.fill();
     ctx.restore();
   }
@@ -1422,9 +1434,25 @@ export function drawCampfire(
   }
 
   // Charcoal & ash ember bed
-  ctx.fillStyle = isOut ? '#1c1716' : blueFlame ? '#0c2f52' : fireFuel > 15 ? '#59180c' : '#33110b';
+  ctx.fillStyle = isOut
+    ? '#1c1716'
+    : redFlame
+      ? '#4a0808'
+      : blueFlame
+        ? '#0c2f52'
+        : fireFuel > 15
+          ? '#59180c'
+          : '#33110b';
   ctx.fillRect(x - 11, y - 6, 22, 12);
-  ctx.fillStyle = isOut ? '#2e1d19' : blueFlame ? '#1e88e5' : fireFuel > 40 ? '#e04e16' : '#85240c';
+  ctx.fillStyle = isOut
+    ? '#2e1d19'
+    : redFlame
+      ? '#b81414'
+      : blueFlame
+        ? '#1e88e5'
+        : fireFuel > 40
+          ? '#e04e16'
+          : '#85240c';
   ctx.fillRect(x - 7, y - 4, 14, 8);
 
   // Crossed voxel firewood logs with bark highlights
@@ -1446,12 +1474,12 @@ export function drawCampfire(
 
   // Animated multi-layer voxel flames scaled by fuel (1..100)
   const flicker = Math.sin(time * 13) * 1.1 + Math.cos(time * 21) * 0.9;
-  const flameH = (5 + intensity * 2.8 + flicker * (0.9 + intensity * 0.25) + (blueFlame ? 4 : 0)) * bounceScale;
-  const flameW = Math.min(18, 5 + Math.floor(intensity * 1.8) + (blueFlame ? 2 : 0));
+  const flameH = (5 + intensity * 2.8 + flicker * (0.9 + intensity * 0.25) + (blueFlame || redFlame ? 4 : 0)) * bounceScale;
+  const flameW = Math.min(18, 5 + Math.floor(intensity * 1.8) + (blueFlame || redFlame ? 2 : 0));
 
   const f1 = Math.max(4, Math.round(flameH));
   const halfW = Math.floor(flameW / 2);
-  ctx.fillStyle = blueFlame ? '#1a6dff' : '#d93d14';
+  ctx.fillStyle = redFlame ? '#9e0b16' : blueFlame ? '#1a6dff' : '#d93d14';
   ctx.fillRect(x - halfW, y - f1, flameW, f1);
   // Flame side tongues
   ctx.fillRect(x - halfW - 2, y - Math.max(3, Math.round(f1 * 0.55)), 2, Math.round(f1 * 0.45));
@@ -1459,31 +1487,35 @@ export function drawCampfire(
 
   const f2 = Math.max(3, Math.round(flameH * 0.72));
   const sway = Math.round(Math.sin(time * 16) * 1.5);
-  ctx.fillStyle = blueFlame ? '#47c8ff' : '#ff9119';
+  ctx.fillStyle = redFlame ? '#ff2e2e' : blueFlame ? '#47c8ff' : '#ff9119';
   ctx.fillRect(x - Math.max(2, halfW - 2) + sway, y - f2, Math.max(4, flameW - 4), f2);
 
-  if (fireFuel > 15 || blueFlame) {
+  if (fireFuel > 15 || blueFlame || redFlame) {
     const f3 = Math.max(3, Math.round(flameH * 0.45));
-    ctx.fillStyle = blueFlame ? '#dcf8ff' : '#fff099';
+    ctx.fillStyle = redFlame ? '#ff9999' : blueFlame ? '#dcf8ff' : '#fff099';
     ctx.fillRect(x - 2 + Math.round(sway * 0.5), y - f3, 4, f3);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = redFlame ? '#ffe0e0' : '#ffffff';
     ctx.fillRect(x - 1, y - Math.max(2, Math.round(f3 * 0.6)), 2, Math.max(2, Math.round(f3 * 0.6)));
   }
 
   // Rising pixel sparks from campfire
-  if (fireFuel > 15 || blueFlame) {
+  if (fireFuel > 15 || blueFlame || redFlame) {
     const sparkCount = Math.min(8, Math.ceil(intensity * 1.2));
     for (let i = 0; i < sparkCount; i++) {
       const cycle = (time * 1.6 + i * 0.37) % 1;
       const sx = x + Math.round(Math.sin(time * 5 + i * 2.1) * (4 + intensity * 0.9));
       const sy = y - Math.round(8 + cycle * (16 + intensity * 3.5));
-      ctx.fillStyle = blueFlame
+      ctx.fillStyle = redFlame
         ? cycle < 0.5
-          ? '#c7f5ff'
-          : '#38b6ff'
-        : cycle < 0.5
-          ? '#ffe373'
-          : '#ff7b24';
+          ? '#ff9494'
+          : '#ff2a2a'
+        : blueFlame
+          ? cycle < 0.5
+            ? '#c7f5ff'
+            : '#38b6ff'
+          : cycle < 0.5
+            ? '#ffe373'
+            : '#ff7b24';
       ctx.fillRect(sx, sy, 2, 2);
     }
   }
@@ -1641,7 +1673,8 @@ export function drawLampPost(
   fuel: number,
   time: number,
   isBlueFlame = false,
-  bounceTimer = 0
+  bounceTimer = 0,
+  redFlame = false
 ) {
   const rx = Math.round(x);
   const ry = Math.round(y);
@@ -1661,7 +1694,11 @@ export function drawLampPost(
     const glowR = 40 + fuelRatio * 44 + flicker;
     ctx.beginPath();
     ctx.arc(rx, ry - 26, glowR, 0, Math.PI * 2);
-    ctx.fillStyle = isBlueFlame ? 'rgba(64, 200, 255, 0.24)' : 'rgba(255, 195, 85, 0.22)';
+    ctx.fillStyle = redFlame
+      ? 'rgba(235, 38, 38, 0.28)'
+      : isBlueFlame
+        ? 'rgba(64, 200, 255, 0.24)'
+        : 'rgba(255, 195, 85, 0.22)';
     ctx.fill();
   }
 
@@ -1676,11 +1713,11 @@ export function drawLampPost(
   if (isLit) {
     const flamePulse = Math.round(Math.sin(time * 16) * 1.5);
     const flameH = Math.max(4, Math.round(6 + fuelRatio * 5));
-    ctx.fillStyle = isBlueFlame ? '#38b6ff' : '#ff9819';
+    ctx.fillStyle = redFlame ? '#c9141e' : isBlueFlame ? '#38b6ff' : '#ff9819';
     ctx.fillRect(rx - 5, ry - 48 + bounce, 10, 11);
-    ctx.fillStyle = isBlueFlame ? '#a6ebff' : '#ffd24c';
+    ctx.fillStyle = redFlame ? '#ff4a4a' : isBlueFlame ? '#a6ebff' : '#ffd24c';
     ctx.fillRect(rx - 4, ry - 40 - flameH + 3 + flamePulse + bounce, 8, flameH);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = redFlame ? '#ffd4d4' : '#ffffff';
     ctx.fillRect(rx - 2, ry - 44 + flamePulse + bounce, 4, 4);
   } else {
     ctx.fillStyle = '#252a33';
@@ -4447,17 +4484,21 @@ export function drawLightPulses(ctx: CanvasRenderingContext2D, pulses: LightPuls
   ctx.save();
   for (const p of pulses) {
     const alpha = Math.max(0, p.life / p.maxLife);
-    ctx.strokeStyle = p.blue
-      ? `rgba(110, 220, 255, ${alpha * 0.9})`
-      : `rgba(255, 224, 128, ${alpha * 0.85})`;
-    ctx.lineWidth = p.blue ? 5 : 3;
+    ctx.strokeStyle = p.red
+      ? `rgba(255, 72, 72, ${alpha * 0.9})`
+      : p.blue
+        ? `rgba(110, 220, 255, ${alpha * 0.9})`
+        : `rgba(255, 224, 128, ${alpha * 0.85})`;
+    ctx.lineWidth = p.blue || p.red ? 5 : 3;
     ctx.beginPath();
     ctx.arc(Math.round(p.x), Math.round(p.y), Math.round(p.radius), 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.fillStyle = p.blue
-      ? `rgba(48, 165, 255, ${alpha * 0.22})`
-      : `rgba(255, 165, 60, ${alpha * 0.16})`;
+    ctx.fillStyle = p.red
+      ? `rgba(220, 32, 32, ${alpha * 0.24})`
+      : p.blue
+        ? `rgba(48, 165, 255, ${alpha * 0.22})`
+        : `rgba(255, 165, 60, ${alpha * 0.16})`;
     ctx.beginPath();
     ctx.arc(Math.round(p.x), Math.round(p.y), Math.round(p.radius), 0, Math.PI * 2);
     ctx.fill();
@@ -4475,7 +4516,7 @@ export function drawDescendingStar(
 ) {
   const rx = Math.round(x);
   const ry = Math.round(y);
-  const pulse = 0.5 + 0.5 * Math.sin(time * 18);
+  const pulse = 0.5 + 0.5 * Math.sin(time * 8);
   ctx.save();
   ctx.translate(rx, ry);
   ctx.scale(scale, scale);
@@ -4549,7 +4590,8 @@ export class PixelLightRenderer {
     dawnFactor: number,
     blueFlame = false,
     extraFires: Array<{ x: number; y: number; radius: number; intensity?: number }> = [],
-    zombieLights: Array<{ x: number; y: number; radius: number; tint: 'green' | 'red' }> = []
+    zombieLights: Array<{ x: number; y: number; radius: number; tint: 'green' | 'red' }> = [],
+    redFlame = false
   ) {
     const lw = Math.ceil(width / 2);
     const lh = Math.ceil(height / 2);
@@ -4715,28 +4757,54 @@ export class PixelLightRenderer {
     mainCtx.imageSmoothingEnabled = false;
     mainCtx.drawImage(this.lightCanvas, 0, 0, width, height);
 
-    if ((hasMainFire && (fireFuel > 15 || blueFlame)) || extraFires.length > 0 || zombieLights.length > 0) {
+    if ((hasMainFire && (fireFuel > 15 || blueFlame || (redFlame && fireFuel > 0))) || extraFires.length > 0 || zombieLights.length > 0) {
       mainCtx.globalCompositeOperation = 'lighter';
-      if (hasMainFire && (fireFuel > 15 || blueFlame)) {
+      if (hasMainFire && (fireFuel > 15 || blueFlame || (redFlame && fireFuel > 0))) {
         const intensity = Math.ceil((fireFuel / 100) * 6);
         const warmAlpha = 0.03 + intensity * 0.012;
-        mainCtx.fillStyle = blueFlame
-          ? `rgba(48, 178, 255, ${warmAlpha + 0.04})`
-          : `rgba(255, 130, 35, ${warmAlpha})`;
-        const r = 28 + intensity * 12;
-        mainCtx.beginPath();
-        mainCtx.arc(Math.round(cx), Math.round(cy), r, 0, Math.PI * 2);
-        mainCtx.fill();
+        if (redFlame) {
+          const r = 28 + intensity * 12;
+          mainCtx.fillStyle = `rgba(255, 42, 42, ${warmAlpha + 0.06})`;
+          mainCtx.beginPath();
+          mainCtx.arc(Math.round(cx), Math.round(cy), r, 0, Math.PI * 2);
+          mainCtx.fill();
+
+          const outerR = Math.max(r, Math.round(fireRadiusPx * 0.48));
+          mainCtx.fillStyle = `rgba(210, 24, 34, ${(0.07 + intensity * 0.01).toFixed(3)})`;
+          mainCtx.beginPath();
+          mainCtx.arc(Math.round(cx), Math.round(cy), outerR, 0, Math.PI * 2);
+          mainCtx.fill();
+        } else {
+          mainCtx.fillStyle = blueFlame
+            ? `rgba(48, 178, 255, ${warmAlpha + 0.04})`
+            : `rgba(255, 130, 35, ${warmAlpha})`;
+          const r = 28 + intensity * 12;
+          mainCtx.beginPath();
+          mainCtx.arc(Math.round(cx), Math.round(cy), r, 0, Math.PI * 2);
+          mainCtx.fill();
+        }
       }
       for (const ef of extraFires) {
         if (ef.radius <= 0) continue;
         const alpha = 0.045 + (ef.intensity ?? 1) * 0.045;
-        mainCtx.fillStyle = blueFlame
-          ? `rgba(48, 178, 255, ${alpha})`
-          : `rgba(255, 130, 35, ${alpha})`;
-        mainCtx.beginPath();
-        mainCtx.arc(Math.round(ef.x), Math.round(ef.y), Math.round(ef.radius * 0.45), 0, Math.PI * 2);
-        mainCtx.fill();
+        if (redFlame) {
+          mainCtx.fillStyle = `rgba(235, 36, 36, ${(alpha + 0.04).toFixed(3)})`;
+          mainCtx.beginPath();
+          mainCtx.arc(Math.round(ef.x), Math.round(ef.y), Math.round(ef.radius * 0.45), 0, Math.PI * 2);
+          mainCtx.fill();
+
+          mainCtx.fillStyle = `rgba(195, 22, 32, ${(alpha * 0.55).toFixed(3)})`;
+          mainCtx.beginPath();
+          mainCtx.arc(Math.round(ef.x), Math.round(ef.y), Math.round(ef.radius * 0.68), 0, Math.PI * 2);
+          mainCtx.fill();
+        } else {
+          mainCtx.fillStyle = blueFlame
+            ? `rgba(48, 178, 255, ${alpha})`
+            : `rgba(255, 130, 35, ${alpha})`;
+          mainCtx.beginPath();
+          mainCtx.arc(Math.round(ef.x), Math.round(ef.y), Math.round(ef.radius * 0.45), 0, Math.PI * 2);
+          mainCtx.fill();
+        }
       }
       for (const zl of zombieLights) {
         mainCtx.fillStyle =

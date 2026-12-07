@@ -64,12 +64,12 @@ export const ZOMBIE_CATALOG: Record<EnemyKind, ZombieDefinition> = {
     hp: 1,
     speedDesignPx: 61,
     damage: 0,
-    damageNote: '0* — ladrão guloso que não ataca ninguém; rouba da Pilha e foge para a borda.',
+    damageNote: '0* — rouba lenha; se não houver lenha disponível, passa a atacar jogadores (1 dano).',
     drops: [{ kind: 'stolen_fuel', chance: 1.0, label: 'Carga de 3 a 5 lenhas' }],
     points: 20,
     category: 'standard',
     behaviorNote:
-      'Pequeno (1 HP), quase de quatro, dentes enormes e saco às costas: corre até à Pilha, rouba reserva, foge para a borda e larga 3 a 5 lenhas se morrer.',
+      'Pequeno (1 HP), quase de quatro, dentes enormes e saco às costas: corre até à Pilha ou lenhas no chão para roubar; se não houver lenha, ataca o jogador mais próximo.',
     enabledInSpawner: true,
     hasSpriteImplemented: true,
     availableInBuildMode: true,
@@ -147,7 +147,7 @@ export const ZOMBIE_CATALOG: Record<EnemyKind, ZombieDefinition> = {
     hp: 3,
     speedDesignPx: 44,
     damage: 0,
-    damageNote: '0* — suicida focado apenas na fogueira; não ataca jogadores.',
+    damageNote: '0* — focado em apagar a fonte de luz; se estiver apagada, passa a atacar jogadores (1 dano).',
     drops: [
       {
         kind: 'ember',
@@ -159,7 +159,7 @@ export const ZOMBIE_CATALOG: Record<EnemyKind, ZombieDefinition> = {
     points: 30,
     category: 'standard',
     behaviorNote:
-      'Silhueta escura e encharcada sob manta molhada com vapor; contorna pelas sombras e corre na borda da luz para fazer a fogueira descer 3 estágios e morrer.',
+      'Silhueta escura e encharcada sob manta molhada com vapor; contorna pelas sombras para apagar a fonte de luz, e passa a atacar jogadores se tudo estiver apagado.',
     enabledInSpawner: true,
     hasSpriteImplemented: true,
     availableInBuildMode: true,

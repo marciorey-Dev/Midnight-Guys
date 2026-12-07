@@ -518,6 +518,7 @@ export interface LightPulse {
   life: number;
   maxLife: number;
   blue?: boolean;
+  red?: boolean;
 }
 
 export type ParticleKind = 'spark' | 'smoke' | 'blood' | 'wood' | 'muzzle' | 'ember';

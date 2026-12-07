@@ -125,6 +125,7 @@ const SACRIFICE_FUEL = 30;
 const MAX_BRANCHES = 3;
 const MAX_CHARCOAL = 3;
 const MAX_MOTO_PARTS = 3;
+const MAX_EMBERS = 6;
 
 const TREE_CHOP_DURATION = 2.5;
 const CHOP_HIT_INTERVAL = 0.5;
@@ -4549,7 +4550,8 @@ export class GameEngine {
           brightestStatue = st;
         }
         if (Math.random() < dt * 7) {
-          const isBlue = this.blueFlameTimer > 0;
+          const isRedLine = this.isGraveyardEscalationActive() && this.graveyardStarsEarned >= 7;
+          const isBlue = !isRedLine && this.blueFlameTimer > 0;
           this.particles.push({
             x: st.x + (Math.random() - 0.5) * 32,
             y: st.y + (Math.random() - 0.5) * 14,
@@ -4557,13 +4559,17 @@ export class GameEngine {
             vx: (Math.random() - 0.5) * 20,
             vy: -16 - Math.random() * 18,
             vz: 26 + Math.random() * 24,
-            color: isBlue
+            color: isRedLine
               ? Math.random() < 0.5
-                ? '#38b6ff'
-                : '#c4f5ff'
-              : Math.random() < 0.5
-                ? '#ff9d2e'
-                : '#fff08a',
+                ? '#ff3333'
+                : '#ff9999'
+              : isBlue
+                ? Math.random() < 0.5
+                  ? '#38b6ff'
+                  : '#c4f5ff'
+                : Math.random() < 0.5
+                  ? '#ff9d2e'
+                  : '#fff08a',
             size: 2,
             life: 0.38,
             maxLife: 0.38,
@@ -4789,9 +4795,10 @@ export class GameEngine {
       const dy = z.y - oy;
       if (dx * dx + dy * dy <= r2) {
         if (actorPlayerId !== null) z.lastHitByPlayerId = actorPlayerId;
-        const isFullImpact = z.kind === 'normal' || z.kind === 'brute';
-        const impactScale = isFullImpact ? 1.0 : 0.35;
-        const isReducedDamage = z.kind === 'runner' || z.kind === 'tracker';
+        const isBrute = z.kind === 'brute';
+        const isFullImpact = z.kind === 'normal';
+        const impactScale = isBrute ? 0.22 : isFullImpact ? 1.0 : 0.35;
+        const isReducedDamage = z.kind === 'runner' || z.kind === 'tracker' || isBrute;
 
         if (multiplier === 2) {
           z.hp -= isReducedDamage ? 1 : 2;
@@ -7065,7 +7072,10 @@ export class GameEngine {
   }
 
   private activateStarBlueFlameReward(tx: number, ty: number, statueId?: number) {
-    this.blueFlameTimer = Math.max(this.blueFlameTimer, STAR_BLUE_FLAME_DURATION);
+    const isRedLine = this.isGraveyardEscalationActive() && this.graveyardStarsEarned >= 7;
+    if (!isRedLine) {
+      this.blueFlameTimer = Math.max(this.blueFlameTimer, STAR_BLUE_FLAME_DURATION);
+    }
     this.blueFlameNoDecayTimer = STAR_BLUE_FLAME_DURATION;
     this.fireFuel = MAX_FIRE_FUEL;
     this.extinguishedTimer = 0;
@@ -7089,28 +7099,44 @@ export class GameEngine {
       y: ty,
       radius: 22,
       maxRadius: 215,
-      life: 0.95,
-      maxLife: 0.95,
-      blue: true,
+      life: 1.4,
+      maxLife: 1.4,
+      blue: !isRedLine,
+      red: isRedLine,
     });
     for (let i = 0; i < 24; i++) {
       const ang = (i / 24) * Math.PI * 2 + Math.random() * 0.2;
-      const spd = 75 + Math.random() * 140;
+      const spd = 55 + Math.random() * 105;
       this.particles.push({
         x: tx,
         y: ty,
         z: 6,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
-        vz: 32 + Math.random() * 44,
-        color: i % 3 === 0 ? '#fff5b8' : i % 2 === 0 ? '#38b6ff' : '#c4f5ff',
+        vz: 28 + Math.random() * 38,
+        color: isRedLine
+          ? i % 3 === 0
+            ? '#ffd4d4'
+            : i % 2 === 0
+              ? '#ff3333'
+              : '#ff7b7b'
+          : i % 3 === 0
+            ? '#fff5b8'
+            : i % 2 === 0
+              ? '#38b6ff'
+              : '#c4f5ff',
         size: 3,
-        life: 0.55 + Math.random() * 0.25,
-        maxLife: 0.8,
+        life: 0.8 + Math.random() * 0.3,
+        maxLife: 1.1,
         kind: 'ember',
       });
     }
-    this.spawnFloatingText(tx, ty - 28, 'CHAMA AZUL 40s!', '#5ce1ff');
+    this.spawnFloatingText(
+      tx,
+      ty - 28,
+      isRedLine ? 'CHAMA VERMELHA 40s!' : 'CHAMA AZUL 40s!',
+      isRedLine ? '#ff5959' : '#5ce1ff'
+    );
     this.pushHud(true);
   }
 
@@ -7128,18 +7154,25 @@ export class GameEngine {
       const cx = ds.startX + (ds.targetX - ds.startX) * ease + arcX;
       const cy = ds.startY + (ds.targetY - ds.startY) * ease;
 
-      if (Math.random() < dt * 36) {
+      if (Math.random() < dt * 24) {
         this.particles.push({
           x: cx + (Math.random() - 0.5) * 8,
           y: cy + (Math.random() - 0.5) * 8,
           z: 6,
-          vx: (Math.random() - 0.5) * 28,
-          vy: -14 - Math.random() * 20,
-          vz: 18 + Math.random() * 24,
-          color: Math.random() < 0.5 ? '#ffdf5c' : '#5ce1ff',
+          vx: (Math.random() - 0.5) * 18,
+          vy: -10 - Math.random() * 14,
+          vz: 14 + Math.random() * 18,
+          color:
+            ds.starIndex === 6
+              ? Math.random() < 0.5
+                ? '#ff5959'
+                : '#ffaa44'
+              : Math.random() < 0.5
+                ? '#ffdf5c'
+                : '#5ce1ff',
           size: 2,
-          life: 0.35,
-          maxLife: 0.35,
+          life: 0.55,
+          maxLife: 0.55,
           kind: 'spark',
         });
       }
@@ -7154,7 +7187,7 @@ export class GameEngine {
   private triggerGraveyardStarMilestone(newStarCount: number) {
     this.graveyardStarsEarned = newStarCount;
     this.graveyardStarsVisible = true;
-    this.graveyardStarRattleTimer = 0.85;
+    this.graveyardStarRattleTimer = 1.15;
     const isFinal = newStarCount >= 7;
     soundEngine.playStarMilestone(isFinal);
 
@@ -7171,9 +7204,9 @@ export class GameEngine {
       startY: 28,
       targetX: target.x,
       targetY: target.y,
-      rattleTimer: 0.35,
+      rattleTimer: 0.65,
       progress: 0,
-      duration: 0.92,
+      duration: 2.2,
       statueId: target.statueId,
     });
 
@@ -7200,7 +7233,7 @@ export class GameEngine {
       this.spawnFloatingText(this.editorCampfire.x, this.editorCampfire.y - 54, 'ZUMBIS VERMELHOS!', '#ff5959');
     } else if (isFinal) {
       // 7/7 Stars: Red Line! All zombies turn bright glowing green with 5 HP and 4 damage
-      this.graveyardStarsAllCompleteHoldTimer = 2.0;
+      this.graveyardStarsAllCompleteHoldTimer = 3.2;
       for (const z of this.zombies) {
         z.isGreenGlowing = true;
         z.isRed = false;
@@ -7741,6 +7774,7 @@ export class GameEngine {
     const survivors: Zombie[] = [];
 
     for (const z of this.zombies) {
+      let attackPlayerFallback = false;
       if (z.hitFlash > 0) {
         z.hitFlash = Math.max(0, z.hitFlash - dt);
       }
@@ -7896,7 +7930,9 @@ export class GameEngine {
                 z.vx = (dx / d) * z.speed;
                 z.vy = (dy / d) * z.speed;
               }
-            } else if (this.isGraveyardEscalationActive() && (z.isRed || z.isGreenGlowing || (z.damage ?? 0) > 0)) {
+            } else {
+              // Sem lenha disponível na pilha ou no chão: muda para atacar o jogador como atividade principal
+              attackPlayerFallback = true;
               const target = this.findNearestLivingPlayer(z.x, z.y);
               if (target) {
                 const dx = target.x - z.x;
@@ -7908,9 +7944,6 @@ export class GameEngine {
                 z.vx = 0;
                 z.vy = 0;
               }
-            } else if (fleeToClosestBorder(1.0)) {
-              // Ladrão guloso que nunca ataca ninguém: foge para a borda se não houver lenha
-              continue;
             }
           }
         }
@@ -8150,8 +8183,9 @@ export class GameEngine {
         const dxFire = cx - z.x;
         const dyFire = cy - z.y;
         const distFire = Math.hypot(dxFire, dyFire) || 1;
+        const hasLitTarget = this.isCityScenario() ? targetCityStatue !== null : this.fireFuel > 0;
 
-        if (this.fireFuel > 0) {
+        if (hasLitTarget) {
           if (distFire <= 38) {
             if (targetCityStatue) {
               targetCityStatue.remainingSeconds = Math.max(
@@ -8223,16 +8257,20 @@ export class GameEngine {
             z.vy = (steerY / smag) * z.speed;
           }
         } else {
+          // Fonte de luz apagada: muda para atacar o jogador como atividade principal
           z.specialTimer = 0;
-          const orbitDir = z.variant % 2 === 0 ? 1 : -1;
-          const rx = dxFire / distFire;
-          const ry = dyFire / distFire;
-          const radialPush = distFire > 125 ? 0.5 : distFire < 95 ? -0.5 : 0;
-          const sx = rx * radialPush + -ry * orbitDir * 0.85;
-          const sy = ry * radialPush + rx * orbitDir * 0.85;
-          const smag = Math.hypot(sx, sy) || 1;
-          z.vx = (sx / smag) * z.speed * 0.7;
-          z.vy = (sy / smag) * z.speed * 0.7;
+          attackPlayerFallback = true;
+          const target = this.findNearestLivingPlayer(z.x, z.y);
+          if (target) {
+            const dx = target.x - z.x;
+            const dy = target.y - z.y;
+            const d = Math.hypot(dx, dy) || 1;
+            z.vx = (dx / d) * z.speed;
+            z.vy = (dy / d) * z.speed;
+          } else {
+            z.vx = 0;
+            z.vy = 0;
+          }
         }
       } else {
         const target = this.findNearestLivingPlayer(z.x, z.y);
@@ -8298,12 +8336,15 @@ export class GameEngine {
       // Zombie AI ignores scenic obstacles (trees, rocks, stumps, bushes) to path straight toward target
       this.resolveSolidCollisions(z, z.kind === 'brute' ? 14 : 10, false);
 
+      const effectiveDamage = attackPlayerFallback
+        ? Math.max(1, z.damage ?? 0)
+        : (z.damage ?? 0);
       if (
         z.repelTimer <= 0 &&
         (z.pinnedTimer ?? 0) <= 0 &&
         (z.interruptTimer ?? 0) <= 0 &&
         z.kind !== 'spitter' &&
-        (z.damage ?? 0) > 0
+        effectiveDamage > 0
       ) {
         const hitR = z.kind === 'brute' ? 26 : 21;
         for (const p of this.players) {
@@ -8311,7 +8352,7 @@ export class GameEngine {
           const pdx = p.x - z.x;
           const pdy = p.y - z.y;
           if (pdx * pdx + pdy * pdy < hitR * hitR) {
-            this.damagePlayer(p, z);
+            this.damagePlayer(p, z, effectiveDamage);
             break;
           }
         }
@@ -8921,8 +8962,8 @@ export class GameEngine {
     this.spawnFloatingText(sx, sy - 38, `P${p.id} VIROU ESTÁTUA!`, theme?.uiHex ?? '#cfe2f5');
   }
 
-  private damagePlayer(p: Player, attacker: Zombie) {
-    const dmg = attacker.damage ?? 1;
+  private damagePlayer(p: Player, attacker: Zombie, damageOverride?: number) {
+    const dmg = damageOverride ?? attacker.damage ?? 1;
     if (dmg <= 0) return;
     const dx = attacker.x - p.x;
     const dy = attacker.y - p.y;
@@ -8939,6 +8980,7 @@ export class GameEngine {
     if (kind === 'branch' || kind === 'drop' || kind === 'match') return p.carriedBranches < MAX_BRANCHES;
     if (kind === 'charcoal') return p.carriedCharcoal < MAX_CHARCOAL;
     if (kind === 'moto_part') return p.carriedMotoParts < MAX_MOTO_PARTS;
+    if (kind === 'ember') return p.pocketEmbers < MAX_EMBERS;
     if (kind === 'trunk') return p.carriedTrunks < 1 && p.carryingPlayerId === null;
     return true;
   }
@@ -8962,9 +9004,9 @@ export class GameEngine {
       soundEngine.playPickup(1);
       feedbackText = `+1 (${p.carriedMotoParts}/${MAX_MOTO_PARTS})`;
     } else if (kind === 'ember') {
-      p.pocketEmbers += 1;
+      p.pocketEmbers = Math.min(MAX_EMBERS, p.pocketEmbers + 1);
       soundEngine.playFireLevelUp();
-      feedbackText = `+1`;
+      feedbackText = `+1 (${p.pocketEmbers}/${MAX_EMBERS})`;
     } else {
       p.carriedBranches = Math.min(MAX_BRANCHES, p.carriedBranches + 1);
       soundEngine.playPickup(p.carriedBranches - 1);
@@ -9555,6 +9597,7 @@ export class GameEngine {
       soundEngine.playPickup(2);
     }
 
+    const isRedLine = this.isGraveyardEscalationActive() && this.graveyardStarsEarned >= 7;
     for (let i = 0; i < 10; i++) {
       this.particles.push({
         x: cx + (Math.random() - 0.5) * 16,
@@ -9563,7 +9606,17 @@ export class GameEngine {
         vx: (Math.random() - 0.5) * 84,
         vy: (Math.random() - 0.5) * 52,
         vz: 52 + Math.random() * 60,
-        color: this.blueFlameTimer > 0 ? (i % 2 === 0 ? '#c4f5ff' : '#38b6ff') : i % 2 === 0 ? '#fff08a' : '#ff8c29',
+        color: isRedLine
+          ? i % 2 === 0
+            ? '#ff9999'
+            : '#ff3333'
+          : this.blueFlameTimer > 0
+            ? i % 2 === 0
+              ? '#c4f5ff'
+              : '#38b6ff'
+            : i % 2 === 0
+              ? '#fff08a'
+              : '#ff8c29',
         size: 3,
         life: 0.45,
         maxLife: 0.45,
@@ -9852,7 +9905,16 @@ export class GameEngine {
     const cx = this.editorCampfire.x;
     const cy = this.editorCampfire.y;
     const isCoop = this.isCoopSession();
-    const isBlueFlame = this.blueFlameTimer > 0 && this.status !== 'EDITOR' && this.status !== 'TITLE';
+    const isRedFlame =
+      this.isGraveyardEscalationActive() &&
+      this.graveyardStarsEarned >= 7 &&
+      this.status !== 'EDITOR' &&
+      this.status !== 'TITLE';
+    const isBlueFlame =
+      !isRedFlame &&
+      this.blueFlameTimer > 0 &&
+      this.status !== 'EDITOR' &&
+      this.status !== 'TITLE';
 
     type DrawEntry = { y: number; draw: () => void };
     const drawList: DrawEntry[] = [];
@@ -9871,7 +9933,7 @@ export class GameEngine {
       for (const st of this.cityStatues) {
         drawList.push({
           y: st.y,
-          draw: () => drawCityStatue(ctx, st, this.time, isBlueFlame),
+          draw: () => drawCityStatue(ctx, st, this.time, isBlueFlame, isRedFlame),
         });
       }
     }
@@ -9887,7 +9949,8 @@ export class GameEngine {
                 this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.visualFireFuel,
                 this.time,
                 isBlueFlame,
-                this.fireBounceTimer
+                this.fireBounceTimer,
+                isRedFlame
               )
             : drawCampfire(
                 ctx,
@@ -9896,7 +9959,8 @@ export class GameEngine {
                 this.status === 'EDITOR' || this.status === 'TITLE' ? MAX_FIRE_FUEL : this.visualFireFuel,
                 this.time,
                 isBlueFlame,
-                this.fireBounceTimer
+                this.fireBounceTimer,
+                isRedFlame
               ),
       });
     }
@@ -10229,7 +10293,8 @@ export class GameEngine {
       this.dawnFactor,
       isBlueFlame,
       cityExtraFires,
-      zombieLights
+      zombieLights,
+      isRedFlame
     );
 
     if (this.descendingStars.length > 0 && this.status !== 'EDITOR' && this.status !== 'TITLE') {
@@ -10237,8 +10302,8 @@ export class GameEngine {
         let sx = ds.startX;
         let sy = ds.startY;
         if (ds.rattleTimer > 0) {
-          sx += Math.sin(this.time * 55 + ds.id) * 4;
-          sy += Math.cos(this.time * 48 + ds.id) * 2.5;
+          sx += Math.sin(this.time * 36 + ds.id) * 4;
+          sy += Math.cos(this.time * 32 + ds.id) * 2.5;
         } else {
           const t = ds.progress;
           const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
