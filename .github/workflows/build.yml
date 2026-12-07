@@ -211,27 +211,30 @@ jobs:
             tauri icon src-tauri/icons/128x128.png || true
           fi
           python3 - <<'PY'
-          import os, re
+          import os, re, xml.etree.ElementTree as ET
+
           manifest = "src-tauri/gen/android/app/src/main/AndroidManifest.xml"
+          ANDROID_NS = "http://schemas.android.com/apk/res/android"
           if os.path.exists(manifest):
               with open(manifest, "r", encoding="utf-8") as f:
-                  xml = f.read()
-              if "android:screenOrientation" not in xml:
-                  xml = re.sub(
-                      r'(<activity\b)',
-                      r'\1 android:screenOrientation="sensorLandscape"',
-                      xml,
-                      count=1,
-                  )
-              if "android:hardwareAccelerated" not in xml:
-                  xml = re.sub(
-                      r'(<application\b)',
-                      r'\1 android:hardwareAccelerated="true" android:usesCleartextTraffic="true"',
-                      xml,
-                      count=1,
-                  )
+                  raw = f.read()
+              for prefix, uri in re.findall(r'xmlns:([A-Za-z0-9_-]+)=["\']([^"\']+)["\']', raw):
+                  ET.register_namespace(prefix, uri)
+              ET.register_namespace("android", ANDROID_NS)
+              root = ET.fromstring(raw)
+              app = root.find("application")
+              if app is not None:
+                  app.set(f"{{{ANDROID_NS}}}hardwareAccelerated", "true")
+                  if f"{{{ANDROID_NS}}}usesCleartextTraffic" not in app.attrib:
+                      app.set(f"{{{ANDROID_NS}}}usesCleartextTraffic", "true")
+                  for activity in app.findall("activity"):
+                      if f"{{{ANDROID_NS}}}screenOrientation" not in activity.attrib:
+                          activity.set(f"{{{ANDROID_NS}}}screenOrientation", "sensorLandscape")
+              out = ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8")
+              ET.fromstring(out)
               with open(manifest, "w", encoding="utf-8") as f:
-                  f.write(xml)
+                  f.write(out + "\n")
+              print("Updated AndroidManifest.xml successfully")
           PY
 
       - name: Build Android APK (aarch64 + armv7)
