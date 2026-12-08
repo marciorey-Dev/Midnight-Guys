@@ -1,6 +1,5 @@
 mod lan;
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::Manager;
 
 #[tauri::command]
