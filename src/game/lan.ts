@@ -57,6 +57,59 @@ export function onlineCodeToPeerId(code: string): string {
   return `${ONLINE_PEER_PREFIX}${normalized.toLowerCase()}`;
 }
 
+const FAST_CHANNEL_ID = 7;
+const FAST_CHANNEL_MAX_MSG_BYTES = 14500;
+const FAST_DC_MAX_BUFFER_BYTES = 20480;
+const RELIABLE_DC_MAX_BUFFER_BYTES = 32768;
+
+function decodeChannelPayload(data: unknown): string | null {
+  if (typeof data === 'string') return data;
+  if (data instanceof ArrayBuffer) {
+    try {
+      return new TextDecoder().decode(data);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function getPeerConnection(conn: DataConnection): RTCPeerConnection | undefined {
+  return (conn as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
+}
+
+function getPeerJsQueueSize(conn: DataConnection): number {
+  return (conn as unknown as { bufferSize?: number }).bufferSize ?? 0;
+}
+
+function createFastDataChannel(
+  conn: DataConnection,
+  onMessage: (raw: string) => void
+): RTCDataChannel | null {
+  const pc = getPeerConnection(conn);
+  if (!pc || typeof pc.createDataChannel !== 'function') return null;
+  try {
+    const dc = pc.createDataChannel('mg-fast', {
+      negotiated: true,
+      id: FAST_CHANNEL_ID,
+      ordered: false,
+      maxRetransmits: 0,
+    });
+    dc.onmessage = (ev) => {
+      const str = decodeChannelPayload(ev.data);
+      if (str !== null) {
+        onMessage(str);
+      }
+    };
+    dc.onerror = () => {
+      // Non-fatal: control DataConnection remains active as fallback
+    };
+    return dc;
+  } catch {
+    return null;
+  }
+}
+
 interface TauriInternals {
   invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 }
@@ -256,6 +309,7 @@ export class LanHostSession {
   private ws: WebSocket | null = null;
   private peer: Peer | null = null;
   private peerConns = new Map<number, DataConnection>();
+  private peerFastConns = new Map<number, RTCDataChannel>();
   private nextOnlineConnId = 1;
   private signalingReconnectTimer: number | null = null;
   private connToSlot = new Map<number, number>();
@@ -484,6 +538,17 @@ export class LanHostSession {
     const connId = this.nextOnlineConnId++;
     let closedOnce = false;
 
+    const fastDc = createFastDataChannel(conn, (str) => {
+      if (this.closed) return;
+      if (!this.peerConns.has(connId)) {
+        this.peerConns.set(connId, conn);
+      }
+      this.handleClientMessage(connId, str);
+    });
+    if (fastDc) {
+      this.peerFastConns.set(connId, fastDc);
+    }
+
     const registerOpen = () => {
       if (this.closed || closedOnce) return;
       this.peerConns.set(connId, conn);
@@ -508,6 +573,15 @@ export class LanHostSession {
       if (closedOnce) return;
       closedOnce = true;
       this.peerConns.delete(connId);
+      const fast = this.peerFastConns.get(connId);
+      if (fast) {
+        this.peerFastConns.delete(connId);
+        try {
+          fast.close();
+        } catch {
+          // ignore
+        }
+      }
       if (!this.closed) {
         this.handleClientDisconnect(connId);
       }
@@ -531,15 +605,35 @@ export class LanHostSession {
     };
   }
 
-  private sendRelay(toConnId: number | null, payload: unknown, skipIfCongested = false) {
+  private sendRelay(
+    toConnId: number | null,
+    payload: unknown,
+    skipIfCongested = false,
+    preferFastUnreliable = false
+  ) {
     if (this.transport === 'online') {
       const encoded = JSON.stringify(payload);
-      const sendToConn = (conn: DataConnection) => {
+      const canUseFast = preferFastUnreliable && encoded.length <= FAST_CHANNEL_MAX_MSG_BYTES;
+      const sendToTarget = (cid: number, conn: DataConnection) => {
+        if (canUseFast) {
+          const fastDc = this.peerFastConns.get(cid);
+          if (fastDc && fastDc.readyState === 'open') {
+            if (skipIfCongested && fastDc.bufferedAmount > FAST_DC_MAX_BUFFER_BYTES) {
+              return;
+            }
+            try {
+              fastDc.send(encoded);
+              return;
+            } catch {
+              // Fall back to reliable DataConnection below
+            }
+          }
+        }
         if (!conn.open) return;
         if (
           skipIfCongested &&
-          conn.dataChannel &&
-          conn.dataChannel.bufferedAmount > 262144
+          ((conn.dataChannel && conn.dataChannel.bufferedAmount > RELIABLE_DC_MAX_BUFFER_BYTES) ||
+            getPeerJsQueueSize(conn) > 0)
         ) {
           return;
         }
@@ -552,10 +646,10 @@ export class LanHostSession {
 
       if (toConnId !== null) {
         const conn = this.peerConns.get(toConnId);
-        if (conn) sendToConn(conn);
+        if (conn) sendToTarget(toConnId, conn);
       } else {
-        for (const conn of this.peerConns.values()) {
-          sendToConn(conn);
+        for (const [cid, conn] of this.peerConns.entries()) {
+          sendToTarget(cid, conn);
         }
       }
       return;
@@ -607,7 +701,7 @@ export class LanHostSession {
 
     const type = String(msg.type || '');
     if (type === 'ping') {
-      this.sendRelay(connId, { type: 'pong', ts: msg.ts });
+      this.sendRelay(connId, { type: 'pong', ts: msg.ts }, false, true);
       return;
     }
 
@@ -834,12 +928,16 @@ export class LanHostSession {
   }
 
   public broadcastWorldSnapshot(snapshot: LanWorldSnapshot, targetConnId: number | null = null) {
-    const hasCriticalEvents =
+    const isCriticalState =
       targetConnId !== null ||
       Boolean(snapshot.obstacles) ||
-      Boolean(snapshot.sounds && snapshot.sounds.length > 0) ||
       snapshot.status !== 'PLAYING';
-    this.sendRelay(targetConnId, { type: 'snapshot', snapshot }, !hasCriticalEvents);
+    this.sendRelay(
+      targetConnId,
+      { type: 'snapshot', snapshot },
+      !isCriticalState,
+      !isCriticalState
+    );
   }
 
   public returnToLobbyBroadcast() {
@@ -866,6 +964,14 @@ export class LanHostSession {
     }
     this.sendRelay(null, { type: 'room_closed', reason: 'O anfitrião encerrou a sala.' });
     if (this.transport === 'online') {
+      for (const fast of this.peerFastConns.values()) {
+        try {
+          fast.close();
+        } catch {
+          // ignore
+        }
+      }
+      this.peerFastConns.clear();
       for (const conn of this.peerConns.values()) {
         try {
           conn.close();
@@ -918,6 +1024,7 @@ export class LanClientSession {
   private ws: WebSocket | null = null;
   private peer: Peer | null = null;
   private dc: DataConnection | null = null;
+  private fastDc: RTCDataChannel | null = null;
   private target: LanClientTarget;
   private callbacks: LanClientCallbacks;
   private pingInterval: number | null = null;
@@ -928,10 +1035,51 @@ export class LanClientSession {
     this.callbacks = callbacks;
   }
 
-  private sendRaw(payload: unknown) {
+  public getTransport(): MultiplayerTransport {
+    return this.target.transport;
+  }
+
+  public isInputCongested(): boolean {
+    if (this.target.transport !== 'online') return false;
+    if (this.fastDc && this.fastDc.readyState === 'open') {
+      return this.fastDc.bufferedAmount > FAST_DC_MAX_BUFFER_BYTES;
+    }
+    if (this.dc && this.dc.open) {
+      return (
+        Boolean(this.dc.dataChannel && this.dc.dataChannel.bufferedAmount > RELIABLE_DC_MAX_BUFFER_BYTES) ||
+        getPeerJsQueueSize(this.dc) > 0
+      );
+    }
+    return false;
+  }
+
+  private sendRaw(payload: unknown, preferFastUnreliable = false, skipIfCongested = false) {
     const encoded = JSON.stringify(payload);
     if (this.target.transport === 'online') {
+      if (
+        preferFastUnreliable &&
+        this.fastDc &&
+        this.fastDc.readyState === 'open' &&
+        encoded.length <= FAST_CHANNEL_MAX_MSG_BYTES
+      ) {
+        if (skipIfCongested && this.fastDc.bufferedAmount > FAST_DC_MAX_BUFFER_BYTES) {
+          return;
+        }
+        try {
+          this.fastDc.send(encoded);
+          return;
+        } catch {
+          // Fall back to reliable channel
+        }
+      }
       if (this.dc && this.dc.open) {
+        if (
+          skipIfCongested &&
+          ((this.dc.dataChannel && this.dc.dataChannel.bufferedAmount > RELIABLE_DC_MAX_BUFFER_BYTES) ||
+            getPeerJsQueueSize(this.dc) > 0)
+        ) {
+          return;
+        }
         try {
           this.dc.send(encoded);
         } catch {
@@ -1023,6 +1171,14 @@ export class LanClientSession {
         // ignore
       }
       this.ws = null;
+    }
+    if (this.fastDc) {
+      try {
+        this.fastDc.close();
+      } catch {
+        // ignore
+      }
+      this.fastDc = null;
     }
     if (this.dc) {
       try {
@@ -1205,28 +1361,7 @@ export class LanClientSession {
         });
         this.dc = conn;
 
-        conn.on('open', () => {
-          if (this.manualClose) return;
-          this.sendRaw({
-            type: 'join',
-            name: params.name,
-            sessionToken: params.sessionToken || '',
-            preferredColor: params.preferredColor,
-            weapon1: params.weapon1,
-            weapon2: params.weapon2,
-          });
-          if (this.pingInterval !== null) {
-            window.clearInterval(this.pingInterval);
-          }
-          this.pingInterval = window.setInterval(() => {
-            if (this.dc && this.dc.open) {
-              this.sendRaw({ type: 'ping', ts: Date.now() });
-            }
-          }, 2000);
-        });
-
-        conn.on('data', (raw) => {
-          const str = typeof raw === 'string' ? raw : JSON.stringify(raw);
+        const handleIncoming = (str: string) => {
           this.handleServerMessage(
             str,
             () => {
@@ -1247,6 +1382,33 @@ export class LanClientSession {
               }
             }
           );
+        };
+
+        this.fastDc = createFastDataChannel(conn, handleIncoming);
+
+        conn.on('open', () => {
+          if (this.manualClose) return;
+          this.sendRaw({
+            type: 'join',
+            name: params.name,
+            sessionToken: params.sessionToken || '',
+            preferredColor: params.preferredColor,
+            weapon1: params.weapon1,
+            weapon2: params.weapon2,
+          });
+          if (this.pingInterval !== null) {
+            window.clearInterval(this.pingInterval);
+          }
+          this.pingInterval = window.setInterval(() => {
+            if (this.dc && this.dc.open) {
+              this.sendRaw({ type: 'ping', ts: Date.now() }, true, true);
+            }
+          }, 2000);
+        });
+
+        conn.on('data', (raw) => {
+          const str = typeof raw === 'string' ? raw : JSON.stringify(raw);
+          handleIncoming(str);
         });
 
         conn.on('close', () => {
@@ -1307,8 +1469,14 @@ export class LanClientSession {
     this.sendRaw({ type: 'update_slot', ...patch });
   }
 
-  public sendInput(frame: LanClientInputFrame) {
-    this.sendRaw({ type: 'input', frame });
+  public sendInput(frame: LanClientInputFrame, isHeartbeatOnly = false) {
+    const hasDiscreteSlotChange =
+      typeof frame.selectSlot === 'number' && frame.selectSlot >= 0 && frame.selectSlot <= 3;
+    if (hasDiscreteSlotChange) {
+      this.sendRaw({ type: 'input', frame }, false, false);
+      return;
+    }
+    this.sendRaw({ type: 'input', frame }, true, isHeartbeatOnly);
   }
 
   public disconnect(voluntary = true) {

@@ -563,7 +563,7 @@ export class GameEngine {
   // LAN Multiplayer synchronization state
   private lanRole: LanRole = 'none';
   private lanLocalPlayerId = 1;
-  private lanRemoteInputs = new Map<number, LanClientInputFrame>();
+  private lanRemoteInputs = new Map<number, { frame: LanClientInputFrame; receivedAtMs: number }>();
   private lanLastEmberCount = new Map<number, number>();
   private lanLastDropCount = new Map<number, number>();
   private lanDisconnectedPlayers = new Set<number>();
@@ -3888,24 +3888,41 @@ export class GameEngine {
 
   public applyLanClientInput(playerId: number, frame: LanClientInputFrame) {
     if (this.lanRole !== 'host') return;
-    this.lanRemoteInputs.set(playerId, frame);
+    const nowMs = performance.now();
+    const prev = this.lanRemoteInputs.get(playerId);
+    const isOutOfOrder = Boolean(
+      prev &&
+        typeof frame.seq === 'number' &&
+        typeof prev.frame.seq === 'number' &&
+        frame.seq <= prev.frame.seq &&
+        frame.seq > 2 &&
+        prev.frame.seq - frame.seq < 25 &&
+        nowMs - prev.receivedAtMs < 1500
+    );
+    if (!isOutOfOrder) {
+      this.lanRemoteInputs.set(playerId, { frame, receivedAtMs: nowMs });
+    }
     if (this.status !== 'PLAYING') return;
     const p = this.players.find((pl) => pl.id === playerId);
     if (!p) return;
 
     if (typeof frame.useEmberCount === 'number') {
       const prevEmber = this.lanLastEmberCount.get(playerId) ?? 0;
-      this.lanLastEmberCount.set(playerId, frame.useEmberCount);
-      if (frame.useEmberCount > prevEmber && p.alive && p.pocketEmbers > 0 && p.stunTimer <= 0) {
-        this.activatePocketEmber(p);
+      if (frame.useEmberCount > prevEmber) {
+        this.lanLastEmberCount.set(playerId, frame.useEmberCount);
+        if (p.alive && p.pocketEmbers > 0 && p.stunTimer <= 0) {
+          this.activatePocketEmber(p);
+        }
       }
     }
 
     if (typeof frame.dropCount === 'number') {
       const prevDrop = this.lanLastDropCount.get(playerId) ?? 0;
-      this.lanLastDropCount.set(playerId, frame.dropCount);
-      if (frame.dropCount > prevDrop && p.alive && p.stunTimer <= 0) {
-        this.dropOrPassItem(p);
+      if (frame.dropCount > prevDrop) {
+        this.lanLastDropCount.set(playerId, frame.dropCount);
+        if (p.alive && p.stunTimer <= 0) {
+          this.dropOrPassItem(p);
+        }
       }
     }
 
@@ -3991,9 +4008,9 @@ export class GameEngine {
         : this.activeMatchMode === 'custom'
           ? this.activeSandboxRules.lightSourceKind
           : 'campfire';
-    const hasFleeingSnowman = this.obstacles.some(
-      (o) => o.kind === 'snowman' && (o.fleeTimer ?? 0) > 0
-    );
+    const hasFleeingSnowman =
+      this.lanSnapshotSeq % 4 === 0 &&
+      this.obstacles.some((o) => o.kind === 'snowman' && (o.fleeTimer ?? 0) > 0);
     const shouldIncludeObstacles =
       forceObstacles ||
       this.lanClientLastObstacleRev !== this.lanObstacleRev ||
@@ -4056,6 +4073,7 @@ export class GameEngine {
     }
 
     const r1 = (n: number) => Math.round(n * 10) / 10;
+    const r2 = (n: number) => Math.round(n * 100) / 100;
     const woodpilePayload = this.matchWoodpiles.map((w) => ({
       x: Math.round(w.x),
       y: Math.round(w.y),
@@ -4063,7 +4081,7 @@ export class GameEngine {
     }));
     const woodpileSig = woodpilePayload.map((w) => `${w.x},${w.y},${w.fuel}`).join(';');
     const includeWoodpiles =
-      forceObstacles || woodpileSig !== this.lanHostLastWoodpileSig || this.lanSnapshotSeq % 12 === 0;
+      forceObstacles || woodpileSig !== this.lanHostLastWoodpileSig || this.lanSnapshotSeq % 40 === 0;
     if (includeWoodpiles) this.lanHostLastWoodpileSig = woodpileSig;
 
     const statueSig = this.cityStatues
@@ -4073,7 +4091,7 @@ export class GameEngine {
       )
       .join(';');
     const includeStatues =
-      forceObstacles || statueSig !== this.lanHostLastStatueSig || this.lanSnapshotSeq % 12 === 0;
+      forceObstacles || statueSig !== this.lanHostLastStatueSig || this.lanSnapshotSeq % 40 === 0;
     if (includeStatues) this.lanHostLastStatueSig = statueSig;
 
     return {
@@ -4121,8 +4139,35 @@ export class GameEngine {
         y: r1(p.y),
         vx: Math.round(p.vx),
         vy: Math.round(p.vy),
-        aimAngle: Math.round(p.aimAngle * 100) / 100,
-        walkPhase: Math.round(p.walkPhase * 100) / 100,
+        knockVx: Math.round(p.knockVx),
+        knockVy: Math.round(p.knockVy),
+        hp: r1(p.hp),
+        stunTimer: r2(p.stunTimer),
+        reviveProgress: r2(p.reviveProgress),
+        sacrificeProgress: r2(p.sacrificeProgress),
+        aimAngle: r2(p.aimAngle),
+        lastMoveAngle: r2(p.lastMoveAngle),
+        reloadTimer: r2(p.reloadTimer),
+        reloadDuration: r2(p.reloadDuration),
+        invulnTimer: r2(p.invulnTimer),
+        walkPhase: r2(p.walkPhase),
+        recoilOffset: r1(p.recoilOffset),
+        torchAttackCooldown: r2(p.torchAttackCooldown),
+        torchSwingTimer: r2(p.torchSwingTimer),
+        rekindleProgress: r2(p.rekindleProgress),
+        axeSwingTimer: r2(p.axeSwingTimer),
+        meleeHitCooldown: r2(p.meleeHitCooldown),
+        chopTickTimer: r2(p.chopTickTimer),
+        woodpileCooldown: r2(p.woodpileCooldown),
+        idleNearFireSeconds: r1(p.idleNearFireSeconds),
+        weaponChargeTimer: r2(p.weaponChargeTimer),
+        spearThrustTimer: r2(p.spearThrustTimer),
+        panSwingTimer: r2(p.panSwingTimer),
+        chainsawHeatTimer: r2(p.chainsawHeatTimer),
+        chainsawOverheatTimer: r2(p.chainsawOverheatTimer),
+        shootHoldTimer: r2(p.shootHoldTimer),
+        campfireLitSeconds: p.campfireLitSeconds !== undefined ? r1(p.campfireLitSeconds) : undefined,
+        respawnTimer: p.respawnTimer !== undefined ? r2(p.respawnTimer) : undefined,
         slots: [...p.slots] as [WeaponId, WeaponId, WeaponId, WeaponId],
       })),
       zombies: compactZombies,
@@ -4177,7 +4222,14 @@ export class GameEngine {
 
   public applyLanWorldSnapshot(snap: LanWorldSnapshot) {
     if (this.lanRole !== 'client') return;
-    if (snap.seq <= this.lanSnapshotSeq && !snap.obstacles) return;
+    if (snap.seq <= this.lanSnapshotSeq) {
+      if (snap.obstacles && snap.obstacleRev > this.lanClientLastObstacleRev) {
+        this.obstacles = snap.obstacles.map((o) => ({ ...o }));
+        this.lanClientLastObstacleRev = snap.obstacleRev;
+        this.rebuildActiveGroundCanvas();
+      }
+      return;
+    }
     this.lanSnapshotSeq = snap.seq;
 
     const prevStatus = this.status;
@@ -4305,7 +4357,8 @@ export class GameEngine {
         Object.assign(cur, sp, {
           slots: [...sp.slots] as [WeaponId, WeaponId, WeaponId, WeaponId],
         });
-        if (dist < 88) {
+        const preserveThreshold = isLocal ? 145 : 84;
+        if (dist < preserveThreshold) {
           cur.x = prevX;
           cur.y = prevY;
           cur.walkPhase = prevWalk;
@@ -4439,7 +4492,10 @@ export class GameEngine {
       iy += gpState.moveY;
     }
     const mag = Math.hypot(ix, iy);
-    if (mag > 1) {
+    if (mag < 0.08) {
+      ix = 0;
+      iy = 0;
+    } else if (mag > 1) {
       ix /= mag;
       iy /= mag;
     }
@@ -4497,9 +4553,9 @@ export class GameEngine {
 
     return {
       seq: this.lanLocalInputSeq,
-      moveX: Math.round(ix * 1000) / 1000,
-      moveY: Math.round(iy * 1000) / 1000,
-      aimAngle: Math.round(aimAngle * 1000) / 1000,
+      moveX: Math.round(ix * 50) / 50,
+      moveY: Math.round(iy * 50) / 50,
+      aimAngle: Math.round(aimAngle * 50) / 50,
       hasExplicitAim,
       shooting,
       actionDown,
@@ -5537,8 +5593,11 @@ export class GameEngine {
         this.pollGamepads();
       }
       const remoteAlpha = 1 - Math.exp(-18 * clampedDt);
-      const localReconcileAlpha = 1 - Math.exp(-9 * clampedDt);
       const localFrame = this.status === 'PLAYING' ? this.sampleLocalLanClientInput(false) : null;
+      const isLocalMoving = Boolean(
+        localFrame && Math.hypot(localFrame.moveX, localFrame.moveY) > 0.08
+      );
+      const localReconcileAlpha = 1 - Math.exp(-(isLocalMoving ? 2.5 : 8.5) * clampedDt);
 
       for (const p of this.players) {
         const tgt = this.lanClientTargetPlayers.get(p.id);
@@ -5559,13 +5618,18 @@ export class GameEngine {
             p.aimAngle = Math.atan2(localFrame.moveY, localFrame.moveX);
           }
           if (tgt) {
-            const errX = tgt.x - p.x;
-            const errY = tgt.y - p.y;
+            const predOffset = isLocalMoving
+              ? Math.min(0.08, Math.max(0, this.time - tgt.recvTime))
+              : 0;
+            const authX = tgt.x + tgt.vx * predOffset;
+            const authY = tgt.y + tgt.vy * predOffset;
+            const errX = authX - p.x;
+            const errY = authY - p.y;
             const err = Math.hypot(errX, errY);
-            if (err > 88) {
-              p.x = tgt.x;
-              p.y = tgt.y;
-            } else if (err > 5) {
+            if (err > 145) {
+              p.x = authX;
+              p.y = authY;
+            } else if (err > 8) {
               p.x += errX * localReconcileAlpha;
               p.y += errY * localReconcileAlpha;
             }
@@ -6779,13 +6843,17 @@ export class GameEngine {
       }
 
       const isRemoteLanGuest = this.lanRole === 'host' && i > 0;
-      const remoteFrame = isRemoteLanGuest ? this.lanRemoteInputs.get(p.id) : undefined;
+      const remoteEntry = isRemoteLanGuest ? this.lanRemoteInputs.get(p.id) : undefined;
+      const remoteInputStale = Boolean(
+        isRemoteLanGuest && remoteEntry && performance.now() - remoteEntry.receivedAtMs > 450
+      );
+      const remoteFrame = isRemoteLanGuest ? remoteEntry?.frame : undefined;
       const allowKeyboard = !isRemoteLanGuest;
       const gpState = !isRemoteLanGuest ? this.activeGamepadStates[i] : null;
       const gpBind = this.settings.gamepadBindings[i] ?? this.settings.gamepadBindings[0];
 
-      let ix = isRemoteLanGuest ? (remoteFrame?.moveX ?? 0) : i === 0 ? this.virtualMoveX : 0;
-      let iy = isRemoteLanGuest ? (remoteFrame?.moveY ?? 0) : i === 0 ? this.virtualMoveY : 0;
+      let ix = isRemoteLanGuest ? (remoteInputStale ? 0 : (remoteFrame?.moveX ?? 0)) : i === 0 ? this.virtualMoveX : 0;
+      let iy = isRemoteLanGuest ? (remoteInputStale ? 0 : (remoteFrame?.moveY ?? 0)) : i === 0 ? this.virtualMoveY : 0;
 
       if (allowKeyboard) {
         const useArrowsSolo = !isCoop && i === 0 && this.settings.soloMovementProfile === 'arrows';
@@ -6951,7 +7019,7 @@ export class GameEngine {
 
       const gpActionDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.action]);
       const wantAction = isRemoteLanGuest
-        ? Boolean(remoteFrame?.actionDown)
+        ? Boolean(!remoteInputStale && remoteFrame?.actionDown)
         : gpActionDown ||
           (allowKeyboard && useMouseAim && !this.isTouchMode
             ? this.rightMouseDown || this.keys.has(keysCfg.action)
@@ -7101,7 +7169,7 @@ export class GameEngine {
 
       const gpShootDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.shoot]);
       const wantShoot = isRemoteLanGuest
-        ? Boolean(remoteFrame?.shooting)
+        ? Boolean(!remoteInputStale && remoteFrame?.shooting)
         : gpShootDown ||
           (allowKeyboard && this.keys.has(keysCfg.shoot)) ||
           (i === 0 && allowKeyboard && this.mouseDown && (!isCoop || !otherPlayersNeedKeyboard || this.isTouchMode || this.lanRole === 'host'));

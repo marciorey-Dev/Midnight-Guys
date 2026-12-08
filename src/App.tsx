@@ -1998,39 +1998,54 @@ export default function App() {
     };
   }, []);
 
-  // Host LAN snapshot broadcast (~24 Hz) & Client LAN change-driven input streaming
+  // Host snapshot broadcast & Client change-driven input streaming
   useEffect(() => {
     const isHostInMatch = Boolean(lanHostRef.current && lanRoom?.inMatch && hud.lanRole === 'host');
     const isClientInMatch = Boolean(lanClientRef.current && hud.lanRole === 'client');
     if (!isHostInMatch && !isClientInMatch) return;
 
+    const isOnlineTransport = isHostInMatch
+      ? (lanRoom?.transport ?? 'lan') === 'online'
+      : lanClientRef.current?.getTransport() === 'online';
+    const intervalMs = isHostInMatch
+      ? isOnlineTransport
+        ? 55
+        : 42
+      : isOnlineTransport
+        ? 32
+        : 22;
+    const heartbeatMs = isOnlineTransport ? 110 : 48;
+
     let lastSig = '';
     let lastSendAt = 0;
 
-    const timer = window.setInterval(
-      () => {
-        const engine = engineRef.current;
-        if (!engine) return;
-        if (isHostInMatch && lanHostRef.current) {
-          const snap = engine.exportLanSnapshot(false);
-          lanHostRef.current.broadcastWorldSnapshot(snap);
-        } else if (isClientInMatch && lanClientRef.current && engine.getStatus() === 'PLAYING') {
-          const preview = engine.sampleLocalLanClientInput(false);
-          const sig = `${preview.moveX},${preview.moveY},${preview.aimAngle},${preview.shooting ? 1 : 0},${preview.actionDown ? 1 : 0},${preview.useEmberCount ?? 0},${preview.dropCount ?? 0},${preview.selectSlot ?? ''}`;
-          const now = performance.now();
-          if (sig !== lastSig || now - lastSendAt >= 48) {
-            const frame = engine.sampleLocalLanClientInput(true);
-            lanClientRef.current.sendInput(frame);
-            lastSig = sig;
-            lastSendAt = now;
-          }
+    const timer = window.setInterval(() => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      if (isHostInMatch && lanHostRef.current) {
+        const snap = engine.exportLanSnapshot(false);
+        lanHostRef.current.broadcastWorldSnapshot(snap);
+      } else if (isClientInMatch && lanClientRef.current && engine.getStatus() === 'PLAYING') {
+        const preview = engine.sampleLocalLanClientInput(false);
+        const aimQ = preview.shooting
+          ? Math.round(preview.aimAngle * 25) / 25
+          : Math.round(preview.aimAngle * 10) / 10;
+        const sig = `${preview.moveX},${preview.moveY},${aimQ},${preview.shooting ? 1 : 0},${preview.actionDown ? 1 : 0},${preview.useEmberCount ?? 0},${preview.dropCount ?? 0},${preview.selectSlot ?? ''}`;
+        const now = performance.now();
+        const changed = sig !== lastSig;
+        const heartbeatDue =
+          now - lastSendAt >= heartbeatMs && !lanClientRef.current.isInputCongested();
+        if (changed || heartbeatDue) {
+          const frame = engine.sampleLocalLanClientInput(true);
+          lanClientRef.current.sendInput(frame, !changed);
+          lastSig = sig;
+          lastSendAt = now;
         }
-      },
-      isHostInMatch ? 42 : 22
-    );
+      }
+    }, intervalMs);
 
     return () => window.clearInterval(timer);
-  }, [hud.lanRole, lanRoom?.inMatch]);
+  }, [hud.lanRole, lanRoom?.inMatch, lanRoom?.transport]);
 
   useEffect(() => {
     return () => {
