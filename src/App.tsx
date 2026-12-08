@@ -22,7 +22,6 @@ import {
   PixelPauseIcon,
   PixelPlayIcon,
   PixelRedoIcon,
-  PixelRotateAxisIcon,
   PixelSaveIcon,
   PixelSkullIcon,
   PixelStarIcon,
@@ -72,10 +71,12 @@ import {
   CEMETERY_MAX_STARS,
   CEMETERY_UNLOCK_STARS_REQUIRED,
   deleteArenaPreset,
+  isAreaUnlocked,
   isCampaignStageUnlocked,
   loadArenaPresets,
   loadStageProgress,
   saveArenaPreset,
+  unlockAllCampaignStages,
 } from './game/storage';
 import {
   AimMode,
@@ -86,17 +87,14 @@ import {
   EditorTool,
   EnemyKind,
   GamepadBindings,
-  GamepadProfile,
   GameSettings,
   HudPlayerState,
   HudSnapshot,
-  LightSourceKind,
   MatchSetupConfig,
   MobileControlId,
   MobileControlsConfig,
   Obstacle,
   PlayerColorId,
-  PlayerInputMode,
   PlayerKeybinds,
   WeaponId,
 } from './game/types';
@@ -314,6 +312,7 @@ const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string 
   { tool: 'barrel', shortLabel: 'Barril', label: 'Barril (2 HP -> arma aleatória)' },
   { tool: 'branch', shortLabel: 'Galho', label: 'Galho (+8 lenha)' },
   { tool: 'trunk', shortLabel: 'Tronco', label: 'Tronco (+30 lenha)' },
+  { tool: 'fallen_trunk', shortLabel: 'Tronco L.', label: 'Tronco Caído (Estágio 3)' },
   { tool: 'ember', shortLabel: 'Brasa', label: 'Brasa Rara (+15)' },
   { tool: 'match', shortLabel: 'Fósforo', label: 'Fósforo (+8 fogo)' },
   { tool: 'charcoal', shortLabel: 'Carvão', label: 'Carvão (+30 fogo)' },
@@ -448,6 +447,8 @@ function StageNodeButton({
   areaType,
   unlocked,
   defaultFocus,
+  shaking,
+  shakeTick,
   starProgress,
   onClick,
 }: {
@@ -455,6 +456,8 @@ function StageNodeButton({
   areaType: 'graveyard' | 'campfire' | 'city';
   unlocked: boolean;
   defaultFocus?: boolean;
+  shaking?: boolean;
+  shakeTick?: number;
   starProgress?: {
     earned: number;
     total: number;
@@ -471,6 +474,7 @@ function StageNodeButton({
     <button
       type="button"
       data-default-focus={defaultFocus ? 'true' : undefined}
+      data-no-ui-click={!unlocked ? 'true' : undefined}
       onClick={onClick}
       aria-label={
         unlocked
@@ -483,6 +487,10 @@ function StageNodeButton({
         unlocked ? 'hover:scale-110 focus:scale-110 active:scale-95' : 'hover:scale-105 opacity-85'
       }`}
     >
+      <div
+        key={shakeTick ? `shake-${shakeTick}` : 'idle'}
+        className={`flex flex-col items-center ${shaking ? 'animate-locked-shake' : ''}`}
+      >
       <div className="relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center">
         {areaType === 'graveyard' ? (
           <svg
@@ -623,25 +631,162 @@ function StageNodeButton({
           })}
         </div>
       )}
+      </div>
     </button>
   );
 }
 
+function PixelBookDlcIcon() {
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      className="w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)]"
+      shapeRendering="crispEdges"
+    >
+      {/* Book cover & shadow */}
+      <rect x="12" y="10" width="40" height="44" fill="#2c1d18" stroke="#0d0806" strokeWidth="2.5" />
+      {/* Spine */}
+      <rect x="12" y="10" width="9" height="44" fill="#4f2f21" />
+      <rect x="14" y="15" width="5" height="3" fill="#c79546" />
+      <rect x="14" y="29" width="5" height="3" fill="#c79546" />
+      <rect x="14" y="44" width="5" height="3" fill="#c79546" />
+      {/* Cover front */}
+      <rect x="21" y="12" width="29" height="40" fill="#6b3d28" />
+      <rect x="25" y="17" width="20" height="24" fill="#522c1c" stroke="#c79546" strokeWidth="1.5" />
+      {/* Pages bottom edge */}
+      <rect x="21" y="48" width="28" height="4" fill="#dfd2b5" />
+      <rect x="21" y="50" width="28" height="1.5" fill="#a8997a" />
+      {/* Bookmark ribbon */}
+      <rect x="33" y="51" width="5" height="7" fill="#b8382c" />
+      {/* Emblem */}
+      <rect x="32" y="24" width="6" height="8" fill="#e8b85b" />
+      <rect x="30" y="26" width="10" height="4" fill="#e8b85b" />
+    </svg>
+  );
+}
+
+function PixelSkullDlcIcon() {
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      className="w-full h-full drop-shadow-[0_5px_0_rgba(0,0,0,0.85)]"
+      shapeRendering="crispEdges"
+    >
+      {/* Skull cranium */}
+      <path
+        d="M16 14 H48 L52 22 V36 L44 43 V52 H20 V43 L12 36 V22 Z"
+        fill="#a3a8b3"
+        stroke="#12141a"
+        strokeWidth="2.5"
+      />
+      <rect x="18" y="16" width="28" height="12" fill="#d0d5df" />
+      {/* Cheek shading */}
+      <rect x="15" y="28" width="5" height="9" fill="#777e8c" />
+      <rect x="44" y="28" width="5" height="9" fill="#777e8c" />
+      {/* Eye sockets */}
+      <rect x="19" y="24" width="9" height="9" fill="#141821" />
+      <rect x="36" y="24" width="9" height="9" fill="#141821" />
+      <rect x="22" y="27" width="3" height="3" fill="#ff5959" opacity="0.7" />
+      <rect x="39" y="27" width="3" height="3" fill="#ff5959" opacity="0.7" />
+      {/* Nasal cavity */}
+      <rect x="29" y="34" width="6" height="6" fill="#141821" />
+      {/* Jaw & teeth */}
+      <rect x="23" y="43" width="18" height="7" fill="#7d8491" />
+      <rect x="25" y="44" width="3" height="5" fill="#d7dce6" />
+      <rect x="30.5" y="44" width="3" height="5" fill="#d7dce6" />
+      <rect x="36" y="44" width="3" height="5" fill="#d7dce6" />
+    </svg>
+  );
+}
+
+function DlcStageNodeButton({
+  kind,
+  slotIndex,
+  onClick,
+}: {
+  kind: 'book' | 'skull';
+  slotIndex: number;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Conteúdo DLC ${slotIndex} em breve`}
+      className="ui-focusable group relative flex flex-col items-center justify-center cursor-pointer transition-transform duration-150 hover:scale-105 opacity-85"
+    >
+      <div className="relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center brightness-90 group-hover:brightness-105">
+        {kind === 'skull' ? <PixelSkullDlcIcon /> : <PixelBookDlcIcon />}
+        <div className="absolute -bottom-1 px-1.5 py-0.5 bg-[#0e1118] border border-[#5a4a35] font-pixel-display text-[7px] text-[#ffcf70] tracking-wider shadow-[0_2px_0_#000]">
+          DLC {slotIndex}
+        </div>
+      </div>
+    </button>
+  );
+}
+
+const WORLD_MAP_INTRO_SEEN_KEY = 'midnight_guys_world_map_intro_seen_v1';
+
 function DirectArenaLevelSelector({
   matchSetup,
+  progressRev = 0,
   onSelectStage,
   onBack,
 }: {
   matchSetup: MatchSetupConfig;
+  progressRev?: number;
   onSelectStage: (areaId: 'clearing_1' | 'pines_2' | 'heart_3', stageNum: number) => void;
   onBack: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [hoveredNode, setHoveredNode] = useState<string | null>(matchSetup.selectedAreaId ?? 'clearing_1');
   const [alertMsg, setAlertMsg] = useState<string | null>(null);
-  const stageProgress = useMemo(() => loadStageProgress(), []);
+  const shakingAreaRef = useRef<{ id: string; untilMs: number } | null>(null);
+  const [shakingStage, setShakingStage] = useState<{ num: number; tick: number } | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
+  const alertTimerRef = useRef<number | null>(null);
+  const stageProgress = useMemo(() => loadStageProgress(), [progressRev]);
 
-  const levelNodes = WORLD_MAP_NODES;
+  useEffect(() => {
+    return () => {
+      if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+      if (alertTimerRef.current !== null) window.clearTimeout(alertTimerRef.current);
+    };
+  }, []);
+
+  const levelNodes = useMemo(
+    () =>
+      WORLD_MAP_NODES.map((node) => ({
+        ...node,
+        enabled: isAreaUnlocked(node.id, stageProgress),
+      })),
+    [stageProgress]
+  );
+
+  const [hoveredNode, setHoveredNode] = useState<string | null>(() => {
+    const initial = matchSetup.selectedAreaId ?? 'pines_2';
+    return isAreaUnlocked(initial, stageProgress) ? initial : 'pines_2';
+  });
+
+  const [fogueiraLit, setFogueiraLit] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(WORLD_MAP_INTRO_SEEN_KEY) === '1';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    if (fogueiraLit) return;
+    const timer = window.setTimeout(() => {
+      setFogueiraLit(true);
+      try {
+        window.localStorage.setItem(WORLD_MAP_INTRO_SEEN_KEY, '1');
+      } catch {
+        // Ignore storage errors
+      }
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [fogueiraLit]);
 
   const [selectedNodeForStages, setSelectedNodeForStages] = useState<{
     id: 'clearing_1' | 'pines_2' | 'heart_3';
@@ -727,25 +872,62 @@ function DirectArenaLevelSelector({
         })
       );
 
+      const nowMs = performance.now();
+      const activeAreaShake = shakingAreaRef.current;
+      const getAreaShake = (nodeId: string): { ox: number; oy: number } => {
+        if (!activeAreaShake || activeAreaShake.id !== nodeId || nowMs >= activeAreaShake.untilMs) {
+          return { ox: 0, oy: 0 };
+        }
+        const progress = Math.max(0, (activeAreaShake.untilMs - nowMs) / 460);
+        return {
+          ox: Math.round(Math.sin(nowMs * 0.09) * 4.5 * progress),
+          oy: Math.round(Math.cos(nowMs * 0.125) * 2.2 * progress),
+        };
+      };
+
       for (const node of levelNodes) {
-        const isHover = hoveredNode === node.id;
+        const isHover = fogueiraLit && hoveredNode === node.id;
+        const { ox, oy } = getAreaShake(node.id);
         if (node.type === 'graveyard') {
           drawables.push({
             sortY: node.y,
-            draw: () => drawWorldMapGraveyard(ctx, node.x, node.y, time, isHover),
+            draw: () =>
+              drawWorldMapGraveyard(
+                ctx,
+                node.x + ox,
+                node.y + oy,
+                time,
+                isHover,
+                fogueiraLit && node.enabled
+              ),
           });
         } else if (node.type === 'city') {
           drawables.push({
             sortY: node.y,
-            draw: () => drawWorldMapCity(ctx, node.x, node.y, time, isHover),
+            draw: () =>
+              drawWorldMapCity(
+                ctx,
+                node.x + ox,
+                node.y + oy,
+                time,
+                isHover,
+                fogueiraLit && node.enabled
+              ),
           });
         } else {
           drawables.push({
             sortY: node.y,
             draw: () => {
-              drawWoodpile(ctx, node.x + 28, node.y - 6, 48);
-              // Fuel 32 = Stage 2 fire ('small' / level 2)
-              drawCampfire(ctx, node.x, node.y, 32, time, false, isHover ? 0.16 : 0);
+              drawWoodpile(ctx, node.x + ox + 28, node.y + oy - 6, 48);
+              drawCampfire(
+                ctx,
+                node.x + ox,
+                node.y + oy,
+                fogueiraLit ? 32 : 0,
+                time,
+                false,
+                isHover ? 0.16 : 0
+              );
             },
           });
         }
@@ -758,101 +940,126 @@ function DirectArenaLevelSelector({
 
       ctx.restore();
 
-      // Obscure entire viewport with pitch-dark dithered mask except 3 small Level-2 light pools
-      const lights = levelNodes.map((node) => {
-        const sx = (node.x - 480) * 2.0 + 480;
-        const sy = (node.y - 270) * 2.0 + 270;
-        const isHover = hoveredNode === node.id;
-        if (node.type === 'graveyard') {
+      if (!fogueiraLit) {
+        mapScene.lightRenderer.renderMultiLights(ctx, 960, 540, [], time, 255);
+      } else {
+        const lights = levelNodes.map((node) => {
+          const sx = (node.x - 480) * 2.0 + 480;
+          const sy = (node.y - 270) * 2.0 + 270;
+          const isHover = hoveredNode === node.id;
+          if (node.type === 'graveyard') {
+            if (!node.enabled) {
+              return {
+                x: sx,
+                y: sy - 16,
+                radius: isHover ? 124 : 112,
+                tint: 'rgba(90, 125, 115, 0.01)',
+                glowAlpha: 0,
+                glowRadius: 56,
+                maxIntensity: 0.34,
+              };
+            }
+            return {
+              x: sx,
+              y: sy - 16,
+              radius: isHover ? 174 : 158,
+              tint: 'rgba(130, 235, 195, 0.09)',
+              glowAlpha: 0.09,
+              glowRadius: 78,
+              maxIntensity: 1,
+            };
+          }
+          if (node.type === 'city') {
+            if (!node.enabled) {
+              return {
+                x: sx - 10,
+                y: sy - 10,
+                radius: isHover ? 156 : 144,
+                tint: 'rgba(130, 175, 230, 0.02)',
+                glowAlpha: 0.015,
+                glowRadius: 68,
+                maxIntensity: 0.62,
+              };
+            }
+            return {
+              x: sx - 10,
+              y: sy - 10,
+              radius: isHover ? 182 : 166,
+              tint: 'rgba(130, 195, 255, 0.11)',
+              glowAlpha: 0.11,
+              glowRadius: 82,
+              maxIntensity: 1,
+            };
+          }
           return {
             x: sx,
-            y: sy - 16,
-            radius: isHover ? 174 : 158,
-            tint: 'rgba(130, 235, 195, 0.09)',
-            glowAlpha: 0.09,
-            glowRadius: 78,
-          };
-        }
-        if (node.type === 'city') {
-          return {
-            x: sx - 10,
-            y: sy - 10,
-            radius: isHover ? 182 : 166,
-            tint: 'rgba(130, 195, 255, 0.11)',
+            y: sy - 8,
+            radius: isHover ? 178 : 162,
+            tint: 'rgba(255, 145, 45, 0.11)',
             glowAlpha: 0.11,
-            glowRadius: 82,
+            glowRadius: 80,
+            maxIntensity: 1,
           };
-        }
-        return {
-          x: sx,
-          y: sy - 8,
-          radius: isHover ? 178 : 162,
-          tint: 'rgba(255, 145, 45, 0.11)',
-          glowAlpha: 0.11,
-          glowRadius: 80,
-        };
-      });
+        });
 
-      mapScene.lightRenderer.renderMultiLights(ctx, 960, 540, lights, time, 251);
+        mapScene.lightRenderer.renderMultiLights(ctx, 960, 540, lights, time, 251);
 
-      // Draw crisp area labels & keyboard/hover selector brackets above each level-2 light pool
-      ctx.save();
-      ctx.textAlign = 'center';
-      for (const node of levelNodes) {
-        const sx = Math.round((node.x - 480) * 2.0 + 480);
-        const sy = Math.round((node.y - 270) * 2.0 + 270);
-        const isHover = hoveredNode === node.id;
-        const labelY = node.type === 'city' ? sy - 122 : sy - 104;
+        // Draw crisp area labels & keyboard/hover selector brackets once campfire ignites
+        ctx.save();
+        ctx.textAlign = 'center';
+        for (const node of levelNodes) {
+          const { ox, oy } = getAreaShake(node.id);
+          const sx = Math.round((node.x + ox - 480) * 2.0 + 480);
+          const sy = Math.round((node.y + oy - 270) * 2.0 + 270);
+          const isHover = hoveredNode === node.id;
+          const labelY = node.type === 'city' ? sy - 122 : sy - 104;
 
-        ctx.font = '10px "Press Start 2P", monospace';
-        ctx.fillStyle = '#07080d';
-        ctx.fillText(node.name.toUpperCase(), sx + 2, labelY + 2);
-        ctx.fillStyle = !node.enabled
-          ? isHover
-            ? '#cbd5e1'
-            : '#8d96aa'
-          : isHover
-            ? '#ffffff'
-            : '#ffcf70';
-        ctx.fillText(node.name.toUpperCase(), sx, labelY);
-
-        if (isHover && !selectedNodeForStages) {
-          const pulse = Math.round(Math.sin(time * 5) * 2);
-          const bx = sx - 58 - pulse;
-          const bw = 116 + pulse * 2;
-          const by = sy - 64 - pulse;
-          const bh = 128 + pulse * 2;
-          ctx.fillStyle = '#ffcf70';
-          // Top-left bracket
-          ctx.fillRect(bx, by, 14, 3);
-          ctx.fillRect(bx, by, 3, 14);
-          // Top-right bracket
-          ctx.fillRect(bx + bw - 14, by, 14, 3);
-          ctx.fillRect(bx + bw - 3, by, 3, 14);
-          // Bottom-left bracket
-          ctx.fillRect(bx, by + bh - 3, 14, 3);
-          ctx.fillRect(bx, by + bh - 14, 3, 14);
-          // Bottom-right bracket
-          ctx.fillRect(bx + bw - 14, by + bh - 3, 14, 3);
-          ctx.fillRect(bx + bw - 3, by + bh - 14, 3, 14);
-        }
-
-        if (!node.enabled) {
-          ctx.font = '7px "Silkscreen", monospace';
+          ctx.font = '10px "Press Start 2P", monospace';
           ctx.fillStyle = '#07080d';
-          ctx.fillText('TRANCADO', sx + 1, labelY + 13);
-          ctx.fillStyle = '#9aa3b8';
-          ctx.fillText('TRANCADO', sx, labelY + 12);
+          ctx.fillText(node.name.toUpperCase(), sx + 2, labelY + 2);
+          ctx.fillStyle = !node.enabled
+            ? isHover
+              ? '#cbd5e1'
+              : '#7d8699'
+            : isHover
+              ? '#ffffff'
+              : '#ffcf70';
+          ctx.fillText(node.name.toUpperCase(), sx, labelY);
+
+          if (isHover && !selectedNodeForStages) {
+            const pulse = Math.round(Math.sin(time * 5) * 2);
+            const bx = sx - 58 - pulse;
+            const bw = 116 + pulse * 2;
+            const by = sy - 64 - pulse;
+            const bh = 128 + pulse * 2;
+            ctx.fillStyle = node.enabled ? '#ffcf70' : '#7b8599';
+            ctx.fillRect(bx, by, 14, 3);
+            ctx.fillRect(bx, by, 3, 14);
+            ctx.fillRect(bx + bw - 14, by, 14, 3);
+            ctx.fillRect(bx + bw - 3, by, 3, 14);
+            ctx.fillRect(bx, by + bh - 3, 14, 3);
+            ctx.fillRect(bx, by + bh - 14, 3, 14);
+            ctx.fillRect(bx + bw - 14, by + bh - 3, 14, 3);
+            ctx.fillRect(bx + bw - 3, by + bh - 14, 3, 14);
+          }
+
+          if (!node.enabled) {
+            ctx.font = '7px "Silkscreen", monospace';
+            ctx.fillStyle = '#07080d';
+            ctx.fillText('TRANCADO', sx + 1, labelY + 13);
+            ctx.fillStyle = '#8b94a8';
+            ctx.fillText('TRANCADO', sx, labelY + 12);
+          }
         }
+        ctx.restore();
       }
-      ctx.restore();
 
       animId = requestAnimationFrame(render);
     };
 
     render();
     return () => cancelAnimationFrame(animId);
-  }, [levelNodes, hoveredNode, mapScene, selectedNodeForStages]);
+  }, [levelNodes, hoveredNode, mapScene, selectedNodeForStages, fogueiraLit]);
 
   const getCanvasWorldCoords = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
@@ -865,20 +1072,39 @@ function DirectArenaLevelSelector({
     return { x: worldX, y: worldY };
   };
 
+  const openAreaNode = (node: (typeof levelNodes)[number]) => {
+    if (!fogueiraLit) return;
+    setHoveredNode(node.id);
+    if (!node.enabled) {
+      soundEngine.playLockedRattle();
+      shakingAreaRef.current = {
+        id: node.id,
+        untilMs: performance.now() + 460,
+      };
+      return;
+    }
+    setSelectedNodeForStages({
+      id: node.id,
+      type: node.type,
+      name: node.name,
+      enabled: node.enabled,
+    });
+  };
+
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const { x: clickX, y: clickY } = getCanvasWorldCoords(e.clientX, e.clientY);
 
     for (const node of levelNodes) {
       const dist = Math.hypot(clickX - node.x, clickY - node.y);
       if (dist <= 62) {
-        setHoveredNode(node.id);
-        setSelectedNodeForStages({ id: node.id, type: node.type, name: node.name, enabled: node.enabled });
+        openAreaNode(node);
         return;
       }
     }
   };
 
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!fogueiraLit) return;
     const { x: mouseX, y: mouseY } = getCanvasWorldCoords(e.clientX, e.clientY);
 
     let found: string | null = null;
@@ -909,21 +1135,21 @@ function DirectArenaLevelSelector({
       </button>
 
       {alertMsg && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 bg-[#232730] border-2 border-[#8d96aa] px-5 py-2 z-[60] font-pixel-ui text-[11px] text-[#e2e8f0] shadow-2xl">
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 bg-[#232730] border-2 border-[#ffcf70] px-5 py-2 z-[70] font-pixel-ui text-[11px] text-[#fff8e7] shadow-2xl text-center">
           {alertMsg}
         </div>
       )}
 
-      {/* Inline Floating Stage Icon Grid (Tombstones / Cut Logs / Buildings) */}
+      {/* Inline Floating Stage Icon Grid (Tombstones / Cut Logs / Buildings + 3 DLC nodes) */}
       {selectedNodeForStages && (
         <div
           data-nav-scope="active"
           onClick={() => setSelectedNodeForStages(null)}
-          className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 z-50 p-4"
+          className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 z-50 p-4 overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex flex-col items-center gap-5 animate-slide-up"
+            className="flex flex-col items-center gap-4 animate-slide-up"
           >
             <span className="font-pixel-display text-[14px] sm:text-[16px] text-[#ffcf70] drop-shadow-[0_3px_0_#000] tracking-wider uppercase">
               {selectedNodeForStages.name}
@@ -949,20 +1175,22 @@ function DirectArenaLevelSelector({
                     areaType={selectedNodeForStages.type}
                     unlocked={isStageUnlocked}
                     defaultFocus={stageNum === (matchSetup.selectedStage || 1)}
+                    shaking={shakingStage?.num === stageNum}
+                    shakeTick={shakingStage?.num === stageNum ? shakingStage.tick : 0}
                     starProgress={graveyardStars}
                     onClick={() => {
-                      if (!selectedNodeForStages.enabled) {
-                        setAlertMsg(`${selectedNodeForStages.name} está trancado!`);
-                        window.setTimeout(() => setAlertMsg(null), 2600);
-                        return;
-                      }
-                      if (!isStageUnlocked) {
-                        const msg =
-                          selectedNodeForStages.id === 'clearing_1'
-                            ? `Ganhe ${CEMETERY_UNLOCK_STARS_REQUIRED} estrelas no nível ${stageNum - 1} para desbloquear!`
-                            : `Conclua o nível ${stageNum - 1} para desbloquear!`;
-                        setAlertMsg(msg);
-                        window.setTimeout(() => setAlertMsg(null), 2600);
+                      if (!selectedNodeForStages.enabled || !isStageUnlocked) {
+                        soundEngine.playLockedRattle();
+                        setShakingStage((prev) => ({
+                          num: stageNum,
+                          tick: (prev?.num === stageNum ? prev.tick : 0) + 1,
+                        }));
+                        if (shakeTimerRef.current !== null) {
+                          window.clearTimeout(shakeTimerRef.current);
+                        }
+                        shakeTimerRef.current = window.setTimeout(() => {
+                          setShakingStage(null);
+                        }, 440);
                         return;
                       }
                       const chosenId = selectedNodeForStages.id;
@@ -972,13 +1200,30 @@ function DirectArenaLevelSelector({
                   />
                 );
               })}
+
+              {[1, 2, 3].map((dlcSlot) => (
+                <DlcStageNodeButton
+                  key={`dlc-${dlcSlot}`}
+                  slotIndex={dlcSlot}
+                  kind={selectedNodeForStages.type === 'graveyard' ? 'skull' : 'book'}
+                  onClick={() => {
+                    setAlertMsg(
+                      'DLC ainda não está pronta! Este conteúdo extra chegará em breve.'
+                    );
+                    if (alertTimerRef.current !== null) {
+                      window.clearTimeout(alertTimerRef.current);
+                    }
+                    alertTimerRef.current = window.setTimeout(() => setAlertMsg(null), 2800);
+                  }}
+                />
+              ))}
             </div>
 
             <span className="font-pixel-ui text-[9px] text-[#cbd5e1] drop-shadow-[0_2px_0_#000] text-center">
               {selectedNodeForStages.enabled
                 ? selectedNodeForStages.id === 'clearing_1'
-                  ? 'Ganhe 3 de 7 estrelas para abrir o próximo nível • ESC para voltar'
-                  : 'Escolha um estágio ou pressione ESC para voltar'
+                  ? 'Ganhe 3 de 7 estrelas para abrir o próximo nível • Caveiras: DLC em breve'
+                  : 'Escolha um estágio • Livros: DLCs extras em breve'
                 : 'Área bloqueada — pressione ESC para fechar'}
             </span>
           </div>
@@ -1004,13 +1249,13 @@ function DirectArenaLevelSelector({
           levelNodes.map((node) => {
             const sxPct = (((node.x - 480) * 2.0 + 480) / 960) * 100;
             const syPct = (((node.y - 270) * 2.0 + 270) / 540) * 100;
-            const isDefault =
-              node.id === (matchSetup.selectedAreaId ?? 'clearing_1');
+            const isDefault = node.id === (hoveredNode ?? 'pines_2');
             return (
               <button
                 key={node.id}
                 type="button"
                 data-default-focus={isDefault ? 'true' : undefined}
+                data-no-ui-click={!node.enabled ? 'true' : undefined}
                 aria-label={node.name}
                 style={{
                   left: `${sxPct}%`,
@@ -1018,15 +1263,7 @@ function DirectArenaLevelSelector({
                 }}
                 onFocus={() => setHoveredNode(node.id)}
                 onMouseEnter={() => setHoveredNode(node.id)}
-                onClick={() => {
-                  setHoveredNode(node.id);
-                  setSelectedNodeForStages({
-                    id: node.id,
-                    type: node.type,
-                    name: node.name,
-                    enabled: node.enabled,
-                  });
-                }}
+                onClick={() => openAreaNode(node)}
                 className="absolute -translate-x-1/2 -translate-y-1/2 w-[14%] h-[25%] bg-transparent border-0 outline-none focus:outline-none focus-visible:outline-none cursor-pointer z-20"
               />
             );
@@ -1046,6 +1283,9 @@ export default function App() {
   const [matchSetup, setMatchSetup] = useState<MatchSetupConfig>(() => loadMatchSetup());
   const [setupModalMode, setSetupModalMode] = useState<'solo' | 'coop' | 'custom' | 'level_map' | null>(null);
   const [activeCoopSlot, setActiveCoopSlot] = useState<number>(0);
+  const [campaignProgressRev, setCampaignProgressRev] = useState(0);
+  const [titleUnlockToast, setTitleUnlockToast] = useState<string | null>(null);
+  const cheatBufferRef = useRef('');
 
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'game_audio' | 'controls'>('game_audio');
@@ -1468,6 +1708,8 @@ export default function App() {
   useEffect(() => {
     if (isMobile && controlsSubTab === 'keyboard') {
       setControlsSubTab('mobile');
+    } else if (!isMobile && controlsSubTab === 'mobile') {
+      setControlsSubTab('keyboard');
     }
   }, [isMobile, controlsSubTab]);
 
@@ -1563,19 +1805,12 @@ export default function App() {
 
     const tick = () => {
       const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
-      const targetPadIdx = settings.gamepadIndices[listeningGamepad.playerIndex] ?? listeningGamepad.playerIndex;
-      const targetPad = pads[targetPadIdx];
+      const connectedPads = pads.filter((gp): gp is Gamepad => Boolean(gp && gp.connected));
       const padToRead =
-        targetPad && targetPad.connected
-          ? targetPad
-          : pads.find((gp) => Boolean(gp && gp.connected)) ?? null;
+        connectedPads[listeningGamepad.playerIndex] ?? connectedPads[0] ?? null;
 
       if (padToRead && padToRead.connected) {
-        const norm = readNormalizedGamepad(
-          padToRead,
-          settings.gamepadDeadzone ?? 0.2,
-          settings.gamepadProfile ?? 'auto'
-        );
+        const norm = readNormalizedGamepad(padToRead, 0.2, 'auto');
         const prev = prevPressed.get(padToRead.index) ?? [];
 
         if (!baselineSet) {
@@ -1599,11 +1834,7 @@ export default function App() {
               }
 
               if (conflictField) {
-                const lbl = getGamepadButtonLabel(
-                  btnIdx,
-                  norm.family,
-                  settings.gamepadProfile ?? 'auto'
-                );
+                const lbl = getGamepadButtonLabel(btnIdx, 'xbox', 'xbox');
                 setGamepadConflictMsg(`Botão ${lbl} já usado em "${conflictField}". Escolha outro!`);
               } else {
                 setGamepadConflictMsg(null);
@@ -1632,13 +1863,7 @@ export default function App() {
       cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', onEsc, { capture: true });
     };
-  }, [
-    listeningGamepad,
-    settings.gamepadBindings,
-    settings.gamepadDeadzone,
-    settings.gamepadIndices,
-    settings.gamepadProfile,
-  ]);
+  }, [listeningGamepad, settings.gamepadBindings]);
 
   // Main Canvas + GameEngine loop
   useEffect(() => {
@@ -1863,18 +2088,10 @@ export default function App() {
 
     const step = (now: number) => {
       const pads = Array.from(navigator.getGamepads());
-      const assignedIdx = settings.gamepadIndices[0] ?? 0;
-      const gp =
-        (pads[assignedIdx]?.connected ? pads[assignedIdx] : null) ??
-        pads.find((p) => Boolean(p && p.connected)) ??
-        null;
+      const gp = pads.find((p) => Boolean(p && p.connected)) ?? null;
 
       if (gp && gp.connected) {
-        const state = readNormalizedGamepad(
-          gp,
-          Math.max(0.28, settings.gamepadDeadzone ?? 0.2),
-          settings.gamepadProfile ?? 'auto'
-        );
+        const state = readNormalizedGamepad(gp, 0.28, 'auto');
         const confirmDown = Boolean(state.buttons[0]);
         const backDown = Boolean(state.buttons[1]);
         const startDown = Boolean(state.buttons[9]);
@@ -1934,9 +2151,7 @@ export default function App() {
     hud.status,
     listeningGamepad,
     listeningKey,
-    settings.gamepadDeadzone,
-    settings.gamepadIndices,
-    settings.gamepadProfile,
+    matchSetup.mode,
     setupModalMode,
     showSandboxModal,
     showSavedArenas,
@@ -1980,11 +2195,6 @@ export default function App() {
           handleSavePreset();
           return;
         }
-        if (!isTextInput && e.code === 'KeyR') {
-          e.preventDefault();
-          engineRef.current?.toggleEditorOrientation();
-          return;
-        }
         if (!isTextInput && (e.code === 'Delete' || e.code === 'Backspace')) {
           e.preventDefault();
           engineRef.current?.removeNearestHoveredEntity();
@@ -2002,6 +2212,35 @@ export default function App() {
             engineRef.current?.returnToTitle();
           }
           return;
+        }
+      }
+
+      // Secret "Fogueira" code on Title Screen unlocks all areas & stages
+      if (
+        hud.status === 'TITLE' &&
+        !showSettings &&
+        !mobileLayoutEditorOpen &&
+        !mobileArenaPreviewOpen &&
+        !setupModalMode &&
+        !showSavedArenas &&
+        !lanModalOpen &&
+        !lanBrowserNoticeOpen &&
+        !showSandboxModal &&
+        !isTextInput &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key.length === 1
+      ) {
+        const nextBuf = `${cheatBufferRef.current}${keyLower}`.slice(-16);
+        cheatBufferRef.current = nextBuf;
+        if (nextBuf.endsWith('fogueira')) {
+          cheatBufferRef.current = '';
+          unlockAllCampaignStages();
+          setCampaignProgressRev((v) => v + 1);
+          soundEngine.playFireLevelUp();
+          setTitleUnlockToast('Todos os níveis e áreas liberados!');
+          window.setTimeout(() => setTitleUnlockToast(null), 2800);
         }
       }
 
@@ -3046,7 +3285,50 @@ export default function App() {
               <span>ARENAS SALVAS ({presets.length})</span>
             </button>
 
-            {/* Scenario & Central Light Source Switchers */}
+            {/* Seed & Centralized Rules/Hordes above Scenario */}
+            <div className="bg-[#0e1118] border border-[#262c3d] p-2 flex flex-col gap-2">
+              <div className="flex flex-col gap-1">
+                <span className="font-pixel-ui text-[9px] text-[#86d49c]">SEED</span>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={editorSeedInput}
+                    onChange={(e) => setEditorSeedInput(e.target.value)}
+                    placeholder="Seed..."
+                    maxLength={24}
+                    className="flex-1 min-w-0 px-2 py-1.5 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#ffcf70]"
+                  />
+                  <button
+                    type="button"
+                    title="Gerar nova seed"
+                    onClick={() => {
+                      const nextSeed = generateRandomSeed();
+                      setEditorSeedInput(nextSeed);
+                      setEditingPresetId(null);
+                      engineRef.current?.generateProceduralEditorMap(nextSeed);
+                    }}
+                    className="px-2 py-1.5 bg-[#1b2b22] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1 shrink-0"
+                  >
+                    <PixelDiceIcon size={13} />
+                    <span>GERAR</span>
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSandboxModalTab('zombies');
+                  setShowSandboxModal(true);
+                }}
+                className="w-full py-2 px-2 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-display text-[8.5px] cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <PixelGearIcon size={12} />
+                <span>REGRAS &amp; HORDAS</span>
+              </button>
+            </div>
+
+            {/* Scenario Switcher */}
             <div className="bg-[#0e1118] border border-[#262c3d] p-2 flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">CENÁRIO</span>
@@ -3093,64 +3375,6 @@ export default function App() {
                       }`}
                     >
                       {sc.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <span className="font-pixel-ui text-[8px] text-[#9fa6b8] mt-0.5">LUZ CENTRAL</span>
-              <div className="grid grid-cols-2 gap-1">
-                {(
-                  [
-                    { id: 'campfire', label: 'FOGUEIRA' },
-                    { id: 'lamp_post', label: 'POSTE' },
-                  ] as Array<{ id: LightSourceKind; label: string }>
-                ).map((ls) => {
-                  const active = hud.editorLightSourceKind === ls.id;
-                  return (
-                    <button
-                      key={ls.id}
-                      type="button"
-                      onClick={() => {
-                        engineRef.current?.setEditorLightSourceKind(ls.id);
-                        if (engineRef.current) {
-                          setSandboxRules(engineRef.current.getEditorSandboxRules());
-                        }
-                      }}
-                      className={`py-1 px-1 font-pixel-ui text-[8.5px] border cursor-pointer ${
-                        active
-                          ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
-                          : 'bg-[#151923] border-[#2c3345] text-[#858d9e] hover:text-white'
-                      }`}
-                    >
-                      {ls.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <span className="font-pixel-ui text-[8px] text-[#9fa6b8] mt-0.5">ROTACIONAR OBJETO</span>
-              <div className="grid grid-cols-2 gap-1">
-                {(
-                  [
-                    { id: 'horizontal', label: 'HORIZONTAL' },
-                    { id: 'vertical', label: 'VERTICAL' },
-                  ] as Array<{ id: 'horizontal' | 'vertical'; label: string }>
-                ).map((rot) => {
-                  const active = hud.editorOrientation === rot.id;
-                  return (
-                    <button
-                      key={rot.id}
-                      type="button"
-                      onClick={() => engineRef.current?.setEditorOrientation(rot.id)}
-                      className={`py-1 px-1 font-pixel-ui text-[8px] border cursor-pointer flex items-center justify-center gap-1 ${
-                        active
-                          ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
-                          : 'bg-[#151923] border-[#2c3345] text-[#858d9e] hover:text-white'
-                      }`}
-                    >
-                      <PixelRotateAxisIcon axis={rot.id} size={10} />
-                      <span>{rot.label}</span>
                     </button>
                   );
                 })}
@@ -3310,49 +3534,6 @@ export default function App() {
                 </div>
               </div>
             )}
-
-            <div className="border-t border-[#262c3d] pt-2 flex flex-col gap-1.5">
-              <span className="font-pixel-ui text-[9px] text-[#86d49c]">SEED</span>
-              <div className="flex items-center gap-1">
-                <input
-                  type="text"
-                  value={editorSeedInput}
-                  onChange={(e) => setEditorSeedInput(e.target.value)}
-                  placeholder="Seed..."
-                  maxLength={24}
-                  className="flex-1 min-w-0 px-2 py-1.5 bg-[#0e1017] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#ffcf70]"
-                />
-                <button
-                  type="button"
-                  title="Gerar nova seed"
-                  onClick={() => {
-                    const nextSeed = generateRandomSeed();
-                    setEditorSeedInput(nextSeed);
-                    setEditingPresetId(null);
-                    engineRef.current?.generateProceduralEditorMap(nextSeed);
-                  }}
-                  className="px-2 py-1.5 bg-[#1b2b22] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1 shrink-0"
-                >
-                  <PixelDiceIcon size={13} />
-                  <span>GERAR</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Centralized Rules & Hordes Modal Trigger */}
-            <div className="border-t border-[#262c3d] pt-2 mt-auto">
-              <button
-                type="button"
-                onClick={() => {
-                  setSandboxModalTab('zombies');
-                  setShowSandboxModal(true);
-                }}
-                className="w-full py-2.5 px-2 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-display text-[8.5px] cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <PixelGearIcon size={12} />
-                <span>REGRAS &amp; HORDAS</span>
-              </button>
-            </div>
           </div>
           </div>
         </aside>
@@ -3436,6 +3617,7 @@ export default function App() {
           !showSavedArenas && (
             <DirectArenaLevelSelector
               matchSetup={matchSetup}
+              progressRev={campaignProgressRev}
               onSelectStage={(areaId, stageNum) => {
                 if (lanPickingMode === 'world_map') {
                   const nextMap = buildDefaultCampaignMapSelection(areaId, stageNum);
@@ -3583,71 +3765,18 @@ export default function App() {
                     })}
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1">
-                    {(
-                      [
-                        { id: 'campfire', label: 'FOGO' },
-                        { id: 'lamp_post', label: 'POSTE' },
-                      ] as Array<{ id: LightSourceKind; label: string }>
-                    ).map((ls) => (
-                      <button
-                        key={ls.id}
-                        type="button"
-                        onClick={() => {
-                          engineRef.current?.setEditorLightSourceKind(ls.id);
-                          if (engineRef.current) {
-                            setSandboxRules(engineRef.current.getEditorSandboxRules());
-                          }
-                        }}
-                        className={`min-h-[40px] font-pixel-ui text-[9px] border cursor-pointer ${
-                          hud.editorLightSourceKind === ls.id
-                            ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
-                            : 'bg-[#151923] border-[#2c3345] text-[#9fa6b8]'
-                        }`}
-                      >
-                        {ls.label}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const seed = editorSeedInput || generateRandomSeed();
-                        setEditorSeedInput(seed);
-                        engineRef.current?.generateProceduralEditorMap(seed);
-                      }}
-                      className="min-h-[40px] bg-[#1b2b22] border border-[#2b4737] text-[#86d49c] font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1"
-                    >
-                      <PixelDiceIcon size={13} />
-                      <span>BASE</span>
-                    </button>
-                  </div>
-
-                  {/* Horizontal / Vertical Orientation */}
-                  <div className="grid grid-cols-2 gap-1">
-                    {(
-                      [
-                        { id: 'horizontal', label: 'HORIZONTAL' },
-                        { id: 'vertical', label: 'VERTICAL' },
-                      ] as Array<{ id: 'horizontal' | 'vertical'; label: string }>
-                    ).map((rot) => {
-                      const active = hud.editorOrientation === rot.id;
-                      return (
-                        <button
-                          key={rot.id}
-                          type="button"
-                          onClick={() => engineRef.current?.setEditorOrientation(rot.id)}
-                          className={`min-h-[40px] px-1.5 font-pixel-ui text-[9px] border cursor-pointer flex items-center justify-center gap-1.5 ${
-                            active
-                              ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
-                              : 'bg-[#151923] border-[#2c3345] text-[#9fa6b8]'
-                          }`}
-                        >
-                          <PixelRotateAxisIcon axis={rot.id} size={11} />
-                          <span>{rot.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const seed = editorSeedInput || generateRandomSeed();
+                      setEditorSeedInput(seed);
+                      engineRef.current?.generateProceduralEditorMap(seed);
+                    }}
+                    className="min-h-[40px] w-full bg-[#1b2b22] border border-[#2b4737] text-[#86d49c] font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <PixelDiceIcon size={13} />
+                    <span>APLICAR BASE</span>
+                  </button>
 
                   {/* 3-Col Icon Palette */}
                   <div className="grid grid-cols-3 gap-1.5">
@@ -3874,36 +4003,6 @@ export default function App() {
                   <PixelTrashIcon size={14} />
                   {!isMobile && <span>APAGAR</span>}
                 </button>
-
-                <div className="flex items-center">
-                  {(
-                    [
-                      { id: 'horizontal', label: 'HORIZ', title: 'Rotacionar Horizontal (R)' },
-                      { id: 'vertical', label: 'VERT', title: 'Rotacionar Vertical (R)' },
-                    ] as Array<{ id: 'horizontal' | 'vertical'; label: string; title: string }>
-                  ).map((rot) => {
-                    const active = hud.editorOrientation === rot.id;
-                    return (
-                      <button
-                        key={rot.id}
-                        type="button"
-                        onClick={() => engineRef.current?.setEditorOrientation(rot.id)}
-                        title={rot.title}
-                        aria-label={rot.title}
-                        className={`${
-                          isMobile ? 'min-w-[44px] min-h-[44px] px-2' : 'px-2 py-1.5'
-                        } border-2 font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                          active
-                            ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
-                            : 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white'
-                        }`}
-                      >
-                        <PixelRotateAxisIcon axis={rot.id} size={12} />
-                        {!isMobile && <span>{rot.label}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
 
                 <button
                   type="button"
@@ -5110,15 +5209,21 @@ export default function App() {
               </div>
             </div>
 
+            {titleUnlockToast && (
+              <div className="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 bg-[#231910] border-2 border-[#ffcf70] px-5 py-2 z-30 font-pixel-display text-[11px] text-[#fff8e7] shadow-2xl animate-slide-up">
+                {titleUnlockToast}
+              </div>
+            )}
+
             {/* Bottom-left creator credit & version */}
             <div
               style={isMobile ? { bottom: mobileBottomSafe, left: mobileLeftSafe } : undefined}
               className="absolute bottom-4 left-4 text-left font-pixel-ui text-[10px] text-[#707c96] pointer-events-none"
             >
-              V1.1.0 &bull; Márcio Rey &copy; 2026
+              V1.2.0 &bull; Márcio Rey &copy; 2026
             </div>
 
-            {/* Bottom-right Editor button with pixel gear icon */}
+            {/* Bottom-right Editor button with upgraded pixel gear icon */}
             <button
               type="button"
               onClick={() => {
@@ -5135,12 +5240,12 @@ export default function App() {
                 );
               }}
               style={isMobile ? { bottom: mobileBottomSafe, right: mobileRightSafe } : undefined}
-              className={`ui-focusable absolute bottom-4 right-4 px-3.5 bg-[#18261e]/95 text-[#86d49c] hover:text-white hover:border-[#86d49c] font-pixel-ui text-[12px] border-2 border-[#2b4737] cursor-pointer whitespace-nowrap flex items-center gap-2 shadow-[0_3px_0_#0b140f] ${
-                isMobile ? 'min-h-[44px] py-2.5' : 'py-2'
+              className={`ui-focusable absolute bottom-4 right-4 px-5 bg-[#1b2b22]/95 text-[#9ef0b6] hover:text-white hover:bg-[#22382b] hover:border-[#9ef0b6] font-pixel-display text-[13px] border-2 border-[#3b664d] cursor-pointer whitespace-nowrap flex items-center gap-2.5 shadow-[0_4px_0_#0b140f] ${
+                isMobile ? 'min-h-[50px] py-3' : 'min-h-[48px] py-3'
               }`}
             >
-              <PixelGearIcon size={15} />
-              <span>Editor</span>
+              <PixelGearIcon size={20} />
+              <span>EDITOR</span>
             </button>
           </div>
         )}
@@ -6091,8 +6196,8 @@ export default function App() {
                 {/* TAB 2: CONTROLES (Keyboard / Gamepad / Mobile Touch Controls) */}
                 {settingsTab === 'controls' && (
                   <div className="flex flex-col gap-2.5">
-                    {/* Sub-tabs: Mobile Touch, Gamepad, and Keyboard (Desktop) */}
-                    <div className={`grid gap-1.5 ${isMobile ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                    {/* Sub-tabs: Mobile Touch (Mobile Only), Gamepad, and Keyboard (Desktop) */}
+                    <div className="grid grid-cols-2 gap-1.5">
                       {!isMobile && (
                         <button
                           type="button"
@@ -6110,25 +6215,25 @@ export default function App() {
                           TECLAS (TECLADO)
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setListeningKey(null);
-                          setKeyConflictMsg(null);
-                          setListeningGamepad(null);
-                          setGamepadConflictMsg(null);
-                          setControlsSubTab('mobile');
-                        }}
-                        className={`ui-focusable ${
-                          isMobile ? 'min-h-[42px]' : 'py-2'
-                        } font-pixel-display text-[9px] border-2 cursor-pointer ${
-                          controlsSubTab === 'mobile'
-                            ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
-                            : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white'
-                        }`}
-                      >
-                        TOQUE (CELULAR)
-                      </button>
+                      {isMobile && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setListeningKey(null);
+                            setKeyConflictMsg(null);
+                            setListeningGamepad(null);
+                            setGamepadConflictMsg(null);
+                            setControlsSubTab('mobile');
+                          }}
+                          className={`ui-focusable min-h-[42px] font-pixel-display text-[9px] border-2 cursor-pointer ${
+                            controlsSubTab === 'mobile'
+                              ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
+                              : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          TOQUE (CELULAR)
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -6347,21 +6452,18 @@ export default function App() {
                           )}
                         </div>
 
-                        {/* Player Selector Cards (P1..P4) */}
+                        {/* Player Selector Cards (P1..P4) — auto-detected inputs & controller entry order */}
                         <div className="grid grid-cols-4 gap-1.5">
                           {[0, 1, 2, 3].map((idx) => {
                             const charId = matchSetup.coopCharacters[idx] ?? CHARACTER_LIST[idx].id;
                             const charMeta = PLAYER_COLORS[charId] ?? PLAYER_COLORS.red;
-                            const mode = settings.playerInputTypes[idx] ?? 'auto';
-                            const port = (settings.gamepadIndices[idx] ?? idx) + 1;
+                            const hasPad = idx < connectedGamepads.length;
                             const isSel = selectedConfigPlayer === idx;
-                            const modeLabel = isMobile
-                              ? `C${port}`
-                              : mode === 'keyboard'
-                                ? 'TECLADO'
-                                : mode === 'gamepad'
-                                  ? `CONTR. C${port}`
-                                  : `AMBOS · C${port}`;
+                            const autoLabel = hasPad
+                              ? `CONTR. C${idx + 1}`
+                              : isMobile
+                                ? 'TOQUE'
+                                : 'TECLADO';
 
                             return (
                               <button
@@ -6391,7 +6493,7 @@ export default function App() {
                                   <span className="font-pixel-display text-[9px]">P{idx + 1}</span>
                                 </div>
                                 <span className="font-pixel-ui text-[8px] opacity-85 truncate max-w-full">
-                                  {modeLabel}
+                                  {autoLabel}
                                 </span>
                               </button>
                             );
@@ -6399,83 +6501,6 @@ export default function App() {
                         </div>
 
                         <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
-                          <div className={`grid grid-cols-1 ${isMobile ? '' : 'sm:grid-cols-2'} gap-2`}>
-                            {!isMobile && (
-                              <div className="flex flex-col gap-1">
-                                <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                                  DISPOSITIVO DO P{selectedConfigPlayer + 1}
-                                </span>
-                                <div className="grid grid-cols-3 gap-1">
-                                  {(
-                                    [
-                                      { id: 'auto', label: 'AMBOS' },
-                                      { id: 'keyboard', label: 'TECLADO' },
-                                      { id: 'gamepad', label: 'CONTROLE' },
-                                    ] as Array<{ id: PlayerInputMode; label: string }>
-                                  ).map((opt) => (
-                                    <button
-                                      key={opt.id}
-                                      type="button"
-                                      onClick={() => {
-                                        setSettings((prev) => {
-                                          const next = [...prev.playerInputTypes];
-                                          next[selectedConfigPlayer] = opt.id;
-                                          return { ...prev, playerInputTypes: next };
-                                        });
-                                        if (opt.id === 'keyboard') setControlsSubTab('keyboard');
-                                        if (opt.id === 'gamepad') setControlsSubTab('gamepad');
-                                      }}
-                                      className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
-                                        (settings.playerInputTypes[selectedConfigPlayer] ?? 'auto') ===
-                                        opt.id
-                                          ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                          : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                                      }`}
-                                    >
-                                      {opt.label}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-
-                            <div className="flex flex-col gap-1">
-                              <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                                PORTA DO CONTROLE P{selectedConfigPlayer + 1}
-                              </span>
-                              <div className="grid grid-cols-4 gap-1">
-                                {[0, 1, 2, 3].map((slot) => {
-                                  const assigned =
-                                    (settings.gamepadIndices[selectedConfigPlayer] ??
-                                      selectedConfigPlayer) === slot;
-                                  const isOnline = connectedGamepads.some((g) => g.index === slot);
-                                  return (
-                                    <button
-                                      key={slot}
-                                      type="button"
-                                      onClick={() =>
-                                        setSettings((prev) => {
-                                          const next = [...prev.gamepadIndices];
-                                          next[selectedConfigPlayer] = slot;
-                                          return { ...prev, gamepadIndices: next };
-                                        })
-                                      }
-                                      className={`ui-focusable ${
-                                        isMobile ? 'min-h-[40px]' : 'py-1.5'
-                                      } font-pixel-ui text-[8px] border cursor-pointer ${
-                                        assigned
-                                          ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                                          : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                                      }`}
-                                    >
-                                      C{slot + 1}
-                                      {isOnline ? '●' : ''}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          </div>
 
                           {/* SUB-TAB A (Desktop Only): KEYBOARD REMAPPING + INTACT KEYBOARD DIAGRAM */}
                           {!isMobile && controlsSubTab === 'keyboard' && (
@@ -6586,80 +6611,11 @@ export default function App() {
                             </div>
                           )}
 
-                          {/* SUB-TAB B: GAMEPAD REMAPPING + INTACT CONTROLLER DIAGRAM */}
+                          {/* SUB-TAB B: GAMEPAD REMAPPING + XBOX CONTROLLER DIAGRAM */}
                           {controlsSubTab === 'gamepad' && (
                             <div className="flex flex-col gap-2">
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                <div className="flex flex-col gap-1">
-                                  <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                                    PADRÃO DE ÍCONES
-                                  </span>
-                                  <div className="grid grid-cols-4 gap-1">
-                                    {(
-                                      [
-                                        { id: 'auto', label: 'AUTO' },
-                                        { id: 'xbox', label: 'XBOX' },
-                                        { id: 'playstation', label: 'PS' },
-                                        { id: 'generic', label: 'GEN' },
-                                      ] as Array<{ id: GamepadProfile; label: string }>
-                                    ).map((prof) => (
-                                      <button
-                                        key={prof.id}
-                                        type="button"
-                                        onClick={() =>
-                                          setSettings((prev) => ({
-                                            ...prev,
-                                            gamepadProfile: prof.id,
-                                          }))
-                                        }
-                                        className={`ui-focusable ${
-                                          isMobile ? 'min-h-[40px]' : 'py-1.5'
-                                        } font-pixel-ui text-[8px] border cursor-pointer ${
-                                          settings.gamepadProfile === prof.id
-                                            ? 'bg-[#262c3d] border-[#ffcf70] text-white'
-                                            : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                                        }`}
-                                      >
-                                        {prof.label}
-                                      </button>
-                                    ))}
-                                  </div>
-                                </div>
-
-                                <div className="flex flex-col gap-1">
-                                  <div className="flex items-center justify-between">
-                                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                                      ZONA MORTA ANALÓGICO
-                                    </span>
-                                    <span className="font-pixel-ui text-[9px] text-[#ffcf70] tabular-nums">
-                                      {Math.round((settings.gamepadDeadzone ?? 0.2) * 100)}%
-                                    </span>
-                                  </div>
-                                  <input
-                                    type="range"
-                                    min={8}
-                                    max={42}
-                                    value={Math.round((settings.gamepadDeadzone ?? 0.2) * 100)}
-                                    onChange={(e) =>
-                                      setSettings((prev) => ({
-                                        ...prev,
-                                        gamepadDeadzone: Number(e.target.value) / 100,
-                                      }))
-                                    }
-                                    className="ui-focusable w-full accent-[#d9531e] cursor-pointer"
-                                  />
-                                </div>
-                              </div>
-
                               <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                                 {GAMEPAD_ACTION_FIELDS.map(({ field, label }) => {
-                                  const gpSlot =
-                                    settings.gamepadIndices[selectedConfigPlayer] ??
-                                    selectedConfigPlayer;
-                                  const gpInfo =
-                                    connectedGamepads.find((g) => g.index === gpSlot) ??
-                                    connectedGamepads[0];
-                                  const activeFamily = gpInfo?.family ?? 'xbox';
                                   const gpBindings =
                                     settings.gamepadBindings[selectedConfigPlayer] ??
                                     settings.gamepadBindings[0];
@@ -6695,11 +6651,7 @@ export default function App() {
                                       <span className="font-pixel-display text-[9px] leading-none truncate max-w-full">
                                         {isListeningGp
                                           ? '...'
-                                          : getGamepadButtonLabel(
-                                              btnIdx,
-                                              activeFamily,
-                                              settings.gamepadProfile
-                                            )}
+                                          : getGamepadButtonLabel(btnIdx, 'xbox', 'xbox')}
                                       </span>
                                     </button>
                                   );
@@ -6717,13 +6669,6 @@ export default function App() {
                               )}
 
                               {(() => {
-                                const gpSlot =
-                                  settings.gamepadIndices[selectedConfigPlayer] ??
-                                  selectedConfigPlayer;
-                                const gpInfo =
-                                  connectedGamepads.find((g) => g.index === gpSlot) ??
-                                  connectedGamepads[0];
-                                const activeFamily = gpInfo?.family ?? 'xbox';
                                 const gpBindings =
                                   settings.gamepadBindings[selectedConfigPlayer] ??
                                   settings.gamepadBindings[0];
@@ -6736,8 +6681,8 @@ export default function App() {
                                     bindings={gpBindings}
                                     selectedPlayer={selectedConfigPlayer}
                                     playerColorId={charId}
-                                    family={activeFamily}
-                                    profile={settings.gamepadProfile}
+                                    family="xbox"
+                                    profile="xbox"
                                   />
                                 );
                               })()}
@@ -7258,13 +7203,9 @@ export default function App() {
                       : 'LINHA VERMELHA · VITÓRIA!'}
                   </h2>
                 ) : (
-                  <div className="bg-black border-2 border-[#3a221c] px-4 py-2 shadow-[0_4px_0_rgba(0,0,0,0.85)] flex items-center justify-center">
-                    <img
-                      src="./assets/aistudio/titulo_fim_do_jogo-export_83c5004b.gif"
-                      alt="Fim do Jogo"
-                      className="pixel-canvas w-[186px] sm:w-[248px] h-auto select-none pointer-events-none"
-                    />
-                  </div>
+                  <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ff5247]">
+                    FIM DE JOGO
+                  </h2>
                 )}
 
                 {hud.isEndlessClock && hud.graveyardStarsEarned > 0 && (
@@ -7938,7 +7879,7 @@ export default function App() {
                   {/* Scenario, Light Source & Player Tuning */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1.5">
-                      <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">CENÁRIO &amp; LUZ</span>
+                      <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">CENÁRIO</span>
                       <div className="grid grid-cols-3 gap-1">
                         {(
                           [
@@ -7963,32 +7904,6 @@ export default function App() {
                             }`}
                           >
                             {sc.label}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="grid grid-cols-2 gap-1">
-                        {(
-                          [
-                            { id: 'campfire', label: 'FOGUEIRA' },
-                            { id: 'lamp_post', label: 'POSTE' },
-                          ] as const
-                        ).map((ls) => (
-                          <button
-                            key={ls.id}
-                            type="button"
-                            onClick={() => {
-                              engineRef.current?.setEditorLightSourceKind(ls.id);
-                              if (engineRef.current) {
-                                setSandboxRules(engineRef.current.getEditorSandboxRules());
-                              }
-                            }}
-                            className={`py-1.5 font-pixel-ui text-[8.5px] border cursor-pointer ${
-                              sandboxRules.lightSourceKind === ls.id
-                                ? 'bg-[#381d14] border-[#ffaa5e] text-white'
-                                : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
-                            }`}
-                          >
-                            {ls.label}
                           </button>
                         ))}
                       </div>

@@ -1,7 +1,7 @@
 {
   "name": "midnight-guys",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Midnight Guys - Topdown voxel campfire survival shooter",
   "author": "Midnight Guys",
   "type": "module",

@@ -18,6 +18,7 @@
     -webkit-touch-callout: none;
     -webkit-user-drag: none;
     overscroll-behavior: none;
+    cursor: url('/assets/aistudio/cursor_clicavel_4947a144.png') 9 1, auto;
   }
 
   input,
@@ -105,7 +106,15 @@ input[type="radio"]:not(:disabled),
 input[type="range"]:not(:disabled),
 label:has(> input[type="checkbox"]:not(:disabled)),
 .cursor-pointer {
-  cursor: url('/assets/aistudio/cursor_clicavel_4947a144.png') 14 1, pointer !important;
+  cursor: url('/assets/aistudio/cursor_clicavel_4947a144.png') 9 1, pointer !important;
+}
+
+.cursor-default {
+  cursor: url('/assets/aistudio/cursor_clicavel_4947a144.png') 9 1, auto !important;
+}
+
+.cursor-none {
+  cursor: none !important;
 }
 
 @keyframes slideUpPanel {
@@ -175,6 +184,37 @@ label:has(> input[type="checkbox"]:not(:disabled)),
 
 .animate-star-rattle {
   animation: starRattle 260ms steps(4) infinite;
+}
+
+@keyframes lockedShake {
+  0%, 100% {
+    transform: translate(0px, 0px) rotate(0deg);
+  }
+  12% {
+    transform: translate(-5px, -1px) rotate(-6deg);
+  }
+  25% {
+    transform: translate(5px, 1px) rotate(6deg);
+  }
+  38% {
+    transform: translate(-5px, 1px) rotate(-5deg);
+  }
+  52% {
+    transform: translate(4px, -1px) rotate(5deg);
+  }
+  65% {
+    transform: translate(-3px, 1px) rotate(-3deg);
+  }
+  78% {
+    transform: translate(3px, 0px) rotate(3deg);
+  }
+  90% {
+    transform: translate(-2px, 0px) rotate(-1.5deg);
+  }
+}
+
+.animate-locked-shake {
+  animation: lockedShake 420ms steps(8) 1;
 }
 
 @keyframes mobileBtnRebound {

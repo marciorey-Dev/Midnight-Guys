@@ -270,6 +270,7 @@ function getCardinalSpawnsAround(
 
 interface EditorSnapshot {
   campfire: { x: number; y: number };
+  lightSources: Array<{ x: number; y: number; kind: LightSourceKind }>;
   woodpiles: Array<{ x: number; y: number }>;
   woodpile?: { x: number; y: number } | null;
   playerSpawns: Array<{ id: number; x: number; y: number }>;
@@ -464,6 +465,17 @@ export class GameEngine {
 
   // Level Editor / Map Layout State
   public editorCampfire = { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 };
+  public editorLightSources: Array<{ x: number; y: number; kind: LightSourceKind }> = [
+    { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2, kind: 'campfire' },
+  ];
+  private matchLightSources: Array<{
+    x: number;
+    y: number;
+    kind: LightSourceKind;
+    fuel: number;
+    bounceTimer: number;
+    prevStageId: FireStageId;
+  }> = [];
   public editorWoodpiles: Array<{ x: number; y: number }> = [{ x: ARENA_WIDTH / 2 + 54, y: ARENA_HEIGHT / 2 - 48 }];
   public editorPlayerSpawns: Array<{ id: number; x: number; y: number }> = getCardinalSpawnsAround(
     ARENA_WIDTH / 2,
@@ -518,6 +530,8 @@ export class GameEngine {
   private prevActionDown = new Map<number, boolean>();
   private prevShootDown = new Map<number, boolean>();
   private prevGamepadButtons = new Map<number, boolean[]>();
+  private gamepadEntryOrder: number[] = [];
+  private p1KeyboardActiveAt = -999;
   private activeGamepadStates: Array<NormalizedGamepadState | null> = [null, null, null, null];
   private virtualMoveX = 0;
   private virtualMoveY = 0;
@@ -626,6 +640,7 @@ export class GameEngine {
     this.editorObstacles = graves;
     this.obstacles = graves.map((g) => ({ ...g }));
     this.editorCampfire = { x: 480, y: 270 };
+    this.editorLightSources = [{ x: 480, y: 270, kind: 'lamp_post' }];
     this.groundCanvas = buildGraveyardGroundCanvas(
       this.width,
       this.height,
@@ -648,6 +663,7 @@ export class GameEngine {
     this.editorObstacles = cityObstacles;
     this.obstacles = cityObstacles.map((o) => ({ ...o }));
     this.editorCampfire = { x: this.width - 96, y: 88 };
+    this.editorLightSources = [];
     this.groundCanvas = buildCityGroundCanvas(
       this.width,
       this.height,
@@ -729,18 +745,28 @@ export class GameEngine {
               : this.activeMatchMode === 'custom'
                 ? this.activeSandboxRules.scenario
                 : 'forest';
+    const useEditorLights =
+      this.status === 'EDITOR' ||
+      this.status === 'TITLE' ||
+      this.activeMatchMode === 'custom';
     const mainCx =
       this.activeMatchMode === 'battle'
         ? (this.battleCampfires[0]?.x ?? 480)
-        : this.editorCampfire.x;
+        : useEditorLights && this.editorLightSources.length > 0
+          ? this.editorLightSources[0].x
+          : this.editorCampfire.x;
     const mainCy =
       this.activeMatchMode === 'battle'
         ? (this.battleCampfires[0]?.y ?? 270)
-        : this.editorCampfire.y;
+        : useEditorLights && this.editorLightSources.length > 0
+          ? this.editorLightSources[0].y
+          : this.editorCampfire.y;
     const extraCampfires =
       this.activeMatchMode === 'battle'
         ? this.battleCampfires.slice(1).map((bf) => ({ x: bf.x, y: bf.y }))
-        : undefined;
+        : useEditorLights && this.editorLightSources.length > 1
+          ? this.editorLightSources.slice(1).map((ls) => ({ x: ls.x, y: ls.y }))
+          : undefined;
     this.groundCanvas =
       scenario === 'graveyard'
         ? buildGraveyardGroundCanvas(
@@ -797,9 +823,25 @@ export class GameEngine {
     this.lastMatchSetup = { ...setup, coopCharacters: [...setup.coopCharacters] };
   }
 
+  private syncPrimaryLightSourceFromEditor() {
+    if (this.editorLightSources.length > 0) {
+      const first = this.editorLightSources[0];
+      this.editorCampfire = { x: first.x, y: first.y };
+      this.editorLightSourceKind = first.kind;
+      this.editorSandboxRules = {
+        ...this.editorSandboxRules,
+        lightSourceKind: first.kind,
+      };
+    } else if (this.editorCityStatues.length > 0) {
+      const firstStatue = this.editorCityStatues[0];
+      this.editorCampfire = { x: firstStatue.x, y: firstStatue.y };
+    }
+  }
+
   private captureEditorSnapshot(): EditorSnapshot {
     return {
       campfire: { ...this.editorCampfire },
+      lightSources: this.editorLightSources.map((ls) => ({ ...ls })),
       woodpiles: this.editorWoodpiles.map((w) => ({ ...w })),
       playerSpawns: this.editorPlayerSpawns.map((p) => ({ ...p })),
       zombieSpawns: this.editorZombieSpawns.map((z) => ({
@@ -828,6 +870,13 @@ export class GameEngine {
 
   private restoreEditorSnapshot(snap: EditorSnapshot) {
     this.editorCampfire = { ...snap.campfire };
+    this.editorScenario = snap.scenario ?? 'forest';
+    this.editorLightSourceKind = snap.lightSourceKind ?? 'campfire';
+    this.editorLightSources = Array.isArray(snap.lightSources)
+      ? snap.lightSources.map((ls) => ({ ...ls }))
+      : this.editorScenario === 'city'
+        ? []
+        : [{ x: snap.campfire.x, y: snap.campfire.y, kind: this.editorLightSourceKind }];
     this.editorWoodpiles = snap.woodpiles
       ? snap.woodpiles.map((w) => ({ ...w }))
       : snap.woodpile
@@ -848,14 +897,13 @@ export class GameEngine {
     this.editorWeaponDrops = (snap.weaponDrops || []).map((wd) => ({ ...wd }));
     this.seedText = snap.seedText;
     this.mapSeed = snap.mapSeed;
-    this.editorScenario = snap.scenario ?? 'forest';
-    this.editorLightSourceKind = snap.lightSourceKind ?? 'campfire';
     this.editorSandboxRules = normalizeSandboxRules(snap.sandboxRules, this.editorScenario);
     this.editorCityStatues = (snap.cityStatues || []).map((st) => ({ ...st }));
     this.editorSnowPatches = (snap.snowPatches || []).map((sp) => ({ ...sp }));
     this.editorCityBones = (snap.cityBones || []).map((b) => ({ ...b }));
     this.editorImpalaSpawns = (snap.impalaSpawns || []).map((imp) => ({ ...imp }));
     this.selectedEditorEntity = null;
+    this.syncPrimaryLightSourceFromEditor();
     this.buildArenaFromEditor();
   }
 
@@ -963,12 +1011,16 @@ export class GameEngine {
           if (prevSnow.length > 0) this.editorSnowPatches = prevSnow;
           if (prevBones.length > 0) this.editorCityBones = prevBones;
         }
-      } else {
-        this.editorCityStatues = [];
-        this.editorSnowPatches = [];
-        this.editorCityBones = [];
-        this.editorImpalaSpawns = [];
+      } else if (this.editorLightSources.length === 0) {
+        this.editorLightSources = [
+          {
+            x: this.width / 2,
+            y: this.height / 2,
+            kind: scenario === 'graveyard' ? 'lamp_post' : 'campfire',
+          },
+        ];
       }
+      this.syncPrimaryLightSourceFromEditor();
       this.buildArenaFromEditor();
       this.pushHud(true);
     }
@@ -979,6 +1031,9 @@ export class GameEngine {
       this.pushEditorUndoSnapshot();
     }
     this.editorLightSourceKind = kind;
+    if (this.editorLightSources.length > 0) {
+      this.editorLightSources[0] = { ...this.editorLightSources[0], kind };
+    }
     this.editorSandboxRules = {
       ...this.editorSandboxRules,
       lightSourceKind: kind,
@@ -993,6 +1048,7 @@ export class GameEngine {
   public exportPresetLayout(): ArenaPresetLayout {
     return {
       campfire: { ...this.editorCampfire },
+      lightSources: this.editorLightSources.map((ls) => ({ ...ls })),
       woodpiles: this.editorWoodpiles.map((w) => ({ ...w })),
       woodpile: this.editorWoodpiles[0] ? { ...this.editorWoodpiles[0] } : null,
       playerSpawns: this.editorPlayerSpawns.map((p) => ({ ...p })),
@@ -1044,6 +1100,15 @@ export class GameEngine {
       this.editorScenario
     );
     this.editorCampfire = { x: l.campfire.x * scale, y: l.campfire.y * scale };
+    this.editorLightSources = Array.isArray(l.lightSources)
+      ? l.lightSources.map((ls) => ({
+          x: ls.x * scale,
+          y: ls.y * scale,
+          kind: ls.kind === 'lamp_post' ? 'lamp_post' : 'campfire',
+        }))
+      : this.editorScenario === 'city'
+        ? []
+        : [{ x: this.editorCampfire.x, y: this.editorCampfire.y, kind: this.editorLightSourceKind }];
     this.editorWoodpiles = Array.isArray(l.woodpiles)
       ? l.woodpiles.map((w) => ({ x: w.x * scale, y: w.y * scale }))
       : l.woodpile
@@ -1074,6 +1139,8 @@ export class GameEngine {
       x: o.x * scale,
       y: o.y * scale,
       radius: o.radius * scale,
+      halfW: typeof o.halfW === 'number' ? o.halfW * scale : undefined,
+      halfH: typeof o.halfH === 'number' ? o.halfH * scale : undefined,
       allowedKinds: o.allowedKinds?.filter((k) => isValidEnemyKind(k)),
     }));
     this.editorItems = (l.items || []).map((it) => ({ ...it, x: it.x * scale, y: it.y * scale }));
@@ -1112,6 +1179,7 @@ export class GameEngine {
     this.editorImpalaSpawns = (l.impalaSpawns || []).map((imp) => ({
       y: Math.max(48, Math.min(this.height - 48, imp.y * scale)),
     }));
+    this.syncPrimaryLightSourceFromEditor();
     this.buildArenaFromEditor();
   }
 
@@ -1143,6 +1211,7 @@ export class GameEngine {
       this.initCityStatuesAndSnow(this.mapSeed, this.roundDurationSeconds || 540, true);
       const cityObs = this.generateCityObstacles(rng);
       this.editorCampfire = { x: this.width - 96, y: 88 };
+      this.editorLightSources = [];
       this.editorWoodpiles = [];
       this.editorPlayerSpawns = [
         { id: 1, x: this.width - 148, y: 146 },
@@ -1205,6 +1274,7 @@ export class GameEngine {
       }
 
       this.editorCampfire = { x: cx, y: cy };
+      this.editorLightSources = [{ x: cx, y: cy, kind: 'lamp_post' }];
       this.editorWoodpiles = [];
       this.editorPlayerSpawns = getCardinalSpawnsAround(cx, cy);
       this.editorZombieSpawns = [];
@@ -1379,6 +1449,7 @@ export class GameEngine {
     });
 
     this.editorCampfire = { x: cx, y: cy };
+    this.editorLightSources = [{ x: cx, y: cy, kind: 'campfire' }];
     this.editorWoodpiles = [{ x: cx + 54, y: cy - 48 }];
     this.editorPlayerSpawns = getCardinalSpawnsAround(cx, cy);
     this.editorZombieSpawns = [
@@ -1437,6 +1508,16 @@ export class GameEngine {
     const cx = this.width / 2;
     const cy = this.height / 2;
     this.editorCampfire = { x: cx, y: cy };
+    this.editorLightSources =
+      this.editorScenario === 'city'
+        ? []
+        : [
+            {
+              x: cx,
+              y: cy,
+              kind: this.editorScenario === 'graveyard' ? 'lamp_post' : 'campfire',
+            },
+          ];
     this.editorWoodpiles = [];
     this.editorPlayerSpawns = getCardinalSpawnsAround(cx, cy);
     this.editorZombieSpawns = [];
@@ -1450,6 +1531,7 @@ export class GameEngine {
     this.editorCityBones = [];
     this.editorImpalaSpawns = [];
     this.selectedEditorEntity = null;
+    this.syncPrimaryLightSourceFromEditor();
     this.buildArenaFromEditor();
     this.pushHud(true);
   }
@@ -1566,23 +1648,29 @@ export class GameEngine {
     this.setEditorOrientation(this.editorOrientation === 'horizontal' ? 'vertical' : 'horizontal');
   }
 
+  private isPointInEditorObstacle(o: Obstacle, x: number, y: number, pad = 12): boolean {
+    if (o.kind === 'fallen_trunk') {
+      const hw = (o.halfW ?? 72) + pad;
+      const hh = (o.halfH ?? 12) + pad;
+      return Math.abs(x - o.x) <= hw && Math.abs(y - o.y) <= hh;
+    }
+    return Math.hypot(o.x - x, o.y - y) < o.radius + pad;
+  }
+
   public addEditorEntity(tool: EditorTool, x: number, y: number) {
     if (tool === 'select') return;
     this.pushEditorUndoSnapshot();
     const nx = Math.max(36, Math.min(this.width - 36, Math.round(x)));
     const ny = Math.max(36, Math.min(this.height - 36, Math.round(y)));
-    const orientAngle = this.editorOrientation === 'vertical' ? Math.PI / 2 : 0;
 
     if (tool === 'campfire') {
-      this.editorCampfire = { x: nx, y: ny };
-      this.editorLightSourceKind = 'campfire';
-      this.editorSandboxRules.lightSourceKind = 'campfire';
-      this.selectedEditorEntity = { type: 'campfire', index: 0 };
+      this.editorLightSources.push({ x: nx, y: ny, kind: 'campfire' });
+      this.syncPrimaryLightSourceFromEditor();
+      this.selectedEditorEntity = { type: 'campfire', index: this.editorLightSources.length - 1 };
     } else if (tool === 'lamp_post') {
-      this.editorCampfire = { x: nx, y: ny };
-      this.editorLightSourceKind = 'lamp_post';
-      this.editorSandboxRules.lightSourceKind = 'lamp_post';
-      this.selectedEditorEntity = { type: 'campfire', index: 0 };
+      this.editorLightSources.push({ x: nx, y: ny, kind: 'lamp_post' });
+      this.syncPrimaryLightSourceFromEditor();
+      this.selectedEditorEntity = { type: 'campfire', index: this.editorLightSources.length - 1 };
     } else if (tool === 'woodpile') {
       this.editorWoodpiles.push({ x: nx, y: ny });
       this.selectedEditorEntity = { type: 'woodpile', index: this.editorWoodpiles.length - 1 };
@@ -1607,7 +1695,6 @@ export class GameEngine {
         radius: 15,
         kind: 'tombstone',
         variant: Math.floor(Math.random() * 4),
-        angle: orientAngle,
         isGraveSpawner: true,
         allowedKinds:
           this.activeEditorSpawnKinds.length > 0 ? [...this.activeEditorSpawnKinds] : undefined,
@@ -1620,7 +1707,6 @@ export class GameEngine {
         radius: 15,
         kind: 'tombstone',
         variant: Math.floor(Math.random() * 4),
-        angle: orientAngle,
         isGraveSpawner: false,
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
@@ -1642,7 +1728,6 @@ export class GameEngine {
         radius: 18,
         kind: 'pine',
         variant: Math.floor(Math.random() * 50),
-        angle: orientAngle,
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'rock') {
@@ -1652,7 +1737,6 @@ export class GameEngine {
         radius: 14,
         kind: 'rock',
         variant: Math.floor(Math.random() * 50),
-        angle: orientAngle,
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'stump') {
@@ -1662,7 +1746,6 @@ export class GameEngine {
         radius: 10,
         kind: 'stump',
         variant: Math.floor(Math.random() * 50),
-        angle: orientAngle,
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'bush') {
@@ -1672,7 +1755,6 @@ export class GameEngine {
         radius: 12,
         kind: 'bush',
         variant: Math.floor(Math.random() * 50),
-        angle: orientAngle,
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'barrel') {
@@ -1682,9 +1764,19 @@ export class GameEngine {
         radius: 12,
         kind: 'barrel',
         variant: Math.floor(Math.random() * 4),
-        angle: orientAngle,
         hp: 2,
         hitFlash: 0,
+      });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
+    } else if (tool === 'fallen_trunk') {
+      this.editorObstacles.push({
+        x: nx,
+        y: ny,
+        radius: 72,
+        halfW: 72,
+        halfH: 12,
+        kind: 'fallen_trunk',
+        variant: Math.floor(Math.random() * 4),
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'city_statue') {
@@ -1695,13 +1787,14 @@ export class GameEngine {
         lit: !hasLit,
         corner: 'custom',
       });
+      this.syncPrimaryLightSourceFromEditor();
       this.selectedEditorEntity = { type: 'cityStatue', index: this.editorCityStatues.length - 1 };
     } else if (tool === 'snow_patch') {
       this.editorSnowPatches.push({
         x: nx,
         y: ny,
-        rx: this.editorOrientation === 'vertical' ? 34 : 58,
-        ry: this.editorOrientation === 'vertical' ? 58 : 34,
+        rx: 58,
+        ry: 34,
       });
       this.selectedEditorEntity = { type: 'snowPatch', index: this.editorSnowPatches.length - 1 };
     } else if (tool === 'city_bones') {
@@ -1709,7 +1802,6 @@ export class GameEngine {
         x: nx,
         y: ny,
         variant: Math.floor(Math.random() * 6),
-        angle: orientAngle,
       });
       this.selectedEditorEntity = { type: 'cityBone', index: this.editorCityBones.length - 1 };
     } else if (tool === 'car' || tool === 'car_wreck') {
@@ -1719,7 +1811,6 @@ export class GameEngine {
         radius: 22,
         kind: 'car',
         variant: Math.floor(Math.random() * 4),
-        angle: orientAngle,
         isWreck: tool === 'car_wreck',
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
@@ -1730,7 +1821,6 @@ export class GameEngine {
         radius: 13,
         kind: 'moto',
         variant: Math.floor(Math.random() * 4),
-        angle: orientAngle,
         isWreck: tool === 'moto_wreck',
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
@@ -1741,7 +1831,6 @@ export class GameEngine {
         radius: 14,
         kind: 'snowman',
         variant: Math.floor(Math.random() * 4),
-        angle: orientAngle,
         hp: 3,
         hitFlash: 0,
       });
@@ -1768,7 +1857,6 @@ export class GameEngine {
         weaponId: this.activeEditorWeaponId,
         x: nx,
         y: ny,
-        angle: orientAngle,
       });
       this.selectedEditorEntity = { type: 'weaponDrop', index: this.editorWeaponDrops.length - 1 };
     }
@@ -1782,6 +1870,16 @@ export class GameEngine {
     if (statueIdx >= 0) {
       this.pushEditorUndoSnapshot();
       this.editorCityStatues.splice(statueIdx, 1);
+      this.syncPrimaryLightSourceFromEditor();
+      this.buildArenaFromEditor();
+      this.pushHud(true);
+      return;
+    }
+    const lightIdx = this.editorLightSources.findIndex((ls) => Math.hypot(ls.x - x, ls.y - y) < 42);
+    if (lightIdx >= 0) {
+      this.pushEditorUndoSnapshot();
+      this.editorLightSources.splice(lightIdx, 1);
+      this.syncPrimaryLightSourceFromEditor();
       this.buildArenaFromEditor();
       this.pushHud(true);
       return;
@@ -1809,7 +1907,7 @@ export class GameEngine {
       this.pushHud(true);
       return;
     }
-    const obsIdx = this.editorObstacles.findIndex((o) => Math.hypot(o.x - x, o.y - y) < o.radius + 16);
+    const obsIdx = this.editorObstacles.findIndex((o) => this.isPointInEditorObstacle(o, x, y, 16));
     if (obsIdx >= 0) {
       this.pushEditorUndoSnapshot();
       this.editorObstacles.splice(obsIdx, 1);
@@ -1897,8 +1995,11 @@ export class GameEngine {
         return pick('cityStatue', i);
       }
     }
-    if (this.editorScenario !== 'city' && Math.hypot(this.editorCampfire.x - x, this.editorCampfire.y - y) < 44) {
-      return pick('campfire', 0);
+    for (let i = 0; i < this.editorLightSources.length; i++) {
+      const ls = this.editorLightSources[i];
+      if (Math.hypot(ls.x - x, ls.y - y) < 44) {
+        return pick('campfire', i);
+      }
     }
     for (let i = 0; i < this.editorWoodpiles.length; i++) {
       const w = this.editorWoodpiles[i];
@@ -1932,7 +2033,7 @@ export class GameEngine {
     }
     for (let i = 0; i < this.editorObstacles.length; i++) {
       const o = this.editorObstacles[i];
-      if (Math.hypot(o.x - x, o.y - y) < o.radius + 12) {
+      if (this.isPointInEditorObstacle(o, x, y, 12)) {
         return pick('obstacle', i);
       }
     }
@@ -1980,17 +2081,23 @@ export class GameEngine {
     this.dragDidMove = true;
 
     if (this.draggedEntity.type === 'campfire') {
-      this.editorCampfire = { x: nx, y: ny };
-      const now = performance.now();
-      if (now - this.lastCampfireBakeTime >= 28) {
-        this.lastCampfireBakeTime = now;
-        this.buildArenaFromEditor();
+      const ls = this.editorLightSources[this.draggedEntity.index];
+      if (ls) {
+        ls.x = nx;
+        ls.y = ny;
+        this.syncPrimaryLightSourceFromEditor();
+        const now = performance.now();
+        if (now - this.lastCampfireBakeTime >= 28) {
+          this.lastCampfireBakeTime = now;
+          this.buildArenaFromEditor();
+        }
       }
     } else if (this.draggedEntity.type === 'cityStatue') {
       const st = this.editorCityStatues[this.draggedEntity.index];
       if (st) {
         st.x = nx;
         st.y = ny;
+        this.syncPrimaryLightSourceFromEditor();
         const now = performance.now();
         if (now - this.lastCampfireBakeTime >= 28) {
           this.lastCampfireBakeTime = now;
@@ -2115,11 +2222,8 @@ export class GameEngine {
   }
 
   public canStartCustomGame(): { valid: boolean; error?: string } {
-    if (this.editorScenario === 'city' && this.editorCityStatues.length === 0) {
-      return { valid: false, error: 'A Cidade Nevada precisa ter pelo menos 1 estátua!' };
-    }
-    if (this.editorScenario !== 'city' && !this.editorCampfire) {
-      return { valid: false, error: 'O nível precisa ter pelo menos 1 fogueira ou poste!' };
+    if (this.editorLightSources.length + this.editorCityStatues.length === 0) {
+      return { valid: false, error: 'O nível precisa ter pelo menos 1 fogueira, poste ou estátua!' };
     }
     if (this.editorPlayerSpawns.length === 0) {
       return { valid: false, error: 'O nível precisa ter pelo menos 1 posição de jogador!' };
@@ -2380,14 +2484,32 @@ export class GameEngine {
       this.cityBones = this.editorCityBones.map((b) => ({ ...b }));
     }
 
+    const useEditorLights =
+      this.status === 'EDITOR' ||
+      this.status === 'TITLE' ||
+      this.activeMatchMode === 'custom';
+    const primaryX =
+      useEditorLights && this.editorLightSources.length > 0
+        ? this.editorLightSources[0].x
+        : this.editorCampfire.x;
+    const primaryY =
+      useEditorLights && this.editorLightSources.length > 0
+        ? this.editorLightSources[0].y
+        : this.editorCampfire.y;
+    const extraCampfires =
+      useEditorLights && this.editorLightSources.length > 1
+        ? this.editorLightSources.slice(1).map((ls) => ({ x: ls.x, y: ls.y }))
+        : undefined;
+
     this.groundCanvas =
       activeScenario === 'graveyard'
         ? buildGraveyardGroundCanvas(
             this.width,
             this.height,
             this.obstacles,
-            this.editorCampfire.x,
-            this.editorCampfire.y
+            primaryX,
+            primaryY,
+            extraCampfires
           )
         : activeScenario === 'city'
           ? buildCityGroundCanvas(
@@ -2404,8 +2526,9 @@ export class GameEngine {
               this.height,
               this.obstacles,
               this.mapSeed,
-              this.editorCampfire.x,
-              this.editorCampfire.y
+              primaryX,
+              primaryY,
+              extraCampfires
             );
   }
 
@@ -2515,6 +2638,8 @@ export class GameEngine {
     this.lanObstacleRev += 1;
     // Anchor helper campfire coordinate at top-right statue
     this.editorCampfire = { x: this.width - 96, y: 88 };
+    this.editorLightSources = [];
+    this.matchLightSources = [];
 
     const count = this.activePlayerCount;
     const charIds =
@@ -2693,6 +2818,10 @@ export class GameEngine {
     this.obstacles = graves;
     this.lanObstacleRev += 1;
     this.editorCampfire = { x: 480, y: 270 };
+    this.editorLightSources = [{ x: 480, y: 270, kind: 'lamp_post' }];
+    this.matchLightSources = [
+      { x: 480, y: 270, kind: 'lamp_post', fuel: MAX_FIRE_FUEL, bounceTimer: 0, prevStageId: 'large' },
+    ];
 
     const count = this.activePlayerCount;
     const charIds = setup.mode === 'coop' ? setup.coopCharacters.slice(0, count) : [setup.soloCharacter];
@@ -2930,6 +3059,28 @@ export class GameEngine {
     this.roundElapsed = 0;
     this.dawnFactor = 0;
     this.fireFuel = MAX_FIRE_FUEL;
+    this.matchLightSources =
+      this.activeMatchMode === 'custom'
+        ? this.editorLightSources.map((ls) => ({
+            x: ls.x,
+            y: ls.y,
+            kind: ls.kind,
+            fuel: MAX_FIRE_FUEL,
+            bounceTimer: 0,
+            prevStageId: 'large' as FireStageId,
+          }))
+        : this.activeMatchMode === 'city'
+          ? []
+          : [
+              {
+                x: this.editorCampfire.x,
+                y: this.editorCampfire.y,
+                kind: this.activeMatchMode === 'graveyard' ? 'lamp_post' : 'campfire',
+                fuel: MAX_FIRE_FUEL,
+                bounceTimer: 0,
+                prevStageId: 'large' as FireStageId,
+              },
+            ];
     this.matchWoodpiles = this.editorWoodpiles.map((w) => ({ x: w.x, y: w.y, fuel: 16 }));
     this.blueFlameTimer = 0;
     this.blueFlameNoDecayTimer = 0;
@@ -3670,6 +3821,29 @@ export class GameEngine {
       this.activeMatchMode = 'coop';
     }
 
+    this.matchLightSources =
+      this.activeMatchMode === 'custom'
+        ? this.editorLightSources.map((ls) => ({
+            x: ls.x,
+            y: ls.y,
+            kind: ls.kind,
+            fuel: MAX_FIRE_FUEL,
+            bounceTimer: 0,
+            prevStageId: 'large' as FireStageId,
+          }))
+        : this.activeMatchMode === 'city'
+          ? []
+          : [
+              {
+                x: this.editorCampfire.x,
+                y: this.editorCampfire.y,
+                kind: this.activeMatchMode === 'graveyard' ? 'lamp_post' : 'campfire',
+                fuel: MAX_FIRE_FUEL,
+                bounceTimer: 0,
+                prevStageId: 'large' as FireStageId,
+              },
+            ];
+
     const occupiedSlots = room.slots.filter((s) => s.occupied);
     this.activePlayerCount = Math.max(2, Math.min(4, occupiedSlots.length)) as 2 | 3 | 4;
     this.activeFriendlyFire = room.friendlyFire;
@@ -4236,9 +4410,8 @@ export class GameEngine {
       this.lanLocalInputSeq += 1;
     }
     const keysCfg = this.settings.playerKeys[0];
-    const inputType = this.settings.playerInputTypes[0] ?? 'auto';
-    const allowKeyboard = inputType !== 'gamepad';
-    const gpState = inputType !== 'keyboard' ? this.activeGamepadStates[0] : null;
+    const allowKeyboard = true;
+    const gpState = this.activeGamepadStates[0];
     const gpBind = this.settings.gamepadBindings[0];
 
     let ix = this.virtualMoveX;
@@ -4830,6 +5003,20 @@ export class GameEngine {
         }
       }
 
+      if (this.status === 'PLAYING' && this.lanRole !== 'client') {
+        const p1Keys = this.settings.playerKeys[0];
+        if (
+          (p1Keys && Object.values(p1Keys).includes(code)) ||
+          code.startsWith('Arrow') ||
+          code === 'Digit1' ||
+          code === 'Digit2' ||
+          code === 'Digit3' ||
+          code === 'Digit4'
+        ) {
+          this.p1KeyboardActiveAt = this.time;
+        }
+      }
+
       this.keys.add(code);
     } else {
       this.keys.delete(code);
@@ -4842,6 +5029,7 @@ export class GameEngine {
     this.prevShootDown.clear();
     this.prevGamepadButtons.clear();
     this.activeGamepadStates = [null, null, null, null];
+    this.p1KeyboardActiveAt = -999;
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
     this.virtualActionDown = false;
@@ -4871,8 +5059,8 @@ export class GameEngine {
     }
 
     const isCoop = this.isCoopSession();
-    const deadzone = this.settings.gamepadDeadzone ?? 0.2;
-    const profile = this.settings.gamepadProfile ?? 'auto';
+    const deadzone = 0.2;
+    const profile = 'auto' as const;
     const activeSlotCount =
       this.lanRole === 'client'
         ? 1
@@ -4882,43 +5070,57 @@ export class GameEngine {
             ? Math.max(1, this.players.length)
             : 4;
 
-    // Resolve physical gamepad index per player slot:
-    // 1. Honor explicit connected ports for non-keyboard slots without duplicating a pad.
-    // 2. Any remaining non-keyboard slot falls back to the first unclaimed connected pad
-    //    (so P1=Keyboard + P2=Controller works immediately even if only 1 controller is plugged in).
-    const resolvedPadBySlot: Array<Gamepad | null> = [null, null, null, null];
-    const claimedPadIndices = new Set<number>();
-
-    for (let i = 0; i < activeSlotCount; i++) {
-      const inputType = this.settings.playerInputTypes[i] ?? 'auto';
-      if (inputType === 'keyboard') continue;
-      const assignedIdx = this.settings.gamepadIndices[i] ?? i;
-      const candidate = pads[assignedIdx] ?? null;
-      if (candidate && candidate.connected && !claimedPadIndices.has(candidate.index)) {
-        resolvedPadBySlot[i] = candidate;
-        claimedPadIndices.add(candidate.index);
+    const connectedByIndex = new Map<number, Gamepad>();
+    for (const pad of pads) {
+      if (pad && pad.connected) {
+        connectedByIndex.set(pad.index, pad);
       }
     }
 
-    for (let i = 0; i < activeSlotCount; i++) {
-      const inputType = this.settings.playerInputTypes[i] ?? 'auto';
-      if (inputType === 'keyboard' || resolvedPadBySlot[i]) continue;
-      if (!isCoop && i > 0) continue;
-      const unclaimed = pads.find((pad) => Boolean(pad && pad.connected && !claimedPadIndices.has(pad.index))) ?? null;
-      if (unclaimed) {
-        resolvedPadBySlot[i] = unclaimed;
-        claimedPadIndices.add(unclaimed.index);
+    // Keep entry order for still-connected controllers, and register any new controller on first input
+    this.gamepadEntryOrder = this.gamepadEntryOrder.filter((idx) => connectedByIndex.has(idx));
+    for (const pad of connectedByIndex.values()) {
+      const probe = readNormalizedGamepad(pad, deadzone, profile);
+      const hasActivity =
+        probe.buttons.some(Boolean) ||
+        Math.hypot(probe.moveX, probe.moveY) > 0.22 ||
+        Math.hypot(probe.aimX, probe.aimY) > 0.22;
+      if (hasActivity && !this.gamepadEntryOrder.includes(pad.index)) {
+        this.gamepadEntryOrder.push(pad.index);
+      }
+    }
+
+    const orderedConnectedPads: Gamepad[] = [];
+    for (const idx of this.gamepadEntryOrder) {
+      const p = connectedByIndex.get(idx);
+      if (p) orderedConnectedPads.push(p);
+    }
+    const remainingIdle = Array.from(connectedByIndex.values())
+      .filter((p) => !this.gamepadEntryOrder.includes(p.index))
+      .sort((a, b) => a.index - b.index);
+    orderedConnectedPads.push(...remainingIdle);
+
+    // Automatic assignment by controller entry order.
+    // In Co-op when only 1 controller is connected and P1 has been using keyboard/mouse,
+    // automatically bind that single controller to P2 so P1=KB+Mouse and P2=Controller works zero-config.
+    const resolvedPadBySlot: Array<Gamepad | null> = [null, null, null, null];
+    const p1UsingKeyboard =
+      this.time - this.p1KeyboardActiveAt < 18 || this.mouseDown || this.rightMouseDown;
+    if (
+      isCoop &&
+      this.lanRole === 'none' &&
+      activeSlotCount > 1 &&
+      orderedConnectedPads.length === 1 &&
+      p1UsingKeyboard
+    ) {
+      resolvedPadBySlot[1] = orderedConnectedPads[0];
+    } else {
+      for (let i = 0; i < Math.min(activeSlotCount, orderedConnectedPads.length); i++) {
+        resolvedPadBySlot[i] = orderedConnectedPads[i];
       }
     }
 
     for (let i = 0; i < 4; i++) {
-      const inputType = this.settings.playerInputTypes[i] ?? 'auto';
-      if (inputType === 'keyboard') {
-        this.activeGamepadStates[i] = null;
-        this.prevGamepadButtons.delete(i);
-        continue;
-      }
-
       const gp = resolvedPadBySlot[i] ?? null;
 
       if (!gp || !gp.connected) {
@@ -5249,10 +5451,8 @@ export class GameEngine {
       muted: soundEngine.muted,
       canUndoEditor: this.editorUndoStack.length > 0,
       canRedoEditor: this.editorRedoStack.length > 0,
-      editorOrientation: this.editorOrientation,
-      editorSelectedRotatable: Boolean(
-        this.selectedEditorEntity && this.isEditorEntityTypeRotatable(this.selectedEditorEntity.type)
-      ),
+      editorOrientation: 'horizontal',
+      editorSelectedRotatable: false,
       lastMatchSummary: this.lastMatchSummary,
       graveyardStarsEarned: this.graveyardStarsEarned,
       graveyardStarsVisible: this.graveyardStarsVisible,
@@ -5289,6 +5489,40 @@ export class GameEngine {
           ? this.battleCampfires.map((bf) => ({ ...bf }))
           : undefined,
     });
+  }
+
+  private getNearestMatchLightSource(
+    x: number,
+    y: number,
+    filter?: (ls: { x: number; y: number; kind: LightSourceKind; fuel: number }) => boolean
+  ) {
+    let best: (typeof this.matchLightSources)[number] | null = null;
+    let bestD2 = Infinity;
+    for (const ls of this.matchLightSources) {
+      if (filter && !filter(ls)) continue;
+      const d2 = (ls.x - x) ** 2 + (ls.y - y) ** 2;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = ls;
+      }
+    }
+    return best;
+  }
+
+  private syncAggregateFireFuel() {
+    let maxFuel = 0;
+    for (const ls of this.matchLightSources) {
+      if (ls.fuel > maxFuel) maxFuel = ls.fuel;
+    }
+    for (const st of this.cityStatues) {
+      if (!st.destroyed && st.lit) {
+        const stFuel = Math.max(8, Math.round(Math.max(0, Math.min(1, (st.lightFuel ?? 100) / 100)) * 100));
+        if (stFuel > maxFuel) maxFuel = stFuel;
+      }
+    }
+    if (this.matchLightSources.length > 0 || this.cityStatues.length > 0) {
+      this.fireFuel = maxFuel;
+    }
   }
 
   public update(dt: number) {
@@ -5617,6 +5851,93 @@ export class GameEngine {
     if (this.activeMatchMode === 'battle') {
       this.updateBattleMode(clampedDt);
       if ((this.status as GameStatus) !== 'PLAYING') return;
+    } else if (this.activeMatchMode === 'custom') {
+      for (const ls of this.matchLightSources) {
+        if (ls.bounceTimer > 0) ls.bounceTimer = Math.max(0, ls.bounceTimer - clampedDt);
+      }
+      if (this.cityStatues.length > 0) {
+        this.updateCityStatueTimersAndIgnition(clampedDt, infiniteFire);
+      }
+
+      if (infiniteFire) {
+        for (const ls of this.matchLightSources) {
+          ls.fuel = MAX_FIRE_FUEL;
+          ls.prevStageId = 'large';
+        }
+        this.syncAggregateFireFuel();
+        this.extinguishedTimer = 0;
+        this.darknessDefeatTimer = 0;
+      } else {
+        const progress = isEndless
+          ? Math.min(1, this.roundElapsed / 600)
+          : Math.max(0, Math.min(1, this.roundElapsed / this.roundDurationSeconds));
+        const timeBurnMod = 1 + progress * 0.75;
+        const playerMod = 1 + (this.activePlayerCount - 1) * 0.25;
+        const consumptionRate = BASE_FUEL_CONSUMPTION * timeBurnMod * playerMod;
+        const prevMaxFuel = this.fireFuel;
+        let anyStageDecayed = false;
+
+        for (const ls of this.matchLightSources) {
+          if (ls.fuel > 0) {
+            ls.fuel = Math.max(0, ls.fuel - consumptionRate * clampedDt);
+            const nextStg = getFireStage(ls.fuel);
+            if (nextStg.id !== ls.prevStageId) {
+              ls.prevStageId = nextStg.id;
+              anyStageDecayed = true;
+            }
+          }
+        }
+
+        this.syncAggregateFireFuel();
+
+        if (anyStageDecayed) {
+          soundEngine.playFireDecay();
+          this.pushHud(true);
+        }
+
+        if (prevMaxFuel > 0 && this.fireFuel <= 0) {
+          const refPos = this.matchLightSources[0] ?? this.editorCampfire;
+          let closestId: number | null = null;
+          let closestD2 = Infinity;
+          for (const pl of this.players) {
+            if (!pl.alive) continue;
+            const d2 = (pl.x - refPos.x) ** 2 + (pl.y - refPos.y) ** 2;
+            if (d2 < closestD2) {
+              closestD2 = d2;
+              closestId = pl.id;
+            }
+          }
+          this.lastFireOutBlamePlayerId = closestId;
+        }
+
+        if (this.fireFuel > 0) {
+          this.extinguishedTimer = 0;
+          this.darknessDefeatTimer = 0;
+        } else {
+          this.extinguishedTimer += clampedDt;
+          if (!noDarknessDefeat) {
+            const anyoneNearLight = this.players.some(
+              (p) =>
+                p.alive &&
+                (this.matchLightSources.some(
+                  (ls) => Math.hypot(p.x - ls.x, p.y - ls.y) <= CAMPFIRE_GUARD_RADIUS
+                ) ||
+                  this.cityStatues.some(
+                    (st) => !st.destroyed && Math.hypot(p.x - st.x, p.y - st.y) <= CAMPFIRE_GUARD_RADIUS
+                  ))
+            );
+            if (!anyoneNearLight) {
+              this.darknessDefeatTimer += clampedDt;
+              if (this.darknessDefeatTimer >= DARKNESS_DEFEAT_LIMIT) {
+                this.triggerGameOver('darkness');
+                return;
+              }
+            }
+          } else {
+            this.darknessDefeatTimer = 0;
+          }
+        }
+      }
     } else if (this.isCityScenario()) {
       this.updateCityStatues(clampedDt, infiniteFire, noDarknessDefeat);
       if (this.status !== 'PLAYING') return;
@@ -5626,6 +5947,7 @@ export class GameEngine {
       }
       if (infiniteFire) {
         this.fireFuel = MAX_FIRE_FUEL;
+        if (this.matchLightSources[0]) this.matchLightSources[0].fuel = MAX_FIRE_FUEL;
         this.extinguishedTimer = 0;
         this.darknessDefeatTimer = 0;
       } else {
@@ -5640,6 +5962,10 @@ export class GameEngine {
 
       if (this.fireFuel > 0) {
         this.fireFuel = Math.max(0, this.fireFuel - consumptionRate * clampedDt);
+        if (this.matchLightSources[0]) {
+          this.matchLightSources[0].fuel = this.fireFuel;
+          this.matchLightSources[0].bounceTimer = this.fireBounceTimer;
+        }
         if (prevFuel > 0 && this.fireFuel <= 0) {
           let closestId: number | null = null;
           let closestD2 = Infinity;
@@ -5662,6 +5988,9 @@ export class GameEngine {
         this.extinguishedTimer = 0;
         this.darknessDefeatTimer = 0;
       } else {
+        if (this.matchLightSources[0]) {
+          this.matchLightSources[0].fuel = 0;
+        }
         this.extinguishedTimer += clampedDt;
 
         if (!noDarknessDefeat) {
@@ -6451,9 +6780,8 @@ export class GameEngine {
 
       const isRemoteLanGuest = this.lanRole === 'host' && i > 0;
       const remoteFrame = isRemoteLanGuest ? this.lanRemoteInputs.get(p.id) : undefined;
-      const inputType = this.settings.playerInputTypes[i] ?? 'auto';
-      const allowKeyboard = !isRemoteLanGuest && inputType !== 'gamepad';
-      const gpState = !isRemoteLanGuest && inputType !== 'keyboard' ? this.activeGamepadStates[i] : null;
+      const allowKeyboard = !isRemoteLanGuest;
+      const gpState = !isRemoteLanGuest ? this.activeGamepadStates[i] : null;
       const gpBind = this.settings.gamepadBindings[i] ?? this.settings.gamepadBindings[0];
 
       let ix = isRemoteLanGuest ? (remoteFrame?.moveX ?? 0) : i === 0 ? this.virtualMoveX : 0;
@@ -6569,7 +6897,6 @@ export class GameEngine {
           (pl, idx) =>
             idx !== i &&
             pl.alive &&
-            (this.settings.playerInputTypes[idx] ?? 'auto') !== 'gamepad' &&
             !this.activeGamepadStates[idx]
         );
       const battleNearestForced =
@@ -6633,7 +6960,11 @@ export class GameEngine {
       const actionJustPressed = wantAction && !wasAction;
       this.prevActionDown.set(p.id, wantAction);
 
-      const distFire = Math.hypot(p.x - cx, p.y - cy);
+      const nearestMatchLs =
+        this.matchLightSources.length > 0 ? this.getNearestMatchLightSource(p.x, p.y) : null;
+      const firePosX = nearestMatchLs ? nearestMatchLs.x : cx;
+      const firePosY = nearestMatchLs ? nearestMatchLs.y : cy;
+      const distFire = Math.hypot(p.x - firePosX, p.y - firePosY);
 
       const carriedDowned =
         p.carryingPlayerId !== null
@@ -6643,15 +6974,16 @@ export class GameEngine {
       const sacrificeTarget = carriedDowned ?? nearbyDowned;
       const nearFireForSacrifice =
         sacrificeTarget !== null &&
-        (distFire <= 68 || Math.hypot(sacrificeTarget.x - cx, sacrificeTarget.y - cy) <= 68);
+        (this.matchLightSources.length > 0 || !this.isCityScenario()) &&
+        (distFire <= 68 || Math.hypot(sacrificeTarget.x - firePosX, sacrificeTarget.y - firePosY) <= 68);
 
       if (wantAction && sacrificeTarget && nearFireForSacrifice) {
         p.sacrificeProgress += dt;
         sacrificeTarget.sacrificeProgress = p.sacrificeProgress;
         if (Math.random() < dt * 9) {
           this.particles.push({
-            x: cx + (Math.random() - 0.5) * 16,
-            y: cy - 6,
+            x: firePosX + (Math.random() - 0.5) * 16,
+            y: firePosY - 6,
             z: 4,
             vx: (Math.random() - 0.5) * 48,
             vy: (Math.random() - 0.5) * 36,
@@ -6666,7 +6998,7 @@ export class GameEngine {
         if (p.sacrificeProgress >= SACRIFICE_HOLD_DURATION) {
           p.sacrificeProgress = 0;
           sacrificeTarget.sacrificeProgress = 0;
-          this.sacrificePlayerToFire(p, sacrificeTarget);
+          this.sacrificePlayerToFire(p, sacrificeTarget, firePosX, firePosY);
         }
         continue;
       } else {
@@ -6695,13 +7027,25 @@ export class GameEngine {
         }
       }
 
-      if (!this.isCityScenario() && this.activeMatchMode !== 'battle' && this.fireFuel <= 0) {
-        if (p.torchActive && p.stunTimer <= 0 && distFire <= 56) {
+      const targetUnlitLs =
+        this.matchLightSources.length > 0
+          ? this.getNearestMatchLightSource(p.x, p.y, (ls) => ls.fuel <= 0)
+          : null;
+      const canRekindleHere =
+        this.activeMatchMode !== 'battle' &&
+        (targetUnlitLs !== null
+          ? Math.hypot(p.x - targetUnlitLs.x, p.y - targetUnlitLs.y) <= 56
+          : !this.isCityScenario() && this.fireFuel <= 0 && distFire <= 56);
+
+      if (canRekindleHere) {
+        const rx = targetUnlitLs ? targetUnlitLs.x : firePosX;
+        const ry = targetUnlitLs ? targetUnlitLs.y : firePosY;
+        if (p.torchActive && p.stunTimer <= 0) {
           p.rekindleProgress += dt;
           if (Math.random() < dt * 8) {
             this.particles.push({
-              x: cx + (Math.random() - 0.5) * 12,
-              y: cy - 4,
+              x: rx + (Math.random() - 0.5) * 12,
+              y: ry - 4,
               z: 4,
               vx: (Math.random() - 0.5) * 40,
               vy: (Math.random() - 0.5) * 28,
@@ -6717,7 +7061,7 @@ export class GameEngine {
             for (const pl of this.players) {
               pl.rekindleProgress = 0;
             }
-            this.addFuelToCampfire(REKINDLE_TORCH_FUEL, cx, cy, p.id);
+            this.addFuelToCampfire(REKINDLE_TORCH_FUEL, rx, ry, p.id);
             this.extinguishedTimer = 0;
             this.darknessDefeatTimer = 0;
             this.autoTorchTriggered = false;
@@ -7562,7 +7906,7 @@ export class GameEngine {
         this.pushHud(true);
         return;
       }
-      if (this.isCityScenario()) {
+      if (this.isCityScenario() && this.matchLightSources.length === 0) {
         this.triggerEmberExplosion(p.x, p.y, 1, p.id);
         this.pushHud(true);
         return;
@@ -7587,21 +7931,25 @@ export class GameEngine {
       return;
     }
 
-    const distFire = Math.hypot(p.x - this.editorCampfire.x, p.y - this.editorCampfire.y);
+    const nearestLs = this.getNearestMatchLightSource(p.x, p.y);
+    const fx = nearestLs ? nearestLs.x : this.editorCampfire.x;
+    const fy = nearestLs ? nearestLs.y : this.editorCampfire.y;
+    const distFire = Math.hypot(p.x - fx, p.y - fy);
     if (distFire <= 64) {
-      const isLampPost =
-        this.activeMatchMode === 'graveyard' ||
-        (this.activeMatchMode === 'custom' && this.activeSandboxRules.lightSourceKind === 'lamp_post');
+      const isLampPost = nearestLs
+        ? nearestLs.kind === 'lamp_post'
+        : this.activeMatchMode === 'graveyard';
+      const curFuel = nearestLs ? nearestLs.fuel : this.fireFuel;
       const baseAmount = isLampPost
         ? TRUNK_FUEL
-        : this.fireFuel <= 0
+        : curFuel <= 0
           ? REKINDLE_EMBER_FUEL
           : EMBER_FUEL;
-      this.addFuelToCampfire(baseAmount, this.editorCampfire.x, this.editorCampfire.y, p.id);
+      this.addFuelToCampfire(baseAmount, fx, fy, p.id);
       this.extinguishedTimer = 0;
       this.darknessDefeatTimer = 0;
       this.autoTorchTriggered = false;
-      this.triggerEmberExplosion(this.editorCampfire.x, this.editorCampfire.y, 1, p.id);
+      this.triggerEmberExplosion(fx, fy, 1, p.id);
     } else {
       this.triggerEmberExplosion(p.x, p.y, 1, p.id);
     }
@@ -7688,9 +8036,14 @@ export class GameEngine {
     }
   }
 
-  private sacrificePlayerToFire(carrier: Player, downed: Player) {
-    const cx = this.editorCampfire.x;
-    const cy = this.editorCampfire.y;
+  private sacrificePlayerToFire(
+    carrier: Player,
+    downed: Player,
+    fireX = this.editorCampfire.x,
+    fireY = this.editorCampfire.y
+  ) {
+    const cx = fireX;
+    const cy = fireY;
 
     if (carrier.carryingPlayerId === downed.id) {
       carrier.carryingPlayerId = null;
@@ -9049,10 +9402,18 @@ export class GameEngine {
 
     this.triggerPreparedDynamiteExplosion(d.x, d.y, d.ownerPlayerId);
 
-    const cx = this.editorCampfire.x;
-    const cy = this.editorCampfire.y;
-    if (this.fireFuel > 0 && Math.hypot(d.x - cx, d.y - cy) <= radius) {
-      this.downgradeCampfireStages(2, 'blast');
+    if (this.matchLightSources.length > 0) {
+      for (const ls of this.matchLightSources) {
+        if (ls.fuel > 0 && Math.hypot(d.x - ls.x, d.y - ls.y) <= radius) {
+          this.downgradeCampfireStages(2, 'blast', ls.x, ls.y);
+        }
+      }
+    } else {
+      const cx = this.editorCampfire.x;
+      const cy = this.editorCampfire.y;
+      if (this.fireFuel > 0 && Math.hypot(d.x - cx, d.y - cy) <= radius) {
+        this.downgradeCampfireStages(2, 'blast', cx, cy);
+      }
     }
 
     this.lightPulses.push({
@@ -9616,33 +9977,52 @@ export class GameEngine {
     return true;
   }
 
-  private downgradeCampfireStages(stages = 1, sourceKind: 'acid' | 'steam' | 'blast' = 'acid') {
-    if (this.fireFuel <= 0) return;
-    for (let s = 0; s < stages; s++) {
-      if (this.fireFuel <= 0) break;
-      if (this.fireFuel > 80) {
-        this.fireFuel = 75; // Fogo Grande -> Sustentável
-      } else if (this.fireFuel > 70) {
-        this.fireFuel = 64; // Sustentável -> Fogo Médio
-      } else if (this.fireFuel > 50) {
-        this.fireFuel = 46; // Fogo Médio -> Fogo Ligeiro
-      } else if (this.fireFuel > 40) {
-        this.fireFuel = 32; // Fogo Ligeiro -> Fogo Pequeno
-      } else if (this.fireFuel > 15) {
-        this.fireFuel = 12; // Fogo Pequeno -> Brasa
-      } else {
-        this.fireFuel = 0; // Brasa -> Apagada
+  private downgradeCampfireStages(
+    stages = 1,
+    sourceKind: 'acid' | 'steam' | 'blast' = 'acid',
+    targetX?: number,
+    targetY?: number
+  ) {
+    const stepFuelDown = (cur: number): number => {
+      if (cur > 80) return 75;
+      if (cur > 70) return 64;
+      if (cur > 50) return 46;
+      if (cur > 40) return 32;
+      if (cur > 15) return 12;
+      return 0;
+    };
+
+    let fx = this.editorCampfire.x;
+    let fy = this.editorCampfire.y;
+
+    if (this.matchLightSources.length > 0) {
+      const ls =
+        targetX !== undefined && targetY !== undefined
+          ? this.getNearestMatchLightSource(targetX, targetY, (s) => s.fuel > 0)
+          : this.matchLightSources.find((s) => s.fuel > 0) ?? null;
+      if (!ls || ls.fuel <= 0) return;
+      for (let s = 0; s < stages; s++) {
+        if (ls.fuel <= 0) break;
+        ls.fuel = stepFuelDown(ls.fuel);
+      }
+      ls.prevStageId = getFireStage(ls.fuel).id;
+      fx = ls.x;
+      fy = ls.y;
+      this.syncAggregateFireFuel();
+    } else {
+      if (this.fireFuel <= 0) return;
+      for (let s = 0; s < stages; s++) {
+        if (this.fireFuel <= 0) break;
+        this.fireFuel = stepFuelDown(this.fireFuel);
       }
     }
 
-    const cx = this.editorCampfire.x;
-    const cy = this.editorCampfire.y;
     soundEngine.playFireDecay();
     const isSteam = sourceKind === 'steam';
     const isBlast = sourceKind === 'blast';
     this.floatingTexts.push({
-      x: cx,
-      y: cy - 34,
+      x: fx,
+      y: fy - 34,
       text: stages > 1 ? `-${stages} ESTÁGIOS` : '-1 ESTÁGIO',
       color: isSteam ? '#7cc4ff' : isBlast ? '#ff8c2b' : '#9eff45',
       life: 1.15,
@@ -9652,8 +10032,8 @@ export class GameEngine {
     const particleCount = isSteam || isBlast ? 18 : 10;
     for (let i = 0; i < particleCount; i++) {
       this.particles.push({
-        x: cx + (Math.random() - 0.5) * (isSteam || isBlast ? 28 : 18),
-        y: cy - 8,
+        x: fx + (Math.random() - 0.5) * (isSteam || isBlast ? 28 : 18),
+        y: fy - 8,
         z: 6 + Math.random() * 12,
         vx: (Math.random() - 0.5) * (isSteam || isBlast ? 120 : 90),
         vy: (Math.random() - 0.5) * (isSteam || isBlast ? 90 : 70),
@@ -10007,7 +10387,7 @@ export class GameEngine {
   }
 
   private getStarDescentTarget(): { x: number; y: number; statueId?: number } {
-    if (this.isCityScenario() && this.cityStatues.length > 0) {
+    if (this.cityStatues.length > 0 && (this.isCityScenario() || this.matchLightSources.length === 0)) {
       const valid = this.cityStatues.filter((st) => !st.destroyed);
       if (valid.length > 0) {
         const litStatue = valid.find((st) => st.lit);
@@ -10022,12 +10402,13 @@ export class GameEngine {
         return { x: chosen.x, y: chosen.y - 18, statueId: chosen.id };
       }
     }
-    const isLampPost =
-      this.activeMatchMode === 'graveyard' ||
-      (this.activeMatchMode === 'custom' && this.activeSandboxRules.lightSourceKind === 'lamp_post');
+    const primaryLs = this.matchLightSources[0];
+    const isLampPost = primaryLs
+      ? primaryLs.kind === 'lamp_post'
+      : this.activeMatchMode === 'graveyard';
     return {
-      x: this.editorCampfire.x,
-      y: this.editorCampfire.y - (isLampPost ? 42 : 8),
+      x: primaryLs ? primaryLs.x : this.editorCampfire.x,
+      y: (primaryLs ? primaryLs.y : this.editorCampfire.y) - (isLampPost ? 42 : 8),
     };
   }
 
@@ -11022,8 +11403,11 @@ export class GameEngine {
 
         const nearestP = this.findNearestLivingPlayer(z.x, z.y);
         const distP = nearestP ? Math.hypot(nearestP.x - z.x, nearestP.y - z.y) : Infinity;
-        const cx = this.editorCampfire.x;
-        const cy = this.editorCampfire.y;
+        const nearestLitLs = this.getNearestMatchLightSource(z.x, z.y, (ls) => ls.fuel > 0);
+        const cx = nearestLitLs ? nearestLitLs.x : this.editorCampfire.x;
+        const cy = nearestLitLs ? nearestLitLs.y : this.editorCampfire.y;
+        const hasLitCampfire =
+          this.matchLightSources.length > 0 ? nearestLitLs !== null : this.fireFuel > 0;
         const distFire = Math.hypot(cx - z.x, cy - z.y);
 
         const retreatDist = 82 * ARENA_RENDER_SCALE; // 164 canvas px
@@ -11057,7 +11441,7 @@ export class GameEngine {
           const strafeDir = z.variant % 2 === 0 ? 1 : -1;
           z.vx = (-dy / d) * z.speed * 0.65 * strafeDir;
           z.vy = (dx / d) * z.speed * 0.65 * strafeDir;
-        } else if (this.fireFuel > 0 && distFire > advanceDist) {
+        } else if (hasLitCampfire && distFire > advanceDist) {
           const dx = cx - z.x;
           const dy = cy - z.y;
           const d = Math.hypot(dx, dy) || 1;
@@ -11070,8 +11454,8 @@ export class GameEngine {
 
         if (z.specialTimer && z.specialTimer > 0) {
           z.specialTimer = Math.max(0, z.specialTimer - dt);
-          const aimX = z.targetFire && this.fireFuel > 0 ? cx : nearestP ? nearestP.x : cx;
-          const aimY = z.targetFire && this.fireFuel > 0 ? cy : nearestP ? nearestP.y : cy;
+          const aimX = z.targetFire && hasLitCampfire ? cx : nearestP ? nearestP.x : cx;
+          const aimY = z.targetFire && hasLitCampfire ? cy : nearestP ? nearestP.y : cy;
           z.facingAngle = Math.atan2(aimY - z.y, aimX - z.x);
           if (Math.random() < dt * 9) {
             this.particles.push({
@@ -11089,9 +11473,9 @@ export class GameEngine {
             });
           }
           if (z.specialTimer === 0) {
-            const targetIsFire = Boolean(z.targetFire && this.fireFuel > 0);
-            const tx = targetIsFire ? cx : nearestP ? nearestP.x : this.fireFuel > 0 ? cx : null;
-            const ty = targetIsFire ? cy - 4 : nearestP ? nearestP.y - 10 : this.fireFuel > 0 ? cy - 4 : null;
+            const targetIsFire = Boolean(z.targetFire && hasLitCampfire);
+            const tx = targetIsFire ? cx : nearestP ? nearestP.x : hasLitCampfire ? cx : null;
+            const ty = targetIsFire ? cy - 4 : nearestP ? nearestP.y - 10 : hasLitCampfire ? cy - 4 : null;
             if (tx !== null && ty !== null && Math.hypot(tx - z.x, ty - z.y) <= maxSpitRange + 40) {
               const sdx = tx - z.x;
               const sdy = ty - (z.y - 12);
@@ -11120,7 +11504,7 @@ export class GameEngine {
         } else if ((z.attackCooldown ?? 0) <= 0) {
           const canHitFire =
             this.activeMatchMode !== 'battle' &&
-            this.fireFuel > 0 &&
+            hasLitCampfire &&
             distFire <= maxSpitRange &&
             (!nearestP || distP > 130 * ARENA_RENDER_SCALE || this.matchRng() < 0.28);
           const canHitPlayer = Boolean(nearestP && distP <= maxSpitRange);
@@ -11151,13 +11535,14 @@ export class GameEngine {
         }
       } else if (z.kind === 'tracker') {
         // Rastreador: ignora a luz e persegue o jogador mais distante da fogueira (castiga quem se isola)
-        const refStatue = this.isCityScenario() ? this.getNearestLitCityStatue(z.x, z.y) : null;
+        const refStatue = this.cityStatues.length > 0 ? this.getNearestLitCityStatue(z.x, z.y) : null;
+        const refMatchLs = this.matchLightSources.length > 0 ? this.getNearestMatchLightSource(z.x, z.y, (ls) => ls.fuel > 0) : null;
         let farthestTarget: Player | null = null;
         let maxFireDist = -1;
         for (const p of this.players) {
           if (!p.alive) continue;
-          let cx = refStatue ? refStatue.x : this.editorCampfire.x;
-          let cy = refStatue ? refStatue.y : this.editorCampfire.y;
+          let cx = refMatchLs ? refMatchLs.x : refStatue ? refStatue.x : this.editorCampfire.x;
+          let cy = refMatchLs ? refMatchLs.y : refStatue ? refStatue.y : this.editorCampfire.y;
           if (this.activeMatchMode === 'battle') {
             const ownBf = this.battleCampfires.find((c) => c.playerId === p.id);
             if (ownBf) {
@@ -11207,7 +11592,23 @@ export class GameEngine {
           });
         }
 
-        const targetCityStatue = this.isCityScenario() ? this.getNearestLitCityStatue(z.x, z.y) : null;
+        const candStatue = this.cityStatues.length > 0 ? this.getNearestLitCityStatue(z.x, z.y) : null;
+        const candLs = this.matchLightSources.length > 0
+          ? this.getNearestMatchLightSource(z.x, z.y, (ls) => ls.fuel > 0)
+          : null;
+        let targetCityStatue: CityStatueState | null = null;
+        let targetLightSource: (typeof this.matchLightSources)[number] | null = null;
+        if (candStatue && candLs) {
+          if (Math.hypot(candStatue.x - z.x, candStatue.y - z.y) < Math.hypot(candLs.x - z.x, candLs.y - z.y)) {
+            targetCityStatue = candStatue;
+          } else {
+            targetLightSource = candLs;
+          }
+        } else {
+          targetCityStatue = candStatue;
+          targetLightSource = candLs;
+        }
+
         let targetBattleBf: BattleCampfireState | null = null;
         if (this.activeMatchMode === 'battle') {
           let bestBfD = Infinity;
@@ -11222,22 +11623,26 @@ export class GameEngine {
         }
         const cx = targetBattleBf
           ? targetBattleBf.x
-          : targetCityStatue
-            ? targetCityStatue.x
-            : this.editorCampfire.x;
+          : targetLightSource
+            ? targetLightSource.x
+            : targetCityStatue
+              ? targetCityStatue.x
+              : this.editorCampfire.x;
         const cy = targetBattleBf
           ? targetBattleBf.y
-          : targetCityStatue
-            ? targetCityStatue.y
-            : this.editorCampfire.y;
+          : targetLightSource
+            ? targetLightSource.y
+            : targetCityStatue
+              ? targetCityStatue.y
+              : this.editorCampfire.y;
         const dxFire = cx - z.x;
         const dyFire = cy - z.y;
         const distFire = Math.hypot(dxFire, dyFire) || 1;
         const hasLitTarget =
           this.activeMatchMode === 'battle'
             ? targetBattleBf !== null
-            : this.isCityScenario()
-              ? targetCityStatue !== null
+            : this.matchLightSources.length > 0 || this.cityStatues.length > 0
+              ? targetLightSource !== null || targetCityStatue !== null
               : this.fireFuel > 0;
 
         if (hasLitTarget) {
@@ -11258,6 +11663,8 @@ export class GameEngine {
               }
               this.spawnFloatingText(targetCityStatue.x, targetCityStatue.y - 30, 'VAPOR!', '#9cd3ff');
               this.zombies = this.zombies.filter((other) => other.id !== z.id);
+            } else if (targetLightSource) {
+              this.downgradeCampfireStages(3, 'steam', targetLightSource.x, targetLightSource.y);
             } else {
               this.downgradeCampfireStages(3, 'steam');
             }
@@ -11282,9 +11689,11 @@ export class GameEngine {
 
           const targetFuel = targetBattleBf
             ? targetBattleBf.fuel
-            : targetCityStatue
-              ? targetCityStatue.lightFuel
-              : this.fireFuel;
+            : targetLightSource
+              ? targetLightSource.fuel
+              : targetCityStatue
+                ? targetCityStatue.lightFuel
+                : this.fireFuel;
           const fireStage = getFireStage(targetFuel);
           const lightEdgeDist = Math.max(92, Math.min(300, fireStage.radius * 0.88));
           if (distFire <= lightEdgeDist) {
@@ -12731,75 +13140,6 @@ export class GameEngine {
 
   private updateCampfireAndWoodpile(dt: number) {
     if (this.activeMatchMode === 'battle') return;
-    if (this.cityStatues.length > 0) {
-      for (const p of this.players) {
-        if (!p.alive) continue;
-        const nearStatue = this.cityStatues.find(
-          (st) => st.lit && !st.destroyed && Math.hypot(p.x - st.x, p.y - st.y) <= 52
-        );
-        if (!nearStatue) {
-          if (this.isCityScenario()) p.feedFrames = 0;
-          continue;
-        }
-        const hasFuel =
-          p.carriedMotoParts > 0 ||
-          p.carriedCharcoal > 0 ||
-          p.carriedBranches > 0 ||
-          p.carriedTrunks > 0;
-        if (!hasFuel) {
-          if (this.isCityScenario()) p.feedFrames = 0;
-          continue;
-        }
-
-        p.feedFrames += dt * 60;
-        while (
-          p.feedFrames >= FEED_FRAMES_PER_ITEM &&
-          (p.carriedMotoParts > 0 ||
-            p.carriedCharcoal > 0 ||
-            p.carriedBranches > 0 ||
-            p.carriedTrunks > 0)
-        ) {
-          p.feedFrames -= FEED_FRAMES_PER_ITEM;
-          let fuelVal = 0;
-          if (p.carriedMotoParts > 0) {
-            p.carriedMotoParts -= 1;
-            fuelVal = 25;
-          } else if (p.carriedTrunks > 0) {
-            p.carriedTrunks -= 1;
-            fuelVal = TRUNK_FUEL;
-          } else if (p.carriedCharcoal > 0) {
-            p.carriedCharcoal -= 1;
-            fuelVal = CHARCOAL_FUEL;
-          } else if (p.carriedBranches > 0) {
-            p.carriedBranches -= 1;
-            fuelVal = 12;
-          }
-          // Fueling keeps light level high / stops statue from going out early,
-          // without extending its fixed total lifetime
-          const prevLight = nearStatue.lightFuel ?? 100;
-          nearStatue.lightFuel = Math.min(100, prevLight + fuelVal);
-          const reachedMax = nearStatue.lightFuel >= 100;
-          nearStatue.bounceTimer = 0.35;
-          p.fuelDelivered += fuelVal;
-          p.score += Math.round(fuelVal * 2);
-          soundEngine.playPickup(2);
-          this.floatingTexts.push({
-            x: nearStatue.x,
-            y: nearStatue.y - 30,
-            text: reachedMax ? 'MAX' : `+${fuelVal}`,
-            color: reachedMax ? '#ffcf70' : '#ff9c33',
-            life: 0.9,
-            maxLife: 0.9,
-            icon: 'fire',
-          });
-          this.pushHud(true);
-        }
-      }
-      if (this.isCityScenario()) return;
-    }
-
-    const cx = this.editorCampfire.x;
-    const cy = this.editorCampfire.y;
 
     for (const p of this.players) {
       if (!p.alive) {
@@ -12845,16 +13185,90 @@ export class GameEngine {
         }
       }
 
+      const nearStatue =
+        this.cityStatues.length > 0
+          ? this.cityStatues.find(
+              (st) => st.lit && !st.destroyed && Math.hypot(p.x - st.x, p.y - st.y) <= 52
+            ) ?? null
+          : null;
+
+      if (nearStatue) {
+        const hasStatueFuel =
+          p.carriedMotoParts > 0 ||
+          p.carriedCharcoal > 0 ||
+          p.carriedBranches > 0 ||
+          p.carriedTrunks > 0;
+        if (!hasStatueFuel) {
+          p.feedFrames = 0;
+          continue;
+        }
+
+        p.feedFrames += dt * 60;
+        while (
+          p.feedFrames >= FEED_FRAMES_PER_ITEM &&
+          (p.carriedMotoParts > 0 ||
+            p.carriedCharcoal > 0 ||
+            p.carriedBranches > 0 ||
+            p.carriedTrunks > 0)
+        ) {
+          p.feedFrames -= FEED_FRAMES_PER_ITEM;
+          let fuelVal = 0;
+          if (p.carriedMotoParts > 0) {
+            p.carriedMotoParts -= 1;
+            fuelVal = 25;
+          } else if (p.carriedTrunks > 0) {
+            p.carriedTrunks -= 1;
+            fuelVal = TRUNK_FUEL;
+          } else if (p.carriedCharcoal > 0) {
+            p.carriedCharcoal -= 1;
+            fuelVal = CHARCOAL_FUEL;
+          } else if (p.carriedBranches > 0) {
+            p.carriedBranches -= 1;
+            fuelVal = 12;
+          }
+          const prevLight = nearStatue.lightFuel ?? 100;
+          nearStatue.lightFuel = Math.min(100, prevLight + fuelVal);
+          const reachedMax = nearStatue.lightFuel >= 100;
+          nearStatue.bounceTimer = 0.35;
+          p.fuelDelivered += fuelVal;
+          p.score += Math.round(fuelVal * 2);
+          soundEngine.playPickup(2);
+          this.floatingTexts.push({
+            x: nearStatue.x,
+            y: nearStatue.y - 30,
+            text: reachedMax ? 'MAX' : `+${fuelVal}`,
+            color: reachedMax ? '#ffcf70' : '#ff9c33',
+            life: 0.9,
+            maxLife: 0.9,
+            icon: 'fire',
+          });
+          this.pushHud(true);
+        }
+        continue;
+      }
+
+      if (this.isCityScenario() && this.matchLightSources.length === 0) {
+        p.feedFrames = 0;
+        continue;
+      }
+
+      const nearestLs =
+        this.matchLightSources.length > 0 ? this.getNearestMatchLightSource(p.x, p.y) : null;
+      const cx = nearestLs ? nearestLs.x : this.editorCampfire.x;
+      const cy = nearestLs ? nearestLs.y : this.editorCampfire.y;
       const dxC = p.x - cx;
       const dyC = p.y - cy;
-      const isCollidingCampfire = dxC * dxC + dyC * dyC <= 45 * 45;
+      const isCollidingCampfire =
+        (this.matchLightSources.length > 0 ? nearestLs !== null : true) &&
+        dxC * dxC + dyC * dyC <= 45 * 45;
 
       if (!isCollidingCampfire) {
         p.feedFrames = 0;
         continue;
       }
 
-      if (this.fireFuel <= 0 && p.pocketEmbers > 0) {
+      const targetFuel = nearestLs ? nearestLs.fuel : this.fireFuel;
+      if (targetFuel <= 0 && p.pocketEmbers > 0) {
         this.activatePocketEmber(p);
         continue;
       }
@@ -12889,13 +13303,25 @@ export class GameEngine {
   }
 
   private addFuelToCampfire(amount: number, cx: number, cy: number, actorPlayerId: number | null = null) {
-    const prevStage = getFireStage(this.fireFuel);
-    const prevFuel = this.fireFuel;
+    const ls =
+      this.matchLightSources.length > 0 ? this.getNearestMatchLightSource(cx, cy) : null;
+    const prevFuel = ls ? ls.fuel : this.fireFuel;
+    const prevStage = getFireStage(prevFuel);
     const wasExtinguished = prevFuel <= 0;
-    this.fireFuel = Math.min(MAX_FIRE_FUEL, prevFuel + amount);
-    const nextStage = getFireStage(this.fireFuel);
-    const reachedMax = this.fireFuel >= MAX_FIRE_FUEL;
-    const added = Math.max(0, Math.round(this.fireFuel - prevFuel));
+    const newFuel = Math.min(MAX_FIRE_FUEL, prevFuel + amount);
+    if (ls) {
+      ls.fuel = newFuel;
+      ls.prevStageId = getFireStage(newFuel).id;
+    } else {
+      this.fireFuel = newFuel;
+    }
+    this.syncAggregateFireFuel();
+    if (!ls) {
+      this.fireFuel = newFuel;
+    }
+    const nextStage = getFireStage(newFuel);
+    const reachedMax = newFuel >= MAX_FIRE_FUEL;
+    const added = Math.max(0, Math.round(newFuel - prevFuel));
 
     this.floatingTexts.push({
       x: cx,
@@ -12912,7 +13338,7 @@ export class GameEngine {
       if (actor) {
         actor.fuelDelivered += amount;
         actor.score += Math.round(amount * 2);
-        if (wasExtinguished && this.fireFuel > 0) {
+        if (wasExtinguished && newFuel > 0) {
           actor.rekindles += 1;
           actor.score += 150;
         }
@@ -12920,10 +13346,11 @@ export class GameEngine {
     }
 
     if (nextStage.id !== prevStage.id) {
+      if (ls) ls.bounceTimer = 0.45;
       this.fireBounceTimer = 0.45;
       this.prevFireStageId = nextStage.id;
     }
-    if (nextStage.id !== prevStage.id && this.fireFuel > prevFuel) {
+    if (nextStage.id !== prevStage.id && newFuel > prevFuel) {
       soundEngine.playFireLevelUp();
     } else {
       soundEngine.playPickup(2);
@@ -13024,18 +13451,26 @@ export class GameEngine {
         entity.y = bf.y + (dy / d) * minFire;
       }
     }
-    if (!isCity && this.activeMatchMode !== 'battle') {
-      const cx = this.editorCampfire.x;
-      const cy = this.editorCampfire.y;
-      const fireR = 23;
-      dx = entity.x - cx;
-      dy = entity.y - cy;
-      d2 = dx * dx + dy * dy;
-      const minFire = fireR + radius;
-      if (d2 < minFire * minFire && d2 > 0.001) {
-        const d = Math.sqrt(d2);
-        entity.x = cx + (dx / d) * minFire;
-        entity.y = cy + (dy / d) * minFire;
+    if (this.activeMatchMode !== 'battle') {
+      const lightsForCollision =
+        this.status === 'EDITOR' || this.status === 'TITLE' || this.controlsPreviewActive
+          ? this.editorLightSources
+          : this.matchLightSources.length > 0
+            ? this.matchLightSources
+            : !isCity
+              ? [{ x: this.editorCampfire.x, y: this.editorCampfire.y }]
+              : [];
+      for (const ls of lightsForCollision) {
+        const fireR = 23;
+        dx = entity.x - ls.x;
+        dy = entity.y - ls.y;
+        d2 = dx * dx + dy * dy;
+        const minFire = fireR + radius;
+        if (d2 < minFire * minFire && d2 > 0.001) {
+          const d = Math.sqrt(d2);
+          entity.x = ls.x + (dx / d) * minFire;
+          entity.y = ls.y + (dy / d) * minFire;
+        }
       }
     }
 
@@ -13386,36 +13821,76 @@ export class GameEngine {
           },
         });
       }
-    } else if (!isCity) {
-      drawList.push({
-        y: cy,
-        draw: () =>
-          useLampPost
-            ? drawLampPost(
-                ctx,
-                cx,
-                cy,
-                this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE'
-                  ? MAX_FIRE_FUEL
-                  : this.visualFireFuel,
-                this.time,
-                isBlueFlame,
-                this.fireBounceTimer,
-                isRedFlame
-              )
-            : drawCampfire(
-                ctx,
-                cx,
-                cy,
-                this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE'
-                  ? MAX_FIRE_FUEL
-                  : this.visualFireFuel,
-                this.time,
-                isBlueFlame,
-                this.fireBounceTimer,
-                isRedFlame
-              ),
-      });
+    } else {
+      const useStaticPreviewLights =
+        this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE';
+      const sourcesToDraw = useStaticPreviewLights
+        ? this.editorLightSources.length > 0
+          ? this.editorLightSources.map((ls) => ({
+              x: ls.x,
+              y: ls.y,
+              kind: ls.kind,
+              fuel: MAX_FIRE_FUEL,
+              bounceTimer: 0,
+            }))
+          : !isCity
+            ? [
+                {
+                  x: cx,
+                  y: cy,
+                  kind: useLampPost ? ('lamp_post' as LightSourceKind) : ('campfire' as LightSourceKind),
+                  fuel: MAX_FIRE_FUEL,
+                  bounceTimer: 0,
+                },
+              ]
+            : []
+        : this.matchLightSources.length > 0
+          ? this.matchLightSources.map((ls) => ({
+              x: ls.x,
+              y: ls.y,
+              kind: ls.kind,
+              fuel: ls.fuel,
+              bounceTimer: ls.bounceTimer,
+            }))
+          : !isCity
+            ? [
+                {
+                  x: cx,
+                  y: cy,
+                  kind: useLampPost ? ('lamp_post' as LightSourceKind) : ('campfire' as LightSourceKind),
+                  fuel: this.visualFireFuel,
+                  bounceTimer: this.fireBounceTimer,
+                },
+              ]
+            : [];
+
+      for (const ls of sourcesToDraw) {
+        drawList.push({
+          y: ls.y,
+          draw: () =>
+            ls.kind === 'lamp_post'
+              ? drawLampPost(
+                  ctx,
+                  ls.x,
+                  ls.y,
+                  ls.fuel,
+                  this.time,
+                  isBlueFlame,
+                  ls.bounceTimer,
+                  isRedFlame
+                )
+              : drawCampfire(
+                  ctx,
+                  ls.x,
+                  ls.y,
+                  ls.fuel,
+                  this.time,
+                  isBlueFlame,
+                  ls.bounceTimer,
+                  isRedFlame
+                ),
+        });
+      }
     }
 
     const woodpilesToDraw =
@@ -13681,7 +14156,7 @@ export class GameEngine {
           ]
         : this.status === 'EDITOR'
         ? [
-            { x: cx, y: cy, radius: 120 },
+            ...this.editorLightSources.map((ls) => ({ x: ls.x, y: ls.y, radius: 120 })),
             ...this.editorWoodpiles.map((w) => ({ x: w.x, y: w.y, radius: 68 })),
             ...this.editorPlayerSpawns.map((p) => ({ x: p.x, y: p.y, radius: 72 })),
             ...this.editorZombieSpawns.map((z) => ({ x: z.x, y: z.y, radius: 60 })),
@@ -13729,16 +14204,45 @@ export class GameEngine {
               .map((c) => ({ x: c.x + c.dir * 52 - camX, y: c.y - camY, radius: 74 })),
           ];
 
-    const activeFuel =
-      this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE'
-        ? MAX_FIRE_FUEL
-        : isBattle
-          ? (ownBattleCampfire?.lit ? ownBattleCampfire.fuel : 0)
-          : this.fireFuel;
+    const useEditorLightsPreview =
+      this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE';
+    const renderLightSources = isBattle
+      ? []
+      : useEditorLightsPreview
+        ? this.editorLightSources.length > 0
+          ? this.editorLightSources.map((ls) => ({ x: ls.x, y: ls.y, fuel: MAX_FIRE_FUEL }))
+          : !isCity
+            ? [{ x: cx, y: cy, fuel: MAX_FIRE_FUEL }]
+            : []
+        : this.matchLightSources.length > 0
+          ? this.matchLightSources.map((ls) => ({ x: ls.x, y: ls.y, fuel: ls.fuel }))
+          : !isCity
+            ? [{ x: cx, y: cy, fuel: this.fireFuel }]
+            : [];
+
+    const primaryLight = renderLightSources[0];
+    const activeFuel = useEditorLightsPreview
+      ? MAX_FIRE_FUEL
+      : isBattle
+        ? (ownBattleCampfire?.lit ? ownBattleCampfire.fuel : 0)
+        : (primaryLight ? primaryLight.fuel : this.fireFuel);
     const activeStage = getFireStage(activeFuel);
 
     const stormRadiusScale = 1 - 0.58 * this.snowstormIntensity;
     const stormIntensityScale = 1 - 0.38 * this.snowstormIntensity;
+
+    const multiExtraFires =
+      !isBattle && renderLightSources.length > 1
+        ? renderLightSources
+            .slice(1)
+            .filter((s) => s.fuel > 0)
+            .map((s) => ({
+              x: s.x,
+              y: s.y,
+              radius: Math.max(48, getFireStage(s.fuel).radius * stormRadiusScale),
+              intensity: stormIntensityScale,
+            }))
+        : [];
 
     const battleExtraFires = isBattle
       ? this.battleCampfires
@@ -13798,16 +14302,16 @@ export class GameEngine {
       ctx,
       viewW,
       viewH,
-      isBattle ? (ownBattleCampfire?.x ?? 480) - camX : cx,
-      isBattle ? (ownBattleCampfire?.y ?? 270) - camY : cy,
+      isBattle ? (ownBattleCampfire?.x ?? 480) - camX : (primaryLight?.x ?? cx),
+      isBattle ? (ownBattleCampfire?.y ?? 270) - camY : (primaryLight?.y ?? cy),
       lightPlayers,
-      isCity || isBattle ? 0 : activeStage.radius,
+      isBattle ? 0 : primaryLight ? activeStage.radius : 0,
       activeFuel,
       shiftedPulses,
       this.time,
       this.dawnFactor,
       isBlueFlame,
-      isBattle ? [...battleExtraFires, ...cityExtraFires] : cityExtraFires,
+      isBattle ? [...battleExtraFires, ...cityExtraFires] : [...multiExtraFires, ...cityExtraFires],
       zombieLights,
       isRedFlame
     );
@@ -13840,12 +14344,13 @@ export class GameEngine {
       drawSnowstormOverlay(ctx, viewW, viewH, this.snowstormIntensity, this.time);
     }
 
-    if (this.status === 'EDITOR' && !isCity) {
+    if (this.status === 'EDITOR' && this.editorLightSources.length > 0) {
+      const primary = this.editorLightSources[0];
       ctx.save();
       ctx.strokeStyle = '#ffcf70';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(cx, cy, 32, 0, Math.PI * 2);
+      ctx.arc(primary.x, primary.y, 32, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -13947,29 +14452,38 @@ export class GameEngine {
           ctx.restore();
         }
       }
-    } else if (this.status === 'PLAYING' && !isCity) {
-      const isRekindling = this.fireFuel <= 0;
-      let activeFeedProgress = 0;
-      let activeHasItems = false;
-      for (const p of this.players) {
-        if (!p.alive) continue;
-        if (isRekindling) {
-          if (p.rekindleProgress > 0) {
-            activeFeedProgress = Math.max(
-              activeFeedProgress,
-              Math.min(1, p.rekindleProgress / REKINDLE_TORCH_DURATION)
-            );
+    } else if (this.status === 'PLAYING' && (!isCity || this.matchLightSources.length > 0)) {
+      const lightsForBar =
+        this.matchLightSources.length > 0
+          ? this.matchLightSources
+          : [{ x: cx, y: cy, fuel: this.fireFuel }];
+      for (const ls of lightsForBar) {
+        const isRekindling = ls.fuel <= 0;
+        let activeFeedProgress = 0;
+        let activeHasItems = false;
+        for (const p of this.players) {
+          if (!p.alive) continue;
+          if (Math.hypot(p.x - ls.x, p.y - ls.y) > 58) continue;
+          if (isRekindling) {
+            if (p.rekindleProgress > 0) {
+              activeFeedProgress = Math.max(
+                activeFeedProgress,
+                Math.min(1, p.rekindleProgress / REKINDLE_TORCH_DURATION)
+              );
+              activeHasItems = true;
+            }
+          } else if (
+            (p.carriedTrunks > 0 || p.carriedBranches > 0 || p.carriedCharcoal > 0) &&
+            p.feedFrames > activeFeedProgress * FEED_FRAMES_PER_ITEM
+          ) {
+            activeFeedProgress = p.feedFrames / FEED_FRAMES_PER_ITEM;
             activeHasItems = true;
           }
-        } else if (
-          (p.carriedTrunks > 0 || p.carriedBranches > 0 || p.carriedCharcoal > 0) &&
-          p.feedFrames > activeFeedProgress * FEED_FRAMES_PER_ITEM
-        ) {
-          activeFeedProgress = p.feedFrames / FEED_FRAMES_PER_ITEM;
-          activeHasItems = true;
+        }
+        if (activeHasItems || isRekindling) {
+          drawCampfireFeedBar(ctx, ls.x, ls.y, activeFeedProgress, activeHasItems, isRekindling);
         }
       }
-      drawCampfireFeedBar(ctx, cx, cy, activeFeedProgress, activeHasItems, isRekindling);
     }
 
     ctx.font = 'bold 10px "Press Start 2P", monospace';
@@ -14015,13 +14529,26 @@ export class GameEngine {
       let sx = 0;
       let sy = 0;
       let sr = 20;
+      let rectHalfW = 0;
+      let rectHalfH = 0;
       let validSel = false;
       const sel = this.selectedEditorEntity;
-      if (sel.type === 'obstacle' && this.editorObstacles[sel.index]) {
+      if (sel.type === 'campfire' && this.editorLightSources[sel.index]) {
+        const ls = this.editorLightSources[sel.index];
+        sx = ls.x;
+        sy = ls.y;
+        sr = 36;
+        validSel = true;
+      } else if (sel.type === 'obstacle' && this.editorObstacles[sel.index]) {
         const o = this.editorObstacles[sel.index];
         sx = o.x;
         sy = o.y;
-        sr = Math.max(20, o.radius + 8);
+        if (o.kind === 'fallen_trunk') {
+          rectHalfW = (o.halfW ?? 72) + 8;
+          rectHalfH = (o.halfH ?? 12) + 8;
+        } else {
+          sr = Math.max(20, o.radius + 8);
+        }
         validSel = true;
       } else if (sel.type === 'snowPatch' && this.editorSnowPatches[sel.index]) {
         const sp = this.editorSnowPatches[sel.index];
@@ -14045,9 +14572,18 @@ export class GameEngine {
         ctx.strokeStyle = '#ffcf70';
         ctx.lineWidth = 2;
         ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.arc(Math.round(sx), Math.round(sy), sr, 0, Math.PI * 2);
-        ctx.stroke();
+        if (rectHalfW > 0 && rectHalfH > 0) {
+          ctx.strokeRect(
+            Math.round(sx - rectHalfW),
+            Math.round(sy - rectHalfH),
+            Math.round(rectHalfW * 2),
+            Math.round(rectHalfH * 2)
+          );
+        } else {
+          ctx.beginPath();
+          ctx.arc(Math.round(sx), Math.round(sy), sr, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         ctx.restore();
       }
     }
@@ -14199,14 +14735,24 @@ export class GameEngine {
         {
           x: mx,
           y: my,
-          rx: this.editorOrientation === 'vertical' ? 34 : 58,
-          ry: this.editorOrientation === 'vertical' ? 58 : 34,
+          rx: 58,
+          ry: 34,
         },
         303,
         0
       );
     } else if (tool === 'city_bones') {
-      drawCityBoneDecal(ctx, mx, my, 0, this.editorOrientation === 'vertical' ? Math.PI / 2 : 0);
+      drawCityBoneDecal(ctx, mx, my, 0, 0);
+    } else if (tool === 'fallen_trunk') {
+      drawObstacle(ctx, {
+        x: mx,
+        y: my,
+        radius: 72,
+        halfW: 72,
+        halfH: 12,
+        kind: 'fallen_trunk',
+        variant: 0,
+      });
     } else if (tool === 'impala_spawn') {
       ctx.fillStyle = 'rgba(220, 48, 38, 0.24)';
       ctx.fillRect(0, my - 14, this.width, 28);
@@ -14262,7 +14808,7 @@ export class GameEngine {
         variant: 0,
         hp: obsKind === 'barrel' ? 2 : 3,
         isWreck: tool === 'car_wreck' || tool === 'moto_wreck',
-        angle: this.editorOrientation === 'vertical' ? Math.PI / 2 : 0,
+        angle: 0,
       });
     } else if (
       tool === 'branch' ||
@@ -14287,7 +14833,7 @@ export class GameEngine {
         my,
         this.time,
         0,
-        this.editorOrientation === 'vertical' ? Math.PI / 2 : 0
+        0
       );
     }
 

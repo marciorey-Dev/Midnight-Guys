@@ -293,7 +293,8 @@ export function getDefaultMatchSetup(): MatchSetupConfig {
     soloWeapon2: 'starter',
     coopWeapons: ['starter', 'starter', 'starter', 'starter'],
     coopWeapons2: ['starter', 'starter', 'starter', 'starter'],
-    selectedAreaId: 'clearing_1',
+    selectedAreaId: 'pines_2',
+    selectedStage: 1,
   };
 }
 
@@ -671,9 +672,18 @@ export function loadMatchSetup(): MatchSetupConfig {
           ) as [WeaponId, WeaponId, WeaponId, WeaponId])
         : ['starter', 'starter', 'starter', 'starter'],
       selectedAreaId:
-        parsed.selectedAreaId === 'pines_2' || parsed.selectedAreaId === 'heart_3'
+        parsed.selectedAreaId === 'clearing_1' ||
+        parsed.selectedAreaId === 'pines_2' ||
+        parsed.selectedAreaId === 'heart_3'
           ? parsed.selectedAreaId
-          : 'clearing_1',
+          : 'pines_2',
+      selectedStage:
+        typeof parsed.selectedStage === 'number' &&
+        Number.isInteger(parsed.selectedStage) &&
+        parsed.selectedStage >= 1 &&
+        parsed.selectedStage <= 6
+          ? parsed.selectedStage
+          : 1,
     };
   } catch {
     return defaults;

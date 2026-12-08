@@ -64,6 +64,7 @@ export type EditorTool =
   | 'barrel'
   | 'branch'
   | 'trunk'
+  | 'fallen_trunk'
   | 'ember'
   | 'match'
   | 'charcoal'
@@ -148,6 +149,7 @@ export interface PlacedWeaponDrop {
 
 export interface ArenaPresetLayout {
   campfire: { x: number; y: number };
+  lightSources?: Array<{ x: number; y: number; kind: LightSourceKind }>;
   woodpiles: Array<{ x: number; y: number }>;
   woodpile?: { x: number; y: number } | null;
   playerSpawns: Array<{ id: number; x: number; y: number }>;
@@ -304,6 +306,7 @@ export type CampaignAreaId = 'clearing_1' | 'pines_2' | 'heart_3';
 export interface StageProgressData {
   clearedStages: Record<CampaignAreaId, number[]>;
   graveyardBestStars: Record<number, number>;
+  allUnlocked?: boolean;
 }
 
 export interface Player {

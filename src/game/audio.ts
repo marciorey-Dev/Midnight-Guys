@@ -1372,6 +1372,66 @@ class SoundEngine {
       osc.stop(t + 0.58);
     });
   }
+
+  public playLockedRattle() {
+    this.emitTap('playLockedRattle');
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    // Padlock / wooden bar rattle bursts (distinct from UI click and bright star chime)
+    const clacks = [
+      { delay: 0.0, freq: 185, endFreq: 112, noiseFreq: 1450, vol: 0.19 },
+      { delay: 0.06, freq: 162, endFreq: 98, noiseFreq: 1220, vol: 0.16 },
+      { delay: 0.125, freq: 196, endFreq: 118, noiseFreq: 1580, vol: 0.17 },
+      { delay: 0.195, freq: 144, endFreq: 86, noiseFreq: 1080, vol: 0.13 },
+    ];
+
+    for (const c of clacks) {
+      const t0 = now + c.delay;
+
+      // Dull metallic latch thud
+      const osc = ctx.createOscillator();
+      const oscFilter = ctx.createBiquadFilter();
+      const oscGain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(c.freq, t0);
+      osc.frequency.exponentialRampToValueAtTime(c.endFreq, t0 + 0.048);
+      oscFilter.type = 'lowpass';
+      oscFilter.frequency.setValueAtTime(640, t0);
+      oscGain.gain.setValueAtTime(c.vol, t0);
+      oscGain.gain.exponentialRampToValueAtTime(0.004, t0 + 0.055);
+      osc.connect(oscFilter);
+      oscFilter.connect(oscGain);
+      oscGain.connect(out);
+      osc.start(t0);
+      osc.stop(t0 + 0.06);
+
+      // Short metallic clink-rattle noise burst
+      const dur = 0.04;
+      const len = Math.floor(ctx.sampleRate * dur);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const env = Math.pow(1 - i / len, 1.8);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(c.noiseFreq, t0);
+      bp.Q.setValueAtTime(3.6, t0);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(c.vol * 0.9, t0);
+      nGain.gain.exponentialRampToValueAtTime(0.004, t0 + dur);
+      noise.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(out);
+      noise.start(t0);
+    }
+  }
 }
 
 export const soundEngine = new SoundEngine();

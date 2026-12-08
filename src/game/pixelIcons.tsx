@@ -308,28 +308,33 @@ export function PixelCopyIcon({ size = 13 }: { size?: number }) {
   );
 }
 
-export function PixelGearIcon({ size = 15 }: { size?: number }) {
+export function PixelGearIcon({ size = 18 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 9 9" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
-      {/* Top, bottom, left, right teeth */}
-      <rect x="3" y="0" width="3" height="1" fill="currentColor" />
-      <rect x="3" y="8" width="3" height="1" fill="currentColor" />
-      <rect x="0" y="3" width="1" height="3" fill="currentColor" />
-      <rect x="8" y="3" width="1" height="3" fill="currentColor" />
-      {/* Corner teeth */}
-      <rect x="1" y="1" width="1" height="1" fill="currentColor" />
-      <rect x="7" y="1" width="1" height="1" fill="currentColor" />
-      <rect x="1" y="7" width="1" height="1" fill="currentColor" />
-      <rect x="7" y="7" width="1" height="1" fill="currentColor" />
-      {/* Ring */}
-      <rect x="2" y="1" width="5" height="1" fill="currentColor" />
-      <rect x="2" y="7" width="5" height="1" fill="currentColor" />
-      <rect x="1" y="2" width="1" height="5" fill="currentColor" />
-      <rect x="7" y="2" width="1" height="5" fill="currentColor" />
-      <rect x="2" y="2" width="5" height="5" fill="currentColor" />
-      {/* Hollow center */}
-      <rect x="3" y="3" width="3" height="3" fill="#18261e" />
-      <rect x="4" y="4" width="1" height="1" fill="currentColor" opacity="0.35" />
+    <svg width={size} height={size} viewBox="0 0 12 12" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      {/* Cardinal teeth */}
+      <rect x="5" y="0" width="2" height="2" fill="currentColor" />
+      <rect x="5" y="10" width="2" height="2" fill="currentColor" />
+      <rect x="0" y="5" width="2" height="2" fill="currentColor" />
+      <rect x="10" y="5" width="2" height="2" fill="currentColor" />
+      {/* Diagonal teeth */}
+      <rect x="1" y="1" width="2" height="2" fill="currentColor" />
+      <rect x="9" y="1" width="2" height="2" fill="currentColor" />
+      <rect x="1" y="9" width="2" height="2" fill="currentColor" />
+      <rect x="9" y="9" width="2" height="2" fill="currentColor" />
+      {/* Outer ring */}
+      <rect x="3" y="2" width="6" height="8" fill="currentColor" />
+      <rect x="2" y="3" width="8" height="6" fill="currentColor" />
+      {/* Top-left highlight bevel */}
+      <rect x="5" y="0" width="2" height="1" fill="#ffffff" opacity="0.35" />
+      <rect x="1" y="1" width="2" height="1" fill="#ffffff" opacity="0.3" />
+      <rect x="3" y="2" width="5" height="1" fill="#ffffff" opacity="0.28" />
+      <rect x="2" y="3" width="1" height="5" fill="#ffffff" opacity="0.22" />
+      {/* Bottom-right shadow bevel */}
+      <rect x="3" y="9" width="6" height="1" fill="#000000" opacity="0.3" />
+      <rect x="9" y="3" width="1" height="6" fill="#000000" opacity="0.25" />
+      {/* Center bore & axle collar */}
+      <rect x="4" y="4" width="4" height="4" fill="#131e18" />
+      <rect x="5" y="5" width="2" height="2" fill="currentColor" opacity="0.3" />
     </svg>
   );
 }

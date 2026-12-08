@@ -1921,7 +1921,8 @@ export function drawWorldMapGraveyard(
   x: number,
   y: number,
   time: number,
-  isHover: boolean
+  isHover: boolean,
+  lit = true
 ) {
   const rx = Math.round(x);
   const ry = Math.round(y);
@@ -1972,8 +1973,8 @@ export function drawWorldMapGraveyard(
     }
   }
 
-  // Central level-2 lit lantern post
-  drawLampPost(ctx, rx, ry - 2, 34, time, false, isHover ? 0.14 : 0);
+  // Central lantern post (lit only when unlocked)
+  drawLampPost(ctx, rx, ry - 2, lit ? 34 : 0, time, false, isHover && lit ? 0.14 : 0);
 
   // Foreground tombstones
   for (const p of plots) {
@@ -1988,7 +1989,8 @@ export function drawWorldMapGraveyard(
     const wx = rx + Math.sin(tOff * 1.8) * 26;
     const wy = ry - 6 - ((tOff * 16) % 36);
     const alpha = Math.max(0, 1 - (ry - 6 - wy) / 36);
-    ctx.fillStyle = `rgba(115, 255, 200, ${alpha * (isHover ? 0.95 : 0.72)})`;
+    const vis = lit ? (isHover ? 0.95 : 0.72) : isHover ? 0.24 : 0.12;
+    ctx.fillStyle = `rgba(115, 255, 200, ${alpha * vis})`;
     ctx.fillRect(Math.round(wx), Math.round(wy), 2, 2);
   }
 
@@ -2000,7 +2002,8 @@ export function drawWorldMapCity(
   x: number,
   y: number,
   time: number,
-  isHover: boolean
+  isHover: boolean,
+  lit = true
 ) {
   const rx = Math.round(x);
   const ry = Math.round(y);
@@ -2020,7 +2023,7 @@ export function drawWorldMapCity(
     ctx.fillStyle = (ax / 4) % 2 === 0 ? '#b83c32' : '#d6ccb8';
     ctx.fillRect(rx - 48 + ax, ry - 20, 4, 5);
   }
-  ctx.fillStyle = '#f2c15a';
+  ctx.fillStyle = lit ? '#f2c15a' : '#231c1a';
   ctx.fillRect(rx - 44, ry - 30, 5, 5);
   ctx.fillRect(rx - 33, ry - 30, 5, 5);
   // Broken wooden boards over ground door
@@ -2033,14 +2036,16 @@ export function drawWorldMapCity(
   drawVoxel(ctx, rx - 4, ry - 52, 22, 14, 5, '#4b5569', '#2b313d', '#687691');
   ctx.fillStyle = '#181b24';
   ctx.fillRect(rx + 18, ry - 52, 14, 5);
-  // Apartment windows (mix of dark shattered and dimly glowing embers)
+  // Apartment windows (unlit dark glass when area is still locked/unexplored)
   const winFlicker = Math.sin(time * 7) > -0.4;
   for (let row = 0; row < 3; row++) {
     const wy = ry - 46 + row * 10;
     for (let col = 0; col < 3; col++) {
       const wx = rx + 1 + col * 10;
-      const lit = (row === 1 && col === 0) || (row === 0 && col === 2 && winFlicker) || (row === 2 && col === 1);
-      ctx.fillStyle = lit ? (isHover ? '#ffe082' : '#f5b951') : '#161a22';
+      const winLit =
+        lit &&
+        ((row === 1 && col === 0) || (row === 0 && col === 2 && winFlicker) || (row === 2 && col === 1));
+      ctx.fillStyle = winLit ? (isHover ? '#ffe082' : '#f5b951') : '#161a22';
       ctx.fillRect(wx, wy, 5, 6);
     }
   }
@@ -5014,6 +5019,7 @@ export class PixelLightRenderer {
       tint?: string;
       glowAlpha?: number;
       glowRadius?: number;
+      maxIntensity?: number;
     }>,
     time: number,
     darkAlpha = 250
@@ -5042,6 +5048,7 @@ export class PixelLightRenderer {
         y: lt.y * 0.5,
         r2,
         invR2: 1 / Math.max(1, r2),
+        maxIntensity: lt.maxIntensity ?? 1,
       };
     });
 
@@ -5068,7 +5075,7 @@ export class PixelLightRenderer {
           const dy = (y - hl.y) * 1.12;
           const d2 = dx * dx + dy * dy;
           if (d2 < hl.r2) {
-            const v = 1 - Math.sqrt(d2 * hl.invR2);
+            const v = (1 - Math.sqrt(d2 * hl.invR2)) * hl.maxIntensity;
             if (v > light) light = v;
           }
         }
@@ -5367,6 +5374,14 @@ export function drawEditorToolIcon(
     ctx.restore();
     return;
   }
+  if (tool === 'fallen_trunk') {
+    ctx.save();
+    ctx.translate(cx, cy + 4);
+    ctx.scale(0.22, 0.34);
+    drawObstacle(ctx, { x: 0, y: 0, radius: 72, halfW: 72, halfH: 12, kind: 'fallen_trunk', variant: 0 });
+    ctx.restore();
+    return;
+  }
   if (tool === 'city_statue') {
     ctx.save();
     ctx.translate(cx, cy + 12);
@@ -5521,6 +5536,8 @@ export function renderArenaThumbnail(
     x: o.x * scale,
     y: o.y * scale,
     radius: o.radius * scale,
+    halfW: typeof o.halfW === 'number' ? o.halfW * scale : undefined,
+    halfH: typeof o.halfH === 'number' ? o.halfH * scale : undefined,
   }));
   const scenario = layout.scenario ?? layout.sandboxRules?.scenario;
   const isGraveyardScenario = scenario === 'graveyard';
@@ -5528,6 +5545,19 @@ export function renderArenaThumbnail(
   const useLampPost =
     (layout.lightSourceKind ?? layout.sandboxRules?.lightSourceKind) === 'lamp_post' ||
     (!layout.lightSourceKind && !layout.sandboxRules?.lightSourceKind && isGraveyardScenario);
+
+  const thumbLightSources = Array.isArray(layout.lightSources)
+    ? layout.lightSources.map((ls) => ({
+        x: ls.x * scale,
+        y: ls.y * scale,
+        kind: ls.kind,
+      }))
+    : isCityScenario
+      ? []
+      : [{ x: cx, y: cy, kind: (useLampPost ? 'lamp_post' : 'campfire') as 'campfire' | 'lamp_post' }];
+  const primaryThumbX = thumbLightSources[0]?.x ?? cx;
+  const primaryThumbY = thumbLightSources[0]?.y ?? cy;
+  const extraThumbLights = thumbLightSources.slice(1).map((ls) => ({ x: ls.x, y: ls.y }));
 
   const fullCanvas = document.createElement('canvas');
   fullCanvas.width = arenaWidth;
@@ -5568,10 +5598,10 @@ export function renderArenaThumbnail(
     : undefined;
 
   const ground = isGraveyardScenario
-    ? buildGraveyardGroundCanvas(arenaWidth, arenaHeight, obstacles, cx, cy)
+    ? buildGraveyardGroundCanvas(arenaWidth, arenaHeight, obstacles, primaryThumbX, primaryThumbY, extraThumbLights)
     : isCityScenario
       ? buildCityGroundCanvas(arenaWidth, arenaHeight, obstacles, snowPatches, cityStatues, layout.mapSeed || 303, cityBones)
-      : buildGroundCanvas(arenaWidth, arenaHeight, obstacles, layout.mapSeed || 1, cx, cy);
+      : buildGroundCanvas(arenaWidth, arenaHeight, obstacles, layout.mapSeed || 1, primaryThumbX, primaryThumbY, extraThumbLights);
   fctx.drawImage(ground, 0, 0);
 
   if (!isCityScenario) {
@@ -5601,17 +5631,13 @@ export function renderArenaThumbnail(
   const list: Entry[] = [
     ...cityStatues.map((st) => ({ y: st.y, draw: () => drawCityStatue(fctx, st, 0.2) })),
     ...obstacles.map((obs) => ({ y: obs.y, draw: () => drawObstacle(fctx, obs) })),
-    ...(isCityScenario
-      ? []
-      : [
-          {
-            y: cy,
-            draw: () =>
-              useLampPost
-                ? drawLampPost(fctx, cx, cy, 100, 0.2, false)
-                : drawCampfire(fctx, cx, cy, 100, 0.2, false),
-          },
-        ]),
+    ...thumbLightSources.map((ls) => ({
+      y: ls.y,
+      draw: () =>
+        ls.kind === 'lamp_post'
+          ? drawLampPost(fctx, ls.x, ls.y, 100, 0.2, false)
+          : drawCampfire(fctx, ls.x, ls.y, 100, 0.2, false),
+    })),
   ];
   const thumbWoodpiles =
     Array.isArray(layout.woodpiles) && layout.woodpiles.length > 0

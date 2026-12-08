@@ -8,7 +8,7 @@ const STAGE_PROGRESS_KEY = 'midnight_guys_stage_progress_v1';
  * Enquanto os níveis estão em teste, todos os 6 estágios de cada mapa ficam liberados.
  * Basta alterar para `false` quando quiser ativar o bloqueio progressivo cinzento.
  */
-export const UNLOCK_ALL_STAGES_FOR_NOW = true;
+export const UNLOCK_ALL_STAGES_FOR_NOW = false;
 export const CEMETERY_UNLOCK_STARS_REQUIRED = 3;
 export const CEMETERY_MAX_STARS = 7;
 
@@ -172,6 +172,7 @@ export function loadStageProgress(): StageProgressData {
         heart_3: sanitizeStageArray(parsed.clearedStages?.heart_3),
       },
       graveyardBestStars,
+      allUnlocked: Boolean(parsed.allUnlocked),
     };
   } catch {
     return fallback;
@@ -239,13 +240,35 @@ export function isCampaignStageNaturallyUnlocked(
   return (progress.clearedStages[areaId] ?? []).includes(prevStage);
 }
 
+export function isAreaUnlocked(
+  areaId: CampaignAreaId,
+  progress: StageProgressData
+): boolean {
+  if (UNLOCK_ALL_STAGES_FOR_NOW || progress.allUnlocked) return true;
+  if (areaId === 'pines_2') return true;
+  if (areaId === 'heart_3') {
+    const pinesCleared = progress.clearedStages.pines_2 ?? [];
+    return [1, 2, 3, 4, 5, 6].every((s) => pinesCleared.includes(s));
+  }
+  const heartCleared = progress.clearedStages.heart_3 ?? [];
+  return [1, 2, 3, 4, 5, 6].every((s) => heartCleared.includes(s));
+}
+
 export function isCampaignStageUnlocked(
   areaId: CampaignAreaId,
   stage: number,
   progress: StageProgressData
 ): boolean {
-  if (UNLOCK_ALL_STAGES_FOR_NOW) return true;
+  if (UNLOCK_ALL_STAGES_FOR_NOW || progress.allUnlocked) return true;
+  if (!isAreaUnlocked(areaId, progress)) return false;
   return isCampaignStageNaturallyUnlocked(areaId, stage, progress);
+}
+
+export function unlockAllCampaignStages(): StageProgressData {
+  const current = loadStageProgress();
+  current.allUnlocked = true;
+  persistStageProgress(current);
+  return current;
 }
 
 const LAST_TITLE_ARENA_KEY = 'midnight_guys_last_title_arena_v1';
