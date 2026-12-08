@@ -1,3 +1,4 @@
+import Peer, { DataConnection } from 'peerjs';
 import { getDefaultMatchSetup, PLAYER_COLORS } from './settings';
 import {
   DiscoveredLanRoom,
@@ -7,9 +8,54 @@ import {
   LanRoomState,
   LanWorldSnapshot,
   MatchModifierId,
+  MultiplayerTransport,
   PlayerColorId,
   WeaponId,
 } from './types';
+
+const ONLINE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ONLINE_PEER_PREFIX = 'midnightguys-v1-';
+
+const PUBLIC_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun3.l.google.com:19302' },
+  { urls: 'stun:global.stun.twilio.com:3478' },
+];
+
+export function isWebRtcSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof RTCPeerConnection !== 'undefined' &&
+    typeof WebSocket !== 'undefined'
+  );
+}
+
+export function generateOnlineRoomCode(): string {
+  let code = '';
+  for (let i = 0; i < 5; i++) {
+    code += ONLINE_CODE_ALPHABET[Math.floor(Math.random() * ONLINE_CODE_ALPHABET.length)];
+  }
+  return `MG-${code}`;
+}
+
+export function normalizeOnlineRoomCode(input: string): string {
+  const cleaned = (input || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .replace(/^-+|-+$/g, '');
+  if (!cleaned) return '';
+  const stripped = cleaned.startsWith('MG-') ? cleaned.slice(3) : cleaned.startsWith('MG') && cleaned.length >= 6 ? cleaned.slice(2) : cleaned;
+  const alnum = stripped.replace(/[^A-Z0-9]/g, '');
+  if (alnum.length < 4) return '';
+  return `MG-${alnum.slice(0, 8)}`;
+}
+
+export function onlineCodeToPeerId(code: string): string {
+  const normalized = normalizeOnlineRoomCode(code);
+  return `${ONLINE_PEER_PREFIX}${normalized.toLowerCase()}`;
+}
 
 interface TauriInternals {
   invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -155,7 +201,9 @@ export function savePlayerNickname(name: string): string {
 const RECONNECT_KEY = 'midnight_guys_lan_reconnect';
 
 export interface SavedLanReconnectInfo {
+  transport?: MultiplayerTransport;
   roomId: string;
+  onlineCode?: string;
   hostName: string;
   hostIp: string;
   wsPort: number;
@@ -169,7 +217,10 @@ export function loadLanReconnectInfo(): SavedLanReconnectInfo | null {
     const raw = window.sessionStorage.getItem(RECONNECT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SavedLanReconnectInfo;
-    if (!parsed?.hostIp || !parsed?.wsPort || !parsed?.sessionToken) return null;
+    if (!parsed?.sessionToken) return null;
+    const isOnline = parsed.transport === 'online' && Boolean(parsed.onlineCode);
+    const isLan = Boolean(parsed.hostIp && parsed.wsPort);
+    if (!isOnline && !isLan) return null;
     if (Date.now() - (parsed.savedAt ?? 0) > 1000 * 60 * 60 * 3) return null;
     return parsed;
   } catch {
@@ -201,18 +252,34 @@ export interface LanHostCallbacks {
 
 export class LanHostSession {
   public room: LanRoomState;
+  private transport: MultiplayerTransport;
   private ws: WebSocket | null = null;
+  private peer: Peer | null = null;
+  private peerConns = new Map<number, DataConnection>();
+  private nextOnlineConnId = 1;
+  private signalingReconnectTimer: number | null = null;
   private connToSlot = new Map<number, number>();
   private slotToConn = new Map<number, number>();
   private callbacks: LanHostCallbacks;
   private closed = false;
 
   constructor(initialRoom: LanRoomState, callbacks: LanHostCallbacks) {
-    this.room = initialRoom;
+    this.transport = initialRoom.transport ?? 'lan';
+    this.room = {
+      ...initialRoom,
+      transport: this.transport,
+    };
     this.callbacks = callbacks;
   }
 
   public async start(): Promise<LanRoomState> {
+    if (this.transport === 'online') {
+      return this.startOnline();
+    }
+    return this.startLan();
+  }
+
+  private async startLan(): Promise<LanRoomState> {
     const occupiedCount = this.room.slots.filter((s) => s.occupied).length;
     const started = await startLanHostNative({
       roomId: this.room.roomId,
@@ -226,6 +293,7 @@ export class LanHostSession {
 
     this.room = {
       ...this.room,
+      transport: 'lan',
       hostIps: started.hostIps,
       wsPort: started.wsPort,
     };
@@ -285,6 +353,175 @@ export class LanHostSession {
     return this.cloneRoom();
   }
 
+  private async startOnline(): Promise<LanRoomState> {
+    if (!isWebRtcSupported()) {
+      throw new Error('Este navegador ou dispositivo não suporta WebRTC para salas online.');
+    }
+
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const code =
+        attempt === 0 && this.room.onlineCode
+          ? normalizeOnlineRoomCode(this.room.onlineCode) || generateOnlineRoomCode()
+          : generateOnlineRoomCode();
+
+      try {
+        await this.openHostPeerWithCode(code);
+        this.room = {
+          ...this.room,
+          transport: 'online',
+          roomId: code,
+          onlineCode: code,
+          hostIps: [],
+          wsPort: 0,
+        };
+        this.callbacks.onRoomChange(this.cloneRoom());
+        return this.cloneRoom();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg === '__CODE_IN_USE__') {
+          lastError = new Error('Código em uso, tentando outro...');
+          continue;
+        }
+        throw err instanceof Error ? err : new Error(msg);
+      }
+    }
+
+    throw lastError ?? new Error('Não foi possível abrir sala online no momento.');
+  }
+
+  private openHostPeerWithCode(code: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const peerId = onlineCodeToPeerId(code);
+      const peer = new Peer(peerId, {
+        debug: 0,
+        config: {
+          iceServers: PUBLIC_ICE_SERVERS,
+        },
+      });
+      this.peer = peer;
+      let settled = false;
+
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          try {
+            peer.destroy();
+          } catch {
+            // ignore
+          }
+          if (this.peer === peer) this.peer = null;
+          reject(
+            new Error(
+              'Tempo esgotado ao conectar ao servidor de salas online. Verifique sua internet.'
+            )
+          );
+        }
+      }, 10000);
+
+      peer.on('open', () => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve();
+        }
+      });
+
+      peer.on('connection', (conn) => {
+        this.attachOnlineClientConnection(conn);
+      });
+
+      peer.on('disconnected', () => {
+        if (this.closed || peer.destroyed) return;
+        if (this.signalingReconnectTimer !== null) {
+          window.clearTimeout(this.signalingReconnectTimer);
+        }
+        this.signalingReconnectTimer = window.setTimeout(() => {
+          this.signalingReconnectTimer = null;
+          if (!this.closed && !peer.destroyed && peer.disconnected) {
+            try {
+              peer.reconnect();
+            } catch {
+              // ignore reconnect failures while existing P2P channels stay alive
+            }
+          }
+        }, 1500);
+      });
+
+      peer.on('error', (err) => {
+        const errType = (err as { type?: string })?.type || '';
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          try {
+            peer.destroy();
+          } catch {
+            // ignore
+          }
+          if (this.peer === peer) this.peer = null;
+          if (errType === 'unavailable-id') {
+            reject(new Error('__CODE_IN_USE__'));
+            return;
+          }
+          reject(
+            new Error(
+              'Falha ao registrar sala online no servidor WebRTC. Confira sua conexão com a internet.'
+            )
+          );
+          return;
+        }
+
+        if (!this.closed && errType !== 'peer-unavailable') {
+          if (this.peerConns.size === 0 && (errType === 'network' || errType === 'server-error')) {
+            this.callbacks.onError('Conexão com o servidor de sinalização online perdida.');
+          }
+        }
+      });
+    });
+  }
+
+  private attachOnlineClientConnection(conn: DataConnection) {
+    const connId = this.nextOnlineConnId++;
+    let closedOnce = false;
+
+    const registerOpen = () => {
+      if (this.closed || closedOnce) return;
+      this.peerConns.set(connId, conn);
+    };
+
+    if (conn.open) {
+      registerOpen();
+    } else {
+      conn.on('open', registerOpen);
+    }
+
+    conn.on('data', (raw) => {
+      if (this.closed) return;
+      if (!this.peerConns.has(connId)) {
+        this.peerConns.set(connId, conn);
+      }
+      const str = typeof raw === 'string' ? raw : JSON.stringify(raw);
+      this.handleClientMessage(connId, str);
+    });
+
+    const handleDisconnect = () => {
+      if (closedOnce) return;
+      closedOnce = true;
+      this.peerConns.delete(connId);
+      if (!this.closed) {
+        this.handleClientDisconnect(connId);
+      }
+    };
+
+    conn.on('close', handleDisconnect);
+    conn.on('error', handleDisconnect);
+    conn.on('iceStateChanged', (state) => {
+      if (state === 'closed' || state === 'failed') {
+        handleDisconnect();
+      }
+    });
+  }
+
   private cloneRoom(): LanRoomState {
     return {
       ...this.room,
@@ -294,7 +531,36 @@ export class LanHostSession {
     };
   }
 
-  private sendRelay(toConnId: number | null, payload: unknown) {
+  private sendRelay(toConnId: number | null, payload: unknown, skipIfCongested = false) {
+    if (this.transport === 'online') {
+      const encoded = JSON.stringify(payload);
+      const sendToConn = (conn: DataConnection) => {
+        if (!conn.open) return;
+        if (
+          skipIfCongested &&
+          conn.dataChannel &&
+          conn.dataChannel.bufferedAmount > 262144
+        ) {
+          return;
+        }
+        try {
+          conn.send(encoded);
+        } catch {
+          // ignore transient send errors
+        }
+      };
+
+      if (toConnId !== null) {
+        const conn = this.peerConns.get(toConnId);
+        if (conn) sendToConn(conn);
+      } else {
+        for (const conn of this.peerConns.values()) {
+          sendToConn(conn);
+        }
+      }
+      return;
+    }
+
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(
       JSON.stringify({
@@ -306,16 +572,18 @@ export class LanHostSession {
   }
 
   private syncBeaconAndBroadcast() {
-    const occupiedCount = this.room.slots.filter((s) => s.occupied).length;
-    void updateLanHostMetaNative({
-      roomId: this.room.roomId,
-      hostName: this.room.hostName,
-      mapTitle: this.room.map.title,
-      scenario: this.room.map.scenario,
-      playerCount: occupiedCount,
-      maxPlayers: 4,
-      inMatch: this.room.inMatch,
-    });
+    if (this.transport === 'lan') {
+      const occupiedCount = this.room.slots.filter((s) => s.occupied).length;
+      void updateLanHostMetaNative({
+        roomId: this.room.roomId,
+        hostName: this.room.hostName,
+        mapTitle: this.room.map.title,
+        scenario: this.room.map.scenario,
+        playerCount: occupiedCount,
+        maxPlayers: 4,
+        inMatch: this.room.inMatch,
+      });
+    }
     const snapshot = this.cloneRoom();
     this.callbacks.onRoomChange(snapshot);
     this.sendRelay(null, { type: 'room_state', room: snapshot });
@@ -566,7 +834,12 @@ export class LanHostSession {
   }
 
   public broadcastWorldSnapshot(snapshot: LanWorldSnapshot, targetConnId: number | null = null) {
-    this.sendRelay(targetConnId, { type: 'snapshot', snapshot });
+    const hasCriticalEvents =
+      targetConnId !== null ||
+      Boolean(snapshot.obstacles) ||
+      Boolean(snapshot.sounds && snapshot.sounds.length > 0) ||
+      snapshot.status !== 'PLAYING';
+    this.sendRelay(targetConnId, { type: 'snapshot', snapshot }, !hasCriticalEvents);
   }
 
   public returnToLobbyBroadcast() {
@@ -587,7 +860,32 @@ export class LanHostSession {
 
   public async close() {
     this.closed = true;
+    if (this.signalingReconnectTimer !== null) {
+      window.clearTimeout(this.signalingReconnectTimer);
+      this.signalingReconnectTimer = null;
+    }
     this.sendRelay(null, { type: 'room_closed', reason: 'O anfitrião encerrou a sala.' });
+    if (this.transport === 'online') {
+      for (const conn of this.peerConns.values()) {
+        try {
+          conn.close();
+        } catch {
+          // ignore
+        }
+      }
+      this.peerConns.clear();
+      if (this.peer) {
+        try {
+          this.peer.destroy();
+        } catch {
+          // ignore
+        }
+        this.peer = null;
+      }
+      this.connToSlot.clear();
+      this.slotToConn.clear();
+      return;
+    }
     if (this.ws) {
       try {
         this.ws.close();
@@ -612,18 +910,136 @@ export interface LanClientCallbacks {
   onDisconnected: (reason: string) => void;
 }
 
+export type LanClientTarget =
+  | { transport: 'lan'; hostIp: string; wsPort: number }
+  | { transport: 'online'; roomCode: string };
+
 export class LanClientSession {
   private ws: WebSocket | null = null;
-  private hostIp: string;
-  private wsPort: number;
+  private peer: Peer | null = null;
+  private dc: DataConnection | null = null;
+  private target: LanClientTarget;
   private callbacks: LanClientCallbacks;
   private pingInterval: number | null = null;
   private manualClose = false;
 
-  constructor(hostIp: string, wsPort: number, callbacks: LanClientCallbacks) {
-    this.hostIp = hostIp;
-    this.wsPort = wsPort;
+  constructor(target: LanClientTarget, callbacks: LanClientCallbacks) {
+    this.target = target;
     this.callbacks = callbacks;
+  }
+
+  private sendRaw(payload: unknown) {
+    const encoded = JSON.stringify(payload);
+    if (this.target.transport === 'online') {
+      if (this.dc && this.dc.open) {
+        try {
+          this.dc.send(encoded);
+        } catch {
+          // ignore transient send errors
+        }
+      }
+      return;
+    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(encoded);
+    }
+  }
+
+  private handleServerMessage(
+    raw: string,
+    onSettled: () => void,
+    onReject: (reason: string) => void
+  ) {
+    try {
+      const msg = JSON.parse(raw) as Record<string, unknown>;
+      const type = String(msg.type || '');
+      if (type === 'welcome') {
+        onSettled();
+        const room = msg.room as LanRoomState;
+        const assignedPlayerId = Number(msg.assignedPlayerId);
+        const token = String(msg.sessionToken || '');
+        if (this.target.transport === 'online') {
+          saveLanReconnectInfo({
+            transport: 'online',
+            roomId: room.roomId,
+            onlineCode: room.onlineCode ?? this.target.roomCode,
+            hostName: room.hostName,
+            hostIp: '',
+            wsPort: 0,
+            sessionToken: token,
+            savedAt: Date.now(),
+          });
+        } else {
+          saveLanReconnectInfo({
+            transport: 'lan',
+            roomId: room.roomId,
+            hostName: room.hostName,
+            hostIp: this.target.hostIp,
+            wsPort: this.target.wsPort,
+            sessionToken: token,
+            savedAt: Date.now(),
+          });
+        }
+        this.callbacks.onWelcome(room, assignedPlayerId, token);
+      } else if (type === 'join_rejected') {
+        const reason = String(msg.reason || 'Entrada recusada pelo anfitrião.');
+        this.manualClose = true;
+        onReject(reason);
+      } else if (type === 'room_state') {
+        this.callbacks.onRoomUpdate(msg.room as LanRoomState);
+      } else if (type === 'match_start') {
+        this.callbacks.onMatchStart(msg.room as LanRoomState);
+      } else if (type === 'snapshot') {
+        this.callbacks.onSnapshot(msg.snapshot as LanWorldSnapshot);
+      } else if (type === 'return_lobby') {
+        this.callbacks.onReturnLobby(msg.room as LanRoomState);
+      } else if (type === 'pong') {
+        const sentTs = Number(msg.ts || 0);
+        if (sentTs > 0) {
+          this.callbacks.onPingUpdate(Math.max(1, Date.now() - sentTs));
+        }
+      } else if (type === 'kicked' || type === 'room_closed') {
+        this.manualClose = true;
+        if (type === 'room_closed') {
+          saveLanReconnectInfo(null);
+        }
+        this.callbacks.onDisconnected(String(msg.reason || 'Conexão encerrada.'));
+        this.closeTransport();
+      }
+    } catch {
+      // ignore malformed messages
+    }
+  }
+
+  private closeTransport() {
+    if (this.pingInterval !== null) {
+      window.clearInterval(this.pingInterval);
+      this.pingInterval = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+    if (this.dc) {
+      try {
+        this.dc.close();
+      } catch {
+        // ignore
+      }
+      this.dc = null;
+    }
+    if (this.peer) {
+      try {
+        this.peer.destroy();
+      } catch {
+        // ignore
+      }
+      this.peer = null;
+    }
   }
 
   public connect(params: {
@@ -633,8 +1049,25 @@ export class LanClientSession {
     weapon1?: WeaponId;
     weapon2?: WeaponId;
   }): Promise<void> {
+    if (this.target.transport === 'online') {
+      return this.connectOnline(this.target.roomCode, params);
+    }
+    return this.connectLan(this.target.hostIp, this.target.wsPort, params);
+  }
+
+  private connectLan(
+    hostIp: string,
+    wsPort: number,
+    params: {
+      name: string;
+      sessionToken?: string;
+      preferredColor?: PlayerColorId;
+      weapon1?: WeaponId;
+      weapon2?: WeaponId;
+    }
+  ): Promise<void> {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(`ws://${this.hostIp}:${this.wsPort}`);
+      const ws = new WebSocket(`ws://${hostIp}:${wsPort}`);
       this.ws = ws;
       let settled = false;
       const timer = window.setTimeout(() => {
@@ -645,7 +1078,7 @@ export class LanClientSession {
           } catch {
             // ignore
           }
-          reject(new Error(`Sem resposta de ${this.hostIp}:${this.wsPort}. Confira o Wi-Fi/Hotspot.`));
+          reject(new Error(`Sem resposta de ${hostIp}:${wsPort}. Confira o Wi-Fi/Hotspot.`));
         }
       }, 6000);
 
@@ -668,67 +1101,31 @@ export class LanClientSession {
       };
 
       ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
-          const type = String(msg.type || '');
-          if (type === 'welcome') {
+        this.handleServerMessage(
+          String(ev.data),
+          () => {
             if (!settled) {
               settled = true;
               window.clearTimeout(timer);
               resolve();
             }
-            const room = msg.room as LanRoomState;
-            const assignedPlayerId = Number(msg.assignedPlayerId);
-            const token = String(msg.sessionToken || '');
-            saveLanReconnectInfo({
-              roomId: room.roomId,
-              hostName: room.hostName,
-              hostIp: this.hostIp,
-              wsPort: this.wsPort,
-              sessionToken: token,
-              savedAt: Date.now(),
-            });
-            this.callbacks.onWelcome(room, assignedPlayerId, token);
-          } else if (type === 'join_rejected') {
-            const reason = String(msg.reason || 'Entrada recusada pelo anfitrião.');
+          },
+          (reason) => {
             if (!settled) {
               settled = true;
               window.clearTimeout(timer);
               reject(new Error(reason));
             }
-            this.manualClose = true;
-            ws.close();
-          } else if (type === 'room_state') {
-            this.callbacks.onRoomUpdate(msg.room as LanRoomState);
-          } else if (type === 'match_start') {
-            this.callbacks.onMatchStart(msg.room as LanRoomState);
-          } else if (type === 'snapshot') {
-            this.callbacks.onSnapshot(msg.snapshot as LanWorldSnapshot);
-          } else if (type === 'return_lobby') {
-            this.callbacks.onReturnLobby(msg.room as LanRoomState);
-          } else if (type === 'pong') {
-            const sentTs = Number(msg.ts || 0);
-            if (sentTs > 0) {
-              this.callbacks.onPingUpdate(Math.max(1, Date.now() - sentTs));
-            }
-          } else if (type === 'kicked' || type === 'room_closed') {
-            this.manualClose = true;
-            if (type === 'room_closed') {
-              saveLanReconnectInfo(null);
-            }
-            this.callbacks.onDisconnected(String(msg.reason || 'Conexão encerrada.'));
             ws.close();
           }
-        } catch {
-          // ignore malformed messages
-        }
+        );
       };
 
       ws.onerror = () => {
         if (!settled) {
           settled = true;
           window.clearTimeout(timer);
-          reject(new Error(`Não foi possível conectar em ${this.hostIp}:${this.wsPort}.`));
+          reject(new Error(`Não foi possível conectar em ${hostIp}:${wsPort}.`));
         }
       };
 
@@ -744,6 +1141,162 @@ export class LanClientSession {
     });
   }
 
+  private connectOnline(
+    rawRoomCode: string,
+    params: {
+      name: string;
+      sessionToken?: string;
+      preferredColor?: PlayerColorId;
+      weapon1?: WeaponId;
+      weapon2?: WeaponId;
+    }
+  ): Promise<void> {
+    const normalizedCode = normalizeOnlineRoomCode(rawRoomCode);
+    if (!normalizedCode) {
+      return Promise.reject(new Error('Informe um código de sala válido (ex.: MG-4829A).'));
+    }
+    if (!isWebRtcSupported()) {
+      return Promise.reject(
+        new Error('Este navegador ou dispositivo não suporta WebRTC para entrar em salas online.')
+      );
+    }
+
+    return new Promise((resolve, reject) => {
+      const peer = new Peer({
+        debug: 0,
+        config: {
+          iceServers: PUBLIC_ICE_SERVERS,
+        },
+      });
+      this.peer = peer;
+      let settled = false;
+      let lostNotified = false;
+
+      const failBeforeSettle = (msg: string) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        this.closeTransport();
+        reject(new Error(msg));
+      };
+
+      const notifyLostAfterSettle = (msg: string) => {
+        if (lostNotified) return;
+        lostNotified = true;
+        if (this.pingInterval !== null) {
+          window.clearInterval(this.pingInterval);
+          this.pingInterval = null;
+        }
+        if (settled && !this.manualClose) {
+          this.callbacks.onDisconnected(msg);
+        }
+      };
+
+      const timer = window.setTimeout(() => {
+        failBeforeSettle(
+          `Tempo esgotado ao conectar na sala ${normalizedCode}. Confira o código ou se a rede bloqueou P2P.`
+        );
+      }, 14000);
+
+      peer.on('open', () => {
+        if (this.manualClose || settled) return;
+        const conn = peer.connect(onlineCodeToPeerId(normalizedCode), {
+          reliable: true,
+        });
+        this.dc = conn;
+
+        conn.on('open', () => {
+          if (this.manualClose) return;
+          this.sendRaw({
+            type: 'join',
+            name: params.name,
+            sessionToken: params.sessionToken || '',
+            preferredColor: params.preferredColor,
+            weapon1: params.weapon1,
+            weapon2: params.weapon2,
+          });
+          if (this.pingInterval !== null) {
+            window.clearInterval(this.pingInterval);
+          }
+          this.pingInterval = window.setInterval(() => {
+            if (this.dc && this.dc.open) {
+              this.sendRaw({ type: 'ping', ts: Date.now() });
+            }
+          }, 2000);
+        });
+
+        conn.on('data', (raw) => {
+          const str = typeof raw === 'string' ? raw : JSON.stringify(raw);
+          this.handleServerMessage(
+            str,
+            () => {
+              if (!settled) {
+                settled = true;
+                window.clearTimeout(timer);
+                resolve();
+              }
+            },
+            (reason) => {
+              if (!settled) {
+                settled = true;
+                window.clearTimeout(timer);
+                this.closeTransport();
+                reject(new Error(reason));
+              } else {
+                this.closeTransport();
+              }
+            }
+          );
+        });
+
+        conn.on('close', () => {
+          if (!settled) {
+            failBeforeSettle(`Não foi possível entrar na sala ${normalizedCode}.`);
+          } else {
+            notifyLostAfterSettle('Conexão online com o anfitrião foi perdida.');
+          }
+        });
+
+        conn.on('error', () => {
+          if (!settled) {
+            failBeforeSettle(`Erro WebRTC ao conectar na sala ${normalizedCode}.`);
+          } else {
+            notifyLostAfterSettle('Conexão online com o anfitrião foi perdida.');
+          }
+        });
+
+        conn.on('iceStateChanged', (state) => {
+          if (state === 'failed' || state === 'closed') {
+            if (!settled) {
+              failBeforeSettle(
+                'A conexão P2P foi bloqueada pela rede/4G ou o anfitrião fechou a sala.'
+              );
+            } else {
+              notifyLostAfterSettle('Conexão online com o anfitrião foi perdida.');
+            }
+          }
+        });
+      });
+
+      peer.on('error', (err) => {
+        const errType = (err as { type?: string })?.type || '';
+        if (!settled) {
+          if (errType === 'peer-unavailable') {
+            failBeforeSettle(
+              `Sala ${normalizedCode} não encontrada ou já foi encerrada pelo anfitrião.`
+            );
+            return;
+          }
+          if (errType === 'network' || errType === 'server-error' || errType === 'socket-error') {
+            failBeforeSettle('Sem resposta do servidor de conexão online. Verifique sua internet.');
+            return;
+          }
+          failBeforeSettle(`Não foi possível conectar à sala ${normalizedCode}.`);
+        }
+      });
+    });
+  }
+
   public sendSlotUpdate(patch: {
     name?: string;
     colorId?: PlayerColorId;
@@ -751,13 +1304,11 @@ export class LanClientSession {
     weapon2?: WeaponId;
     ready?: boolean;
   }) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(JSON.stringify({ type: 'update_slot', ...patch }));
+    this.sendRaw({ type: 'update_slot', ...patch });
   }
 
   public sendInput(frame: LanClientInputFrame) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(JSON.stringify({ type: 'input', frame }));
+    this.sendRaw({ type: 'input', frame });
   }
 
   public disconnect(voluntary = true) {
@@ -765,21 +1316,10 @@ export class LanClientSession {
     if (voluntary) {
       saveLanReconnectInfo(null);
     }
-    if (this.pingInterval !== null) {
-      window.clearInterval(this.pingInterval);
-      this.pingInterval = null;
+    if (voluntary) {
+      this.sendRaw({ type: 'leave' });
     }
-    if (this.ws) {
-      try {
-        if (voluntary && this.ws.readyState === WebSocket.OPEN) {
-          this.ws.send(JSON.stringify({ type: 'leave' }));
-        }
-        this.ws.close();
-      } catch {
-        // ignore
-      }
-      this.ws = null;
-    }
+    this.closeTransport();
   }
 }
 

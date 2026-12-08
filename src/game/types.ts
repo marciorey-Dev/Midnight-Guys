@@ -813,6 +813,7 @@ export interface HudSnapshot {
 }
 
 export type LanRole = 'none' | 'host' | 'client';
+export type MultiplayerTransport = 'lan' | 'online';
 
 export type LanMapSelection =
   | {
@@ -852,6 +853,8 @@ export interface LanLobbySlot {
 
 export interface LanRoomState {
   roomId: string;
+  transport?: MultiplayerTransport;
+  onlineCode?: string;
   hostName: string;
   hostIps: string[];
   wsPort: number;

@@ -109,11 +109,13 @@ import { focusDefaultInActiveScope, moveSpatialFocus } from './game/uiNav';
 import {
   createInitialLanSlots,
   discoverLanHosts,
+  generateOnlineRoomCode,
   getSavedPlayerNickname,
   isNativeLanSupported,
   LanClientSession,
   LanHostSession,
   loadLanReconnectInfo,
+  normalizeOnlineRoomCode,
   SavedLanReconnectInfo,
   saveLanReconnectInfo,
   savePlayerNickname,
@@ -122,7 +124,34 @@ import type {
   DiscoveredLanRoom,
   LanMapSelection,
   LanRoomState,
+  MultiplayerTransport,
 } from './game/types';
+
+function PixelGlobeIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect x="5" y="1" width="6" height="2" fill="currentColor" />
+      <rect x="3" y="3" width="2" height="2" fill="currentColor" />
+      <rect x="11" y="3" width="2" height="2" fill="currentColor" />
+      <rect x="1" y="5" width="2" height="6" fill="currentColor" />
+      <rect x="13" y="5" width="2" height="6" fill="currentColor" />
+      <rect x="3" y="11" width="2" height="2" fill="currentColor" />
+      <rect x="11" y="11" width="2" height="2" fill="currentColor" />
+      <rect x="5" y="13" width="6" height="2" fill="currentColor" />
+      <rect x="7" y="2" width="2" height="12" fill="currentColor" opacity="0.85" />
+      <rect x="2" y="7" width="12" height="2" fill="currentColor" opacity="0.85" />
+      <rect x="4" y="4" width="2" height="8" fill="currentColor" opacity="0.45" />
+      <rect x="10" y="4" width="2" height="8" fill="currentColor" opacity="0.45" />
+    </svg>
+  );
+}
 
 function PixelWifiIcon({ size = 14 }: { size?: number }) {
   return (
@@ -1500,6 +1529,8 @@ export default function App() {
   const [lanScanning, setLanScanning] = useState(false);
   const [lanManualIp, setLanManualIp] = useState('192.168.43.1');
   const [lanManualPort, setLanManualPort] = useState('7777');
+  const [lanOnlineCodeInput, setLanOnlineCodeInput] = useState('');
+  const [lanPendingMap, setLanPendingMap] = useState<LanMapSelection | null>(null);
   const [lanConnecting, setLanConnecting] = useState(false);
   const [lanError, setLanError] = useState<string | null>(null);
   const [lanNotice, setLanNotice] = useState<string | null>(null);
@@ -1511,7 +1542,11 @@ export default function App() {
   );
   const lanHostRef = useRef<LanHostSession | null>(null);
   const lanClientRef = useRef<LanClientSession | null>(null);
-  const lanReconnectTargetRef = useRef<{ hostIp: string; wsPort: number; token: string } | null>(null);
+  const lanReconnectTargetRef = useRef<
+    | { transport: 'lan'; hostIp: string; wsPort: number; token: string }
+    | { transport: 'online'; roomCode: string; token: string }
+    | null
+  >(null);
 
   useEffect(() => {
     lanLocalPlayerIdRef.current = lanLocalPlayerId;
@@ -2288,6 +2323,7 @@ export default function App() {
           setGamepadConflictMsg(null);
           setShowSettings(false);
         } else if (lanModalOpen && lanTab === 'menu') {
+          setLanPendingMap(null);
           setLanModalOpen(false);
         } else if (setupModalMode === 'level_map') {
           setSetupModalMode(matchSetup.mode);
@@ -2771,6 +2807,7 @@ export default function App() {
     }
     saveLanReconnectInfo(null);
     setLanSavedReconnect(null);
+    setLanPendingMap(null);
     setLanRoom(null);
     setLanPingMs(null);
     setLanGuestDroppedModal(null);
@@ -2819,8 +2856,8 @@ export default function App() {
   );
 
   const handleCreateLanRoom = useCallback(
-    async (initialMap?: LanMapSelection) => {
-      if (!isNativeLanSupported()) {
+    async (initialMap?: LanMapSelection, transport: MultiplayerTransport = 'lan') => {
+      if (transport === 'lan' && !isNativeLanSupported()) {
         setLanBrowserNoticeOpen(true);
         return;
       }
@@ -2837,7 +2874,9 @@ export default function App() {
           ? matchSetup.seedText.trim() || generateRandomSeed()
           : mapSelection.layout.seedText || String(mapSelection.layout.mapSeed || generateRandomSeed());
 
-      const roomId = `MG-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const onlineCode = transport === 'online' ? generateOnlineRoomCode() : undefined;
+      const roomId =
+        onlineCode ?? `MG-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
       const slots = createInitialLanSlots(
         cleanNick,
         matchSetup.soloCharacter,
@@ -2847,9 +2886,11 @@ export default function App() {
 
       const initialRoom: LanRoomState = {
         roomId,
+        transport,
+        onlineCode,
         hostName: cleanNick,
         hostIps: [],
-        wsPort: 7777,
+        wsPort: transport === 'lan' ? 7777 : 0,
         gameMode: 'coop',
         battleAimPolicy: 'manual',
         battleWinRule: 'timed',
@@ -2890,13 +2931,20 @@ export default function App() {
       try {
         const started = await session.start();
         lanHostRef.current = session;
+        setLanPendingMap(null);
         setLanRoom(started);
         setLanLocalPlayerId(1);
         lanLocalPlayerIdRef.current = 1;
         setLanTab('host');
         setLanModalOpen(true);
       } catch (err) {
-        setLanError(err instanceof Error ? err.message : 'Falha ao abrir sala LAN.');
+        setLanError(
+          err instanceof Error
+            ? err.message
+            : transport === 'online'
+              ? 'Falha ao abrir sala online.'
+              : 'Falha ao abrir sala LAN.'
+        );
         setLanTab('menu');
         setLanModalOpen(true);
       } finally {
@@ -2917,19 +2965,13 @@ export default function App() {
     ]
   );
 
-  const handleJoinLanRoom = useCallback(
-    async (hostIp: string, wsPort: number, reconnectToken?: string) => {
-      if (!isNativeLanSupported()) {
-        setLanBrowserNoticeOpen(true);
-        return;
-      }
-      const cleanIp = hostIp.trim();
-      const portNum = Math.max(1024, Math.min(65535, Number(wsPort) || 7777));
-      if (!cleanIp) {
-        setLanError('Informe o IP do anfitrião.');
-        return;
-      }
-
+  const connectMultiplayerClient = useCallback(
+    async (
+      target:
+        | { transport: 'lan'; hostIp: string; wsPort: number }
+        | { transport: 'online'; roomCode: string },
+      reconnectToken?: string
+    ) => {
       setLanConnecting(true);
       setLanError(null);
       setLanNotice(null);
@@ -2946,10 +2988,23 @@ export default function App() {
       const cleanNick = savePlayerNickname(lanNickname);
       setLanNickname(cleanNick);
 
-      const client = new LanClientSession(cleanIp, portNum, {
+      const client = new LanClientSession(target, {
         onWelcome: (room, assignedPlayerId, token) => {
-          lanReconnectTargetRef.current = { hostIp: cleanIp, wsPort: portNum, token };
+          lanReconnectTargetRef.current =
+            target.transport === 'online'
+              ? {
+                  transport: 'online',
+                  roomCode: room.onlineCode ?? target.roomCode,
+                  token,
+                }
+              : {
+                  transport: 'lan',
+                  hostIp: target.hostIp,
+                  wsPort: target.wsPort,
+                  token,
+                };
           setLanSavedReconnect(loadLanReconnectInfo());
+          setLanPendingMap(null);
           setLanRoom(room);
           setLanLocalPlayerId(assignedPlayerId);
           lanLocalPlayerIdRef.current = assignedPlayerId;
@@ -3016,11 +3071,43 @@ export default function App() {
     [lanNickname, matchSetup.soloCharacter, matchSetup.soloWeapon, matchSetup.soloWeapon2]
   );
 
+  const handleJoinLanRoom = useCallback(
+    async (hostIp: string, wsPort: number, reconnectToken?: string) => {
+      if (!isNativeLanSupported()) {
+        setLanBrowserNoticeOpen(true);
+        return;
+      }
+      const cleanIp = hostIp.trim();
+      const portNum = Math.max(1024, Math.min(65535, Number(wsPort) || 7777));
+      if (!cleanIp) {
+        setLanError('Informe o IP do anfitrião.');
+        return;
+      }
+      await connectMultiplayerClient(
+        { transport: 'lan', hostIp: cleanIp, wsPort: portNum },
+        reconnectToken
+      );
+    },
+    [connectMultiplayerClient]
+  );
+
+  const handleJoinOnlineRoom = useCallback(
+    async (roomCode: string, reconnectToken?: string) => {
+      const normalized = normalizeOnlineRoomCode(roomCode);
+      if (!normalized) {
+        setLanError('Informe o código da sala online (ex.: MG-4829A).');
+        return;
+      }
+      setLanOnlineCodeInput(normalized);
+      await connectMultiplayerClient(
+        { transport: 'online', roomCode: normalized },
+        reconnectToken
+      );
+    },
+    [connectMultiplayerClient]
+  );
+
   const handleOpenLanCentral = useCallback(() => {
-    if (!isNativeLanSupported()) {
-      setLanBrowserNoticeOpen(true);
-      return;
-    }
     setLanError(null);
     setLanNotice(null);
     setLanSavedReconnect(loadLanReconnectInfo());
@@ -3030,7 +3117,9 @@ export default function App() {
       setLanTab('guest');
     } else {
       setLanTab('menu');
-      void handleScanLanHosts();
+      if (isNativeLanSupported()) {
+        void handleScanLanHosts();
+      }
     }
     setLanModalOpen(true);
   }, [handleScanLanHosts]);
@@ -3066,10 +3155,6 @@ export default function App() {
 
   const handleOpenPresetMultiplayer = useCallback(
     (preset: ArenaPreset) => {
-      if (!isNativeLanSupported()) {
-        setLanBrowserNoticeOpen(true);
-        return;
-      }
       setShowSavedArenas(false);
       setLanPickingMode('none');
       const scenario = preset.layout.scenario ?? preset.layout.sandboxRules?.scenario ?? 'forest';
@@ -3084,11 +3169,17 @@ export default function App() {
         lanHostRef.current.updateHostLobbyConfig({ map: nextMap });
         setLanTab('host');
         setLanModalOpen(true);
+      } else if (!isNativeLanSupported()) {
+        void handleCreateLanRoom(nextMap, 'online');
       } else {
-        void handleCreateLanRoom(nextMap);
+        setLanPendingMap(nextMap);
+        setLanError(null);
+        setLanTab('menu');
+        void handleScanLanHosts();
+        setLanModalOpen(true);
       }
     },
-    [handleCreateLanRoom]
+    [handleCreateLanRoom, handleScanLanHosts]
   );
 
   const handleOpenEditorMultiplayer = useCallback(() => {
@@ -3100,10 +3191,6 @@ export default function App() {
       return;
     }
     setEditorError(null);
-    if (!isNativeLanSupported()) {
-      setLanBrowserNoticeOpen(true);
-      return;
-    }
     const layout = engine.exportPresetLayout();
     const scenario = layout.scenario ?? layout.sandboxRules?.scenario ?? 'forest';
     const nextMap: LanMapSelection = {
@@ -3113,8 +3200,16 @@ export default function App() {
       layout,
     };
     engine.returnToTitle();
-    void handleCreateLanRoom(nextMap);
-  }, [handleCreateLanRoom, presetNameInput]);
+    if (!isNativeLanSupported()) {
+      void handleCreateLanRoom(nextMap, 'online');
+    } else {
+      setLanPendingMap(nextMap);
+      setLanError(null);
+      setLanTab('menu');
+      void handleScanLanHosts();
+      setLanModalOpen(true);
+    }
+  }, [handleCreateLanRoom, handleScanLanHosts, presetNameInput]);
 
   const handleCopyDeathSeed = async () => {
     if (!hud.activeSeed) return;
@@ -4083,13 +4178,13 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleOpenEditorMultiplayer}
-                  aria-label="Multiplayer LAN"
-                  title="Criar sala Multiplayer LAN com esta arena"
+                  aria-label="Multiplayer Online ou LAN"
+                  title="Criar sala Multiplayer Online ou LAN com esta arena"
                   className={`${
                     isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-3 py-1.5'
                   } bg-[#1b3556] border-2 border-[#6ea8f0] text-[#fff8e7] hover:bg-[#244670] font-pixel-display text-[9px] cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5`}
                 >
-                  <PixelWifiIcon size={12} />
+                  <PixelGlobeIcon size={12} />
                   {!isMobile && <span>MULTIPLAYER</span>}
                 </button>
 
@@ -5175,8 +5270,8 @@ export default function App() {
                     isMobile ? 'min-h-[46px] py-3 text-[12px]' : 'py-3 text-[12px] sm:text-[13px]'
                   }`}
                 >
-                  <PixelWifiIcon size={15} />
-                  <span>MULTIPLAYER LAN</span>
+                  <PixelGlobeIcon size={15} />
+                  <span>MULTIPLAYER</span>
                 </button>
 
                 <div
@@ -7115,7 +7210,7 @@ export default function App() {
                       onClick={handleReturnLanLobby}
                       className="ui-focusable w-full min-h-[44px] px-6 py-2.5 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-ui text-[11px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
                     >
-                      VOLTAR AO LOBBY LAN
+                      {lanRoom?.transport === 'online' ? 'VOLTAR AO LOBBY ONLINE' : 'VOLTAR AO LOBBY LAN'}
                     </button>
                     <button
                       type="button"
@@ -7538,7 +7633,7 @@ export default function App() {
                         onClick={handleReturnLanLobby}
                         className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
                       >
-                        LOBBY LAN
+                        {lanRoom?.transport === 'online' ? 'LOBBY ONLINE' : 'LOBBY LAN'}
                       </button>
                     </>
                   ) : (
@@ -8162,21 +8257,30 @@ export default function App() {
               {/* Header */}
               <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2.5 shrink-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-[#6ea8f0]">
-                    <PixelWifiIcon size={16} />
+                  <span className={lanRoom?.transport === 'online' || lanTab === 'menu' ? 'text-[#86d49c]' : 'text-[#6ea8f0]'}>
+                    {lanRoom?.transport === 'online' || lanTab === 'menu' ? (
+                      <PixelGlobeIcon size={16} />
+                    ) : (
+                      <PixelWifiIcon size={16} />
+                    )}
                   </span>
                   <h2 className="font-pixel-display text-[12px] sm:text-[14px] text-[#dbeeff]">
                     {lanTab === 'host'
-                      ? 'SALA LAN · ANFITRIÃO'
+                      ? lanRoom?.transport === 'online'
+                        ? 'SALA ONLINE · ANFITRIÃO'
+                        : 'SALA LAN · ANFITRIÃO'
                       : lanTab === 'guest'
-                        ? 'SALA LAN · CONVIDADO'
-                        : 'MULTIPLAYER REDE LOCAL'}
+                        ? lanRoom?.transport === 'online'
+                          ? 'SALA ONLINE · CONVIDADO'
+                          : 'SALA LAN · CONVIDADO'
+                        : 'MULTIPLAYER ONLINE & LAN'}
                   </h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
                     if (lanTab === 'menu') {
+                      setLanPendingMap(null);
                       setLanModalOpen(false);
                     } else {
                       void cleanupLanSession(false);
@@ -8202,9 +8306,29 @@ export default function App() {
                 </div>
               )}
 
-              {/* TAB 1: MENU (CREATE OR JOIN) */}
+              {/* TAB 1: MENU (ONLINE CODE WebRTC OR LAN WI-FI) */}
               {lanTab === 'menu' && (
                 <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 pr-0.5">
+                  {lanPendingMap && (
+                    <div className="bg-[#172133] border border-[#6ea8f0] px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-pixel-display text-[8.5px] text-[#7dd3fc]">
+                          ARENA SELECIONADA PARA CRIAR SALA
+                        </span>
+                        <span className="font-pixel-ui text-[10px] text-white truncate">
+                          {lanPendingMap.title}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLanPendingMap(null)}
+                        className="ui-focusable px-2 py-1 bg-[#1e2636] border border-[#3c4459] font-pixel-ui text-[8.5px] text-[#cbd5e1] cursor-pointer shrink-0"
+                      >
+                        LIMPAR
+                      </button>
+                    </div>
+                  )}
+
                   {/* Reconnect Banner if previous mid-match drop token exists */}
                   {lanSavedReconnect && (
                     <div className="bg-[#232012] border-2 border-[#ffcf70] px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
@@ -8213,20 +8337,30 @@ export default function App() {
                           PARTIDA RECENTE ENCONTRADA
                         </span>
                         <span className="font-pixel-ui text-[9px] text-[#ded6c3] tabular-nums">
-                          {lanSavedReconnect.hostName} · {lanSavedReconnect.hostIp}:{lanSavedReconnect.wsPort}
+                          {lanSavedReconnect.hostName} ·{' '}
+                          {lanSavedReconnect.transport === 'online'
+                            ? `Online (${lanSavedReconnect.onlineCode})`
+                            : `${lanSavedReconnect.hostIp}:${lanSavedReconnect.wsPort}`}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           disabled={lanConnecting}
-                          onClick={() =>
-                            void handleJoinLanRoom(
-                              lanSavedReconnect.hostIp,
-                              lanSavedReconnect.wsPort,
-                              lanSavedReconnect.sessionToken
-                            )
-                          }
+                          onClick={() => {
+                            if (lanSavedReconnect.transport === 'online' && lanSavedReconnect.onlineCode) {
+                              void handleJoinOnlineRoom(
+                                lanSavedReconnect.onlineCode,
+                                lanSavedReconnect.sessionToken
+                              );
+                            } else {
+                              void handleJoinLanRoom(
+                                lanSavedReconnect.hostIp,
+                                lanSavedReconnect.wsPort,
+                                lanSavedReconnect.sessionToken
+                              );
+                            }
+                          }}
                           className="ui-focusable min-h-[40px] px-3 bg-[#d9531e] text-white font-pixel-display text-[9px] pixel-btn cursor-pointer"
                         >
                           RECONECTAR
@@ -8245,137 +8379,226 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Nickname & Host button */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-[#12151e] border border-[#2a3040] p-3">
-                    <div className="flex flex-col gap-1">
-                      <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">SEU APELIDO NA REDE</span>
-                      <input
-                        type="text"
-                        value={lanNickname}
-                        maxLength={14}
-                        onChange={(e) => setLanNickname(e.target.value)}
-                        placeholder="Sobrevivente"
-                        className={`ui-focusable px-2.5 bg-[#0a0c12] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#6ea8f0] ${
-                          isMobile ? 'min-h-[44px]' : 'py-2'
-                        }`}
-                      />
+                  {/* Nickname */}
+                  <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-1">
+                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">SEU APELIDO NAS SALAS</span>
+                    <input
+                      type="text"
+                      value={lanNickname}
+                      maxLength={14}
+                      onChange={(e) => setLanNickname(e.target.value)}
+                      placeholder="Sobrevivente"
+                      className={`ui-focusable px-2.5 bg-[#0a0c12] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#6ea8f0] ${
+                        isMobile ? 'min-h-[44px]' : 'py-2'
+                      }`}
+                    />
+                  </div>
+
+                  {/* Online Private Rooms (WebRTC P2P by Code — works on PC, Android & Web) */}
+                  <div className="bg-[#11191d] border-2 border-[#357a62] p-3 flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[#86d49c]">
+                          <PixelGlobeIcon size={13} />
+                        </span>
+                        <span className="font-pixel-display text-[9.5px] text-[#9ef0bc]">
+                          SALA PRIVADA ONLINE (CÓDIGO)
+                        </span>
+                      </div>
+                      <span className="font-pixel-ui text-[8px] text-[#86d49c]/90">
+                        PC · ANDROID · NAVEGADOR
+                      </span>
                     </div>
-                    <div className="flex flex-col justify-end">
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <button
                         type="button"
                         data-default-focus="true"
                         disabled={lanConnecting}
-                        onClick={() => void handleCreateLanRoom()}
-                        className={`ui-focusable w-full bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer flex items-center justify-center gap-2 ${
-                          isMobile ? 'min-h-[44px]' : 'py-2.5'
+                        onClick={() =>
+                          void handleCreateLanRoom(lanPendingMap ?? undefined, 'online')
+                        }
+                        className={`ui-focusable w-full bg-[#1e6b4a] hover:bg-[#25855c] border-2 border-[#52b878] text-[#fff8e7] font-pixel-display text-[10px] cursor-pointer flex items-center justify-center gap-2 shadow-[0_3px_0_#0d3323] ${
+                          isMobile ? 'min-h-[46px]' : 'py-2.5'
                         }`}
                       >
-                        <PixelWifiIcon size={13} />
-                        <span>{lanConnecting ? 'ABRINDO...' : 'CRIAR SALA (ANFITRIÃO)'}</span>
+                        <PixelGlobeIcon size={13} />
+                        <span>{lanConnecting ? 'ABRINDO...' : 'CRIAR SALA ONLINE'}</span>
                       </button>
-                    </div>
-                  </div>
 
-                  {/* Wi-Fi Discovery + Manual IP */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-pixel-display text-[9px] text-[#ffcf70]">
-                          SALAS NO WI-FI / HOTSPOT
-                        </span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={lanOnlineCodeInput}
+                          maxLength={12}
+                          onChange={(e) => setLanOnlineCodeInput(e.target.value.toUpperCase())}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !lanConnecting) {
+                              e.preventDefault();
+                              void handleJoinOnlineRoom(lanOnlineCodeInput);
+                            }
+                          }}
+                          placeholder="CÓDIGO (EX: MG-4829A)"
+                          className={`flex-1 min-w-0 px-2.5 bg-[#0a0c12] border-2 border-[#2f5246] text-[#f5efe0] font-pixel-display text-[10px] tracking-wider uppercase outline-none focus:border-[#86d49c] tabular-nums ${
+                            isMobile ? 'min-h-[46px]' : 'py-2'
+                          }`}
+                        />
                         <button
                           type="button"
-                          disabled={lanScanning}
-                          onClick={() => void handleScanLanHosts()}
-                          className={`ui-focusable px-2.5 bg-[#1b3556] border border-[#6ea8f0] text-[#dbeeff] font-pixel-ui text-[9px] cursor-pointer ${
-                            isMobile ? 'min-h-[40px]' : 'py-1'
+                          disabled={lanConnecting}
+                          onClick={() => void handleJoinOnlineRoom(lanOnlineCodeInput)}
+                          className={`ui-focusable px-3 bg-[#1b3556] border-2 border-[#6ea8f0] text-white hover:bg-[#244670] font-pixel-display text-[9.5px] cursor-pointer shrink-0 ${
+                            isMobile ? 'min-h-[46px]' : 'py-2.5'
                           }`}
                         >
-                          {lanScanning ? 'BUSCANDO...' : 'ATUALIZAR'}
+                          {lanConnecting ? '...' : 'ENTRAR'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <span className="font-pixel-ui text-[8.5px] text-[#9eb5b0] leading-relaxed">
+                      Crie uma sala para gerar um código privado e jogar à distância com amigos via WebRTC P2P. Sem precisar de conta.
+                    </span>
+                  </div>
+
+                  {/* Rede Local (LAN Wi-Fi / Hotspot) */}
+                  {isNativeLanSupported() ? (
+                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[#6ea8f0]">
+                            <PixelWifiIcon size={13} />
+                          </span>
+                          <span className="font-pixel-display text-[9.5px] text-[#7dd3fc]">
+                            REDE LOCAL (WI-FI / HOTSPOT)
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={lanConnecting}
+                          onClick={() =>
+                            void handleCreateLanRoom(lanPendingMap ?? undefined, 'lan')
+                          }
+                          className={`ui-focusable px-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[9px] pixel-btn cursor-pointer flex items-center gap-1.5 ${
+                            isMobile ? 'min-h-[40px]' : 'py-1.5'
+                          }`}
+                        >
+                          <PixelWifiIcon size={11} />
+                          <span>CRIAR SALA LAN</span>
                         </button>
                       </div>
 
-                      <div className="flex flex-col gap-1.5 max-h-[180px] overflow-y-auto">
-                        {lanDiscoveredRooms.length === 0 ? (
-                          <div className="py-5 text-center font-pixel-ui text-[9px] text-[#7a8299]">
-                            {lanScanning
-                              ? 'Procurando anfitrião na rede local...'
-                              : 'Nenhuma sala encontrada automaticamente. Use o IP ao lado ou clique em Atualizar.'}
-                          </div>
-                        ) : (
-                          lanDiscoveredRooms.map((r) => (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="bg-[#0e1118] border border-[#232938] p-2.5 flex flex-col gap-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-pixel-display text-[8.5px] text-[#ffcf70]">
+                              SALAS NO WI-FI / HOTSPOT
+                            </span>
                             <button
-                              key={`${r.roomId}-${r.hostIp}:${r.wsPort}`}
                               type="button"
-                              disabled={lanConnecting}
-                              onClick={() => void handleJoinLanRoom(r.hostIp, r.wsPort)}
-                              className="ui-focusable bg-[#181c26] hover:bg-[#222938] border-2 border-[#3c4a6b] hover:border-[#6ea8f0] px-2.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer min-h-[44px]"
+                              disabled={lanScanning}
+                              onClick={() => void handleScanLanHosts()}
+                              className={`ui-focusable px-2 bg-[#1b3556] border border-[#6ea8f0] text-[#dbeeff] font-pixel-ui text-[8.5px] cursor-pointer ${
+                                isMobile ? 'min-h-[36px]' : 'py-1'
+                              }`}
                             >
-                              <div className="flex flex-col min-w-0">
-                                <span className="font-pixel-display text-[9.5px] text-[#fff8e7] truncate">
-                                  {r.hostName}
-                                </span>
-                                <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8] truncate">
-                                  {r.mapTitle} · {r.hostIp}
-                                </span>
-                              </div>
-                              <span className="px-2 py-0.5 bg-[#1b3556] border border-[#6ea8f0] font-pixel-display text-[8.5px] text-[#dbeeff] shrink-0 tabular-nums">
-                                {r.playerCount}/{r.maxPlayers}
-                              </span>
+                              {lanScanning ? 'BUSCANDO...' : 'ATUALIZAR'}
                             </button>
-                          ))
-                        )}
-                      </div>
-                    </div>
+                          </div>
 
-                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2 justify-between">
-                      <div className="flex flex-col gap-2">
-                        <span className="font-pixel-display text-[9px] text-[#86d49c]">
-                          CONEXÃO MANUAL POR IP
-                        </span>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          <input
-                            type="text"
-                            value={lanManualIp}
-                            onChange={(e) => setLanManualIp(e.target.value)}
-                            placeholder="192.168.43.1"
-                            className={`col-span-2 px-2 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#86d49c] tabular-nums ${
-                              isMobile ? 'min-h-[44px]' : 'py-1.5'
-                            }`}
-                          />
-                          <input
-                            type="text"
-                            value={lanManualPort}
-                            onChange={(e) => setLanManualPort(e.target.value)}
-                            placeholder="7777"
-                            className={`px-2 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#86d49c] tabular-nums ${
-                              isMobile ? 'min-h-[44px]' : 'py-1.5'
-                            }`}
-                          />
+                          <div className="flex flex-col gap-1.5 max-h-[150px] overflow-y-auto">
+                            {lanDiscoveredRooms.length === 0 ? (
+                              <div className="py-4 text-center font-pixel-ui text-[8.5px] text-[#7a8299]">
+                                {lanScanning
+                                  ? 'Procurando anfitrião na rede local...'
+                                  : 'Nenhuma sala encontrada automaticamente. Use o IP ao lado ou clique em Atualizar.'}
+                              </div>
+                            ) : (
+                              lanDiscoveredRooms.map((r) => (
+                                <button
+                                  key={`${r.roomId}-${r.hostIp}:${r.wsPort}`}
+                                  type="button"
+                                  disabled={lanConnecting}
+                                  onClick={() => void handleJoinLanRoom(r.hostIp, r.wsPort)}
+                                  className="ui-focusable bg-[#181c26] hover:bg-[#222938] border-2 border-[#3c4a6b] hover:border-[#6ea8f0] px-2.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer min-h-[44px]"
+                                >
+                                  <div className="flex flex-col min-w-0">
+                                    <span className="font-pixel-display text-[9.5px] text-[#fff8e7] truncate">
+                                      {r.hostName}
+                                    </span>
+                                    <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8] truncate">
+                                      {r.mapTitle} · {r.hostIp}
+                                    </span>
+                                  </div>
+                                  <span className="px-2 py-0.5 bg-[#1b3556] border border-[#6ea8f0] font-pixel-display text-[8.5px] text-[#dbeeff] shrink-0 tabular-nums">
+                                    {r.playerCount}/{r.maxPlayers}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                          </div>
                         </div>
-                        <span className="font-pixel-ui text-[8.5px] text-[#7a8299] leading-relaxed">
-                          Dica Hotspot Android: o IP do aparelho que roteia a internet geralmente é 192.168.43.1 ou aparece na sala do anfitrião.
-                        </span>
-                      </div>
 
-                      <button
-                        type="button"
-                        disabled={lanConnecting}
-                        onClick={() => void handleJoinLanRoom(lanManualIp, Number(lanManualPort))}
-                        className={`ui-focusable w-full bg-[#1b3556] border-2 border-[#6ea8f0] text-white hover:bg-[#244670] font-pixel-display text-[10px] cursor-pointer ${
-                          isMobile ? 'min-h-[44px]' : 'py-2'
-                        }`}
-                      >
-                        {lanConnecting ? 'CONECTANDO...' : 'ENTRAR POR IP'}
-                      </button>
+                        <div className="bg-[#0e1118] border border-[#232938] p-2.5 flex flex-col gap-2 justify-between">
+                          <div className="flex flex-col gap-2">
+                            <span className="font-pixel-display text-[8.5px] text-[#86d49c]">
+                              CONEXÃO MANUAL POR IP
+                            </span>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              <input
+                                type="text"
+                                value={lanManualIp}
+                                onChange={(e) => setLanManualIp(e.target.value)}
+                                placeholder="192.168.43.1"
+                                className={`col-span-2 px-2 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#86d49c] tabular-nums ${
+                                  isMobile ? 'min-h-[42px]' : 'py-1.5'
+                                }`}
+                              />
+                              <input
+                                type="text"
+                                value={lanManualPort}
+                                onChange={(e) => setLanManualPort(e.target.value)}
+                                placeholder="7777"
+                                className={`px-2 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#86d49c] tabular-nums ${
+                                  isMobile ? 'min-h-[42px]' : 'py-1.5'
+                                }`}
+                              />
+                            </div>
+                            <span className="font-pixel-ui text-[8px] text-[#7a8299] leading-relaxed">
+                              Hotspot Android: geralmente 192.168.43.1.
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={lanConnecting}
+                            onClick={() => void handleJoinLanRoom(lanManualIp, Number(lanManualPort))}
+                            className={`ui-focusable w-full bg-[#1b3556] border-2 border-[#6ea8f0] text-white hover:bg-[#244670] font-pixel-display text-[9.5px] cursor-pointer ${
+                              isMobile ? 'min-h-[42px]' : 'py-2'
+                            }`}
+                          >
+                            {lanConnecting ? 'CONECTANDO...' : 'ENTRAR POR IP'}
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="bg-[#12151e] border border-[#2a3040] px-3 py-2 flex items-center gap-2">
+                      <span className="text-[#6ea8f0]">
+                        <PixelWifiIcon size={13} />
+                      </span>
+                      <span className="font-pixel-ui text-[8.5px] text-[#8d94a6]">
+                        Modo Rede Local (Wi-Fi direto por IP) disponível nos aplicativos PC (.exe) e Android (.apk). No navegador, use a Sala Privada Online acima.
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 
               {/* TAB 2 & 3: HOST OR GUEST LOBBY */}
               {(lanTab === 'host' || lanTab === 'guest') && lanRoom && (() => {
                 const isHost = lanTab === 'host';
+                const isOnlineRoom = lanRoom.transport === 'online';
                 const occupiedCount = lanRoom.slots.filter((s) => s.occupied).length;
                 const localSlot =
                   lanRoom.slots.find((s) => s.playerId === lanLocalPlayerId) ?? lanRoom.slots[0];
@@ -8385,8 +8608,9 @@ export default function App() {
                   const safe = idx >= 0 ? idx : 0;
                   return armoryList[(safe + delta + armoryList.length) % armoryList.length]?.id ?? cur;
                 };
-                const ipLabel =
-                  lanRoom.hostIps.length > 0
+                const roomShareValue = isOnlineRoom
+                  ? lanRoom.onlineCode || lanRoom.roomId
+                  : lanRoom.hostIps.length > 0
                     ? `${lanRoom.hostIps[0]}:${lanRoom.wsPort}`
                     : `192.168.43.1:${lanRoom.wsPort}`;
 
@@ -8397,15 +8621,27 @@ export default function App() {
                       <div className="bg-[#12151e] border border-[#2a3040] px-3 py-2 flex items-center justify-between gap-2">
                         <div className="flex flex-col min-w-0">
                           <span className="font-pixel-ui text-[8px] text-[#8d94a6]">
-                            ENDEREÇO NA REDE ({lanRoom.roomId})
+                            {isOnlineRoom
+                              ? 'CÓDIGO DA SALA ONLINE'
+                              : `ENDEREÇO NA REDE (${lanRoom.roomId})`}
                           </span>
-                          <span className="font-pixel-display text-[11px] text-[#7dd3fc] tabular-nums truncate">
-                            {ipLabel}
+                          <span
+                            className={`font-pixel-display tabular-nums truncate select-all ${
+                              isOnlineRoom ? 'text-[14px] text-[#86d49c] tracking-wider' : 'text-[11px] text-[#7dd3fc]'
+                            }`}
+                          >
+                            {roomShareValue}
                           </span>
-                          {lanRoom.hostIps.length > 1 && (
-                            <span className="font-pixel-ui text-[7.5px] text-[#6d7487] tabular-nums truncate">
-                              Alt: {lanRoom.hostIps.slice(1, 3).join(', ')}
+                          {isOnlineRoom ? (
+                            <span className="font-pixel-ui text-[7.5px] text-[#7b968e] truncate">
+                              Envie este código para amigos entrarem à distância
                             </span>
+                          ) : (
+                            lanRoom.hostIps.length > 1 && (
+                              <span className="font-pixel-ui text-[7.5px] text-[#6d7487] tabular-nums truncate">
+                                Alt: {lanRoom.hostIps.slice(1, 3).join(', ')}
+                              </span>
+                            )
                           )}
                         </div>
                         {isHost && (
@@ -8413,11 +8649,13 @@ export default function App() {
                             type="button"
                             onClick={async () => {
                               try {
-                                await navigator.clipboard.writeText(ipLabel);
-                                setLanNotice(`Copiado: ${ipLabel}`);
+                                await navigator.clipboard.writeText(roomShareValue);
+                                setLanNotice(`Copiado: ${roomShareValue}`);
                                 window.setTimeout(() => setLanNotice(null), 1800);
                               } catch {
-                                setLanNotice(`IP: ${ipLabel}`);
+                                setLanNotice(
+                                  isOnlineRoom ? `Código: ${roomShareValue}` : `IP: ${roomShareValue}`
+                                );
                               }
                             }}
                             className="ui-focusable min-h-[38px] px-2.5 bg-[#1c2230] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer flex items-center gap-1 shrink-0"
@@ -8698,7 +8936,9 @@ export default function App() {
                                 <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate">
                                   {slot.occupied
                                     ? `${getWeaponDefinition(slot.weapon1).name} · ${getWeaponDefinition(slot.weapon2).name}`
-                                    : 'Aguardando jogador na mesma rede...'}
+                                    : isOnlineRoom
+                                      ? 'Aguardando amigo pelo código...'
+                                      : 'Aguardando jogador na mesma rede...'}
                                 </span>
                                 {slot.occupied && (
                                   <span
@@ -8924,10 +9164,12 @@ export default function App() {
             className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/65 px-4 z-[60]"
           >
             <div className="bg-[#181c26] px-6 py-5 pixel-box flex flex-col items-center text-center min-w-[260px] gap-3">
-              <h2 className="font-pixel-display text-[14px] text-[#dbeeff]">PARTIDA LAN</h2>
+              <h2 className="font-pixel-display text-[14px] text-[#dbeeff]">
+                {lanRoom?.transport === 'online' ? 'PARTIDA ONLINE' : 'PARTIDA LAN'}
+              </h2>
               {lanPingMs !== null && (
                 <span className="font-pixel-ui text-[10px] text-[#7dd3fc] tabular-nums">
-                  Sinal Wi-Fi: {lanPingMs} ms
+                  {lanRoom?.transport === 'online' ? 'Sinal Online' : 'Sinal Wi-Fi'}: {lanPingMs} ms
                 </span>
               )}
               <div className="flex flex-col gap-2 w-full">
@@ -8958,7 +9200,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Guest Mid-Match Wi-Fi Disconnect & Reconnect Modal */}
+        {/* Guest Mid-Match Disconnect & Reconnect Modal */}
         {lanGuestDroppedModal && (
           <div
             data-nav-scope="active"
@@ -8966,7 +9208,7 @@ export default function App() {
           >
             <div className="bg-[#181c26] px-5 py-5 pixel-box max-w-[420px] w-full flex flex-col items-center text-center gap-3">
               <h2 className="font-pixel-display text-[13px] text-[#ffb74d]">
-                CONEXÃO WI-FI PERDIDA
+                CONEXÃO PERDIDA
               </h2>
               <p className="font-pixel-ui text-[10px] text-[#ded6c3] leading-relaxed">
                 {lanGuestDroppedModal} Seu personagem permaneceu caído na arena aguardando sua volta.
@@ -8985,7 +9227,10 @@ export default function App() {
                   disabled={lanConnecting || !lanReconnectTargetRef.current}
                   onClick={() => {
                     const target = lanReconnectTargetRef.current;
-                    if (target) {
+                    if (!target) return;
+                    if (target.transport === 'online') {
+                      void handleJoinOnlineRoom(target.roomCode, target.token);
+                    } else {
                       void handleJoinLanRoom(target.hostIp, target.wsPort, target.token);
                     }
                   }}
