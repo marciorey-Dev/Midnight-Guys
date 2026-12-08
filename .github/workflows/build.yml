@@ -65,8 +65,8 @@ jobs:
 
       - name: Refresh Tauri icons for installers
         run: |
-          if (Test-Path "src-tauri/icons/128x128.png") {
-            tauri icon src-tauri/icons/128x128.png
+          if (Test-Path "src-tauri/icons/app-icon.png") {
+            tauri icon src-tauri/icons/app-icon.png
             if ($LASTEXITCODE -ne 0) {
               Write-Host "Using existing src-tauri/icons assets"
               $global:LASTEXITCODE = 0
@@ -126,7 +126,7 @@ jobs:
       - name: Install Linux build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libssl-dev unzip curl
+          sudo apt-get install -y build-essential pkg-config libssl-dev unzip curl imagemagick
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -207,8 +207,27 @@ jobs:
       - name: Configure Android landscape orientation, low-RAM flags, WebView & icons
         shell: bash
         run: |
-          if [ -f src-tauri/icons/128x128.png ]; then
-            tauri icon src-tauri/icons/128x128.png || true
+          if [ -f src-tauri/icons/app-icon.png ]; then
+            tauri icon src-tauri/icons/app-icon.png || true
+          fi
+          RES_DIR="src-tauri/gen/android/app/src/main/res"
+          if [ -d "$RES_DIR" ] && [ -f src-tauri/icons/app-icon.png ] && [ -f src-tauri/icons/android-foreground.png ]; then
+            mkdir -p "$RES_DIR/values"
+            cat > "$RES_DIR/values/ic_launcher_background.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#0A0E18</color>
+</resources>
+XML
+            for spec in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
+              IFS=':' read -r dpi leg_sz fg_sz <<< "$spec"
+              MIP_DIR="$RES_DIR/mipmap-${dpi}"
+              if [ -d "$MIP_DIR" ]; then
+                convert src-tauri/icons/app-icon.png -filter Point -resize "${leg_sz}x${leg_sz}" "$MIP_DIR/ic_launcher.png"
+                convert src-tauri/icons/app-icon.png -filter Point -resize "${leg_sz}x${leg_sz}" "$MIP_DIR/ic_launcher_round.png"
+                convert src-tauri/icons/android-foreground.png -filter Point -resize "${fg_sz}x${fg_sz}" "$MIP_DIR/ic_launcher_foreground.png"
+              fi
+            done
           fi
           python3 - <<'PY'
           import os, re, xml.etree.ElementTree as ET

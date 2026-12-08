@@ -96,6 +96,18 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+a[href],
+select:not(:disabled),
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled),
+input[type="range"]:not(:disabled),
+label:has(> input[type="checkbox"]:not(:disabled)),
+.cursor-pointer {
+  cursor: url('/assets/aistudio/cursor_clicavel_4947a144.png') 14 1, pointer !important;
+}
+
 @keyframes slideUpPanel {
   from {
     opacity: 0;
@@ -167,16 +179,10 @@ input:focus-visible {
 
 @keyframes mobileBtnRebound {
   0% {
-    transform: scaleX(1.13) scaleY(0.85) translateY(2px);
-  }
-  42% {
-    transform: scaleX(0.91) scaleY(1.11) translateY(-2px);
-  }
-  74% {
-    transform: scaleX(1.04) scaleY(0.96) translateY(0px);
+    transform: scale(1.08);
   }
   100% {
-    transform: scaleX(1) scaleY(1) translateY(0px);
+    transform: scale(1);
   }
 }
 
@@ -205,12 +211,12 @@ input:focus-visible {
 }
 
 .mobile-btn-pressed {
-  transform: scaleX(1.12) scaleY(0.86) translateY(3px) !important;
-  filter: brightness(1.15);
+  transform: scale(1.08) !important;
+  filter: brightness(1.14);
 }
 
 .mobile-btn-rebound {
-  animation: mobileBtnRebound 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: mobileBtnRebound 120ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .mobile-reload-pop {

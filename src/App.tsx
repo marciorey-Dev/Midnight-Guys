@@ -22,6 +22,7 @@ import {
   PixelPauseIcon,
   PixelPlayIcon,
   PixelRedoIcon,
+  PixelRotateAxisIcon,
   PixelSaveIcon,
   PixelSkullIcon,
   PixelStarIcon,
@@ -1151,6 +1152,9 @@ export default function App() {
   const [mobileToggleToast, setMobileToggleToast] = useState<string | null>(null);
   const mobileToggleToastTimerRef = useRef<number | null>(null);
   const toggleDesktopMobileTestRef = useRef<() => void>(() => {});
+  const [bootLoading, setBootLoading] = useState(true);
+  const [matchLoading, setMatchLoading] = useState(false);
+  const matchLoadingTimerRef = useRef<number | null>(null);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() =>
     typeof window !== 'undefined'
       ? { width: window.innerWidth, height: window.innerHeight }
@@ -1233,6 +1237,8 @@ export default function App() {
     muted: false,
     canUndoEditor: false,
     canRedoEditor: false,
+    editorOrientation: 'horizontal',
+    editorSelectedRotatable: false,
     graveyardStarsEarned: 0,
     graveyardStarsVisible: false,
     graveyardStarRattleActive: false,
@@ -1316,6 +1322,27 @@ export default function App() {
   useEffect(() => {
     setSeedCopied(false);
   }, [hud.status, hud.showGameOverOverlay, hud.activeSeed]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setBootLoading(false), 820);
+    return () => {
+      window.clearTimeout(timer);
+      if (matchLoadingTimerRef.current !== null) {
+        window.clearTimeout(matchLoadingTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerMatchLoadingTransition = useCallback((durationMs = 460) => {
+    setMatchLoading(true);
+    if (matchLoadingTimerRef.current !== null) {
+      window.clearTimeout(matchLoadingTimerRef.current);
+    }
+    matchLoadingTimerRef.current = window.setTimeout(() => {
+      setMatchLoading(false);
+      matchLoadingTimerRef.current = null;
+    }, durationMs);
+  }, []);
 
   useEffect(() => {
     const preventContextMenu = (e: Event) => {
@@ -1793,7 +1820,7 @@ export default function App() {
     if (lanModalOpen && lanPickingMode === 'none') return `lan_${lanTab}`;
     if (setupModalMode) return `setup_${setupModalMode}`;
     if (hud.status === 'PAUSED') return 'paused';
-    if (hud.status === 'ROUND_CLEAR') return 'victory';
+    if (hud.status === 'ROUND_CLEAR' && hud.showGameOverOverlay) return 'victory';
     if (hud.status === 'GAME_OVER' && hud.showGameOverOverlay) return 'gameover';
     if (hud.status === 'TITLE') return 'title';
     return 'none';
@@ -1951,6 +1978,11 @@ export default function App() {
         if ((e.ctrlKey || e.metaKey) && keyLower === 's') {
           e.preventDefault();
           handleSavePreset();
+          return;
+        }
+        if (!isTextInput && e.code === 'KeyR') {
+          e.preventDefault();
+          engineRef.current?.toggleEditorOrientation();
           return;
         }
         if (!isTextInput && (e.code === 'Delete' || e.code === 'Backspace')) {
@@ -2406,6 +2438,7 @@ export default function App() {
     setMatchSetup(preparedSetup);
     if (setupModalMode === 'custom') {
       setSetupModalMode(null);
+      triggerMatchLoadingTransition();
       engine.startCustomMatch(preparedSetup);
     } else {
       setSetupModalMode('level_map');
@@ -2426,6 +2459,7 @@ export default function App() {
     setMatchSetup(nextSetup);
     setSetupModalMode(null);
     if (!engine) return;
+    triggerMatchLoadingTransition();
     if (areaId === 'clearing_1') {
       engine.startGraveyardMatch(nextSetup);
     } else {
@@ -2471,6 +2505,7 @@ export default function App() {
       setLanTab('host');
       return;
     }
+    triggerMatchLoadingTransition();
     engineRef.current?.startPresetMatch(preset, matchSetup);
   };
 
@@ -2930,7 +2965,7 @@ export default function App() {
   const isCoop = hud.players.length > 1;
   const activePlayerKeys = settings.playerKeys[selectedConfigPlayer] ?? settings.playerKeys[0];
   const showEndOverlay =
-    hud.status === 'ROUND_CLEAR' || (hud.status === 'GAME_OVER' && hud.showGameOverOverlay);
+    (hud.status === 'ROUND_CLEAR' || hud.status === 'GAME_OVER') && hud.showGameOverOverlay;
   const uiScaleBounds = getUiScaleBounds(isMobile);
   const autoUiScale = computeAutoUiScale(viewportSize.width, viewportSize.height, isMobile);
   const effectiveUiScale =
@@ -2945,7 +2980,18 @@ export default function App() {
 
   return (
     <main
-      onClickCapture={() => soundEngine.unlock()}
+      onClickCapture={(e) => {
+        soundEngine.unlock();
+        const target = e.target;
+        if (target instanceof Element && !target.closest('[data-no-ui-click="true"]')) {
+          const clickable = target.closest(
+            'button:not(:disabled), [role="button"], select:not(:disabled), input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled), a[href]'
+          );
+          if (clickable) {
+            soundEngine.playUiClick();
+          }
+        }
+      }}
       onPointerUpCapture={() => soundEngine.unlock()}
       onKeyDownCapture={() => soundEngine.unlock()}
       className="relative w-screen h-screen overflow-hidden bg-[#05070a] touch-none select-none flex"
@@ -3078,6 +3124,33 @@ export default function App() {
                       }`}
                     >
                       {ls.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span className="font-pixel-ui text-[8px] text-[#9fa6b8] mt-0.5">ROTACIONAR OBJETO</span>
+              <div className="grid grid-cols-2 gap-1">
+                {(
+                  [
+                    { id: 'horizontal', label: 'HORIZONTAL' },
+                    { id: 'vertical', label: 'VERTICAL' },
+                  ] as Array<{ id: 'horizontal' | 'vertical'; label: string }>
+                ).map((rot) => {
+                  const active = hud.editorOrientation === rot.id;
+                  return (
+                    <button
+                      key={rot.id}
+                      type="button"
+                      onClick={() => engineRef.current?.setEditorOrientation(rot.id)}
+                      className={`py-1 px-1 font-pixel-ui text-[8px] border cursor-pointer flex items-center justify-center gap-1 ${
+                        active
+                          ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
+                          : 'bg-[#151923] border-[#2c3345] text-[#858d9e] hover:text-white'
+                      }`}
+                    >
+                      <PixelRotateAxisIcon axis={rot.id} size={10} />
+                      <span>{rot.label}</span>
                     </button>
                   );
                 })}
@@ -3549,6 +3622,33 @@ export default function App() {
                     </button>
                   </div>
 
+                  {/* Horizontal / Vertical Orientation */}
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        { id: 'horizontal', label: 'HORIZONTAL' },
+                        { id: 'vertical', label: 'VERTICAL' },
+                      ] as Array<{ id: 'horizontal' | 'vertical'; label: string }>
+                    ).map((rot) => {
+                      const active = hud.editorOrientation === rot.id;
+                      return (
+                        <button
+                          key={rot.id}
+                          type="button"
+                          onClick={() => engineRef.current?.setEditorOrientation(rot.id)}
+                          className={`min-h-[40px] px-1.5 font-pixel-ui text-[9px] border cursor-pointer flex items-center justify-center gap-1.5 ${
+                            active
+                              ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
+                              : 'bg-[#151923] border-[#2c3345] text-[#9fa6b8]'
+                          }`}
+                        >
+                          <PixelRotateAxisIcon axis={rot.id} size={11} />
+                          <span>{rot.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   {/* 3-Col Icon Palette */}
                   <div className="grid grid-cols-3 gap-1.5">
                     {EDITOR_TOOLS.filter((t) => t.tool !== 'select').map((t) => {
@@ -3774,6 +3874,36 @@ export default function App() {
                   <PixelTrashIcon size={14} />
                   {!isMobile && <span>APAGAR</span>}
                 </button>
+
+                <div className="flex items-center">
+                  {(
+                    [
+                      { id: 'horizontal', label: 'HORIZ', title: 'Rotacionar Horizontal (R)' },
+                      { id: 'vertical', label: 'VERT', title: 'Rotacionar Vertical (R)' },
+                    ] as Array<{ id: 'horizontal' | 'vertical'; label: string; title: string }>
+                  ).map((rot) => {
+                    const active = hud.editorOrientation === rot.id;
+                    return (
+                      <button
+                        key={rot.id}
+                        type="button"
+                        onClick={() => engineRef.current?.setEditorOrientation(rot.id)}
+                        title={rot.title}
+                        aria-label={rot.title}
+                        className={`${
+                          isMobile ? 'min-w-[44px] min-h-[44px] px-2' : 'px-2 py-1.5'
+                        } border-2 font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
+                          active
+                            ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
+                            : 'bg-[#181c26] border-[#3c4459] text-[#ded6c3] hover:text-white'
+                        }`}
+                      >
+                        <PixelRotateAxisIcon axis={rot.id} size={12} />
+                        {!isMobile && <span>{rot.label}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
 
                 <button
                   type="button"
@@ -4355,7 +4485,7 @@ export default function App() {
             const ringDashOffset = ringCircumference * (1 - Math.max(0, Math.min(1, ringActiveProgress)));
 
             return (
-              <>
+              <div data-no-ui-click="true" className="contents">
                 {/* MOVE: Analog Stick OR Directional D-Pad Arrows */}
                 <div
                   style={{
@@ -4873,7 +5003,7 @@ export default function App() {
                     </div>
                   </button>
                 </div>
-              </>
+              </div>
             );
           })()}
 
@@ -4890,10 +5020,12 @@ export default function App() {
             data-nav-scope="active"
             className="pointer-events-auto absolute inset-0 flex flex-col items-center justify-center px-6 text-center bg-black/25 z-25 overflow-y-auto py-3"
           >
-            <div className="flex flex-col items-center max-w-lg w-full">
+            <div className="flex flex-col items-center max-w-5xl w-full">
               <h1
-                className={`font-pixel-display leading-tight text-[#ffcf70] drop-shadow-[0_4px_0_#240e04] animate-float ${
-                  isMobile ? 'text-[26px]' : 'text-[28px] sm:text-[42px]'
+                className={`font-pixel-display leading-[1.08] tracking-[0.04em] text-[#ffd67a] [text-shadow:0_6px_0_#240e04,0_0_28px_rgba(255,140,42,0.45)] animate-float text-balance ${
+                  isMobile
+                    ? 'text-[clamp(2rem,6vw,3.15rem)]'
+                    : 'text-[44px] sm:text-[62px] md:text-[74px] lg:text-[84px]'
                 }`}
               >
                 MIDNIGHT GUYS
@@ -4901,7 +5033,7 @@ export default function App() {
 
               <div
                 className={`${
-                  isMobile ? 'mt-5 gap-3 max-w-[270px]' : 'mt-8 gap-3.5 max-w-[310px]'
+                  isMobile ? 'mt-4 gap-2.5 max-w-[270px]' : 'mt-7 gap-3.5 max-w-[320px]'
                 } flex flex-col items-center w-full`}
               >
                 {(!isMobile || connectedGamepads.length > 0) ? (
@@ -7117,20 +7249,22 @@ export default function App() {
                       </span>
                     </>
                   );
-                })() : (
+                })() : hud.status === 'ROUND_CLEAR' || hud.graveyardRedLineActive ? (
                   <h2
-                    className={`font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] ${
-                      hud.status === 'ROUND_CLEAR' || hud.graveyardRedLineActive
-                        ? 'text-[#ffd466]'
-                        : 'text-[#e05248]'
-                    }`}
+                    className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]"
                   >
                     {hud.status === 'ROUND_CLEAR'
                       ? '06:00 · AMANHECEU!'
-                      : hud.graveyardRedLineActive
-                        ? 'LINHA VERMELHA · VITÓRIA!'
-                        : 'FIM DE JOGO'}
+                      : 'LINHA VERMELHA · VITÓRIA!'}
                   </h2>
+                ) : (
+                  <div className="bg-black border-2 border-[#3a221c] px-4 py-2 shadow-[0_4px_0_rgba(0,0,0,0.85)] flex items-center justify-center">
+                    <img
+                      src="./assets/aistudio/titulo_fim_do_jogo-export_83c5004b.gif"
+                      alt="Fim do Jogo"
+                      className="pixel-canvas w-[186px] sm:w-[248px] h-auto select-none pointer-events-none"
+                    />
+                  </div>
                 )}
 
                 {hud.isEndlessClock && hud.graveyardStarsEarned > 0 && (
@@ -8953,6 +9087,18 @@ export default function App() {
             <span className="font-pixel-display text-[9px] sm:text-[10px] text-[#fff8e7] tracking-wider whitespace-nowrap">
               {mobileToggleToast}
             </span>
+          </div>
+        )}
+        {(bootLoading || matchLoading || lanConnecting) && (
+          <div
+            data-no-ui-click="true"
+            className="pointer-events-auto absolute inset-0 z-[130] bg-black flex flex-col items-center justify-center px-4"
+          >
+            <img
+              src="./assets/aistudio/LOADING_SCREEN_9d6790de.gif"
+              alt="Carregando o jogo"
+              className="pixel-canvas w-[248px] sm:w-[372px] h-auto select-none pointer-events-none"
+            />
           </div>
         )}
         </div>

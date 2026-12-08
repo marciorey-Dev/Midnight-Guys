@@ -143,6 +143,7 @@ export interface PlacedWeaponDrop {
   weaponId: WeaponId;
   x: number;
   y: number;
+  angle?: number;
 }
 
 export interface ArenaPresetLayout {
@@ -495,6 +496,7 @@ export interface GroundWeaponDrop {
   y: number;
   bobPhase: number;
   life: number | null; // null = never despawns (exclusive weapons)
+  angle?: number;
   ignorePlayerId?: number;
   ignoreTimer?: number;
 }
@@ -641,6 +643,7 @@ export interface CityBoneDecal {
   x: number;
   y: number;
   variant: number;
+  angle?: number;
 }
 
 export interface CityStatueState {
@@ -780,6 +783,8 @@ export interface HudSnapshot {
   muted: boolean;
   canUndoEditor: boolean;
   canRedoEditor: boolean;
+  editorOrientation: 'horizontal' | 'vertical';
+  editorSelectedRotatable: boolean;
   lastMatchSummary: {
     players: PlayerMatchSummary[];
     awards: MatchAward[];

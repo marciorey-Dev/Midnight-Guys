@@ -348,6 +348,32 @@ export function PixelMoveIcon({ size = 12 }: { size?: number }) {
   );
 }
 
+export function PixelRotateAxisIcon({
+  axis,
+  size = 12,
+}: {
+  axis: 'horizontal' | 'vertical';
+  size?: number;
+}) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      {axis === 'horizontal' ? (
+        <>
+          <rect x="0" y="3" width="8" height="2" fill="currentColor" />
+          <rect x="1" y="2" width="1" height="4" fill="currentColor" />
+          <rect x="6" y="2" width="1" height="4" fill="currentColor" />
+        </>
+      ) : (
+        <>
+          <rect x="3" y="0" width="2" height="8" fill="currentColor" />
+          <rect x="2" y="1" width="4" height="1" fill="currentColor" />
+          <rect x="2" y="6" width="4" height="1" fill="currentColor" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 export function PixelArrow({ dir }: { dir: 'up' | 'down' | 'left' | 'right' }) {
   return (
     <svg width="10" height="10" viewBox="0 0 5 5" shapeRendering="crispEdges" aria-hidden="true">

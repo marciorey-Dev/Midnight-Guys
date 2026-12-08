@@ -96,7 +96,7 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponDefinition> = {
   starter: {
     id: 'starter',
     slotNumber: 0,
-    name: 'Revólver Padrão',
+    name: 'Revólver',
     origin: 'initial',
     originLabel: 'Inicial (todos)',
     category: 'ranged',

@@ -174,7 +174,8 @@ const SACRIFICE_HOLD_DURATION = 1.5;
 const MELEE_STUN_DURATION = 1.0;
 const DARKNESS_DEFEAT_LIMIT = 90.0;
 const CAMPFIRE_GUARD_RADIUS = 112;
-const DEATH_DELAY_SECONDS = 5.0;
+const DEATH_DELAY_SECONDS = 3.0;
+const VICTORY_BURN_DELAY_SECONDS = 2.0;
 
 const BRANCH_SPAWN_INTERVAL = 14.0;
 const MAX_GROUND_BRANCHES = 5;
@@ -428,10 +429,11 @@ export class GameEngine {
     return this.activeMatchMode === 'graveyard' && (st === 5 || st === 6);
   }
 
-  private isSoloForestOrCityMode(): boolean {
+  private isForestOrCityCampaignMode(): boolean {
     return (
       this.activeMatchMode === 'solo' ||
-      (this.activeMatchMode === 'city' && this.activePlayerCount === 1)
+      this.activeMatchMode === 'coop' ||
+      this.activeMatchMode === 'city'
     );
   }
 
@@ -529,7 +531,9 @@ export class GameEngine {
   public activeEditorZombieKind: EnemyKind = 'normal';
   public activeEditorSpawnKinds: EnemyKind[] = [];
   public activeEditorWeaponId: WeaponId = 'starter';
+  public editorOrientation: 'horizontal' | 'vertical' = 'horizontal';
   public editorPointerOver = false;
+  private selectedEditorEntity: NonNullable<typeof this.draggedEntity> | null = null;
 
   private onHudUpdate: (hud: HudSnapshot) => void;
   private lastHudPush = 0;
@@ -851,6 +855,7 @@ export class GameEngine {
     this.editorSnowPatches = (snap.snowPatches || []).map((sp) => ({ ...sp }));
     this.editorCityBones = (snap.cityBones || []).map((b) => ({ ...b }));
     this.editorImpalaSpawns = (snap.impalaSpawns || []).map((imp) => ({ ...imp }));
+    this.selectedEditorEntity = null;
     this.buildArenaFromEditor();
   }
 
@@ -891,6 +896,7 @@ export class GameEngine {
     this.resetGraveyardEscalationState();
     this.editorUndoStack = [];
     this.editorRedoStack = [];
+    this.selectedEditorEntity = null;
     if (preset) {
       this.loadPresetLayout(preset);
     } else {
@@ -1443,8 +1449,121 @@ export class GameEngine {
     this.editorSnowPatches = [];
     this.editorCityBones = [];
     this.editorImpalaSpawns = [];
+    this.selectedEditorEntity = null;
     this.buildArenaFromEditor();
     this.pushHud(true);
+  }
+
+  private isEditorEntityTypeRotatable(
+    type: NonNullable<typeof this.draggedEntity>['type'] | undefined
+  ): boolean {
+    return (
+      type === 'obstacle' ||
+      type === 'snowPatch' ||
+      type === 'cityBone' ||
+      type === 'weaponDrop'
+    );
+  }
+
+  private getEntityOrientation(
+    type: NonNullable<typeof this.draggedEntity>['type'],
+    index: number
+  ): 'horizontal' | 'vertical' | null {
+    if (type === 'obstacle') {
+      const o = this.editorObstacles[index];
+      if (!o) return null;
+      if (o.kind === 'fallen_trunk') {
+        return (o.halfH ?? 12) > (o.halfW ?? 72) ? 'vertical' : 'horizontal';
+      }
+      return Math.abs((o.angle ?? 0) % Math.PI) > 0.45 ? 'vertical' : 'horizontal';
+    }
+    if (type === 'snowPatch') {
+      const sp = this.editorSnowPatches[index];
+      if (!sp) return null;
+      return sp.ry > sp.rx ? 'vertical' : 'horizontal';
+    }
+    if (type === 'cityBone') {
+      const b = this.editorCityBones[index];
+      if (!b) return null;
+      return Math.abs((b.angle ?? 0) % Math.PI) > 0.45 ? 'vertical' : 'horizontal';
+    }
+    if (type === 'weaponDrop') {
+      const wd = this.editorWeaponDrops[index];
+      if (!wd) return null;
+      return Math.abs((wd.angle ?? 0) % Math.PI) > 0.45 ? 'vertical' : 'horizontal';
+    }
+    return null;
+  }
+
+  private applyOrientationToEntity(
+    type: NonNullable<typeof this.draggedEntity>['type'],
+    index: number,
+    orientation: 'horizontal' | 'vertical'
+  ): boolean {
+    const targetAngle = orientation === 'vertical' ? Math.PI / 2 : 0;
+    if (type === 'obstacle') {
+      const o = this.editorObstacles[index];
+      if (!o) return false;
+      this.pushEditorUndoSnapshot();
+      if (o.kind === 'fallen_trunk') {
+        const major = Math.max(o.halfW ?? 72, o.halfH ?? 12);
+        const minor = Math.min(o.halfW ?? 72, o.halfH ?? 12);
+        o.halfW = orientation === 'horizontal' ? major : minor;
+        o.halfH = orientation === 'horizontal' ? minor : major;
+        o.angle = targetAngle;
+      } else {
+        o.angle = targetAngle;
+      }
+      this.buildArenaFromEditor();
+      return true;
+    }
+    if (type === 'snowPatch') {
+      const sp = this.editorSnowPatches[index];
+      if (!sp) return false;
+      this.pushEditorUndoSnapshot();
+      const major = Math.max(sp.rx, sp.ry);
+      const minor = Math.min(sp.rx, sp.ry);
+      sp.rx = orientation === 'horizontal' ? major : minor;
+      sp.ry = orientation === 'horizontal' ? minor : major;
+      this.buildArenaFromEditor();
+      return true;
+    }
+    if (type === 'cityBone') {
+      const b = this.editorCityBones[index];
+      if (!b) return false;
+      this.pushEditorUndoSnapshot();
+      b.angle = targetAngle;
+      this.buildArenaFromEditor();
+      return true;
+    }
+    if (type === 'weaponDrop') {
+      const wd = this.editorWeaponDrops[index];
+      if (!wd) return false;
+      this.pushEditorUndoSnapshot();
+      wd.angle = targetAngle;
+      return true;
+    }
+    return false;
+  }
+
+  public setEditorOrientation(dir: 'horizontal' | 'vertical') {
+    this.editorOrientation = dir;
+    if (
+      this.status === 'EDITOR' &&
+      this.selectedEditorEntity &&
+      this.isEditorEntityTypeRotatable(this.selectedEditorEntity.type)
+    ) {
+      this.applyOrientationToEntity(
+        this.selectedEditorEntity.type,
+        this.selectedEditorEntity.index,
+        dir
+      );
+    }
+    this.pushHud(true);
+  }
+
+  public toggleEditorOrientation() {
+    this.setEditorOrientation(this.editorOrientation === 'horizontal' ? 'vertical' : 'horizontal');
   }
 
   public addEditorEntity(tool: EditorTool, x: number, y: number) {
@@ -1452,21 +1571,26 @@ export class GameEngine {
     this.pushEditorUndoSnapshot();
     const nx = Math.max(36, Math.min(this.width - 36, Math.round(x)));
     const ny = Math.max(36, Math.min(this.height - 36, Math.round(y)));
+    const orientAngle = this.editorOrientation === 'vertical' ? Math.PI / 2 : 0;
 
     if (tool === 'campfire') {
       this.editorCampfire = { x: nx, y: ny };
       this.editorLightSourceKind = 'campfire';
       this.editorSandboxRules.lightSourceKind = 'campfire';
+      this.selectedEditorEntity = { type: 'campfire', index: 0 };
     } else if (tool === 'lamp_post') {
       this.editorCampfire = { x: nx, y: ny };
       this.editorLightSourceKind = 'lamp_post';
       this.editorSandboxRules.lightSourceKind = 'lamp_post';
+      this.selectedEditorEntity = { type: 'campfire', index: 0 };
     } else if (tool === 'woodpile') {
       this.editorWoodpiles.push({ x: nx, y: ny });
+      this.selectedEditorEntity = { type: 'woodpile', index: this.editorWoodpiles.length - 1 };
     } else if (tool === 'player') {
       const nextId = this.editorPlayerSpawns.length + 1;
       if (nextId <= 4) {
         this.editorPlayerSpawns.push({ id: nextId, x: nx, y: ny });
+        this.selectedEditorEntity = { type: 'player', index: this.editorPlayerSpawns.length - 1 };
       }
     } else if (tool === 'zombie_spawn') {
       this.editorZombieSpawns.push({
@@ -1475,6 +1599,7 @@ export class GameEngine {
         allowedKinds:
           this.activeEditorSpawnKinds.length > 0 ? [...this.activeEditorSpawnKinds] : undefined,
       });
+      this.selectedEditorEntity = { type: 'zombieSpawn', index: this.editorZombieSpawns.length - 1 };
     } else if (tool === 'grave_spawn') {
       this.editorObstacles.push({
         x: nx,
@@ -1482,10 +1607,12 @@ export class GameEngine {
         radius: 15,
         kind: 'tombstone',
         variant: Math.floor(Math.random() * 4),
+        angle: orientAngle,
         isGraveSpawner: true,
         allowedKinds:
           this.activeEditorSpawnKinds.length > 0 ? [...this.activeEditorSpawnKinds] : undefined,
       });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'tombstone') {
       this.editorObstacles.push({
         x: nx,
@@ -1493,24 +1620,61 @@ export class GameEngine {
         radius: 15,
         kind: 'tombstone',
         variant: Math.floor(Math.random() * 4),
+        angle: orientAngle,
         isGraveSpawner: false,
       });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'gnawer') {
       this.editorGnawers.push({ x: nx, y: ny });
+      this.selectedEditorEntity = { type: 'gnawer', index: this.editorGnawers.length - 1 };
     } else if (tool === 'zombie_unit') {
       if (this.activeEditorZombieKind === 'gnawer') {
         this.editorGnawers.push({ x: nx, y: ny });
+        this.selectedEditorEntity = { type: 'gnawer', index: this.editorGnawers.length - 1 };
       } else {
         this.editorPlacedZombies.push({ kind: this.activeEditorZombieKind, x: nx, y: ny });
+        this.selectedEditorEntity = { type: 'placedZombie', index: this.editorPlacedZombies.length - 1 };
       }
     } else if (tool === 'pine') {
-      this.editorObstacles.push({ x: nx, y: ny, radius: 18, kind: 'pine', variant: Math.floor(Math.random() * 50) });
+      this.editorObstacles.push({
+        x: nx,
+        y: ny,
+        radius: 18,
+        kind: 'pine',
+        variant: Math.floor(Math.random() * 50),
+        angle: orientAngle,
+      });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'rock') {
-      this.editorObstacles.push({ x: nx, y: ny, radius: 14, kind: 'rock', variant: Math.floor(Math.random() * 50) });
+      this.editorObstacles.push({
+        x: nx,
+        y: ny,
+        radius: 14,
+        kind: 'rock',
+        variant: Math.floor(Math.random() * 50),
+        angle: orientAngle,
+      });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'stump') {
-      this.editorObstacles.push({ x: nx, y: ny, radius: 10, kind: 'stump', variant: Math.floor(Math.random() * 50) });
+      this.editorObstacles.push({
+        x: nx,
+        y: ny,
+        radius: 10,
+        kind: 'stump',
+        variant: Math.floor(Math.random() * 50),
+        angle: orientAngle,
+      });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'bush') {
-      this.editorObstacles.push({ x: nx, y: ny, radius: 12, kind: 'bush', variant: Math.floor(Math.random() * 50) });
+      this.editorObstacles.push({
+        x: nx,
+        y: ny,
+        radius: 12,
+        kind: 'bush',
+        variant: Math.floor(Math.random() * 50),
+        angle: orientAngle,
+      });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'barrel') {
       this.editorObstacles.push({
         x: nx,
@@ -1518,9 +1682,11 @@ export class GameEngine {
         radius: 12,
         kind: 'barrel',
         variant: Math.floor(Math.random() * 4),
+        angle: orientAngle,
         hp: 2,
         hitFlash: 0,
       });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'city_statue') {
       const hasLit = this.editorCityStatues.some((s) => s.lit);
       this.editorCityStatues.push({
@@ -1529,32 +1695,45 @@ export class GameEngine {
         lit: !hasLit,
         corner: 'custom',
       });
+      this.selectedEditorEntity = { type: 'cityStatue', index: this.editorCityStatues.length - 1 };
     } else if (tool === 'snow_patch') {
-      this.editorSnowPatches.push({ x: nx, y: ny, rx: 58, ry: 34 });
+      this.editorSnowPatches.push({
+        x: nx,
+        y: ny,
+        rx: this.editorOrientation === 'vertical' ? 34 : 58,
+        ry: this.editorOrientation === 'vertical' ? 58 : 34,
+      });
+      this.selectedEditorEntity = { type: 'snowPatch', index: this.editorSnowPatches.length - 1 };
     } else if (tool === 'city_bones') {
-      this.editorCityBones.push({ x: nx, y: ny, variant: Math.floor(Math.random() * 6) });
+      this.editorCityBones.push({
+        x: nx,
+        y: ny,
+        variant: Math.floor(Math.random() * 6),
+        angle: orientAngle,
+      });
+      this.selectedEditorEntity = { type: 'cityBone', index: this.editorCityBones.length - 1 };
     } else if (tool === 'car' || tool === 'car_wreck') {
-      const angles = [0, 0, Math.PI * 0.16, -Math.PI * 0.18, Math.PI * 0.25];
       this.editorObstacles.push({
         x: nx,
         y: ny,
         radius: 22,
         kind: 'car',
         variant: Math.floor(Math.random() * 4),
-        angle: angles[Math.floor(Math.random() * angles.length)],
+        angle: orientAngle,
         isWreck: tool === 'car_wreck',
       });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'moto' || tool === 'moto_wreck') {
-      const angles = [0, Math.PI * 0.22, -Math.PI * 0.25, Math.PI * 0.5];
       this.editorObstacles.push({
         x: nx,
         y: ny,
         radius: 13,
         kind: 'moto',
         variant: Math.floor(Math.random() * 4),
-        angle: angles[Math.floor(Math.random() * angles.length)],
+        angle: orientAngle,
         isWreck: tool === 'moto_wreck',
       });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'snowman') {
       this.editorObstacles.push({
         x: nx,
@@ -1562,13 +1741,17 @@ export class GameEngine {
         radius: 14,
         kind: 'snowman',
         variant: Math.floor(Math.random() * 4),
+        angle: orientAngle,
         hp: 3,
         hitFlash: 0,
       });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'impala_spawn') {
       this.editorImpalaSpawns.push({ y: ny });
+      this.selectedEditorEntity = { type: 'impalaSpawn', index: this.editorImpalaSpawns.length - 1 };
     } else if (tool === 'bone_fuel') {
       this.editorItems.push({ kind: 'drop', x: nx, y: ny });
+      this.selectedEditorEntity = { type: 'item', index: this.editorItems.length - 1 };
     } else if (
       tool === 'branch' ||
       tool === 'trunk' ||
@@ -1579,14 +1762,22 @@ export class GameEngine {
       tool === 'heart'
     ) {
       this.editorItems.push({ kind: tool, x: nx, y: ny });
+      this.selectedEditorEntity = { type: 'item', index: this.editorItems.length - 1 };
     } else if (tool === 'weapon_drop') {
-      this.editorWeaponDrops.push({ weaponId: this.activeEditorWeaponId, x: nx, y: ny });
+      this.editorWeaponDrops.push({
+        weaponId: this.activeEditorWeaponId,
+        x: nx,
+        y: ny,
+        angle: orientAngle,
+      });
+      this.selectedEditorEntity = { type: 'weaponDrop', index: this.editorWeaponDrops.length - 1 };
     }
     this.buildArenaFromEditor();
     this.pushHud(true);
   }
 
   public removeEditorEntityAt(x: number, y: number) {
+    this.selectedEditorEntity = null;
     const statueIdx = this.editorCityStatues.findIndex((st) => Math.hypot(st.x - x, st.y - y) < 38);
     if (statueIdx >= 0) {
       this.pushEditorUndoSnapshot();
@@ -1689,8 +1880,14 @@ export class GameEngine {
     const startSnap = this.captureEditorSnapshot();
     const pick = (type: NonNullable<typeof this.draggedEntity>['type'], index: number) => {
       this.draggedEntity = { type, index };
+      this.selectedEditorEntity = { type, index };
+      const pickedOrient = this.getEntityOrientation(type, index);
+      if (pickedOrient) {
+        this.editorOrientation = pickedOrient;
+      }
       this.pendingDragSnapshot = startSnap;
       this.dragDidMove = false;
+      this.pushHud(true);
       return true;
     };
 
@@ -1771,6 +1968,8 @@ export class GameEngine {
         return pick('impalaSpawn', i);
       }
     }
+    this.selectedEditorEntity = null;
+    this.pushHud(true);
     return false;
   }
 
@@ -2720,6 +2919,7 @@ export class GameEngine {
           weaponId: wd.weaponId,
           x: wd.x,
           y: wd.y,
+          angle: wd.angle,
           bobPhase: this.matchRng() * Math.PI * 2,
           life: def.neverDespawnsOnGround ? null : rollItemDespawnSeconds(this.matchRng),
         };
@@ -4911,6 +5111,15 @@ export class GameEngine {
     if (!force && this.time - this.lastHudPush < minInterval) return;
     this.lastHudPush = this.time;
     soundEngine.setTitleMusicActive(this.status === 'TITLE' && !this.controlsPreviewActive);
+    const playFogueiraStage3Ost =
+      (this.status === 'PLAYING' || this.status === 'PAUSED') &&
+      !this.controlsPreviewActive &&
+      (this.activeMatchMode === 'solo' || this.activeMatchMode === 'coop') &&
+      this.isForestStage(3);
+    soundEngine.setStageMusic(
+      playFogueiraStage3Ost ? 'fogueira_stage_3' : 'none',
+      this.status === 'PAUSED'
+    );
     const stage = getFireStage(this.fireFuel);
     const hourIdx = this.getCurrentHourIndex();
     const isEndlessClock = this.isEndlessMatch();
@@ -5040,6 +5249,10 @@ export class GameEngine {
       muted: soundEngine.muted,
       canUndoEditor: this.editorUndoStack.length > 0,
       canRedoEditor: this.editorRedoStack.length > 0,
+      editorOrientation: this.editorOrientation,
+      editorSelectedRotatable: Boolean(
+        this.selectedEditorEntity && this.isEditorEntityTypeRotatable(this.selectedEditorEntity.type)
+      ),
       lastMatchSummary: this.lastMatchSummary,
       graveyardStarsEarned: this.graveyardStarsEarned,
       graveyardStarsVisible: this.graveyardStarsVisible,
@@ -5167,6 +5380,21 @@ export class GameEngine {
         if (z.emergeTimer <= 0 && Math.hypot(z.vx, z.vy) > 8) {
           z.walkPhase += clampedDt * 8;
         }
+        if (this.status === 'ROUND_CLEAR' && z.burnTimer > 0 && Math.random() < clampedDt * 18) {
+          this.particles.push({
+            x: z.x + (Math.random() - 0.5) * 14,
+            y: z.y - 6 - Math.random() * 10,
+            z: 6 + Math.random() * 12,
+            vx: (Math.random() - 0.5) * 28,
+            vy: (Math.random() - 0.5) * 18,
+            vz: 38 + Math.random() * 44,
+            color: Math.random() < 0.45 ? '#ffd875' : Math.random() < 0.75 ? '#ff6a1a' : '#d9381e',
+            size: Math.random() < 0.5 ? 3 : 4,
+            life: 0.38 + Math.random() * 0.22,
+            maxLife: 0.6,
+            kind: 'ember',
+          });
+        }
       }
       for (const b of this.bullets) {
         b.prevX = b.x;
@@ -5193,7 +5421,7 @@ export class GameEngine {
     }
 
     if (this.status === 'GAME_OVER') {
-      // Slow-motion death effect for 1.3s before sliding up the Game Over overlay
+      // Slow-motion death effect for 3s before sliding up the Game Over overlay
       const slowScale = 0.28;
       const slowDt = clampedDt * slowScale;
       this.time += slowDt;
@@ -5250,19 +5478,65 @@ export class GameEngine {
     }
 
     if (this.status === 'ROUND_CLEAR') {
-      const slowScale = 0.28;
+      const slowScale = 0.45;
       const slowDt = clampedDt * slowScale;
       this.time += slowDt;
-      this.dawnFactor = Math.min(1, this.dawnFactor + slowDt * 0.85);
       this.defeatDelayTimer += clampedDt;
-      this.updateParticles(slowDt);
+      this.dawnFactor = Math.min(1, this.defeatDelayTimer / VICTORY_BURN_DELAY_SECONDS);
+      this.updateParticles(clampedDt);
       this.updateBoneDebris(slowDt);
-      this.updateFloatingTexts(slowDt);
-      this.updateLightPulses(slowDt);
-      for (const z of this.zombies) {
-        z.hp = 0;
+      this.updateFloatingTexts(clampedDt);
+      this.updateLightPulses(clampedDt);
+
+      if (!this.showGameOverOverlay) {
+        const remainingBurn = Math.max(0.2, VICTORY_BURN_DELAY_SECONDS - this.defeatDelayTimer + 0.15);
+        for (const z of this.zombies) {
+          z.burnTimer = Math.max(z.burnTimer, remainingBurn);
+          z.hitFlash = Math.max(z.hitFlash, 0.06);
+          z.x = Math.max(20, Math.min(this.width - 20, z.x + (Math.random() - 0.5) * 28 * clampedDt));
+          z.y = Math.max(20, Math.min(this.height - 20, z.y + (Math.random() - 0.5) * 18 * clampedDt));
+          if (Math.random() < clampedDt * 18) {
+            this.particles.push({
+              x: z.x + (Math.random() - 0.5) * 14,
+              y: z.y - 6 - Math.random() * 10,
+              z: 6 + Math.random() * 12,
+              vx: (Math.random() - 0.5) * 32,
+              vy: (Math.random() - 0.5) * 20,
+              vz: 40 + Math.random() * 48,
+              color:
+                Math.random() < 0.4
+                  ? '#ffd875'
+                  : Math.random() < 0.78
+                    ? '#ff6a1a'
+                    : '#d9381e',
+              size: Math.random() < 0.5 ? 3 : 4,
+              life: 0.35 + Math.random() * 0.25,
+              maxLife: 0.6,
+              kind: 'ember',
+            });
+          }
+        }
       }
-      if (!this.showGameOverOverlay && this.defeatDelayTimer >= DEATH_DELAY_SECONDS) {
+
+      if (!this.showGameOverOverlay && this.defeatDelayTimer >= VICTORY_BURN_DELAY_SECONDS) {
+        for (const z of this.zombies) {
+          for (let i = 0; i < 8; i++) {
+            this.particles.push({
+              x: z.x + (Math.random() - 0.5) * 14,
+              y: z.y - 8,
+              z: 6 + Math.random() * 12,
+              vx: (Math.random() - 0.5) * 75,
+              vy: (Math.random() - 0.5) * 45,
+              vz: 38 + Math.random() * 55,
+              color: i % 2 === 0 ? '#ffd875' : '#6c7486',
+              size: 3.5,
+              life: 0.6,
+              maxLife: 0.6,
+              kind: 'ember',
+            });
+          }
+        }
+        this.zombies = [];
         this.showGameOverOverlay = true;
         this.pushHud(true);
       }
@@ -5984,23 +6258,24 @@ export class GameEngine {
     }
     soundEngine.playDawn();
     for (const z of this.zombies) {
-      for (let i = 0; i < 8; i++) {
+      z.burnTimer = Math.max(z.burnTimer, VICTORY_BURN_DELAY_SECONDS + 0.25);
+      z.hitFlash = 0.18;
+      for (let i = 0; i < 6; i++) {
         this.particles.push({
           x: z.x + (Math.random() - 0.5) * 12,
           y: z.y - 8,
           z: 8 + Math.random() * 12,
-          vx: (Math.random() - 0.5) * 70,
-          vy: (Math.random() - 0.5) * 40,
-          vz: 36 + Math.random() * 50,
-          color: i % 2 === 0 ? '#ffd875' : '#85a676',
+          vx: (Math.random() - 0.5) * 60,
+          vy: (Math.random() - 0.5) * 36,
+          vz: 36 + Math.random() * 48,
+          color: i % 2 === 0 ? '#ffd875' : '#ff6a1a',
           size: 4,
-          life: 0.65,
-          maxLife: 0.65,
+          life: 0.55,
+          maxLife: 0.55,
           kind: 'ember',
         });
       }
     }
-    this.zombies = [];
     this.bullets = [];
     this.acidSpits = [];
     this.pushHud(true);
@@ -9505,31 +9780,34 @@ export class GameEngine {
   }
 
   private getEffectiveMaxConcurrent(milestone: NightMilestone): number {
+    const campaignMode = this.isForestOrCityCampaignMode();
+    const minStageCap = campaignMode ? Math.max(8, milestone.maxConcurrent) : milestone.maxConcurrent;
     const baseCap =
-      milestone.maxConcurrent +
+      minStageCap +
       (this.activePlayerCount - 1) * 2 +
       (this.isForestStage(5) ? 4 : 0);
-    const soloMultiplier = this.isSoloForestOrCityMode() ? 2 : 1;
+    const campaignMultiplier = campaignMode ? 2 : 1;
     const durationCapExtra = this.is15MinuteMatchMode() ? 4 : 0;
-    return baseCap * soloMultiplier + durationCapExtra;
+    return baseCap * campaignMultiplier + durationCapExtra;
   }
 
   private startHordeForMilestone(milestone: NightMilestone, progress: number, hourIndex: number) {
+    const campaignMode = this.isForestOrCityCampaignMode();
     const coopScale = 1 + (this.activePlayerCount - 1) * 0.28;
-    const baseSize = 2 + Math.floor(progress * 4);
+    const baseSize = (campaignMode ? 4 : 2) + Math.floor(progress * 4);
     const maxCap = this.getEffectiveMaxConcurrent(milestone);
     const stage5Extra = this.isForestStage(5) ? 4 : 0;
-    const soloMultiplier = this.isSoloForestOrCityMode() ? 2 : 1;
+    const campaignMultiplier = campaignMode ? 2 : 1;
     const durationHordeExtra = this.is15MinuteMatchMode() ? 4 : 0;
     this.currentHordeRemainingToSpawn = Math.min(
       maxCap,
-      (Math.max(2, Math.round(baseSize * coopScale)) + stage5Extra) * soloMultiplier +
+      (Math.max(2, Math.round(baseSize * coopScale)) + stage5Extra) * campaignMultiplier +
         durationHordeExtra
     );
     const maxSpecialsBase = hourIndex < 2 ? 0 : hourIndex < 4 ? 1 : 2;
     const specialsScaled =
       (maxSpecialsBase + (this.activePlayerCount >= 3 && hourIndex >= 2 ? 1 : 0)) *
-      soloMultiplier;
+      campaignMultiplier;
     this.currentHordeSpecialsRemaining = Math.min(
       this.currentHordeRemainingToSpawn,
       specialsScaled
@@ -10266,7 +10544,7 @@ export class GameEngine {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
         const fastRate = phase === 'dawn_hours' ? 0.65 : phase === 'midnight' ? 0.85 : 1.05;
-        const rateScale = this.isSoloForestOrCityMode() ? 0.5 : 1;
+        const rateScale = this.isForestOrCityCampaignMode() ? 0.42 : 1;
         this.spawnTimer = (fastRate + this.matchRng() * 0.45) * rateScale;
 
         if (this.zombies.length < maxCap) {
@@ -10277,16 +10555,17 @@ export class GameEngine {
       return;
     }
 
+    const gapScale = this.isForestOrCityCampaignMode() ? 0.65 : 1;
     if (this.currentWaveHordeIndex < this.currentWaveTotalHordes) {
       this.completedHordes += 1;
-      this.hordeGapTimer = phase === 'dusk' ? 4.8 : phase === 'midnight' ? 3.8 : 3.0;
+      this.hordeGapTimer = (phase === 'dusk' ? 4.8 : phase === 'midnight' ? 3.8 : 3.0) * gapScale;
       return;
     }
 
     this.wavePostSpawnWait += dt;
     if (this.zombies.length === 0 || this.wavePostSpawnWait >= 9.0) {
       this.completedHordes += 1;
-      this.waveBreakTimer = 9.0 + this.matchRng() * 5.0;
+      this.waveBreakTimer = (9.0 + this.matchRng() * 5.0) * gapScale;
       this.pushHud(true);
     }
   }
@@ -11073,35 +11352,8 @@ export class GameEngine {
         }
       }
 
-      // Contorna troncos caídos (Nível 3) pelos espaços das arestas para nunca travar
-      const vMag = Math.hypot(z.vx, z.vy);
-      if (vMag > 1) {
-        const zRad = z.kind === 'brute' ? 14 : 10;
-        for (const obs of this.obstacles) {
-          if (obs.kind !== 'fallen_trunk') continue;
-          const hw = (obs.halfW ?? 72) + zRad + 12;
-          const hh = (obs.halfH ?? 12) + zRad + 12;
-          if (Math.abs(z.x - obs.x) < hw && Math.abs(z.y - obs.y) < hh) {
-            const isHorizontal = (obs.halfW ?? 72) >= (obs.halfH ?? 12);
-            if (isHorizontal) {
-              const exitX = z.x >= obs.x ? obs.x + hw + 10 : obs.x - hw - 10;
-              const sdx = exitX - z.x;
-              const sdy = (z.y >= obs.y ? obs.y + hh : obs.y - hh) - z.y;
-              const sm = Math.hypot(sdx, sdy) || 1;
-              z.vx = (sdx / sm) * vMag;
-              z.vy = (sdy / sm) * vMag * 0.35;
-            } else {
-              const exitY = z.y >= obs.y ? obs.y + hh + 10 : obs.y - hh - 10;
-              const sdx = (z.x >= obs.x ? obs.x + hw : obs.x - hw) - z.x;
-              const sdy = exitY - z.y;
-              const sm = Math.hypot(sdx, sdy) || 1;
-              z.vx = (sdx / sm) * vMag * 0.35;
-              z.vy = (sdy / sm) * vMag;
-            }
-            break;
-          }
-        }
-      }
+      // Contorna troncos caídos (Fogueira Nível 3 / Arena) usando raycast preditivo e desvio pelos cantos
+      this.steerAroundFallenTrunks(z, dt);
 
       if (
         z.kind !== 'brute' &&
@@ -11179,6 +11431,173 @@ export class GameEngine {
     }
 
     this.zombies = survivors;
+  }
+
+  private steerAroundFallenTrunks(z: Zombie, dt: number) {
+    const vMag = Math.hypot(z.vx, z.vy);
+    if (vMag <= 1) return;
+
+    const trunks: Obstacle[] = [];
+    for (const obs of this.obstacles) {
+      if (obs.kind === 'fallen_trunk') trunks.push(obs);
+    }
+    if (trunks.length === 0) return;
+
+    const zRad = z.kind === 'brute' ? 14 : 10;
+    const dirX = z.vx / vMag;
+    const dirY = z.vy / vMag;
+
+    // Limita alcance da checagem se o alvo estiver perto (ex: jogador e zumbi dentro do quadrado)
+    let lookDist = 175;
+    if (z.kind === 'extinguisher' && !z.targetFire && this.fireFuel > 0) {
+      lookDist = Math.min(lookDist, Math.hypot(this.editorCampfire.x - z.x, this.editorCampfire.y - z.y));
+    } else if (z.kind !== 'gnawer') {
+      const np = this.findNearestLivingPlayer(z.x, z.y);
+      if (np) {
+        lookDist = Math.min(lookDist, Math.max(24, Math.hypot(np.x - z.x, np.y - z.y)));
+      }
+    }
+    const endX = z.x + dirX * lookDist;
+    const endY = z.y + dirY * lookDist;
+
+    let blocking: Obstacle | null = null;
+    let bestT = Infinity;
+
+    for (const obs of trunks) {
+      const hw = (obs.halfW ?? 72) + zRad + 8;
+      const hh = (obs.halfH ?? 12) + zRad + 8;
+      const minX = obs.x - hw;
+      const maxX = obs.x + hw;
+      const minY = obs.y - hh;
+      const maxY = obs.y + hh;
+
+      // Teste de segmento vs AABB expandido (método slab)
+      let tMin = 0;
+      let tMax = 1;
+      const segDx = endX - z.x;
+      const segDy = endY - z.y;
+
+      if (Math.abs(segDx) < 1e-6) {
+        if (z.x < minX || z.x > maxX) continue;
+      } else {
+        const invX = 1 / segDx;
+        let tx1 = (minX - z.x) * invX;
+        let tx2 = (maxX - z.x) * invX;
+        if (tx1 > tx2) {
+          const tmp = tx1;
+          tx1 = tx2;
+          tx2 = tmp;
+        }
+        tMin = Math.max(tMin, tx1);
+        tMax = Math.min(tMax, tx2);
+        if (tMin > tMax) continue;
+      }
+
+      if (Math.abs(segDy) < 1e-6) {
+        if (z.y < minY || z.y > maxY) continue;
+      } else {
+        const invY = 1 / segDy;
+        let ty1 = (minY - z.y) * invY;
+        let ty2 = (maxY - z.y) * invY;
+        if (ty1 > ty2) {
+          const tmp = ty1;
+          ty1 = ty2;
+          ty2 = tmp;
+        }
+        tMin = Math.max(tMin, ty1);
+        tMax = Math.min(tMax, ty2);
+        if (tMin > tMax) continue;
+      }
+
+      if (tMin >= 0 && tMin <= 1 && tMin < bestT) {
+        bestT = tMin;
+        blocking = obs;
+      }
+    }
+
+    if (!blocking) return;
+
+    const hw = blocking.halfW ?? 72;
+    const hh = blocking.halfH ?? 12;
+    const isHorizontal = hw >= hh;
+    const clearance = zRad + 15;
+    const goalX = z.x + dirX * Math.max(110, lookDist);
+    const goalY = z.y + dirY * Math.max(110, lookDist);
+
+    let wpX = blocking.x;
+    let wpY = blocking.y;
+
+    if (isHorizontal) {
+      const leftEdgeX = blocking.x - (hw + clearance);
+      const rightEdgeX = blocking.x + (hw + clearance);
+      let costLeft =
+        Math.hypot(leftEdgeX - z.x, blocking.y - z.y) +
+        Math.hypot(goalX - leftEdgeX, goalY - blocking.y);
+      let costRight =
+        Math.hypot(rightEdgeX - z.x, blocking.y - z.y) +
+        Math.hypot(goalX - rightEdgeX, goalY - blocking.y);
+
+      // Desempate determinístico por zumbi + histerese evita oscilação no centro do tronco
+      if (z.id % 2 === 0) {
+        costLeft -= 16;
+      } else {
+        costRight -= 16;
+      }
+      if (z.vx < -0.2 * vMag) costLeft -= 14;
+      else if (z.vx > 0.2 * vMag) costRight -= 14;
+
+      const edgeX = costLeft <= costRight ? leftEdgeX : rightEdgeX;
+      if (Math.abs(z.x - blocking.x) < hw + zRad + 9) {
+        const outSignY = z.y <= blocking.y ? -1 : 1;
+        wpX = edgeX;
+        wpY = blocking.y + outSignY * (hh + zRad + 4);
+      } else {
+        const crossSignY = dirY >= 0 ? 1 : -1;
+        wpX = edgeX;
+        wpY = blocking.y + crossSignY * (hh + zRad + 16);
+      }
+    } else {
+      const topEdgeY = blocking.y - (hh + clearance);
+      const bottomEdgeY = blocking.y + (hh + clearance);
+      let costTop =
+        Math.hypot(blocking.x - z.x, topEdgeY - z.y) +
+        Math.hypot(goalX - blocking.x, goalY - topEdgeY);
+      let costBottom =
+        Math.hypot(blocking.x - z.x, bottomEdgeY - z.y) +
+        Math.hypot(goalX - blocking.x, goalY - bottomEdgeY);
+
+      if (z.id % 2 === 0) {
+        costTop -= 16;
+      } else {
+        costBottom -= 16;
+      }
+      if (z.vy < -0.2 * vMag) costTop -= 14;
+      else if (z.vy > 0.2 * vMag) costBottom -= 14;
+
+      const edgeY = costTop <= costBottom ? topEdgeY : bottomEdgeY;
+      if (Math.abs(z.y - blocking.y) < hh + zRad + 9) {
+        const outSignX = z.x <= blocking.x ? -1 : 1;
+        wpX = blocking.x + outSignX * (hw + zRad + 4);
+        wpY = edgeY;
+      } else {
+        const crossSignX = dirX >= 0 ? 1 : -1;
+        wpX = blocking.x + crossSignX * (hw + zRad + 16);
+        wpY = edgeY;
+      }
+    }
+
+    const sdx = wpX - z.x;
+    const sdy = wpY - z.y;
+    const sd = Math.hypot(sdx, sdy) || 1;
+    z.vx = (sdx / sd) * vMag;
+    z.vy = (sdy / sd) * vMag;
+
+    if (z.kind === 'brute' && z.facingAngle !== undefined) {
+      const targetAng = Math.atan2(z.vy, z.vx);
+      const diff = Math.atan2(Math.sin(targetAng - z.facingAngle), Math.cos(targetAng - z.facingAngle));
+      const turn = Math.min(Math.abs(diff), 3.4 * dt) * Math.sign(diff);
+      z.facingAngle += turn;
+    }
   }
 
   private handleZombieDeath(z: Zombie) {
@@ -12848,7 +13267,7 @@ export class GameEngine {
         drawCitySnowPatch(ctx, this.citySnowPatches[si], this.mapSeed || 303, si);
       }
       for (const b of this.cityBones) {
-        drawCityBoneDecal(ctx, b.x, b.y, b.variant);
+        drawCityBoneDecal(ctx, b.x, b.y, b.variant, b.angle ?? 0);
       }
     }
 
@@ -12870,7 +13289,7 @@ export class GameEngine {
     }
 
     for (const gw of this.groundWeapons) {
-      drawGroundWeapon(ctx, gw.weaponId, gw.x, gw.y, this.time, gw.bobPhase);
+      drawGroundWeapon(ctx, gw.weaponId, gw.x, gw.y, this.time, gw.bobPhase, gw.angle ?? 0);
     }
 
     for (const hazard of this.groundFireHazards) {
@@ -12894,7 +13313,7 @@ export class GameEngine {
         );
       }
       for (const wd of this.editorWeaponDrops) {
-        drawGroundWeapon(ctx, wd.weaponId, wd.x, wd.y, this.time, 0);
+        drawGroundWeapon(ctx, wd.weaponId, wd.x, wd.y, this.time, 0, wd.angle ?? 0);
       }
     }
 
@@ -13592,6 +14011,47 @@ export class GameEngine {
 
     ctx.restore();
 
+    if (this.status === 'EDITOR' && this.selectedEditorEntity) {
+      let sx = 0;
+      let sy = 0;
+      let sr = 20;
+      let validSel = false;
+      const sel = this.selectedEditorEntity;
+      if (sel.type === 'obstacle' && this.editorObstacles[sel.index]) {
+        const o = this.editorObstacles[sel.index];
+        sx = o.x;
+        sy = o.y;
+        sr = Math.max(20, o.radius + 8);
+        validSel = true;
+      } else if (sel.type === 'snowPatch' && this.editorSnowPatches[sel.index]) {
+        const sp = this.editorSnowPatches[sel.index];
+        sx = sp.x;
+        sy = sp.y;
+        sr = Math.max(sp.rx, sp.ry) + 6;
+        validSel = true;
+      } else if (sel.type === 'cityBone' && this.editorCityBones[sel.index]) {
+        sx = this.editorCityBones[sel.index].x;
+        sy = this.editorCityBones[sel.index].y;
+        sr = 18;
+        validSel = true;
+      } else if (sel.type === 'weaponDrop' && this.editorWeaponDrops[sel.index]) {
+        sx = this.editorWeaponDrops[sel.index].x;
+        sy = this.editorWeaponDrops[sel.index].y;
+        sr = 20;
+        validSel = true;
+      }
+      if (validSel) {
+        ctx.save();
+        ctx.strokeStyle = '#ffcf70';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(Math.round(sx), Math.round(sy), sr, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     if (
       this.status === 'EDITOR' &&
       this.activeEditorTool !== 'select' &&
@@ -13734,9 +14194,19 @@ export class GameEngine {
         this.time
       );
     } else if (tool === 'snow_patch') {
-      drawCitySnowPatch(ctx, { x: mx, y: my, rx: 58, ry: 34 }, 303, 0);
+      drawCitySnowPatch(
+        ctx,
+        {
+          x: mx,
+          y: my,
+          rx: this.editorOrientation === 'vertical' ? 34 : 58,
+          ry: this.editorOrientation === 'vertical' ? 58 : 34,
+        },
+        303,
+        0
+      );
     } else if (tool === 'city_bones') {
-      drawCityBoneDecal(ctx, mx, my, 0);
+      drawCityBoneDecal(ctx, mx, my, 0, this.editorOrientation === 'vertical' ? Math.PI / 2 : 0);
     } else if (tool === 'impala_spawn') {
       ctx.fillStyle = 'rgba(220, 48, 38, 0.24)';
       ctx.fillRect(0, my - 14, this.width, 28);
@@ -13792,7 +14262,7 @@ export class GameEngine {
         variant: 0,
         hp: obsKind === 'barrel' ? 2 : 3,
         isWreck: tool === 'car_wreck' || tool === 'moto_wreck',
-        angle: tool === 'car_wreck' ? 0.28 : tool === 'moto_wreck' ? 0.35 : 0,
+        angle: this.editorOrientation === 'vertical' ? Math.PI / 2 : 0,
       });
     } else if (
       tool === 'branch' ||
@@ -13810,7 +14280,15 @@ export class GameEngine {
         this.time
       );
     } else if (tool === 'weapon_drop') {
-      drawGroundWeapon(ctx, this.activeEditorWeaponId, mx, my, this.time, 0);
+      drawGroundWeapon(
+        ctx,
+        this.activeEditorWeaponId,
+        mx,
+        my,
+        this.time,
+        0,
+        this.editorOrientation === 'vertical' ? Math.PI / 2 : 0
+      );
     }
 
     ctx.restore();

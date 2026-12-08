@@ -486,32 +486,37 @@ export function drawCityBoneDecal(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  variant = 0
+  variant = 0,
+  angle = 0
 ) {
   const bx = Math.round(x);
   const by = Math.round(y);
+  ctx.save();
+  ctx.translate(bx, by);
+  if (angle) ctx.rotate(angle);
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.fillRect(bx - 5, by + 1, 10, 3);
+  ctx.fillRect(-5, 1, 10, 3);
   // Bone shaft & knobs
   ctx.fillStyle = '#c4bca6';
-  ctx.fillRect(bx - 4, by - 1, 8, 2);
+  ctx.fillRect(-4, -1, 8, 2);
   ctx.fillStyle = '#e8e0cc';
-  ctx.fillRect(bx - 5, by - 2, 2, 2);
-  ctx.fillRect(bx - 5, by + 1, 2, 2);
-  ctx.fillRect(bx + 3, by - 2, 2, 2);
-  ctx.fillRect(bx + 3, by + 1, 2, 2);
+  ctx.fillRect(-5, -2, 2, 2);
+  ctx.fillRect(-5, 1, 2, 2);
+  ctx.fillRect(3, -2, 2, 2);
+  ctx.fillRect(3, 1, 2, 2);
   if (variant % 3 === 0) {
     // Small cracked rib / skull fragment nearby
     ctx.fillStyle = '#d6ceb8';
-    ctx.fillRect(bx + 7, by - 4, 4, 4);
+    ctx.fillRect(7, -4, 4, 4);
     ctx.fillStyle = '#211f1d';
-    ctx.fillRect(bx + 8, by - 3, 1, 1);
+    ctx.fillRect(8, -3, 1, 1);
   } else if (variant % 3 === 1) {
     // Angled femur splinter
     ctx.fillStyle = '#bfb7a1';
-    ctx.fillRect(bx - 8, by - 4, 3, 2);
-    ctx.fillRect(bx + 5, by + 2, 4, 2);
+    ctx.fillRect(-8, -4, 3, 2);
+    ctx.fillRect(5, 2, 4, 2);
   }
+  ctx.restore();
 }
 
 /**
@@ -640,7 +645,7 @@ export function buildCityGroundCanvas(
   // Scattered shattered human bones across the street & sidewalks
   if (cityBones !== undefined) {
     for (const b of cityBones) {
-      drawCityBoneDecal(ctx, b.x, b.y, b.variant);
+      drawCityBoneDecal(ctx, b.x, b.y, b.variant, b.angle ?? 0);
     }
   } else {
     for (let i = 0; i < 24; i++) {
@@ -850,6 +855,18 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
       : 0;
   const x = Math.round(obs.x) + shakeX;
   const y = Math.round(obs.y);
+  const hasGenericRotation =
+    Boolean(obs.angle && Math.abs(obs.angle) > 0.001) &&
+    obs.kind !== 'car' &&
+    obs.kind !== 'moto' &&
+    obs.kind !== 'fallen_trunk';
+
+  if (hasGenericRotation) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(obs.angle ?? 0);
+    ctx.translate(-x, -y);
+  }
 
   if (obs.kind === 'pine') {
     const baseTx = Math.round(obs.x) + Math.round(shakeX * 0.35);
@@ -1329,6 +1346,10 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
     ctx.fillRect(x - 4, y - 10, 8, 4);
     ctx.fillStyle = '#996a3f';
     ctx.fillRect(x - 2, y - 9, 4, 2);
+  }
+
+  if (hasGenericRotation) {
+    ctx.restore();
   }
 }
 
@@ -3444,7 +3465,8 @@ export function drawGroundWeapon(
   wx: number,
   wy: number,
   time: number,
-  bobPhase = 0
+  bobPhase = 0,
+  extraAngle = 0
 ) {
   const bob = Math.round(Math.sin(time * 4.2 + bobPhase) * 2.0);
   const x = Math.round(wx);
@@ -3452,7 +3474,11 @@ export function drawGroundWeapon(
 
   // Ground shadow
   ctx.fillStyle = 'rgba(0,0,0,0.46)';
-  ctx.fillRect(x - 10, y + 2, 20, 5);
+  if (Math.abs(extraAngle) > 0.4) {
+    ctx.fillRect(x - 3, y - 8, 6, 16);
+  } else {
+    ctx.fillRect(x - 10, y + 2, 20, 5);
+  }
 
   const sprite = WEAPON_ICON_SPRITES[weaponId] ?? STARTER_REVOLVER_SPRITE;
   const h = sprite.rows.length;
@@ -3466,7 +3492,7 @@ export function drawGroundWeapon(
     palette: sprite.palette,
   };
 
-  drawPixelSpriteRotated(ctx, centeredGround, x, y - Math.round(h / 2) + 2 + bob, -0.15, false, 1);
+  drawPixelSpriteRotated(ctx, centeredGround, x, y - Math.round(h / 2) + 2 + bob, -0.15 + extraAngle, false, 1);
 }
 
 /**
@@ -5538,7 +5564,7 @@ export function renderArenaThumbnail(
     ry: sp.ry * scale,
   }));
   const cityBones: CityBoneDecal[] | undefined = layout.cityBones
-    ? layout.cityBones.map((b) => ({ x: b.x * scale, y: b.y * scale, variant: b.variant }))
+    ? layout.cityBones.map((b) => ({ x: b.x * scale, y: b.y * scale, variant: b.variant, angle: b.angle }))
     : undefined;
 
   const ground = isGraveyardScenario
@@ -5554,7 +5580,7 @@ export function renderArenaThumbnail(
     }
     if (cityBones) {
       for (const b of cityBones) {
-        drawCityBoneDecal(fctx, b.x, b.y, b.variant);
+        drawCityBoneDecal(fctx, b.x, b.y, b.variant, b.angle ?? 0);
       }
     }
   }
@@ -5568,7 +5594,7 @@ export function renderArenaThumbnail(
   }
 
   for (const wd of layout.weaponDrops || []) {
-    drawGroundWeapon(fctx, wd.weaponId, wd.x * scale, wd.y * scale, 0, 0);
+    drawGroundWeapon(fctx, wd.weaponId, wd.x * scale, wd.y * scale, 0, 0, wd.angle ?? 0);
   }
 
   type Entry = { y: number; draw: () => void };
