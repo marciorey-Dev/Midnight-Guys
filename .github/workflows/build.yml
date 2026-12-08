@@ -213,12 +213,12 @@ jobs:
           RES_DIR="src-tauri/gen/android/app/src/main/res"
           if [ -d "$RES_DIR" ] && [ -f src-tauri/icons/app-icon.png ] && [ -f src-tauri/icons/android-foreground.png ]; then
             mkdir -p "$RES_DIR/values"
-            cat > "$RES_DIR/values/ic_launcher_background.xml" <<'XML'
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="ic_launcher_background">#0A0E18</color>
-</resources>
-XML
+            printf '%s\n' \
+              '<?xml version="1.0" encoding="utf-8"?>' \
+              '<resources>' \
+              '    <color name="ic_launcher_background">#0A0E18</color>' \
+              '</resources>' \
+              > "$RES_DIR/values/ic_launcher_background.xml"
             for spec in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
               IFS=':' read -r dpi leg_sz fg_sz <<< "$spec"
               MIP_DIR="$RES_DIR/mipmap-${dpi}"
