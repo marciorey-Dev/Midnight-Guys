@@ -5225,32 +5225,17 @@ export default function App() {
                     <rect x="7" y="10" width="2" height="5" fill="#523722" />
                     <rect x="11" y="10" width="3" height="4" fill="#523722" />
                   </svg>
-                  <div className="flex flex-col gap-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`font-pixel-ui text-[9px] tabular-nums drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
-                          hud.dlc1Hud.rooted
-                            ? 'text-[#ff6b6b]'
-                            : hud.dlc1Hud.rootMeter >= 45
-                              ? 'text-[#ffd466]'
-                              : 'text-[#86d49c]'
-                        }`}
-                      >
-                        {Math.round(hud.dlc1Hud.rootMeter)}%
-                      </span>
-                    </div>
-                    <div className="w-28 h-1.5 bg-[#151821] border border-[#2a3040] overflow-hidden">
-                      <div
-                        className={`h-full transition-[width] duration-75 ${
-                          hud.dlc1Hud.rooted
-                            ? 'bg-[#ff5247]'
-                            : hud.dlc1Hud.rootMeter >= 45
-                              ? 'bg-[#e6b84d]'
-                              : 'bg-[#5ab868]'
-                        }`}
-                        style={{ width: `${Math.max(0, Math.min(100, hud.dlc1Hud.rootMeter))}%` }}
-                      />
-                    </div>
+                  <div className="w-28 h-2 bg-[#151821] border border-[#2a3040] overflow-hidden">
+                    <div
+                      className={`h-full transition-[width] duration-75 ${
+                        hud.dlc1Hud.rooted
+                          ? 'bg-[#ff5247]'
+                          : hud.dlc1Hud.rootMeter >= 45
+                            ? 'bg-[#e6b84d]'
+                            : 'bg-[#5ab868]'
+                      }`}
+                      style={{ width: `${Math.max(0, Math.min(100, hud.dlc1Hud.rootMeter))}%` }}
+                    />
                   </div>
                 </div>
               )

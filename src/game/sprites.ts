@@ -1659,7 +1659,7 @@ export function drawDlc1Statue(
 
   // Soft pale sanctuary glow at pedestal
   ctx.beginPath();
-  ctx.arc(rx, ry - 4, 34 + pulse, 0, Math.PI * 2);
+  ctx.arc(rx, ry - 4, 44 + pulse, 0, Math.PI * 2);
   ctx.fillStyle =
     statue.pose === 'lantern_man'
       ? 'rgba(255, 218, 138, 0.22)'
