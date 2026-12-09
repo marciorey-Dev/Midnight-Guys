@@ -6256,7 +6256,7 @@ export function drawCrosshair(
 
   ctx.save();
   ctx.translate(x, y);
-  ctx.scale(1.5, 1.5);
+  ctx.scale(0.75, 0.75);
 
   if (colorId === 'blue') {
     // ELLEN (VIGIA): Sniper diamond-scope sight (scaled ~48x48)

@@ -3466,7 +3466,7 @@ export class GameEngine {
           (st) => Math.hypot(p.x - st.x, p.y - st.y) <= st.lightRadius
         );
         if (inStatueLight && (p.rootBreakoutCooldown ?? 0) <= 0) {
-          p.rootMeter = Math.min(100, (p.rootMeter ?? 0) + (18.5 / 3) * dt);
+          p.rootMeter = Math.min(100, (p.rootMeter ?? 0) + 9.5 * dt);
           if (p.rootMeter >= 100) {
             p.rootedTimer = 2.4;
             soundEngine.playDlcRootSnare();
@@ -4112,9 +4112,10 @@ export class GameEngine {
         const bx = Math.round(cz.minX + this.matchRng() * (cz.maxX - cz.minX));
         const by = Math.round(cz.minY + this.matchRng() * (cz.maxY - cz.minY));
         const outsideStatues = statues.every(
-          (st) => Math.hypot(bx - st.x, by - st.y) > st.lightRadius + 46
+          (st) => Math.hypot(bx - st.x, by - st.y) > st.lightRadius + 118
         );
-        if (outsideStatues && isAreaClear(bx, by, 14)) {
+        const farFromCenter = Math.hypot(bx - this.width / 2, by - this.height / 2) > 280;
+        if (outsideStatues && farFromCenter && isAreaClear(bx, by, 14)) {
           obs.push({
             x: bx,
             y: by,
@@ -10569,6 +10570,7 @@ export class GameEngine {
           : null;
       const canRekindleHere =
         !this.isDlc1Active() &&
+        !this.activeDlcId &&
         this.activeMatchMode !== 'battle' &&
         (targetUnlitLs !== null
           ? Math.hypot(p.x - targetUnlitLs.x, p.y - targetUnlitLs.y) <= 56
@@ -13849,7 +13851,7 @@ export class GameEngine {
     const isDlc1Act1 =
       this.isDlc1Active() &&
       (this.getActiveDlc1Phase() === 'act1_camp' || this.getActiveDlc1Phase() === 'act1_door_open');
-    return isDlc1Act1 ? Math.max(2, Math.round(totalCap * 0.68)) : totalCap;
+    return isDlc1Act1 ? Math.max(2, Math.round(totalCap * 0.9)) : totalCap;
   }
 
   private startHordeForMilestone(milestone: NightMilestone, progress: number, hourIndex: number) {
@@ -13869,7 +13871,7 @@ export class GameEngine {
         durationHordeExtra
     );
     this.currentHordeRemainingToSpawn = isDlc1Act1
-      ? Math.max(2, Math.round(rawHorde * 0.68))
+      ? Math.max(2, Math.round(rawHorde * 0.9))
       : rawHorde;
     const maxSpecialsBase = this.isDlc1Active()
       ? hourIndex < 4
@@ -13885,7 +13887,7 @@ export class GameEngine {
       campaignMultiplier;
     this.currentHordeSpecialsRemaining = Math.min(
       this.currentHordeRemainingToSpawn,
-      this.isDlc1Active() ? Math.max(2, Math.round(specialsScaled * 0.72)) : specialsScaled
+      this.isDlc1Active() ? Math.max(2, Math.round(specialsScaled * 0.88)) : specialsScaled
     );
     this.lastSpawnedSpecialKind = null;
     this.spawnTimer = 0.12;
@@ -14631,9 +14633,9 @@ export class GameEngine {
           dlc1Phase === 'act3_breach'
             ? 0.25
             : dlc1Phase === 'act1_door_open'
-              ? 0.38
+              ? 0.34
               : isDlc1Act1
-                ? 0.62
+                ? 0.45
                 : this.isForestOrCityCampaignMode()
                   ? 0.42
                   : 1;
@@ -14651,9 +14653,9 @@ export class GameEngine {
       dlc1Phase === 'act3_breach'
         ? 0.15
         : dlc1Phase === 'act1_door_open'
-          ? 0.22
+          ? 0.2
           : isDlc1Act1
-            ? 0.52
+            ? 0.4
             : this.isDlc1Active()
               ? 0.35
               : this.isForestOrCityCampaignMode()
@@ -18362,7 +18364,7 @@ export class GameEngine {
                   ? (this.battleCampfires.find((bf) => bf.playerId === p.id)?.fuel ?? 0)
                   : this.fireFuel;
                 const baseR = this.isDlc1Active()
-                  ? LIT_FIRE_PLAYER_RADIUS
+                  ? 32
                   : p.torchActive
                     ? torchLightR
                     : ownerFuel <= 0
@@ -18508,8 +18510,8 @@ export class GameEngine {
         dlc1ExtraFires.push({
           x: st.x - camX,
           y: st.y - camY,
-          radius: st.lightRadius + 58,
-          intensity: 0.84,
+          radius: Math.round((st.lightRadius + 58) * 1.45),
+          intensity: 0.92,
         });
       }
       if (this.dlc1CabinExterior) {
@@ -18739,6 +18741,7 @@ export class GameEngine {
     } else if (
       this.status === 'PLAYING' &&
       !this.isDlc1Active() &&
+      !this.activeDlcId &&
       (!isCity || this.matchLightSources.length > 0)
     ) {
       const lightsForBar =
