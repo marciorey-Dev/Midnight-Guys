@@ -589,6 +589,67 @@ class SoundEngine {
     osc.stop(now + 0.1);
   }
 
+  public playDarknessRattleHit() {
+    this.emitTap('playDarknessRattleHit');
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    // Zombie hit crunch
+    const hitOsc = ctx.createOscillator();
+    const hitGain = ctx.createGain();
+    hitOsc.type = 'sawtooth';
+    hitOsc.frequency.setValueAtTime(185, now);
+    hitOsc.frequency.exponentialRampToValueAtTime(55, now + 0.11);
+    hitGain.gain.setValueAtTime(0.14, now);
+    hitGain.gain.exponentialRampToValueAtTime(0.004, now + 0.11);
+    hitOsc.connect(hitGain);
+    hitGain.connect(out);
+    hitOsc.start(now);
+    hitOsc.stop(now + 0.12);
+
+    // Dice/bone rattle shake clicks
+    const noiseLen = Math.max(1, Math.floor(ctx.sampleRate * 0.025));
+    const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < noiseLen; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / noiseLen);
+    }
+
+    const clickOffsets = [0.0, 0.026, 0.052, 0.078, 0.104];
+    const clickPitches = [920, 1180, 860, 1310, 980];
+    clickOffsets.forEach((offset, idx) => {
+      const t = now + offset;
+      const tickOsc = ctx.createOscillator();
+      const tickGain = ctx.createGain();
+      tickOsc.type = 'triangle';
+      tickOsc.frequency.setValueAtTime(clickPitches[idx], t);
+      tickOsc.frequency.exponentialRampToValueAtTime(340, t + 0.022);
+      tickGain.gain.setValueAtTime(0.09, t);
+      tickGain.gain.exponentialRampToValueAtTime(0.002, t + 0.024);
+      tickOsc.connect(tickGain);
+      tickGain.connect(out);
+      tickOsc.start(t);
+      tickOsc.stop(t + 0.026);
+
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1650 + idx * 140, t);
+      bp.Q.setValueAtTime(2.6, t);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.11, t);
+      nGain.gain.exponentialRampToValueAtTime(0.002, t + 0.024);
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(out);
+      src.start(t);
+      src.stop(t + 0.025);
+    });
+  }
+
   public playPickup(stepIndex: number) {
     this.emitTap('playPickup', [stepIndex]);
     const ctx = this.ensureContext();

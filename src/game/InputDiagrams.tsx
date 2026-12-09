@@ -838,10 +838,11 @@ export function ControllerDiagram({
 
 const MOBILE_CONTROL_LABELS: Record<MobileControlId, { short: string; color: string; baseR: number }> = {
   move: { short: 'MOVER', color: '#4fd1ff', baseR: 34 },
-  shoot: { short: 'ATIRAR', color: '#ff8c3b', baseR: 22 },
-  action: { short: 'AÇÃO', color: '#ffd480', baseR: 17 },
-  ember: { short: 'BRASA', color: '#ffae42', baseR: 15 },
-  drop: { short: 'SOLTAR', color: '#9fb6d1', baseR: 14 },
+  swap: { short: 'TROCAR', color: '#d8b4fe', baseR: 20 },
+  shoot: { short: 'ATIRAR', color: '#ff8c3b', baseR: 21 },
+  action: { short: 'AÇÃO', color: '#ffd480', baseR: 16 },
+  ember: { short: 'BRASA', color: '#ffae42', baseR: 14 },
+  drop: { short: 'SOLTAR', color: '#9fb6d1', baseR: 13 },
   pause: { short: 'PAUSA', color: '#cfd6e6', baseR: 12 },
 };
 
@@ -862,7 +863,9 @@ export function MobileScreenDiagram({
   const screenW = 528;
   const screenH = 264;
 
-  const controlIds: MobileControlId[] = ['move', 'shoot', 'action', 'ember', 'drop', 'pause'];
+  const controlIds: MobileControlId[] = config.tapAnywhereShoot
+    ? ['move', 'swap', 'action', 'ember', 'drop', 'pause']
+    : ['move', 'swap', 'shoot', 'action', 'ember', 'drop', 'pause'];
 
   return (
     <div className="select-none bg-[#0d1017] border border-[#283044] p-2.5 flex flex-col gap-1.5">
@@ -1076,9 +1079,11 @@ export function MobileScreenDiagram({
                     fill={
                       id === 'shoot'
                         ? '#d9531e'
-                        : id === 'ember'
-                          ? '#c96f16'
-                          : '#1c2230'
+                        : id === 'swap'
+                          ? '#4e3580'
+                          : id === 'ember'
+                            ? '#c96f16'
+                            : '#1c2230'
                     }
                     fillOpacity="0.9"
                     stroke={isSelected ? '#ffcf70' : meta.color}
@@ -1135,7 +1140,9 @@ export function MobileScreenDiagram({
             ? `Selecionado: ${MOBILE_CONTROL_LABELS[selectedControl].short} (${Math.round(config.controls[selectedControl].scale * 100)}%)`
             : 'Toque em EDITAR CONTROLES para mover, redimensionar e alternar Analógico/Setas'}
         </span>
-        <span className="text-[#ffcf70]">6 BOTÕES CONFIGURÁVEIS</span>
+        <span className="text-[#ffcf70]">
+          {config.tapAnywhereShoot ? 'TOQUE LIVRE ATIVO · 6 BOTÕES' : '7 BOTÕES CONFIGURÁVEIS'}
+        </span>
       </div>
     </div>
   );

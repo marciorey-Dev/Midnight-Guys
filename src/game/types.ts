@@ -44,6 +44,7 @@ export interface PlayerMatchSummary {
   pvpDamage?: number;
   barrelsBroken?: number;
   campfireLitSeconds?: number;
+  isBot?: boolean;
 }
 
 export type EditorTool =
@@ -62,6 +63,7 @@ export type EditorTool =
   | 'stump'
   | 'bush'
   | 'barrel'
+  | 'barrel_spawn'
   | 'branch'
   | 'trunk'
   | 'fallen_trunk'
@@ -116,6 +118,12 @@ export interface CustomSandboxRules {
   spawnHearts: boolean;
   allowSnowstorm?: boolean;
   allowRedImpala?: boolean;
+  gameMode?: 'survival' | 'battle';
+  battleAimPolicy?: BattleAimPolicy;
+  battleWinRule?: BattleWinRule;
+  battleBotCount?: 1 | 2 | 3;
+  coopBotCount?: 0 | 1 | 2 | 3;
+  botDifficulty?: BotDifficulty;
   zombieRules: Record<EnemyKind, CustomZombieRule>;
 }
 
@@ -158,6 +166,7 @@ export interface ArenaPresetLayout {
   placedZombies?: PlacedZombieUnit[];
   obstacles: Obstacle[];
   items: Array<{ kind: DropKind; x: number; y: number }>;
+  barrelSpawns?: Array<{ x: number; y: number }>;
   weaponDrops?: PlacedWeaponDrop[];
   mapSeed: number;
   seedText?: string;
@@ -223,7 +232,7 @@ export interface GamepadBindings {
 
 export type MobileMoveStyle = 'joystick' | 'dpad';
 
-export type MobileControlId = 'move' | 'shoot' | 'action' | 'ember' | 'drop' | 'pause';
+export type MobileControlId = 'move' | 'shoot' | 'swap' | 'action' | 'ember' | 'drop' | 'pause';
 
 export interface MobileControlSlotLayout {
   x: number; // percentage 0..100 (center X)
@@ -234,6 +243,7 @@ export interface MobileControlSlotLayout {
 export interface MobileControlsConfig {
   moveStyle: MobileMoveStyle;
   opacity: number; // 0.4..1.0
+  tapAnywhereShoot?: boolean;
   controls: Record<MobileControlId, MobileControlSlotLayout>;
 }
 
@@ -292,6 +302,8 @@ export interface MatchSetupConfig {
   coopWeapons2?: [WeaponId, WeaponId, WeaponId, WeaponId];
   selectedAreaId?: 'clearing_1' | 'pines_2' | 'heart_3';
   selectedStage?: number;
+  coopBotCount?: 0 | 1 | 2 | 3;
+  botDifficulty?: BotDifficulty;
 }
 
 export interface PersistedGameData {
@@ -383,6 +395,9 @@ export interface Player {
   barrelsBroken?: number;
   campfireLitSeconds?: number;
   respawnTimer?: number;
+  rattleTimer?: number;
+  isBot?: boolean;
+  botDifficulty?: BotDifficulty;
 }
 
 export type EnemyKind =
@@ -685,6 +700,7 @@ export interface FloatingText {
   life: number;
   maxLife: number;
   icon?: FloatingIconKind;
+  iconAfterText?: boolean;
 }
 
 export interface HudPlayerState {
@@ -713,8 +729,10 @@ export interface HudPlayerState {
   reloadRemainingSeconds: number;
   bowChargeProgress: number;
   slots: [WeaponId, WeaponId, WeaponId, WeaponId];
+  isBot?: boolean;
 }
 
+export type BotDifficulty = 'easy' | 'medium' | 'hard' | 'extreme';
 export type LanGameMode = 'coop' | 'battle';
 export type BattleAimPolicy = 'manual' | 'nearest';
 export type BattleWinRule = 'timed' | 'hardcore';
@@ -743,6 +761,8 @@ export interface BattleLeaderboardEntry {
   alive: boolean;
   eliminated: boolean;
   respawnTimer: number;
+  isBot?: boolean;
+  botDifficulty?: BotDifficulty;
 }
 
 export interface HudSnapshot {
@@ -774,6 +794,9 @@ export interface HudSnapshot {
   activeLightSourceKind: LightSourceKind;
   editorScenario: EditorScenario;
   editorLightSourceKind: LightSourceKind;
+  editorGameMode?: 'survival' | 'battle';
+  editorCameraQuadrant?: 0 | 1 | 2 | 3;
+  editorIsExpandedWorld?: boolean;
   nightPhase: NightPhaseId;
   completedHordes: number;
   waveBreakActive: boolean;
@@ -805,6 +828,7 @@ export interface HudSnapshot {
     winRule: BattleWinRule;
     scenario: EditorScenario;
     durationMinutes: number;
+    botDifficulty?: BotDifficulty;
   };
   battleLeaderboard?: BattleLeaderboardEntry[];
   battleLocalRespawnTimer?: number;
@@ -973,6 +997,7 @@ export interface LanWorldSnapshot {
   graveyardRedLineActive: boolean;
   snowstormIntensity: number;
   woodpiles?: Array<{ x: number; y: number; fuel: number }>;
+  lightSources?: Array<{ x: number; y: number; kind: LightSourceKind; fuel: number }>;
   cityStatues?: CityStatueState[];
   players: Player[];
   zombies: LanSnapshotZombie[];
@@ -1007,6 +1032,7 @@ export interface LanWorldSnapshot {
   battleConfig?: {
     aimPolicy: BattleAimPolicy;
     winRule: BattleWinRule;
+    botDifficulty?: BotDifficulty;
   };
   battleCampfires?: BattleCampfireState[];
   battleLeaderboard?: BattleLeaderboardEntry[];

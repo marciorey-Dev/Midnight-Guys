@@ -82,6 +82,9 @@ import {
   AimMode,
   ArenaPreset,
   ArenaPresetLayout,
+  BattleAimPolicy,
+  BattleWinRule,
+  BotDifficulty,
   CustomSandboxRules,
   EditorScenario,
   EditorTool,
@@ -1315,6 +1318,28 @@ export default function App() {
   const [campaignProgressRev, setCampaignProgressRev] = useState(0);
   const [titleUnlockToast, setTitleUnlockToast] = useState<string | null>(null);
   const cheatBufferRef = useRef('');
+  const [secretCheatOpen, setSecretCheatOpen] = useState(false);
+  const [secretCheatInput, setSecretCheatInput] = useState('');
+  const [soloBattleModalOpen, setSoloBattleModalOpen] = useState(false);
+  const [soloBattleConfig, setSoloBattleConfig] = useState<{
+    soloCharacter: PlayerColorId;
+    scenario: EditorScenario;
+    aimPolicy: BattleAimPolicy;
+    winRule: BattleWinRule;
+    durationMinutes: number;
+    botCount: 1 | 2 | 3;
+    botDifficulty: BotDifficulty;
+    seedText: string;
+  }>(() => ({
+    soloCharacter: matchSetup.soloCharacter,
+    scenario: 'forest',
+    aimPolicy: 'manual',
+    winRule: 'timed',
+    durationMinutes: 5,
+    botCount: 3,
+    botDifficulty: matchSetup.botDifficulty ?? 'medium',
+    seedText: '',
+  }));
 
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'game_audio' | 'controls'>('game_audio');
@@ -1495,6 +1520,9 @@ export default function App() {
     activeLightSourceKind: 'campfire',
     editorScenario: 'forest',
     editorLightSourceKind: 'campfire',
+    editorGameMode: 'survival',
+    editorCameraQuadrant: 0,
+    editorIsExpandedWorld: false,
     nightPhase: 'dusk',
     completedHordes: 0,
     waveBreakActive: false,
@@ -2086,6 +2114,8 @@ export default function App() {
 
   const activeScopeKey = useMemo(() => {
     if (mobileArenaPreviewOpen || mobileLayoutEditorOpen) return 'none';
+    if (secretCheatOpen) return 'secret_cheat';
+    if (soloBattleModalOpen) return 'solo_battle';
     if (lanBrowserNoticeOpen) return 'lan_browser_notice';
     if (lanGuestDroppedModal) return 'lan_dropped';
     if (lanClientMenuOpen) return 'lan_client_menu';
@@ -2102,6 +2132,8 @@ export default function App() {
   }, [
     mobileArenaPreviewOpen,
     mobileLayoutEditorOpen,
+    secretCheatOpen,
+    soloBattleModalOpen,
     lanBrowserNoticeOpen,
     lanGuestDroppedModal,
     lanClientMenuOpen,
@@ -2169,7 +2201,12 @@ export default function App() {
           }
 
           if ((backDown && !prevBack) || (startDown && !prevStart && hud.status === 'PAUSED' && !showSettings)) {
-            if (showSandboxModal) setShowSandboxModal(false);
+            if (secretCheatOpen) {
+              setSecretCheatOpen(false);
+              setSecretCheatInput('');
+            } else if (soloBattleModalOpen) {
+              setSoloBattleModalOpen(false);
+            } else if (showSandboxModal) setShowSandboxModal(false);
             else if (showSavedArenas) {
               setShowSavedArenas(false);
               if (lanPickingMode === 'saved_arenas') setLanPickingMode('none');
@@ -2203,6 +2240,8 @@ export default function App() {
     listeningKey,
     matchSetup.mode,
     setupModalMode,
+    secretCheatOpen,
+    soloBattleModalOpen,
     showSandboxModal,
     showSavedArenas,
     showSettings,
@@ -2269,6 +2308,8 @@ export default function App() {
       if (
         hud.status === 'TITLE' &&
         !showSettings &&
+        !secretCheatOpen &&
+        !soloBattleModalOpen &&
         !mobileLayoutEditorOpen &&
         !mobileArenaPreviewOpen &&
         !setupModalMode &&
@@ -2322,7 +2363,12 @@ export default function App() {
 
       if (e.code === 'Escape') {
         e.preventDefault();
-        if (lanBrowserNoticeOpen) {
+        if (secretCheatOpen) {
+          setSecretCheatOpen(false);
+          setSecretCheatInput('');
+        } else if (soloBattleModalOpen) {
+          setSoloBattleModalOpen(false);
+        } else if (lanBrowserNoticeOpen) {
           setLanBrowserNoticeOpen(false);
         } else if (lanClientMenuOpen) {
           setLanClientMenuOpen(false);
@@ -2427,7 +2473,8 @@ export default function App() {
     engine.mouseY = y;
     engine.editorPointerOver = true;
     if (engine.getStatus() === 'EDITOR') {
-      engine.dragEditorEntity(x, y);
+      const cam = engine.getEditorCameraOffset();
+      engine.dragEditorEntity(x + cam.x, y + cam.y);
     }
   };
 
@@ -2435,17 +2482,20 @@ export default function App() {
     const engine = engineRef.current;
     if (!engine || engine.getStatus() !== 'EDITOR') return;
     const { x, y } = getCanvasCoords(e.clientX, e.clientY);
+    const cam = engine.getEditorCameraOffset();
+    const wx = x + cam.x;
+    const wy = y + cam.y;
 
     if (e.button === 2 || editorEraseMode) {
-      engine.removeEditorEntityAt(x, y);
+      engine.removeEditorEntityAt(wx, wy);
       return;
     }
 
     if (e.button === 0) {
       if (activeEditorTool === 'select') {
-        engine.tryPickEditorEntity(x, y);
+        engine.tryPickEditorEntity(wx, wy);
       } else {
-        engine.addEditorEntity(activeEditorTool, x, y);
+        engine.addEditorEntity(activeEditorTool, wx, wy);
       }
     }
   };
@@ -2598,6 +2648,7 @@ export default function App() {
     setMatchSetup((prev) => ({
       ...prev,
       mode,
+      coopBotCount: 0,
       seedText: prev.seedText.trim() || generateRandomSeed(),
     }));
     setSetupModalMode('level_map');
@@ -2606,21 +2657,19 @@ export default function App() {
   const openMatchSetup = (mode: 'solo' | 'coop' | 'custom') => {
     setSetupSeedNote(null);
     setActiveCoopSlot(0);
-    const effectiveMode =
-      mode === 'coop' && isMobile && connectedGamepads.length === 0 ? 'solo' : mode;
-    if (effectiveMode === 'solo' || effectiveMode === 'coop') {
+    if (mode === 'solo' || mode === 'coop') {
       setMatchSetup((prev) => ({
         ...prev,
-        mode: effectiveMode,
+        mode,
+        coopBotCount: 0,
+        coopPlayerCount:
+          mode === 'coop'
+            ? (Math.max(2, prev.coopPlayerCount) as 2 | 3 | 4)
+            : prev.coopPlayerCount,
         seedText: prev.seedText.trim() || generateRandomSeed(),
       }));
-    } else if (effectiveMode === 'custom' && isMobile && connectedGamepads.length === 0) {
-      setMatchSetup((prev) => ({
-        ...prev,
-        mode: 'solo',
-      }));
     }
-    setSetupModalMode(effectiveMode);
+    setSetupModalMode(mode);
   };
 
   const handlePlayAgainToSelection = () => {
@@ -2630,6 +2679,8 @@ export default function App() {
     engine.returnToTitle();
     if (prevMode === 'custom') {
       openMatchSetup('custom');
+    } else if (prevMode === 'battle') {
+      setSoloBattleModalOpen(true);
     } else {
       openLevelMap(matchSetup.mode);
     }
@@ -2696,9 +2747,32 @@ export default function App() {
   };
 
   const handleCoopPlayerCountChange = (count: 2 | 3 | 4) => {
-    setMatchSetup((prev) => ({ ...prev, coopPlayerCount: count }));
+    setMatchSetup((prev) => {
+      const clampedBots = Math.min(prev.coopBotCount ?? 0, count - 1) as 0 | 1 | 2 | 3;
+      return { ...prev, coopPlayerCount: count, coopBotCount: clampedBots };
+    });
     if (activeCoopSlot >= count) {
       setActiveCoopSlot(count - 1);
+    }
+  };
+
+  const handleCoopBotCountChange = (bots: 0 | 1 | 2 | 3) => {
+    const effectiveBots =
+      isMobile && connectedGamepads.length === 0 ? (Math.max(1, bots) as 0 | 1 | 2 | 3) : bots;
+    const minPlayers = Math.max(2, Math.min(4, 1 + effectiveBots)) as 2 | 3 | 4;
+    setMatchSetup((prev) => {
+      const nextCount =
+        isMobile && connectedGamepads.length === 0
+          ? minPlayers
+          : (Math.max(prev.coopPlayerCount, minPlayers) as 2 | 3 | 4);
+      return {
+        ...prev,
+        coopBotCount: effectiveBots,
+        coopPlayerCount: nextCount,
+      };
+    });
+    if (activeCoopSlot >= minPlayers) {
+      setActiveCoopSlot(0);
     }
   };
 
@@ -2742,6 +2816,7 @@ export default function App() {
     const engine = engineRef.current;
     const nextSetup: MatchSetupConfig = {
       ...matchSetup,
+      coopBotCount: 0,
       selectedAreaId: areaId,
       selectedStage: stageNum,
       seedText: matchSetup.seedText.trim() || generateRandomSeed(),
@@ -2794,6 +2869,14 @@ export default function App() {
       setLanModalOpen(true);
       setLanTab('host');
       return;
+    }
+    if (preset.layout.sandboxRules) {
+      setSandboxRules(
+        normalizeSandboxRules(
+          preset.layout.sandboxRules,
+          preset.layout.scenario ?? preset.layout.sandboxRules.scenario
+        )
+      );
     }
     triggerMatchLoadingTransition();
     engineRef.current?.startPresetMatch(preset, matchSetup);
@@ -3425,16 +3508,49 @@ export default function App() {
                 </div>
               </div>
 
+              <div className="flex flex-col gap-1">
+                <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">MODO DA ARENA</span>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => updateSandboxRules((prev) => ({ ...prev, gameMode: 'survival' }))}
+                    className={`py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                      (sandboxRules.gameMode ?? 'survival') === 'survival'
+                        ? 'bg-[#1b3556] border-[#6ea8f0] text-white'
+                        : 'bg-[#151923] border-[#2c3345] text-[#858d9e] hover:text-white'
+                    }`}
+                  >
+                    SOBREVIVÊNCIA
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSandboxRules((prev) => ({ ...prev, gameMode: 'battle' }))}
+                    className={`py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
+                      sandboxRules.gameMode === 'battle'
+                        ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
+                        : 'bg-[#151923] border-[#2c3345] text-[#858d9e] hover:text-white'
+                    }`}
+                  >
+                    BATALHA (PVP)
+                  </button>
+                </div>
+                {sandboxRules.gameMode === 'battle' && (
+                  <span className="font-pixel-ui text-[7.5px] text-[#ffb8b8] leading-tight">
+                    Batalha: requer 1+ fogueira/poste e 1+ jogador
+                  </span>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={() => {
-                  setSandboxModalTab('zombies');
+                  setSandboxModalTab(sandboxRules.gameMode === 'battle' ? 'rules' : 'zombies');
                   setShowSandboxModal(true);
                 }}
                 className="w-full py-2 px-2 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-display text-[8.5px] cursor-pointer flex items-center justify-center gap-1.5"
               >
                 <PixelGearIcon size={12} />
-                <span>REGRAS &amp; HORDAS</span>
+                <span>{sandboxRules.gameMode === 'battle' ? 'REGRAS & BOTS' : 'REGRAS & HORDAS'}</span>
               </button>
             </div>
 
@@ -3721,6 +3837,162 @@ export default function App() {
           }`}
         />
 
+        {/* Expanded Battle Arena Quadrant Directional Navigation (Editor Mode) */}
+        {isEditor &&
+          hud.editorIsExpandedWorld &&
+          !showSandboxModal &&
+          !showSavedArenas &&
+          !setupModalMode &&
+          !showSettings &&
+          !mobileEditorDrawerOpen &&
+          !lanModalOpen &&
+          !lanBrowserNoticeOpen &&
+          !soloBattleModalOpen &&
+          (() => {
+            const activeQ = hud.editorCameraQuadrant ?? 0;
+            const qCol = activeQ % 2;
+            const qRow = Math.floor(activeQ / 2);
+            const battlePlayerCount = Math.max(2, Math.min(4, 1 + (sandboxRules.battleBotCount ?? 3)));
+            const btnBase =
+              'pointer-events-auto bg-[#12151e]/92 hover:bg-[#23293a] border-2 border-[#ffaa5e] text-[#ffcf70] hover:text-white font-pixel-ui text-[9px] flex items-center justify-center gap-1 shadow-[0_3px_0_rgba(0,0,0,0.85)] cursor-pointer select-none transition-colors';
+            const northTopStyle = isMobile
+              ? {
+                  top: `calc(${mobileTopSafe} + ${Math.round(
+                    (editorToolbarOpen ? 108 : 48) * effectiveUiScale
+                  )}px)`,
+                }
+              : {
+                  top: `${Math.round((editorToolbarOpen ? 88 : 12) * effectiveUiScale)}px`,
+                };
+            return (
+              <div className="pointer-events-none absolute inset-0 z-[5]">
+                {qRow === 1 && (
+                  <button
+                    type="button"
+                    title="Mover câmera para o quadrante superior"
+                    aria-label="Mover câmera para cima"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      engineRef.current?.moveEditorQuadrant(0, -1);
+                    }}
+                    style={northTopStyle}
+                    className={`absolute left-1/2 -translate-x-1/2 ${
+                      isMobile ? 'min-w-[44px] min-h-[40px] px-3' : 'px-3 py-1.5'
+                    } ${btnBase}`}
+                  >
+                    <PixelChevronIcon dir="up" size={13} />
+                    <span>NORTE</span>
+                  </button>
+                )}
+
+                {qRow === 0 && (
+                  <button
+                    type="button"
+                    title="Mover câmera para o quadrante inferior"
+                    aria-label="Mover câmera para baixo"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      engineRef.current?.moveEditorQuadrant(0, 1);
+                    }}
+                    style={isMobile ? { bottom: mobileBottomSafe } : undefined}
+                    className={`absolute left-1/2 -translate-x-1/2 ${
+                      isMobile ? 'min-w-[44px] min-h-[40px] px-3' : 'bottom-3 px-3 py-1.5'
+                    } ${btnBase}`}
+                  >
+                    <PixelChevronIcon dir="down" size={13} />
+                    <span>SUL</span>
+                  </button>
+                )}
+
+                {qCol === 1 && (
+                  <button
+                    type="button"
+                    title="Mover câmera para o quadrante esquerdo"
+                    aria-label="Mover câmera para esquerda"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      engineRef.current?.moveEditorQuadrant(-1, 0);
+                    }}
+                    style={isMobile ? { left: mobileLeftSafe, top: '34%' } : undefined}
+                    className={`absolute ${
+                      isMobile
+                        ? 'min-w-[44px] min-h-[44px] px-2.5 flex-col py-1.5'
+                        : 'left-3 top-1/2 -translate-y-1/2 px-2.5 py-2 flex-col'
+                    } ${btnBase}`}
+                  >
+                    <PixelChevronIcon dir="left" size={13} />
+                    <span>OESTE</span>
+                  </button>
+                )}
+
+                {qCol === 0 && (
+                  <button
+                    type="button"
+                    title="Mover câmera para o quadrante direito"
+                    aria-label="Mover câmera para direita"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      engineRef.current?.moveEditorQuadrant(1, 0);
+                    }}
+                    style={isMobile ? { right: mobileRightSafe, top: '34%' } : undefined}
+                    className={`absolute ${
+                      isMobile
+                        ? 'min-w-[44px] min-h-[44px] px-2.5 flex-col py-1.5'
+                        : 'right-3 top-1/2 -translate-y-1/2 px-2.5 py-2 flex-col'
+                    } ${btnBase}`}
+                  >
+                    <PixelChevronIcon dir="right" size={13} />
+                    <span>LESTE</span>
+                  </button>
+                )}
+
+                {/* Compact 2x2 Quadrant Selector */}
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  style={isMobile ? { bottom: mobileBottomSafe, right: mobileRightSafe } : undefined}
+                  className="pointer-events-auto absolute bottom-3 right-3 bg-[#10131c]/92 border-2 border-[#3a435c] p-1.5 flex flex-col gap-1 shadow-xl"
+                >
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <span className="font-pixel-ui text-[7.5px] text-[#9fa6b8]">ARENA 4X</span>
+                    <span className="font-pixel-ui text-[7.5px] text-[#ffcf70]">Q{activeQ + 1}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {([0, 1, 2, 3] as const).map((qIdx) => {
+                      const selected = activeQ === qIdx;
+                      const hasFighter = qIdx < battlePlayerCount;
+                      return (
+                        <button
+                          key={qIdx}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            engineRef.current?.setEditorQuadrant(qIdx);
+                          }}
+                          title={`Ir para quadrante ${qIdx + 1}${hasFighter ? ` (P${qIdx + 1})` : ''}`}
+                          className={`${
+                            isMobile ? 'w-[34px] h-[28px]' : 'w-[30px] h-[24px]'
+                          } border font-pixel-ui text-[8px] cursor-pointer flex items-center justify-center ${
+                            selected
+                              ? 'bg-[#d9531e] border-[#ffcf70] text-white'
+                              : hasFighter
+                                ? 'bg-[#1a2232] border-[#4e5f8a] text-[#ded6c3] hover:text-white'
+                                : 'bg-[#121620] border-[#293042] text-[#757d91] hover:text-white'
+                          }`}
+                        >
+                          {hasFighter ? `P${qIdx + 1}` : `Q${qIdx + 1}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
         {/* World Map Level Selector (Kept separate & untouched at native scale) */}
         {(setupModalMode === 'level_map' || lanPickingMode === 'world_map') &&
           !showSettings &&
@@ -3836,6 +4108,32 @@ export default function App() {
                       className="min-w-[44px] min-h-[44px] bg-[#26181c] border border-[#572e35] text-[#f08585] font-pixel-display text-[11px] cursor-pointer"
                     >
                       X
+                    </button>
+                  </div>
+
+                  {/* Game Mode Switch */}
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => updateSandboxRules((prev) => ({ ...prev, gameMode: 'survival' }))}
+                      className={`min-h-[38px] px-1 font-pixel-ui text-[8.5px] border cursor-pointer ${
+                        (sandboxRules.gameMode ?? 'survival') === 'survival'
+                          ? 'bg-[#1b3556] border-[#6ea8f0] text-white'
+                          : 'bg-[#151923] border-[#2c3345] text-[#9fa6b8]'
+                      }`}
+                    >
+                      SOBREV.
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateSandboxRules((prev) => ({ ...prev, gameMode: 'battle' }))}
+                      className={`min-h-[38px] px-1 font-pixel-ui text-[8.5px] border cursor-pointer ${
+                        sandboxRules.gameMode === 'battle'
+                          ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
+                          : 'bg-[#151923] border-[#2c3345] text-[#9fa6b8]'
+                      }`}
+                    >
+                      BATALHA
                     </button>
                   </div>
 
@@ -4152,11 +4450,11 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      setSandboxModalTab('zombies');
+                      setSandboxModalTab(sandboxRules.gameMode === 'battle' ? 'rules' : 'zombies');
                       setShowSandboxModal(true);
                     }}
-                    title="Regras e Hordas"
-                    aria-label="Regras e Hordas"
+                    title={sandboxRules.gameMode === 'battle' ? 'Regras e Bots' : 'Regras e Hordas'}
+                    aria-label={sandboxRules.gameMode === 'battle' ? 'Regras e Bots' : 'Regras e Hordas'}
                     className="min-w-[44px] min-h-[44px] px-2.5 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] flex items-center justify-center cursor-pointer"
                   >
                     <PixelGearIcon size={15} />
@@ -4354,6 +4652,11 @@ export default function App() {
                         >
                           P{pl.id}
                         </span>
+                        {pl.isBot && (
+                          <span className="px-1 py-0.5 bg-[#2a1f36]/90 border border-[#a85ce6] font-pixel-ui text-[7px] leading-none text-[#ebd1ff]">
+                            BOT
+                          </span>
+                        )}
                         {isYou && (
                           <span className="px-1 py-0.5 bg-[#1b3556]/90 border border-[#6ea8f0] font-pixel-ui text-[7px] leading-none text-[#d7ebff]">
                             VOCÊ
@@ -4587,7 +4890,7 @@ export default function App() {
             );
           })()}
 
-        {/* Battle Mode 2-Second Respawn Quick Ranking Overlay */}
+        {/* Battle Mode 4-Second Respawn Quick Ranking Overlay */}
         {isPlaying &&
           !mobileArenaPreviewOpen &&
           hud.activeMatchMode === 'battle' &&
@@ -4638,6 +4941,11 @@ export default function App() {
                         >
                           {entry.name}
                         </span>
+                        {entry.isBot && (
+                          <span className="px-1 py-0.5 bg-[#2a1f36] border border-[#a85ce6] font-pixel-ui text-[7px] text-[#ebd1ff]">
+                            BOT
+                          </span>
+                        )}
                         {isMine && (
                           <span className="px-1 py-0.5 bg-[#1b3556] border border-[#6ea8f0] font-pixel-ui text-[7px] text-[#dbeeff]">
                             VOCÊ
@@ -5245,38 +5553,25 @@ export default function App() {
                   isMobile ? 'mt-4 gap-2.5 max-w-[270px]' : 'mt-7 gap-3.5 max-w-[320px]'
                 } flex flex-col items-center w-full`}
               >
-                {(!isMobile || connectedGamepads.length > 0) ? (
-                  <>
-                    <button
-                      type="button"
-                      data-default-focus="true"
-                      onClick={() => openMatchSetup('solo')}
-                      className={`ui-focusable w-full px-8 bg-[#d9531e] text-[#fff8e7] font-pixel-display tracking-wide pixel-btn cursor-pointer whitespace-nowrap ${
-                        isMobile ? 'min-h-[48px] py-3 text-[14px]' : 'py-4 text-[14px] sm:text-[15px]'
-                      }`}
-                    >
-                      JOGAR SOLO
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openMatchSetup('coop')}
-                      className={`ui-focusable w-full px-8 bg-[#244c7a] text-[#fff8e7] hover:bg-[#2d5f99] font-pixel-display tracking-wide border-2 border-[#6ea8f0] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#10233b] ${
-                        isMobile ? 'min-h-[46px] py-3 text-[13px]' : 'py-3.5 text-[13px] sm:text-[14px]'
-                      }`}
-                    >
-                      JOGAR CO-OP
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    data-default-focus="true"
-                    onClick={() => openMatchSetup('solo')}
-                    className="ui-focusable w-full min-h-[52px] px-8 py-3.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[15px] tracking-wide pixel-btn cursor-pointer whitespace-nowrap"
-                  >
-                    JOGAR
-                  </button>
-                )}
+                <button
+                  type="button"
+                  data-default-focus="true"
+                  onClick={() => openMatchSetup('solo')}
+                  className={`ui-focusable w-full px-8 bg-[#d9531e] text-[#fff8e7] font-pixel-display tracking-wide pixel-btn cursor-pointer whitespace-nowrap ${
+                    isMobile ? 'min-h-[48px] py-3 text-[14px]' : 'py-4 text-[14px] sm:text-[15px]'
+                  }`}
+                >
+                  JOGAR SOLO
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openMatchSetup('coop')}
+                  className={`ui-focusable w-full px-8 bg-[#244c7a] text-[#fff8e7] hover:bg-[#2d5f99] font-pixel-display tracking-wide border-2 border-[#6ea8f0] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#10233b] ${
+                    isMobile ? 'min-h-[46px] py-3 text-[13px]' : 'py-3.5 text-[13px] sm:text-[14px]'
+                  }`}
+                >
+                  JOGAR CO-OP
+                </button>
 
                 <button
                   type="button"
@@ -5325,13 +5620,18 @@ export default function App() {
               </div>
             )}
 
-            {/* Bottom-left creator credit & version */}
-            <div
+            {/* Bottom-left creator credit & version (secret cheat dialog button) */}
+            <button
+              type="button"
+              onClick={() => {
+                setSecretCheatInput('');
+                setSecretCheatOpen(true);
+              }}
               style={isMobile ? { bottom: mobileBottomSafe, left: mobileLeftSafe } : undefined}
-              className="absolute bottom-4 left-4 text-left font-pixel-ui text-[10px] text-[#707c96] pointer-events-none"
+              className="pointer-events-auto absolute bottom-4 left-4 text-left font-pixel-ui text-[10px] text-[#707c96] hover:text-[#b8c4db] cursor-pointer bg-transparent border-0 p-0"
             >
               V1.2.0 &bull; Márcio Rey &copy; 2026
-            </div>
+            </button>
 
             {/* Bottom-right Editor button with upgraded pixel gear icon */}
             <button
@@ -5360,8 +5660,80 @@ export default function App() {
           </div>
         )}
 
+        {/* Secret Cheat Input Dialog on Title Screen */}
+        {secretCheatOpen && hud.status === 'TITLE' && (
+          <div
+            data-nav-scope="active"
+            onClick={() => {
+              setSecretCheatOpen(false);
+              setSecretCheatInput('');
+            }}
+            className="pointer-events-auto absolute inset-0 z-[80] flex items-center justify-center bg-[#04060a]/85 px-4"
+          >
+            <form
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const normalized = secretCheatInput.trim().toLowerCase();
+                if (normalized === 'fogueira') {
+                  unlockAllCampaignStages();
+                  setCampaignProgressRev((v) => v + 1);
+                  soundEngine.playFireLevelUp();
+                  setTitleUnlockToast('Todos os níveis e áreas liberados!');
+                  window.setTimeout(() => setTitleUnlockToast(null), 2800);
+                }
+                setSecretCheatInput('');
+                setSecretCheatOpen(false);
+              }}
+              className="bg-[#12151e] border-2 border-[#3a435c] px-5 py-4 pixel-box w-full max-w-[360px] flex flex-col gap-3 shadow-2xl"
+            >
+              <span className="font-pixel-display text-[11px] text-[#f5efe0] text-center">
+                O que você tem a dizer
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  autoFocus
+                  data-default-focus="true"
+                  value={secretCheatInput}
+                  onChange={(e) => setSecretCheatInput(e.target.value)}
+                  maxLength={32}
+                  enterKeyHint="done"
+                  className="flex-1 min-w-0 px-3 py-2 bg-[#080a0f] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[11px] outline-none focus:border-[#ffcf70]"
+                />
+                <button
+                  type="submit"
+                  aria-label="Confirmar"
+                  className="px-3 py-2 bg-[#1c2230] border-2 border-[#3a435c] text-[#ffcf70] hover:text-white cursor-pointer flex items-center justify-center"
+                >
+                  <PixelPlayIcon size={10} />
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {/* Unified Match Setup Modal (Solo, Co-op & Custom Level — World Map remains separate) */}
-        {setupModalMode && setupModalMode !== 'level_map' && !showSettings && !showSavedArenas && (
+        {setupModalMode && setupModalMode !== 'level_map' && !showSettings && !showSavedArenas && (() => {
+          const isCustomBattle =
+            setupModalMode === 'custom' && sandboxRules.gameMode === 'battle';
+          const effectiveCoop = !isCustomBattle && matchSetup.mode === 'coop';
+          const allowCoopBots = setupModalMode === 'custom' && effectiveCoop;
+          const touchOnlyCoop = allowCoopBots && isMobile && connectedGamepads.length === 0;
+          const coopBots = allowCoopBots
+            ? touchOnlyCoop
+              ? Math.max(1, matchSetup.coopBotCount ?? 1)
+              : (matchSetup.coopBotCount ?? 0)
+            : 0;
+          const effectiveCoopCount = effectiveCoop
+            ? Math.max(2, Math.min(4, matchSetup.coopPlayerCount))
+            : 1;
+          const isBotSlotIdx = (idx: number) =>
+            allowCoopBots && coopBots > 0 && idx >= effectiveCoopCount - coopBots;
+          const battleBotCount = Math.max(1, Math.min(3, sandboxRules.battleBotCount ?? 3)) as 1 | 2 | 3;
+          const battleBotDiff: BotDifficulty = sandboxRules.botDifficulty ?? 'medium';
+
+          return (
           <div
             data-nav-scope="active"
             className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/88 px-3 sm:px-4 py-2 sm:py-3 z-50 overflow-y-auto"
@@ -5375,26 +5747,32 @@ export default function App() {
               <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2 shrink-0">
                 <h2
                   className={`font-pixel-display text-[12px] sm:text-[14px] ${
-                    matchSetup.mode === 'coop' ? 'text-[#6ea8f0]' : 'text-[#ffcf70]'
+                    isCustomBattle
+                      ? 'text-[#ff7878]'
+                      : effectiveCoop
+                        ? 'text-[#6ea8f0]'
+                        : 'text-[#ffcf70]'
                   }`}
                 >
-                  {setupModalMode === 'custom'
-                    ? 'NÍVEL PERSONALIZADO'
-                    : matchSetup.mode === 'coop'
-                      ? 'NOVA PARTIDA · CO-OP'
-                      : 'NOVA PARTIDA'}
+                  {isCustomBattle
+                    ? 'BATALHA PERSONALIZADA'
+                    : setupModalMode === 'custom'
+                      ? 'NÍVEL PERSONALIZADO'
+                      : effectiveCoop
+                        ? 'NOVA PARTIDA · CO-OP'
+                        : 'NOVA PARTIDA'}
                 </h2>
                 {setupModalMode === 'custom' && (
                   <button
                     type="button"
                     onClick={() => {
-                      setSandboxModalTab('zombies');
+                      setSandboxModalTab(isCustomBattle ? 'rules' : 'zombies');
                       setShowSandboxModal(true);
                     }}
                     className="px-2.5 py-1.5 bg-[#361c38] border border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1"
                   >
                     <PixelGearIcon size={11} />
-                    <span>REGRAS &amp; HORDAS</span>
+                    <span>{isCustomBattle ? 'REGRAS & BOTS' : 'REGRAS & HORDAS'}</span>
                   </button>
                 )}
               </div>
@@ -5403,8 +5781,8 @@ export default function App() {
               <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {/* Left Column: Team & Characters */}
                 <div className="flex flex-col gap-2">
-                  {/* Custom Mode Sub-toggle (Solo / Co-op hidden on mobile if no gamepads) */}
-                  {setupModalMode === 'custom' && (!isMobile || connectedGamepads.length > 0) && (
+                  {/* Custom Mode Sub-toggle */}
+                  {setupModalMode === 'custom' && !isCustomBattle && (
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
@@ -5419,7 +5797,21 @@ export default function App() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setMatchSetup((prev) => ({ ...prev, mode: 'coop' }))}
+                        onClick={() =>
+                          setMatchSetup((prev) => {
+                            const nextBots =
+                              isMobile && connectedGamepads.length === 0
+                                ? (Math.max(1, prev.coopBotCount ?? 1) as 0 | 1 | 2 | 3)
+                                : (prev.coopBotCount ?? 0);
+                            const minCount = nextBots > 0 ? Math.min(4, 1 + nextBots) : 2;
+                            return {
+                              ...prev,
+                              mode: 'coop',
+                              coopBotCount: nextBots,
+                              coopPlayerCount: Math.max(prev.coopPlayerCount, minCount) as 2 | 3 | 4,
+                            };
+                          })
+                        }
                         className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 cursor-pointer ${
                           matchSetup.mode === 'coop'
                             ? 'bg-[#244c7a] border-[#6ea8f0] text-white'
@@ -5431,45 +5823,166 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Co-op Exclusive Row: Player Count & Friendly Fire */}
-                  {matchSetup.mode === 'coop' && (!isMobile || connectedGamepads.length > 0) && (
-                    <div className="grid grid-cols-2 gap-1.5">
+                  {/* Custom Battle Bots Row */}
+                  {isCustomBattle && (
+                    <div className="flex flex-col gap-1.5">
                       <div className="flex flex-col gap-1">
-                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">JOGADORES</span>
+                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">BOTS ADVERSÁRIOS</span>
                         <div className="grid grid-cols-3 gap-1">
-                          {([2, 3, 4] as const).map((count) => (
+                          {([1, 2, 3] as const).map((cnt) => (
                             <button
-                              key={count}
+                              key={cnt}
                               type="button"
-                              onClick={() => handleCoopPlayerCountChange(count)}
+                              onClick={() =>
+                                updateSandboxRules((prev) => ({ ...prev, battleBotCount: cnt }))
+                              }
                               className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 cursor-pointer ${
-                                matchSetup.coopPlayerCount === count
-                                  ? 'bg-[#244c7a] border-[#6ea8f0] text-white'
+                                battleBotCount === cnt
+                                  ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
                                   : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
                               }`}
                             >
-                              {count}P
+                              {cnt} {cnt === 1 ? 'BOT' : 'BOTS'}
                             </button>
                           ))}
                         </div>
                       </div>
-
                       <div className="flex flex-col gap-1">
-                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">FOGO AMIGO</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setMatchSetup((prev) => ({ ...prev, friendlyFire: !prev.friendlyFire }))
-                          }
-                          className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 font-pixel-ui text-[9px] border-2 cursor-pointer ${
-                            matchSetup.friendlyFire
-                              ? 'bg-[#9c2a2a] border-[#ff6b6b] text-white'
-                              : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                          }`}
-                        >
-                          {matchSetup.friendlyFire ? 'LIGADO' : 'DESLIGADO'}
-                        </button>
+                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                          PERFORMANCE DOS BOTS
+                        </span>
+                        <div className="grid grid-cols-4 gap-1">
+                          {(
+                            [
+                              { id: 'easy', label: 'FÁCIL' },
+                              { id: 'medium', label: 'MÉDIO' },
+                              { id: 'hard', label: 'DIFÍCIL' },
+                              { id: 'extreme', label: 'EXTREMO' },
+                            ] as const
+                          ).map((lvl) => (
+                            <button
+                              key={lvl.id}
+                              type="button"
+                              onClick={() =>
+                                updateSandboxRules((prev) => ({ ...prev, botDifficulty: lvl.id }))
+                              }
+                              className={`ui-focusable ${isMobile ? 'min-h-[38px]' : 'py-1.5'} px-1 font-pixel-ui text-[8px] border-2 cursor-pointer ${
+                                battleBotDiff === lvl.id
+                                  ? 'bg-[#361c38] border-[#d478ff] text-white'
+                                  : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                              }`}
+                            >
+                              {lvl.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
+                    </div>
+                  )}
+
+                  {/* Co-op Exclusive Row: Player Count, Bots & Friendly Fire */}
+                  {effectiveCoop && (
+                    <div className="flex flex-col gap-1.5">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div className="flex flex-col gap-1">
+                          <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">JOGADORES</span>
+                          <div className="grid grid-cols-3 gap-1">
+                            {([2, 3, 4] as const).map((count) => {
+                              const disabledOnTouch = touchOnlyCoop && count !== 1 + coopBots;
+                              return (
+                                <button
+                                  key={count}
+                                  type="button"
+                                  disabled={disabledOnTouch}
+                                  onClick={() => handleCoopPlayerCountChange(count)}
+                                  className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 ${
+                                    disabledOnTouch
+                                      ? 'bg-[#0e1017] border-[#222736] text-[#555c6e] cursor-not-allowed'
+                                      : effectiveCoopCount === count
+                                        ? 'bg-[#244c7a] border-[#6ea8f0] text-white cursor-pointer'
+                                        : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white cursor-pointer'
+                                  }`}
+                                >
+                                  {count}P
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">FOGO AMIGO</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMatchSetup((prev) => ({ ...prev, friendlyFire: !prev.friendlyFire }))
+                            }
+                            className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 font-pixel-ui text-[9px] border-2 cursor-pointer ${
+                              matchSetup.friendlyFire
+                                ? 'bg-[#9c2a2a] border-[#ff6b6b] text-white'
+                                : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                            }`}
+                          >
+                            {matchSetup.friendlyFire ? 'LIGADO' : 'DESLIGADO'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {allowCoopBots && (
+                        <div className="grid grid-cols-1 gap-1.5 bg-[#12151e] border border-[#2a3040] p-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-pixel-ui text-[8.5px] text-[#e9c8ff]">
+                              BOTS ALIADOS
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {(touchOnlyCoop ? ([1, 2, 3] as const) : ([0, 1, 2, 3] as const)).map(
+                                (cnt) => (
+                                  <button
+                                    key={cnt}
+                                    type="button"
+                                    onClick={() => handleCoopBotCountChange(cnt)}
+                                    className={`ui-focusable px-2 py-1 font-pixel-display text-[8px] border cursor-pointer ${
+                                      coopBots === cnt
+                                        ? 'bg-[#361c38] border-[#d478ff] text-white'
+                                        : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                    }`}
+                                  >
+                                    {cnt === 0 ? 'OFF' : cnt}
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          </div>
+
+                          {coopBots > 0 && (
+                            <div className="grid grid-cols-4 gap-1">
+                              {(
+                                [
+                                  { id: 'easy', label: 'FÁCIL' },
+                                  { id: 'medium', label: 'MÉDIO' },
+                                  { id: 'hard', label: 'DIFÍCIL' },
+                                  { id: 'extreme', label: 'EXTREMO' },
+                                ] as const
+                              ).map((lvl) => (
+                                <button
+                                  key={lvl.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setMatchSetup((prev) => ({ ...prev, botDifficulty: lvl.id }))
+                                  }
+                                  className={`ui-focusable py-1 px-1 font-pixel-ui text-[7.5px] border cursor-pointer ${
+                                    (matchSetup.botDifficulty ?? 'medium') === lvl.id
+                                      ? 'bg-[#2a1f36] border-[#a85ce6] text-[#f4dcff]'
+                                      : 'bg-[#181c26] border-[#2a3040] text-[#8d94a6] hover:text-white'
+                                  }`}
+                                >
+                                  {lvl.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -5477,16 +5990,17 @@ export default function App() {
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                        {matchSetup.mode === 'coop' && (!isMobile || connectedGamepads.length > 0)
-                          ? `PERSONAGEM · P${activeCoopSlot + 1}`
+                        {effectiveCoop
+                          ? `PERSONAGEM · P${activeCoopSlot + 1}${isBotSlotIdx(activeCoopSlot) ? ' (BOT)' : ''}`
                           : 'PERSONAGEM'}
                       </span>
 
-                      {matchSetup.mode === 'coop' && (!isMobile || connectedGamepads.length > 0) && (
+                      {effectiveCoop && (
                         <div className="flex items-center gap-1">
-                          {Array.from({ length: matchSetup.coopPlayerCount }).map((_, idx) => {
+                          {Array.from({ length: effectiveCoopCount }).map((_, idx) => {
                             const charColor = PLAYER_COLORS[matchSetup.coopCharacters[idx]]?.uiHex;
                             const activeSlot = activeCoopSlot === idx;
+                            const slotIsBot = isBotSlotIdx(idx);
                             return (
                               <button
                                 key={idx}
@@ -5502,7 +6016,7 @@ export default function App() {
                                   className="inline-block w-2 h-2 border border-black"
                                   style={{ backgroundColor: charColor }}
                                 />
-                                P{idx + 1}
+                                {slotIsBot ? `B${idx + 1}` : `P${idx + 1}`}
                               </button>
                             );
                           })}
@@ -5512,13 +6026,11 @@ export default function App() {
 
                     <div className="grid grid-cols-4 gap-1.5">
                       {CHARACTER_LIST.map((char) => {
-                        const effectiveCoop =
-                          matchSetup.mode === 'coop' && (!isMobile || connectedGamepads.length > 0);
                         const soloSelected =
                           !effectiveCoop && matchSetup.soloCharacter === char.id;
                         const coopOwnerIdx = effectiveCoop
                           ? matchSetup.coopCharacters
-                              .slice(0, matchSetup.coopPlayerCount)
+                              .slice(0, effectiveCoopCount)
                               .findIndex((c) => c === char.id)
                           : -1;
                         const isOwnedByActiveCoop =
@@ -5534,7 +6046,9 @@ export default function App() {
                             ? 'P1'
                             : null
                           : coopOwnerIdx !== -1
-                            ? `P${coopOwnerIdx + 1}`
+                            ? isBotSlotIdx(coopOwnerIdx)
+                              ? `P${coopOwnerIdx + 1}·BOT`
+                              : `P${coopOwnerIdx + 1}`
                             : null;
 
                         return (
@@ -5542,7 +6056,13 @@ export default function App() {
                             key={char.id}
                             type="button"
                             disabled={isLockedByOtherCoop}
-                            onClick={() => handleSelectCharacter(char.id)}
+                            onClick={() => {
+                              if (isCustomBattle) {
+                                setMatchSetup((prev) => ({ ...prev, soloCharacter: char.id }));
+                              } else {
+                                handleSelectCharacter(char.id);
+                              }
+                            }}
                             className={`ui-focusable relative py-1.5 px-1 border-2 flex flex-col items-center justify-between gap-1 ${
                               isMobile ? 'min-h-[92px]' : 'min-h-[104px]'
                             } transition-all ${
@@ -5558,7 +6078,7 @@ export default function App() {
                             <div className="h-3.5 flex items-center justify-center w-full">
                               {badgeLabel && (
                                 <span
-                                  className="px-1.5 py-0.5 font-pixel-display text-[7.5px] leading-none text-[#0b0d12] border border-black"
+                                  className="px-1 py-0.5 font-pixel-display text-[7px] leading-none text-[#0b0d12] border border-black"
                                   style={{ backgroundColor: char.uiHex }}
                                 >
                                   {badgeLabel}
@@ -5584,11 +6104,105 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Right Column: 2-Slot Weapon Switcher, Duration & Seed */}
+                {/* Right Column: Weapons or Battle Rules + Duration & Seed */}
                 <div className="flex flex-col gap-2">
+                  {isCustomBattle ? (
+                    <>
+                      <div className="flex flex-col gap-1">
+                        <span className="font-pixel-ui text-[9px] text-[#ffcf70]">REGRA DA BATALHA</span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSandboxRules((prev) => ({ ...prev, battleWinRule: 'timed' }))
+                            }
+                            className={`ui-focusable ${isMobile ? 'min-h-[42px]' : 'py-2'} px-2 font-pixel-display text-[8.5px] border-2 cursor-pointer ${
+                              (sandboxRules.battleWinRule ?? 'timed') === 'timed'
+                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                            }`}
+                          >
+                            POR TEMPO (4S)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSandboxRules((prev) => ({ ...prev, battleWinRule: 'hardcore' }))
+                            }
+                            className={`ui-focusable ${isMobile ? 'min-h-[42px]' : 'py-2'} px-2 font-pixel-display text-[8.5px] border-2 cursor-pointer ${
+                              sandboxRules.battleWinRule === 'hardcore'
+                                ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
+                                : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                            }`}
+                          >
+                            HARDCORE
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <span className="font-pixel-ui text-[9px] text-[#ffcf70]">PONTARIA</span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSandboxRules((prev) => ({ ...prev, battleAimPolicy: 'manual' }))
+                            }
+                            className={`ui-focusable ${isMobile ? 'min-h-[42px]' : 'py-2'} px-2 font-pixel-ui text-[8.5px] border-2 cursor-pointer ${
+                              (sandboxRules.battleAimPolicy ?? 'manual') === 'manual'
+                                ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                                : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                            }`}
+                          >
+                            PONTARIA MANUAL
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSandboxRules((prev) => ({ ...prev, battleAimPolicy: 'nearest' }))
+                            }
+                            className={`ui-focusable ${isMobile ? 'min-h-[42px]' : 'py-2'} px-2 font-pixel-ui text-[8.5px] border-2 cursor-pointer ${
+                              sandboxRules.battleAimPolicy === 'nearest'
+                                ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                                : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                            }`}
+                          >
+                            ALVO MAIS PRÓXIMO
+                          </button>
+                        </div>
+                      </div>
+
+                      {(sandboxRules.battleWinRule ?? 'timed') !== 'hardcore' && (
+                        <div className="flex flex-col gap-1">
+                          <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">DURAÇÃO</span>
+                          <div className="grid grid-cols-5 gap-1">
+                            {DURATION_OPTIONS.map((mins) => (
+                              <button
+                                key={mins}
+                                type="button"
+                                onClick={() =>
+                                  setMatchSetup((prev) => ({ ...prev, durationMinutes: mins }))
+                                }
+                                className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[9px] border-2 cursor-pointer tabular-nums ${
+                                  matchSetup.durationMinutes === mins
+                                    ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                    : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                }`}
+                              >
+                                {mins}m
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="bg-[#12151e] border border-[#2a3040] px-2.5 py-2 font-pixel-ui text-[8.5px] text-[#9fa6b8] leading-relaxed">
+                        Todos começam com Pistola Inicial + Machado e evoluem quebrando os barris da sua arena.
+                      </div>
+                    </>
+                  ) : (
+                    <>
                   {(() => {
-                    const effectiveCoop =
-                      matchSetup.mode === 'coop' && (!isMobile || connectedGamepads.length > 0);
                     const selectedW1: WeaponId = effectiveCoop
                       ? matchSetup.coopWeapons?.[activeCoopSlot] ?? 'starter'
                       : matchSetup.soloWeapon ?? 'starter';
@@ -5771,6 +6385,8 @@ export default function App() {
                       </div>
                     </div>
                   )}
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -5799,7 +6415,8 @@ export default function App() {
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* Saved Arenas Modal inside Level Builder (Icon-Based Counts & Touch Targets) */}
         {showSavedArenas && (
@@ -5847,10 +6464,15 @@ export default function App() {
                         <div className="flex items-center gap-3 min-w-0 flex-1">
                           <PresetThumbnail preset={pr} />
                           <div className="flex flex-col gap-1 min-w-0">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-pixel-display text-[11px] text-[#ffcf70] truncate">
                                 {pr.name}
                               </span>
+                              {pr.layout.sandboxRules?.gameMode === 'battle' && (
+                                <span className="px-1.5 py-0.5 font-pixel-ui text-[8px] border bg-[#45171b] border-[#ff6b6b] text-[#ffd4d4] shrink-0">
+                                  BATALHA
+                                </span>
+                              )}
                               <span
                                 className={`px-1.5 py-0.5 font-pixel-ui text-[8px] border shrink-0 flex items-center gap-1 ${
                                   scenario === 'graveyard'
@@ -7380,6 +8002,11 @@ export default function App() {
                                 >
                                   P{entry.playerId} · {entry.name}
                                 </span>
+                                {entry.isBot && (
+                                  <span className="px-1 py-0.5 bg-[#2a1f36] border border-[#a85ce6] font-pixel-ui text-[7px] text-[#ebd1ff]">
+                                    BOT
+                                  </span>
+                                )}
                                 {entry.eliminated && (
                                   <span className="px-1 py-0.5 bg-[#36161b] border border-[#7a2e38] font-pixel-ui text-[7px] text-[#ff9b9b]">
                                     FORA
@@ -7555,12 +8182,19 @@ export default function App() {
                                 </div>
                               </div>
                               <div className="flex flex-col">
-                                <span
-                                  style={{ color: theme.uiHex }}
-                                  className="font-pixel-display text-[10px]"
-                                >
-                                  P{pl.id} · {theme.name}
-                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    style={{ color: theme.uiHex }}
+                                    className="font-pixel-display text-[10px]"
+                                  >
+                                    P{pl.id} · {theme.name}
+                                  </span>
+                                  {pl.isBot && (
+                                    <span className="px-1 py-0.5 bg-[#2a1f36] border border-[#a85ce6] font-pixel-ui text-[7px] text-[#ebd1ff]">
+                                      BOT
+                                    </span>
+                                  )}
+                                </div>
                                 <span className="font-pixel-display text-[11px] text-[#ffd466] tabular-nums">
                                   {pl.score} PTS
                                 </span>
@@ -7986,6 +8620,35 @@ export default function App() {
 
               {sandboxModalTab === 'rules' && (
                 <div className="flex-1 overflow-y-auto flex flex-col gap-2.5 pr-1">
+                  {/* Arena Mode Toggle */}
+                  <div className="bg-[#12151e] border border-[#2a3040] p-2 flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">MODO DA ARENA</span>
+                    <div className="grid grid-cols-2 gap-1.5 w-full sm:w-[290px]">
+                      <button
+                        type="button"
+                        onClick={() => updateSandboxRules((prev) => ({ ...prev, gameMode: 'survival' }))}
+                        className={`py-1.5 px-2 font-pixel-display text-[8px] border-2 cursor-pointer ${
+                          (sandboxRules.gameMode ?? 'survival') === 'survival'
+                            ? 'bg-[#1b3556] border-[#6ea8f0] text-white'
+                            : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                        }`}
+                      >
+                        SOBREVIVÊNCIA
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateSandboxRules((prev) => ({ ...prev, gameMode: 'battle' }))}
+                        className={`py-1.5 px-2 font-pixel-display text-[8px] border-2 cursor-pointer ${
+                          sandboxRules.gameMode === 'battle'
+                            ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
+                            : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                        }`}
+                      >
+                        BATALHA (PVP)
+                      </button>
+                    </div>
+                  </div>
+
                   {/* Scenario, Light Source & Player Tuning */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1.5">
@@ -8064,6 +8727,130 @@ export default function App() {
                       </div>
                     </div>
                   </div>
+
+                  {sandboxRules.gameMode === 'battle' && (
+                    <div className="bg-[#1b1218] border border-[#6b2d3c] p-2.5 flex flex-col gap-2">
+                      <span className="font-pixel-display text-[9px] text-[#ff9b9b]">
+                        REGRAS DE BATALHA &amp; BOTS
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="flex flex-col gap-1">
+                          <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">BOTS NA ARENA</span>
+                          <div className="grid grid-cols-3 gap-1">
+                            {([1, 2, 3] as const).map((cnt) => (
+                              <button
+                                key={cnt}
+                                type="button"
+                                onClick={() =>
+                                  updateSandboxRules((prev) => ({ ...prev, battleBotCount: cnt }))
+                                }
+                                className={`py-1.5 font-pixel-display text-[8px] border cursor-pointer ${
+                                  (sandboxRules.battleBotCount ?? 3) === cnt
+                                    ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
+                                    : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                                }`}
+                              >
+                                {cnt} {cnt === 1 ? 'BOT' : 'BOTS'}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">PERFORMANCE BOTS</span>
+                          <div className="grid grid-cols-4 gap-1">
+                            {(
+                              [
+                                { id: 'easy', label: 'FÁCIL' },
+                                { id: 'medium', label: 'MÉDIO' },
+                                { id: 'hard', label: 'DIF.' },
+                                { id: 'extreme', label: 'EXTR.' },
+                              ] as const
+                            ).map((lvl) => (
+                              <button
+                                key={lvl.id}
+                                type="button"
+                                onClick={() =>
+                                  updateSandboxRules((prev) => ({ ...prev, botDifficulty: lvl.id }))
+                                }
+                                className={`py-1.5 px-1 font-pixel-ui text-[7.5px] border cursor-pointer ${
+                                  (sandboxRules.botDifficulty ?? 'medium') === lvl.id
+                                    ? 'bg-[#361c38] border-[#d478ff] text-white'
+                                    : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                                }`}
+                              >
+                                {lvl.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">REGRA</span>
+                          <div className="grid grid-cols-2 gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSandboxRules((prev) => ({ ...prev, battleWinRule: 'timed' }))
+                              }
+                              className={`py-1.5 px-1 font-pixel-ui text-[8px] border cursor-pointer ${
+                                (sandboxRules.battleWinRule ?? 'timed') === 'timed'
+                                  ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                  : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                              }`}
+                            >
+                              POR TEMPO (4S)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSandboxRules((prev) => ({ ...prev, battleWinRule: 'hardcore' }))
+                              }
+                              className={`py-1.5 px-1 font-pixel-ui text-[8px] border cursor-pointer ${
+                                sandboxRules.battleWinRule === 'hardcore'
+                                  ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
+                                  : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                              }`}
+                            >
+                              HARDCORE
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">PONTARIA</span>
+                          <div className="grid grid-cols-2 gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSandboxRules((prev) => ({ ...prev, battleAimPolicy: 'manual' }))
+                              }
+                              className={`py-1.5 px-1 font-pixel-ui text-[8px] border cursor-pointer ${
+                                (sandboxRules.battleAimPolicy ?? 'manual') === 'manual'
+                                  ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                                  : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                              }`}
+                            >
+                              MANUAL
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSandboxRules((prev) => ({ ...prev, battleAimPolicy: 'nearest' }))
+                              }
+                              className={`py-1.5 px-1 font-pixel-ui text-[8px] border cursor-pointer ${
+                                sandboxRules.battleAimPolicy === 'nearest'
+                                  ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                                  : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                              }`}
+                            >
+                              MAIS PRÓXIMO
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Visual Sandbox Rules Grid (Unified from Editor Sidebar + Modal) */}
                   <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
@@ -8474,6 +9261,27 @@ export default function App() {
                     <span className="font-pixel-ui text-[8.5px] text-[#9eb5b0] leading-relaxed">
                       Crie uma sala para gerar um código privado e jogar à distância com amigos via WebRTC P2P. Sem precisar de conta.
                     </span>
+                  </div>
+
+                  {/* Solo Battle vs Bots (Offline) */}
+                  <div className="bg-[#1b1218] border-2 border-[#6b2d3c] p-3 flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span className="font-pixel-display text-[9.5px] text-[#ff9b9b]">
+                        MODO BATALHA SOLO VS BOTS (OFFLINE)
+                      </span>
+                      <span className="font-pixel-ui text-[8.5px] text-[#cbd5e1]">
+                        Enfrente 1 a 3 bots em arena 4x com nível de dificuldade e regras próprias.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSoloBattleModalOpen(true)}
+                      className={`ui-focusable px-4 bg-[#6b1d1d] hover:bg-[#822626] border-2 border-[#ff6b6b] text-white font-pixel-display text-[9.5px] cursor-pointer shrink-0 ${
+                        isMobile ? 'min-h-[44px]' : 'py-2.5'
+                      }`}
+                    >
+                      BATALHA SOLO
+                    </button>
                   </div>
 
                   {/* Rede Local (LAN Wi-Fi / Hotspot) */}
@@ -8906,7 +9714,7 @@ export default function App() {
                             ) : (
                               <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">
                                 {isBattleRoom
-                                  ? `Batalha 4x · ${scenarioTitle} · ${battleAim === 'nearest' ? 'Alvo mais próximo' : 'Pontaria manual'} · ${battleWin === 'hardcore' ? 'Hardcore (último de pé vence)' : `Tempo (${lanRoom.durationMinutes}m, respawn 2s)`}`
+                                  ? `Batalha 4x · ${scenarioTitle} · ${battleAim === 'nearest' ? 'Alvo mais próximo' : 'Pontaria manual'} · ${battleWin === 'hardcore' ? 'Hardcore (último de pé vence)' : `Tempo (${lanRoom.durationMinutes}m, respawn 4s)`}`
                                   : 'O anfitrião escolhe o mapa e as regras da partida.'}
                               </span>
                             )}
@@ -9140,6 +9948,263 @@ export default function App() {
                   </div>
                 );
               })()}
+            </div>
+          </div>
+        )}
+
+        {/* Solo Battle vs Bots Config Modal */}
+        {soloBattleModalOpen && (
+          <div
+            data-nav-scope="active"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[62] overflow-y-auto"
+          >
+            <div className="bg-[#181c26] px-4 sm:px-6 py-4 pixel-box w-full max-w-[680px] max-h-[94%] flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2 shrink-0">
+                <h2 className="font-pixel-display text-[12px] sm:text-[14px] text-[#ff9b9b]">
+                  BATALHA SOLO · VS BOTS
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setSoloBattleModalOpen(false)}
+                  className={`ui-focusable px-3 bg-[#282e3d] border border-[#3c4459] font-pixel-ui text-[10px] text-[#ded6c3] hover:text-white cursor-pointer ${
+                    isMobile ? 'min-h-[42px]' : 'py-1.5'
+                  }`}
+                >
+                  VOLTAR
+                </button>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3 pr-0.5">
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-col gap-1">
+                    <span className="font-pixel-ui text-[9px] text-[#ffcf70]">SEU PERSONAGEM</span>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {CHARACTER_LIST.map((char) => {
+                        const selected = soloBattleConfig.soloCharacter === char.id;
+                        return (
+                          <button
+                            key={char.id}
+                            type="button"
+                            onClick={() =>
+                              setSoloBattleConfig((prev) => ({ ...prev, soloCharacter: char.id }))
+                            }
+                            className={`ui-focusable py-1.5 px-1 border-2 flex flex-col items-center justify-between gap-1 cursor-pointer ${
+                              isMobile ? 'min-h-[86px]' : 'min-h-[96px]'
+                            } ${
+                              selected
+                                ? 'bg-[#202533] border-[#ffcf70] text-white'
+                                : 'bg-[#11141c] border-[#262b38] text-[#7a8194] opacity-60 grayscale hover:opacity-90 hover:grayscale-0'
+                            }`}
+                          >
+                            <CharacterPortrait colorId={char.id} />
+                            <span
+                              className="font-pixel-display text-[8px] truncate max-w-full"
+                              style={{ color: selected ? char.uiHex : '#9fa6b8' }}
+                            >
+                              {char.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">ARENA</span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'forest', label: 'FOGUEIRA' },
+                          { id: 'graveyard', label: 'CEMITÉRIO' },
+                          { id: 'city', label: 'CIDADE' },
+                        ] as const
+                      ).map((sc) => (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() =>
+                            setSoloBattleConfig((prev) => ({ ...prev, scenario: sc.id }))
+                          }
+                          className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-2'} px-1 font-pixel-ui text-[8.5px] border-2 cursor-pointer ${
+                            soloBattleConfig.scenario === sc.id
+                              ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
+                              : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          {sc.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-col gap-1">
+                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">BOTS ADVERSÁRIOS</span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {([1, 2, 3] as const).map((cnt) => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          onClick={() =>
+                            setSoloBattleConfig((prev) => ({ ...prev, botCount: cnt }))
+                          }
+                          className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 cursor-pointer ${
+                            soloBattleConfig.botCount === cnt
+                              ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
+                              : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          {cnt} {cnt === 1 ? 'BOT' : 'BOTS'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                      PERFORMANCE DOS BOTS
+                    </span>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          { id: 'easy', label: 'FÁCIL' },
+                          { id: 'medium', label: 'MÉDIO' },
+                          { id: 'hard', label: 'DIFÍCIL' },
+                          { id: 'extreme', label: 'EXTREMO' },
+                        ] as const
+                      ).map((lvl) => (
+                        <button
+                          key={lvl.id}
+                          type="button"
+                          onClick={() =>
+                            setSoloBattleConfig((prev) => ({ ...prev, botDifficulty: lvl.id }))
+                          }
+                          className={`ui-focusable ${isMobile ? 'min-h-[38px]' : 'py-1.5'} px-1 font-pixel-ui text-[8px] border-2 cursor-pointer ${
+                            soloBattleConfig.botDifficulty === lvl.id
+                              ? 'bg-[#361c38] border-[#d478ff] text-white'
+                              : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          {lvl.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSoloBattleConfig((prev) => ({ ...prev, winRule: 'timed' }))
+                      }
+                      className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 font-pixel-ui text-[8.5px] border-2 cursor-pointer ${
+                        soloBattleConfig.winRule === 'timed'
+                          ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                          : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                      }`}
+                    >
+                      POR TEMPO (4S)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSoloBattleConfig((prev) => ({ ...prev, winRule: 'hardcore' }))
+                      }
+                      className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 font-pixel-ui text-[8.5px] border-2 cursor-pointer ${
+                        soloBattleConfig.winRule === 'hardcore'
+                          ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
+                          : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                      }`}
+                    >
+                      HARDCORE
+                    </button>
+                  </div>
+
+                  {soloBattleConfig.winRule === 'timed' && (
+                    <div className="grid grid-cols-5 gap-1">
+                      {DURATION_OPTIONS.map((mins) => (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() =>
+                            setSoloBattleConfig((prev) => ({ ...prev, durationMinutes: mins }))
+                          }
+                          className={`ui-focusable ${isMobile ? 'min-h-[38px]' : 'py-1.5'} font-pixel-ui text-[9px] border-2 cursor-pointer tabular-nums ${
+                            soloBattleConfig.durationMinutes === mins
+                              ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                              : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          {mins}m
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSoloBattleConfig((prev) => ({ ...prev, aimPolicy: 'manual' }))
+                      }
+                      className={`ui-focusable ${isMobile ? 'min-h-[38px]' : 'py-1.5'} px-2 font-pixel-ui text-[8px] border-2 cursor-pointer ${
+                        soloBattleConfig.aimPolicy === 'manual'
+                          ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                          : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                      }`}
+                    >
+                      PONTARIA MANUAL
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSoloBattleConfig((prev) => ({ ...prev, aimPolicy: 'nearest' }))
+                      }
+                      className={`ui-focusable ${isMobile ? 'min-h-[38px]' : 'py-1.5'} px-2 font-pixel-ui text-[8px] border-2 cursor-pointer ${
+                        soloBattleConfig.aimPolicy === 'nearest'
+                          ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                          : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                      }`}
+                    >
+                      ALVO MAIS PRÓXIMO
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="shrink-0 pt-2 border-t-2 border-[#2a3040] grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSoloBattleModalOpen(false)}
+                  className={`ui-focusable bg-[#282e3d] border-2 border-[#3c4459] font-pixel-display text-[10px] text-[#ded6c3] hover:text-white cursor-pointer ${
+                    isMobile ? 'min-h-[44px]' : 'py-2.5'
+                  }`}
+                >
+                  VOLTAR
+                </button>
+                <button
+                  type="button"
+                  data-default-focus="true"
+                  onClick={() => {
+                    const seed = soloBattleConfig.seedText.trim() || generateRandomSeed();
+                    setSoloBattleConfig((prev) => ({ ...prev, seedText: seed }));
+                    setSoloBattleModalOpen(false);
+                    setLanModalOpen(false);
+                    triggerMatchLoadingTransition();
+                    engineRef.current?.startSoloBattleMatch({
+                      ...soloBattleConfig,
+                      seedText: seed,
+                    });
+                  }}
+                  className={`ui-focusable bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer flex items-center justify-center gap-2 ${
+                    isMobile ? 'min-h-[44px]' : 'py-2.5'
+                  }`}
+                >
+                  <PixelPlayIcon size={10} />
+                  <span>INICIAR BATALHA</span>
+                </button>
+              </div>
             </div>
           </div>
         )}

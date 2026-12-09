@@ -1,4 +1,5 @@
 import {
+  BotDifficulty,
   CustomSandboxRules,
   CustomZombieRule,
   EnemyKind,
@@ -174,12 +175,14 @@ export function getDefaultMobileControls(): MobileControlsConfig {
   return {
     moveStyle: 'joystick',
     opacity: 0.92,
+    tapAnywhereShoot: false,
     controls: {
       move: { x: 14, y: 74, scale: 1 },
-      shoot: { x: 88, y: 76, scale: 1 },
-      action: { x: 74, y: 81, scale: 1 },
-      ember: { x: 63, y: 82, scale: 1 },
-      drop: { x: 53, y: 83, scale: 1 },
+      swap: { x: 88, y: 76, scale: 1 },
+      shoot: { x: 75, y: 76, scale: 1 },
+      action: { x: 63, y: 81, scale: 1 },
+      ember: { x: 52, y: 83, scale: 1 },
+      drop: { x: 42, y: 84, scale: 1 },
       pause: { x: 92, y: 11, scale: 1 },
     },
   };
@@ -189,8 +192,9 @@ export function normalizeMobileControls(
   raw?: Partial<MobileControlsConfig> | null
 ): MobileControlsConfig {
   const def = getDefaultMobileControls();
-  const ids: MobileControlId[] = ['move', 'shoot', 'action', 'ember', 'drop', 'pause'];
+  const ids: MobileControlId[] = ['move', 'swap', 'shoot', 'action', 'ember', 'drop', 'pause'];
   const controls = { ...def.controls };
+  const hasLegacyWithoutSwap = Boolean(raw?.controls && !raw.controls.swap);
   for (const id of ids) {
     const src = raw?.controls?.[id];
     const base = def.controls[id];
@@ -208,12 +212,23 @@ export function normalizeMobileControls(
         : base.scale;
     controls[id] = { x, y, scale } as MobileControlSlotLayout;
   }
+  if (hasLegacyWithoutSwap) {
+    // Migrate legacy layouts: swap takes the old shoot corner, shoot moves parallel beside it
+    controls.swap = { ...def.controls.swap, scale: controls.shoot.scale };
+    controls.shoot = { ...def.controls.shoot, scale: controls.shoot.scale };
+    if (Math.hypot(controls.action.x - controls.shoot.x, controls.action.y - controls.shoot.y) < 10) {
+      controls.action = { ...def.controls.action, scale: controls.action.scale };
+      controls.ember = { ...def.controls.ember, scale: controls.ember.scale };
+      controls.drop = { ...def.controls.drop, scale: controls.drop.scale };
+    }
+  }
   return {
     moveStyle: raw?.moveStyle === 'dpad' ? 'dpad' : 'joystick',
     opacity:
       typeof raw?.opacity === 'number' && Number.isFinite(raw.opacity)
         ? Math.max(0.4, Math.min(1, Math.round(raw.opacity * 100) / 100))
         : def.opacity,
+    tapAnywhereShoot: typeof raw?.tapAnywhereShoot === 'boolean' ? raw.tapAnywhereShoot : false,
     controls,
   };
 }
@@ -295,6 +310,8 @@ export function getDefaultMatchSetup(): MatchSetupConfig {
     coopWeapons2: ['starter', 'starter', 'starter', 'starter'],
     selectedAreaId: 'pines_2',
     selectedStage: 1,
+    coopBotCount: 0,
+    botDifficulty: 'medium',
   };
 }
 
@@ -334,6 +351,12 @@ export function getDefaultSandboxRules(
     spawnHearts: isGraveyard,
     allowSnowstorm: isCity,
     allowRedImpala: isCity,
+    gameMode: 'survival',
+    battleAimPolicy: 'manual',
+    battleWinRule: 'timed',
+    battleBotCount: 3,
+    coopBotCount: 0,
+    botDifficulty: 'medium',
     zombieRules: {
       normal: defaultZombieRule(),
       runner: defaultZombieRule(),
@@ -448,6 +471,27 @@ export function normalizeSandboxRules(
       typeof partial?.allowSnowstorm === 'boolean' ? partial.allowSnowstorm : def.allowSnowstorm,
     allowRedImpala:
       typeof partial?.allowRedImpala === 'boolean' ? partial.allowRedImpala : def.allowRedImpala,
+    gameMode: partial?.gameMode === 'battle' ? 'battle' : 'survival',
+    battleAimPolicy: partial?.battleAimPolicy === 'nearest' ? 'nearest' : 'manual',
+    battleWinRule: partial?.battleWinRule === 'hardcore' ? 'hardcore' : 'timed',
+    battleBotCount:
+      partial?.battleBotCount === 1 || partial?.battleBotCount === 2 || partial?.battleBotCount === 3
+        ? partial.battleBotCount
+        : 3,
+    coopBotCount:
+      partial?.coopBotCount === 0 ||
+      partial?.coopBotCount === 1 ||
+      partial?.coopBotCount === 2 ||
+      partial?.coopBotCount === 3
+        ? partial.coopBotCount
+        : 0,
+    botDifficulty:
+      partial?.botDifficulty === 'easy' ||
+      partial?.botDifficulty === 'medium' ||
+      partial?.botDifficulty === 'hard' ||
+      partial?.botDifficulty === 'extreme'
+        ? partial.botDifficulty
+        : 'medium',
     zombieRules,
   };
 }
@@ -684,6 +728,21 @@ export function loadMatchSetup(): MatchSetupConfig {
         parsed.selectedStage <= 6
           ? parsed.selectedStage
           : 1,
+      coopBotCount:
+        parsed.coopBotCount === 0 ||
+        parsed.coopBotCount === 1 ||
+        parsed.coopBotCount === 2 ||
+        parsed.coopBotCount === 3
+          ? parsed.coopBotCount
+          : 0,
+      botDifficulty: (
+        parsed.botDifficulty === 'easy' ||
+        parsed.botDifficulty === 'medium' ||
+        parsed.botDifficulty === 'hard' ||
+        parsed.botDifficulty === 'extreme'
+          ? parsed.botDifficulty
+          : 'medium'
+      ) as BotDifficulty,
     };
   } catch {
     return defaults;

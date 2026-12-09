@@ -341,6 +341,94 @@ export function buildLevelSelectGroundCanvas(
   return canvas;
 }
 
+function distSqToSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq <= 0.0001) {
+    const dx = px - ax;
+    const dy = py - ay;
+    return dx * dx + dy * dy;
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / lenSq));
+  const cx = ax + vx * t;
+  const cy = ay + vy * t;
+  const dx = px - cx;
+  const dy = py - cy;
+  return dx * dx + dy * dy;
+}
+
+export function isPointOnGraveyardTrail(
+  x: number,
+  y: number,
+  lampX: number,
+  lampY: number,
+  extraCampfires?: Array<{ x: number; y: number }>,
+  pad = 0
+): boolean {
+  if (extraCampfires && extraCampfires.length > 0) {
+    const anchors = [{ x: lampX, y: lampY }, ...extraCampfires];
+    const plazaR = 54 + pad;
+    const segR = 23 + pad;
+    const segRSq = segR * segR;
+
+    for (let i = 0; i < anchors.length; i++) {
+      const a = anchors[i];
+      const dx = x - a.x;
+      const dy = (y - a.y) * 1.1;
+      if (dx * dx + dy * dy < plazaR * plazaR) return true;
+    }
+
+    // Center crossing plaza where diagonal/inner trails intersect
+    let cx = 0;
+    let cy = 0;
+    for (let i = 0; i < anchors.length; i++) {
+      cx += anchors[i].x;
+      cy += anchors[i].y;
+    }
+    cx /= anchors.length;
+    cy /= anchors.length;
+    const hubR = 46 + pad;
+    const hdx = x - cx;
+    const hdy = (y - cy) * 1.1;
+    if (hdx * hdx + hdy * hdy < hubR * hubR) return true;
+
+    // Intersecting segments between every pair of light sources + hub spurs
+    for (let i = 0; i < anchors.length; i++) {
+      for (let j = i + 1; j < anchors.length; j++) {
+        if (distSqToSegment(x, y, anchors[i].x, anchors[i].y, anchors[j].x, anchors[j].y) < segRSq) {
+          return true;
+        }
+      }
+      if (distSqToSegment(x, y, anchors[i].x, anchors[i].y, cx, cy) < segRSq) {
+        return true;
+      }
+    }
+
+    // For 2-player arenas (nearly colinear), also add a perpendicular cross walkway at center
+    if (anchors.length === 2) {
+      const mx = cx;
+      const my = cy;
+      if (Math.abs(x - mx) < 22 + pad && Math.abs(y - my) < 210 + pad) return true;
+      if (Math.abs(y - my) < 22 + pad && Math.abs(x - mx) < 320 + pad) return true;
+    }
+    return false;
+  }
+
+  const dx = x - lampX;
+  const dy = (y - lampY) * 1.1;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  const onCrossWalk = Math.abs(x - lampX) < 34 + pad || Math.abs(y - lampY) < 28 + pad;
+  return dist < 68 + pad || onCrossWalk;
+}
+
 /**
  * Spooky cemetery ground canvas with stone paths, plaza around the central lamp post, and grave plots.
  */
@@ -369,19 +457,87 @@ export function buildGraveyardGroundCanvas(
   const cPath2 = hexToAbgr('#2b303a');
   const cPath3 = hexToAbgr('#1c2026');
 
+  const isMulti = Boolean(extraCampfires && extraCampfires.length > 0);
+  const anchors = isMulti ? [{ x: lampX, y: lampY }, ...extraCampfires!] : [];
+  let hubX = lampX;
+  let hubY = lampY;
+  const edges: Array<{ ax: number; ay: number; vx: number; vy: number; invLenSq: number }> = [];
+  if (isMulti) {
+    let sx = 0;
+    let sy = 0;
+    for (const a of anchors) {
+      sx += a.x;
+      sy += a.y;
+    }
+    hubX = sx / anchors.length;
+    hubY = sy / anchors.length;
+    const pushEdge = (ax: number, ay: number, bx: number, by: number) => {
+      const vx = bx - ax;
+      const vy = by - ay;
+      const lenSq = vx * vx + vy * vy;
+      edges.push({ ax, ay, vx, vy, invLenSq: lenSq > 0.0001 ? 1 / lenSq : 0 });
+    };
+    for (let i = 0; i < anchors.length; i++) {
+      for (let j = i + 1; j < anchors.length; j++) {
+        pushEdge(anchors[i].x, anchors[i].y, anchors[j].x, anchors[j].y);
+      }
+      pushEdge(anchors[i].x, anchors[i].y, hubX, hubY);
+    }
+  }
+
   for (let y = 0; y < height; y += 2) {
     const row0 = y * width;
     const row1 = y + 1 < height ? (y + 1) * width : row0;
     for (let x = 0; x < width; x += 2) {
-      const dx = x - lampX;
-      const dy = (y - lampY) * 1.1;
-      const dist = Math.sqrt(dx * dx + dy * dy);
       const n = hash2d(x >> 1, y >> 1, 777);
       const n2 = hash2d((x >> 2) + 19, (y >> 2) + 29, 777);
 
+      let onPath = false;
+      if (!isMulti) {
+        const dx = x - lampX;
+        const dy = (y - lampY) * 1.1;
+        const distSq = dx * dx + dy * dy;
+        onPath = distSq < 68 * 68 || Math.abs(x - lampX) < 34 || Math.abs(y - lampY) < 28;
+      } else {
+        for (let i = 0; i < anchors.length; i++) {
+          const dx = x - anchors[i].x;
+          const dy = (y - anchors[i].y) * 1.1;
+          if (dx * dx + dy * dy < 54 * 54) {
+            onPath = true;
+            break;
+          }
+        }
+        if (!onPath) {
+          const hdx = x - hubX;
+          const hdy = (y - hubY) * 1.1;
+          if (hdx * hdx + hdy * hdy < 46 * 46) {
+            onPath = true;
+          }
+        }
+        if (!onPath) {
+          for (let e = 0; e < edges.length; e++) {
+            const edge = edges[e];
+            const t = Math.max(
+              0,
+              Math.min(1, ((x - edge.ax) * edge.vx + (y - edge.ay) * edge.vy) * edge.invLenSq)
+            );
+            const dx = x - (edge.ax + edge.vx * t);
+            const dy = y - (edge.ay + edge.vy * t);
+            if (dx * dx + dy * dy < 23 * 23) {
+              onPath = true;
+              break;
+            }
+          }
+        }
+        if (!onPath && anchors.length === 2) {
+          onPath =
+            (Math.abs(x - hubX) < 22 && Math.abs(y - hubY) < 210) ||
+            (Math.abs(y - hubY) < 22 && Math.abs(x - hubX) < 320);
+        }
+      }
+
       let col = cGrass2;
-      const onCrossWalk = Math.abs(x - lampX) < 34 || Math.abs(y - lampY) < 28;
-      if (dist < 68 || onCrossWalk) {
+      if (onPath) {
         if (n > 0.72) col = cPath2;
         else if (n > 0.35) col = cPath1;
         else col = cPath3;
@@ -403,15 +559,13 @@ export function buildGraveyardGroundCanvas(
   ctx.putImageData(imgData, 0, 0);
 
   if (extraCampfires && extraCampfires.length > 0) {
-    for (const cf of extraCampfires) {
+    for (const cf of [ { x: lampX, y: lampY }, ...extraCampfires ]) {
       const fcx = Math.round(cf.x);
       const fcy = Math.round(cf.y);
-      ctx.fillStyle = '#22262e';
-      ctx.fillRect(fcx - 46, fcy - 36, 92, 72);
       ctx.fillStyle = '#2b303a';
-      ctx.fillRect(fcx - 34, fcy - 26, 68, 52);
-      ctx.fillStyle = '#221916';
-      ctx.fillRect(fcx - 20, fcy - 16, 40, 32);
+      ctx.fillRect(fcx - 32, fcy - 24, 64, 48);
+      ctx.fillStyle = '#1f232b';
+      ctx.fillRect(fcx - 18, fcy - 14, 36, 28);
     }
   }
 
@@ -2420,7 +2574,8 @@ export function drawPlayer(
   carriedPlayerColorId?: Player['colorId'],
   showHeldEquipment = true
 ) {
-  const x = Math.round(player.x);
+  const rattleOffset = (player.rattleTimer ?? 0) > 0 ? Math.round(Math.sin(time * 78) * 3) : 0;
+  const x = Math.round(player.x) + rattleOffset;
   const y = Math.round(player.y);
   const theme = PLAYER_COLORS[player.colorId] ?? PLAYER_COLORS.red;
   const pal = CHARACTER_SPRITE_PALETTES[player.colorId] ?? CHARACTER_SPRITE_PALETTES.red;
@@ -5115,33 +5270,119 @@ export class PixelLightRenderer {
   }
 }
 
+function drawOutlinedRect(
+  ctx: CanvasRenderingContext2D,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
+  fill: string
+) {
+  ctx.fillStyle = '#0b0e14';
+  ctx.fillRect(rx - 1, ry - 1, rw + 2, rh + 2);
+  ctx.fillStyle = fill;
+  ctx.fillRect(rx, ry, rw, rh);
+}
+
 export function drawCrosshair(
   ctx: CanvasRenderingContext2D,
   mx: number,
   my: number,
   reloadTimer: number,
-  reloadDuration: number
+  reloadDuration: number,
+  colorId: PlayerColorId = 'red'
 ) {
   const x = Math.round(mx);
   const y = Math.round(my);
 
   const isReloading = reloadTimer > 0;
-  ctx.fillStyle = isReloading ? '#ffaa44' : '#f7f3e3';
+  const theme = PLAYER_COLORS[colorId] ?? PLAYER_COLORS.red;
+  const mainCol = isReloading ? '#ffaa44' : theme.uiHex;
+  const hiCol = isReloading ? '#ffe099' : '#fff7e6';
 
-  ctx.fillRect(x - 8, y - 1, 4, 2);
-  ctx.fillRect(x + 5, y - 1, 4, 2);
-  ctx.fillRect(x - 1, y - 8, 2, 4);
-  ctx.fillRect(x - 1, y + 5, 2, 4);
-
-  if (!isReloading) {
-    ctx.fillStyle = '#ff5733';
-    ctx.fillRect(x - 1, y - 1, 2, 2);
+  if (colorId === 'blue') {
+    // ELLEN (VIGIA): Sniper diamond-scope sight (32x32)
+    drawOutlinedRect(ctx, x - 16, y - 1, 8, 2, mainCol);
+    drawOutlinedRect(ctx, x + 8, y - 1, 8, 2, mainCol);
+    drawOutlinedRect(ctx, x - 1, y - 16, 2, 8, mainCol);
+    drawOutlinedRect(ctx, x - 1, y + 8, 2, 8, mainCol);
+    // Diamond corners
+    const diagOffsets: Array<[number, number]> = [
+      [-10, -2], [-8, -4], [-6, -6], [-4, -8], [-2, -10],
+      [8, -2], [6, -4], [4, -6], [2, -8], [0, -10],
+      [-10, 0], [-8, 2], [-6, 4], [-4, 6], [-2, 8],
+      [8, 0], [6, 2], [4, 4], [2, 6], [0, 8],
+    ];
+    ctx.fillStyle = '#0b0e14';
+    for (const [dx, dy] of diagOffsets) {
+      ctx.fillRect(x + dx - 1, y + dy - 1, 4, 4);
+    }
+    ctx.fillStyle = mainCol;
+    for (const [dx, dy] of diagOffsets) {
+      ctx.fillRect(x + dx, y + dy, 2, 2);
+    }
+    drawOutlinedRect(ctx, x - 2, y - 2, 4, 4, hiCol);
+  } else if (colorId === 'green') {
+    // STEVE (ATLETA): Kinetic X-chevron crosshair (32x32)
+    const chevrons: Array<[number, number]> = [
+      [-14, -14], [-12, -12], [-10, -10], [-8, -8], [-14, -10], [-10, -14],
+      [10, -14], [12, -12], [8, -10], [6, -8], [12, -10], [8, -14],
+      [-14, 10], [-12, 8], [-10, 6], [-8, 4], [-14, 6], [-10, 10],
+      [10, 10], [12, 8], [8, 6], [6, 4], [12, 6], [8, 10],
+    ];
+    ctx.fillStyle = '#0b0e14';
+    for (const [dx, dy] of chevrons) {
+      ctx.fillRect(x + dx - 1, y + dy - 1, 5, 5);
+    }
+    ctx.fillStyle = mainCol;
+    for (const [dx, dy] of chevrons) {
+      ctx.fillRect(x + dx, y + dy, 3, 3);
+    }
+    drawOutlinedRect(ctx, x - 6, y - 1, 3, 2, hiCol);
+    drawOutlinedRect(ctx, x + 3, y - 1, 3, 2, hiCol);
+    drawOutlinedRect(ctx, x - 1, y - 6, 2, 3, hiCol);
+    drawOutlinedRect(ctx, x - 1, y + 3, 2, 3, hiCol);
+    drawOutlinedRect(ctx, x - 1, y - 1, 2, 2, hiCol);
+  } else if (colorId === 'gold') {
+    // TOBI (LENHADOR): Heavy ranger axe-bracket sight (32x32)
+    drawOutlinedRect(ctx, x - 16, y - 2, 7, 4, mainCol);
+    drawOutlinedRect(ctx, x + 9, y - 2, 7, 4, mainCol);
+    drawOutlinedRect(ctx, x - 2, y - 16, 4, 7, mainCol);
+    drawOutlinedRect(ctx, x - 2, y + 9, 4, 7, mainCol);
+    // Heavy outer corner blades
+    drawOutlinedRect(ctx, x - 13, y - 13, 6, 3, hiCol);
+    drawOutlinedRect(ctx, x - 13, y - 10, 3, 3, hiCol);
+    drawOutlinedRect(ctx, x + 7, y - 13, 6, 3, hiCol);
+    drawOutlinedRect(ctx, x + 10, y - 10, 3, 3, hiCol);
+    drawOutlinedRect(ctx, x - 13, y + 10, 6, 3, hiCol);
+    drawOutlinedRect(ctx, x - 13, y + 7, 3, 3, hiCol);
+    drawOutlinedRect(ctx, x + 7, y + 10, 6, 3, hiCol);
+    drawOutlinedRect(ctx, x + 10, y + 7, 3, 3, hiCol);
+    drawOutlinedRect(ctx, x - 2, y - 2, 4, 4, hiCol);
   } else {
+    // JEAN (GUARDA): Tactical guard bracket crosshair (32x32)
+    drawOutlinedRect(ctx, x - 16, y - 2, 9, 4, mainCol);
+    drawOutlinedRect(ctx, x + 7, y - 2, 9, 4, mainCol);
+    drawOutlinedRect(ctx, x - 2, y - 16, 4, 9, mainCol);
+    drawOutlinedRect(ctx, x - 2, y + 7, 4, 9, mainCol);
+    // Corner ticks
+    drawOutlinedRect(ctx, x - 12, y - 12, 5, 2, mainCol);
+    drawOutlinedRect(ctx, x - 12, y - 10, 2, 3, mainCol);
+    drawOutlinedRect(ctx, x + 7, y - 12, 5, 2, mainCol);
+    drawOutlinedRect(ctx, x + 10, y - 10, 2, 3, mainCol);
+    drawOutlinedRect(ctx, x - 12, y + 10, 5, 2, mainCol);
+    drawOutlinedRect(ctx, x - 12, y + 7, 2, 3, mainCol);
+    drawOutlinedRect(ctx, x + 7, y + 10, 5, 2, mainCol);
+    drawOutlinedRect(ctx, x + 10, y + 7, 2, 3, mainCol);
+    drawOutlinedRect(ctx, x - 2, y - 2, 4, 4, hiCol);
+  }
+
+  if (isReloading) {
     const pct = 1 - Math.min(1, reloadTimer / reloadDuration);
-    ctx.fillStyle = '#14171f';
-    ctx.fillRect(x - 9, y + 11, 18, 4);
+    ctx.fillStyle = '#0b0e14';
+    ctx.fillRect(x - 17, y + 20, 34, 6);
     ctx.fillStyle = '#ffaa44';
-    ctx.fillRect(x - 9, y + 11, Math.round(18 * pct), 4);
+    ctx.fillRect(x - 16, y + 21, Math.round(32 * pct), 4);
   }
 }
 
@@ -5372,6 +5613,25 @@ export function drawEditorToolIcon(
     ctx.scale(0.95, 0.95);
     drawObstacle(ctx, { x: 0, y: 0, radius: 12, kind: 'barrel', variant: 0, hp: 2 });
     ctx.restore();
+    return;
+  }
+  if (tool === 'barrel_spawn') {
+    ctx.save();
+    ctx.strokeStyle = '#ffae42';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(cx - 12, cy - 12, 24, 24);
+    ctx.setLineDash([]);
+    ctx.translate(cx, cy + 9);
+    ctx.scale(0.84, 0.84);
+    drawObstacle(ctx, { x: 0, y: 0, radius: 12, kind: 'barrel', variant: 0, hp: 2 });
+    ctx.restore();
+    ctx.fillStyle = '#12151e';
+    ctx.fillRect(cx + 4, cy - 16, 12, 11);
+    ctx.font = 'bold 9px "Press Start 2P", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffcf70';
+    ctx.fillText('?', cx + 10, cy - 7);
     return;
   }
   if (tool === 'fallen_trunk') {
