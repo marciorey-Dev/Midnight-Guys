@@ -1,5 +1,6 @@
 import { soundEngine } from './audio';
-import { evaluateCutsceneAt, getDlcDefinition } from './dlc';
+import { createDefaultDlc1Ato23Scaffold, evaluateCutsceneAt, getDlcDefinition } from './dlc';
+import { Dlc1FinaleDirector } from './dlc1Finale';
 import { NormalizedGamepadState, readNormalizedGamepad, triggerGamepadRumble } from './gamepad';
 import { buildLanRoomToMatchSetup } from './lan';
 import {
@@ -13,6 +14,7 @@ import {
 } from './settings';
 import {
   buildCityGroundCanvas,
+  buildDlc1CabinInteriorGroundCanvas,
   buildGraveyardGroundCanvas,
   buildGroundCanvas,
   drawAcidSpit,
@@ -25,6 +27,12 @@ import {
   drawCityStatue,
   drawCrosshair,
   drawDescendingStar,
+  drawDlc1CabinDecorProp,
+  drawDlc1CabinExterior,
+  drawDlc1CabinInteriorWallsAndBarriers,
+  drawDlc1CabinLightNode,
+  drawDlc1ChannelBar,
+  drawDlc1Statue,
   drawDropItem,
   drawFloatingIcon,
   drawGroundFireHazard,
@@ -34,6 +42,7 @@ import {
   drawObstacle,
   drawParticle,
   drawPlayer,
+  drawPlayerRootVines,
   drawRedImpala,
   drawSnowstormOverlay,
   drawThrownDynamite,
@@ -66,6 +75,13 @@ import {
   CitySnowPatch,
   CityStatueState,
   CustomSandboxRules,
+  Dlc1Ato23ScaffoldState,
+  Dlc1CabinExteriorState,
+  Dlc1Phase,
+  Dlc1StatuePose,
+  Dlc1StatueState,
+  DlcCabinBarrierNode,
+  DlcCabinLightNode,
   DlcCutsceneEvent,
   DlcCutsceneSequence,
   DlcId,
@@ -459,6 +475,16 @@ export class GameEngine {
   // Cinematic DLC & zero-dialogue Cutscene Director state
   private activeDlcId: DlcId | null = null;
   private dlcRuntime: DlcRuntimeState | null = null;
+  private dlc1Statues: Dlc1StatueState[] = [];
+  private dlc1CabinExterior: Dlc1CabinExteriorState | null = null;
+  private dlc1DoorAlertTimer = 0;
+  private dlc1CompletedAct1 = false;
+  private dlc1PoseLootRespawnTimer = 28.0;
+  private dlc1Act3GraceTimer = 0;
+  private dlc1Act3MinHoldTimer = 0;
+  private dlc1ChannelSoundCooldown = 0;
+  private infiniteHealthCheat = false;
+  private dlc1FinaleDirector: Dlc1FinaleDirector | null = null;
   private activeCutscene: {
     seq: DlcCutsceneSequence;
     elapsed: number;
@@ -653,6 +679,7 @@ export class GameEngine {
   private lanClientDarknessSecondsLeft: number | null = null;
   private lanClientClockText: string | null = null;
   private lanClientIsEndlessClock = false;
+  private lanClientDlc1State: LanWorldSnapshot['dlc1State'] | null = null;
   private lanLocalInputSeq = 0;
   private lanLocalEmberSeq = 0;
   private lanLocalDropSeq = 0;
@@ -839,6 +866,21 @@ export class GameEngine {
   }
 
   private rebuildActiveGroundCanvas() {
+    if (this.isDlc1CabinInteriorPhase()) {
+      this.groundCanvas = buildDlc1CabinInteriorGroundCanvas(this.width, this.height, this.mapSeed);
+      return;
+    }
+    if (this.isDlc1Active()) {
+      this.groundCanvas = buildGroundCanvas(
+        this.width,
+        this.height,
+        this.obstacles,
+        this.mapSeed,
+        -9999,
+        -9999
+      );
+      return;
+    }
     const scenario: EditorScenario =
       this.status === 'EDITOR' || this.status === 'TITLE'
         ? this.editorScenario
@@ -3180,6 +3222,10 @@ export class GameEngine {
             );
   }
 
+  private isDlc1Active(): boolean {
+    return this.activeDlcId === 'pines_2_dlc_1';
+  }
+
   private resetDlcAndCutsceneState(clearDlcId = true) {
     this.activeCutscene = null;
     this.cutsceneLetterbox = 0;
@@ -3187,14 +3233,56 @@ export class GameEngine {
     this.cutsceneCameraZoom = 1;
     this.cutsceneFocusX = null;
     this.cutsceneFocusY = null;
+    this.dlc1FinaleDirector = null;
+    soundEngine.setDlcFinaleMusicActive(false);
     if (clearDlcId) {
       this.activeDlcId = null;
       this.dlcRuntime = null;
+      this.dlc1Statues = [];
+      this.dlc1CabinExterior = null;
+      this.dlc1DoorAlertTimer = 0;
+      this.dlc1CompletedAct1 = false;
+      this.dlc1PoseLootRespawnTimer = 28.0;
+      this.dlc1Act3GraceTimer = 0;
+      this.dlc1Act3MinHoldTimer = 0;
+      this.dlc1ChannelSoundCooldown = 0;
+      this.lanClientDlc1State = null;
     }
+  }
+
+  private getActiveDlc1Scaffold(): Dlc1Ato23ScaffoldState | null {
+    if (!this.isDlc1Active()) return null;
+    if (this.lanRole === 'client') {
+      return this.lanClientDlc1State?.ato23Scaffold ?? null;
+    }
+    return this.dlcRuntime?.ato23Scaffold ?? null;
+  }
+
+  private getActiveDlc1Phase(): Dlc1Phase {
+    if (this.lanRole === 'client' && this.lanClientDlc1State) {
+      return this.lanClientDlc1State.phase;
+    }
+    return ((this.dlcRuntime?.phase as Dlc1Phase) || 'act1_camp');
+  }
+
+  private isDlc1CabinInteriorPhase(): boolean {
+    if (!this.isDlc1Active()) return false;
+    const ph = this.getActiveDlc1Phase();
+    return ph === 'act2_cabin' || ph === 'act3_breach';
+  }
+
+  private isPlayerChannelingDlc1(playerId: number): boolean {
+    if (!this.isDlc1CabinInteriorPhase()) return false;
+    const scaffold = this.getActiveDlc1Scaffold();
+    return Boolean(scaffold?.channelByPlayerId?.[playerId]);
   }
 
   public isCutsceneInputLocked(): boolean {
     return Boolean(this.activeCutscene?.seq.lockPlayerInput);
+  }
+
+  public isSkippableCutsceneActive(): boolean {
+    return Boolean(this.activeCutscene?.seq.skippable);
   }
 
   public startCutscene(seq: DlcCutsceneSequence, onComplete?: () => void) {
@@ -3233,8 +3321,8 @@ export class GameEngine {
       return;
     }
     if (ev.kind === 'light_pulse') {
-      const px = ev.x ?? this.editorCampfire.x;
-      const py = ev.y ?? this.editorCampfire.y;
+      const px = ev.x ?? this.dlc1CabinExterior?.doorX ?? this.editorCampfire.x;
+      const py = ev.y ?? this.dlc1CabinExterior?.doorY ?? this.editorCampfire.y;
       this.lightPulses.push({
         x: px,
         y: py,
@@ -3272,8 +3360,8 @@ export class GameEngine {
     this.cutsceneLetterbox = sample.letterboxProgress;
     this.cutsceneFadeAlpha = sample.fadeAlpha;
     this.cutsceneCameraZoom = sample.cameraZoom;
-    this.cutsceneFocusX = sample.cameraX ?? null;
-    this.cutsceneFocusY = sample.cameraY ?? null;
+    this.cutsceneFocusX = sample.cameraX ?? this.cutsceneFocusX;
+    this.cutsceneFocusY = sample.cameraY ?? this.cutsceneFocusY;
     if (active.elapsed >= active.seq.duration) {
       const cb = active.onComplete;
       this.resetDlcAndCutsceneState(false);
@@ -3282,10 +3370,861 @@ export class GameEngine {
     }
   }
 
+  private spawnDlc1StatueHintItem(st: Dlc1StatueState) {
+    const ang = this.matchRng() * Math.PI * 2;
+    const dist = 34 + this.matchRng() * 14;
+    const ix = Math.max(48, Math.min(this.width - 48, st.x + Math.cos(ang) * dist));
+    const iy = Math.max(52, Math.min(this.height - 48, st.y + Math.sin(ang) * dist));
+    if (st.pose === 'couple_fire') {
+      this.items.push({
+        id: this.nextEntityId++,
+        x: ix,
+        y: iy,
+        kind: this.matchRng() < 0.5 ? 'ember' : 'match',
+        bobPhase: this.matchRng() * Math.PI * 2,
+        life: 160,
+      });
+    } else if (st.pose === 'lantern_man') {
+      this.items.push({
+        id: this.nextEntityId++,
+        x: ix,
+        y: iy,
+        kind: 'drop',
+        bobPhase: this.matchRng() * Math.PI * 2,
+        life: 160,
+      });
+    } else if (st.pose === 'van_sitter') {
+      this.items.push({
+        id: this.nextEntityId++,
+        x: ix,
+        y: iy,
+        kind: 'moto_part',
+        bobPhase: this.matchRng() * Math.PI * 2,
+        life: 160,
+      });
+    } else if (st.pose === 'can_holder') {
+      this.items.push({
+        id: this.nextEntityId++,
+        x: ix,
+        y: iy,
+        kind: 'heart',
+        bobPhase: this.matchRng() * Math.PI * 2,
+        life: 160,
+      });
+    }
+  }
+
   private updateDlcGameplay(dt: number) {
     if (!this.activeDlcId || !this.dlcRuntime) return;
     this.dlcRuntime.phaseTimer += dt;
-    // Per-DLC custom mechanics and cutscene triggers hook in here cleanly as each DLC is added.
+    if (this.lanRole === 'client') return;
+    if (this.activeDlcId !== 'pines_2_dlc_1') return;
+
+    if (this.dlc1DoorAlertTimer > 0) {
+      this.dlc1DoorAlertTimer = Math.max(0, this.dlc1DoorAlertTimer - dt);
+    }
+
+    const phase = (this.dlcRuntime.phase as Dlc1Phase) || 'act1_camp';
+
+    // Periodic pose-hint supply refresh for the 4 non-pointing statues
+    if (phase === 'act1_camp' || phase === 'act1_door_open') {
+      this.dlc1PoseLootRespawnTimer -= dt;
+      if (this.dlc1PoseLootRespawnTimer <= 0) {
+        this.dlc1PoseLootRespawnTimer = 30.0;
+        for (const st of this.dlc1Statues) {
+          if (st.pose === 'pointing') continue;
+          const hasNearbyItem = this.items.some(
+            (it) => Math.hypot(it.x - st.x, it.y - st.y) <= 72
+          );
+          if (!hasNearbyItem && this.items.length < 14) {
+            this.spawnDlc1StatueHintItem(st);
+          }
+        }
+      }
+    }
+
+    // Root Hazard inside Statue Light Circles (3x slower buildup)
+    if (phase === 'act1_camp' || phase === 'act1_door_open') {
+      for (const p of this.players) {
+        if (!p.alive || p.downed || p.eliminated) {
+          p.rootMeter = 0;
+          p.rootedTimer = 0;
+          p.rootBreakoutCooldown = 0;
+          continue;
+        }
+        p.rootBreakoutCooldown = Math.max(0, (p.rootBreakoutCooldown ?? 0) - dt);
+        if ((p.rootedTimer ?? 0) > 0) {
+          p.rootedTimer = Math.max(0, (p.rootedTimer ?? 0) - dt);
+          if (p.rootedTimer === 0) {
+            p.rootMeter = 52;
+            p.rootBreakoutCooldown = 1.8;
+          }
+          continue;
+        }
+
+        const inStatueLight = this.dlc1Statues.some(
+          (st) => Math.hypot(p.x - st.x, p.y - st.y) <= st.lightRadius
+        );
+        if (inStatueLight && (p.rootBreakoutCooldown ?? 0) <= 0) {
+          p.rootMeter = Math.min(100, (p.rootMeter ?? 0) + (18.5 / 3) * dt);
+          if (p.rootMeter >= 100) {
+            p.rootedTimer = 2.4;
+            soundEngine.playDlcRootSnare();
+            this.pushHud(true);
+          }
+        } else {
+          p.rootMeter = Math.max(0, (p.rootMeter ?? 0) - 28 * dt);
+        }
+      }
+    }
+
+    // Open cabin door at ~01:30 (progress >= 0.5) & trigger final horde rush
+    const progress = Math.max(
+      0,
+      Math.min(1, this.roundElapsed / Math.max(1, this.roundDurationSeconds))
+    );
+    if (phase === 'act1_camp' && progress >= 0.5) {
+      this.dlcRuntime.phase = 'act1_door_open';
+      this.dlcRuntime.phaseTimer = 0;
+      if (this.dlc1CabinExterior) {
+        this.dlc1CabinExterior.doorState = 'open';
+        this.dlc1CabinExterior.doorOpenProgress = 1;
+        this.lightPulses.push({
+          x: this.dlc1CabinExterior.doorX,
+          y: this.dlc1CabinExterior.doorY,
+          radius: 18,
+          maxRadius: 220,
+          life: 0.75,
+          maxLife: 0.75,
+        });
+      }
+      this.dlc1DoorAlertTimer = 0;
+      soundEngine.playDlcDoorOpen();
+      this.waveBreakTimer = 0;
+      this.hordeGapTimer = 0;
+      this.spawnTimer = 0.05;
+      this.pushHud(true);
+    }
+
+    // Entering open cabin door plays silent cutscene & swaps to dedicated Act 2 Cabin Interior map
+    if (
+      (this.dlcRuntime.phase as Dlc1Phase) === 'act1_door_open' &&
+      this.dlc1CabinExterior &&
+      !this.activeCutscene
+    ) {
+      const cabin = this.dlc1CabinExterior;
+      const someoneEntered = this.players.some(
+        (p) =>
+          p.alive &&
+          !p.downed &&
+          !p.eliminated &&
+          Math.hypot(p.x - cabin.doorX, p.y - cabin.doorY) <= 34
+      );
+      if (someoneEntered) {
+        this.dlcRuntime.phase = 'act1_complete';
+        this.dlcRuntime.phaseTimer = 0;
+        const alivePlayers = this.players.filter((p) => p.alive && !p.downed && !p.eliminated);
+        alivePlayers.forEach((p, idx) => {
+          const offset = (idx - (alivePlayers.length - 1) / 2) * 14;
+          p.x = cabin.doorX + offset;
+          p.y = cabin.doorY + (cabin.side === 'top' ? 6 : -6);
+          p.vx = 0;
+          p.vy = 0;
+          p.rootMeter = 0;
+          p.rootedTimer = 0;
+        });
+
+        const def = getDlcDefinition('pines_2_dlc_1');
+        const doorSeq = def.cutscenes.act1_door_enter;
+        if (doorSeq) {
+          this.cutsceneFocusX = cabin.doorX;
+          this.cutsceneFocusY = cabin.doorY;
+          this.startCutscene(doorSeq, () => {
+            this.enterDlc1Act2Cabin();
+          });
+        } else {
+          this.enterDlc1Act2Cabin();
+        }
+      }
+    }
+
+    // Act 2 Cabin Interior gameplay (~01:30 until 05:50)
+    if ((this.dlcRuntime.phase as Dlc1Phase) === 'act2_cabin') {
+      if (this.dlc1ChannelSoundCooldown > 0) {
+        this.dlc1ChannelSoundCooldown = Math.max(0, this.dlc1ChannelSoundCooldown - dt);
+      }
+      const scaffold = this.dlcRuntime.ato23Scaffold ?? createDefaultDlc1Ato23Scaffold();
+      this.dlcRuntime.ato23Scaffold = scaffold;
+
+      // Gradually fade the 4 interior lights over time
+      for (const light of scaffold.cabinLights) {
+        if (light.lit && light.intensity > 0) {
+          light.intensity = Math.max(0, light.intensity - light.decayRate * dt);
+          if (light.intensity <= 0.005) {
+            light.intensity = 0;
+            light.lit = false;
+            soundEngine.playFireDecay();
+          }
+        }
+      }
+
+      // 05:50 Trigger -> Act 3 Breach (all 5 barriers break simultaneously; survival bonus scales with lit lights)
+      const act3ProgressThreshold = 530 / 540;
+      if (progress >= act3ProgressThreshold) {
+        this.enterDlc1Act3Breach(scaffold);
+      }
+    } else if ((this.dlcRuntime.phase as Dlc1Phase) === 'act3_breach') {
+      this.dlc1Act3MinHoldTimer = Math.max(0, this.dlc1Act3MinHoldTimer - dt);
+      this.dlc1Act3GraceTimer = Math.max(0, this.dlc1Act3GraceTimer - dt);
+
+      const scaffold = this.dlcRuntime.ato23Scaffold;
+      if (scaffold) {
+        // Gentle flicker dimming during final rush
+        for (const light of scaffold.cabinLights) {
+          if (light.lit && light.intensity > 0.15) {
+            light.intensity = Math.max(0.15, light.intensity - 0.08 * dt);
+          }
+        }
+      }
+
+      // Ensure swarm relentlessly closes in toward survivors
+      const urgencyBoost = this.dlc1Act3GraceTimer <= 1.6 ? 1.55 : 1.2;
+      for (const z of this.zombies) {
+        if (z.hp <= 0) continue;
+        const target = this.findNearestLivingPlayer(z.x, z.y);
+        if (target) {
+          const dx = target.x - z.x;
+          const dy = target.y - z.y;
+          const d = Math.hypot(dx, dy) || 1;
+          z.vx = (dx / d) * z.speed * urgencyBoost;
+          z.vy = (dy / d) * z.speed * urgencyBoost;
+        }
+      }
+
+      const touchedByZombie =
+        this.dlc1Act3MinHoldTimer <= 0 &&
+        this.players.some(
+          (p) =>
+            p.alive &&
+            this.zombies.some(
+              (z) =>
+                z.hp > 0 &&
+                z.emergeTimer <= 0 &&
+                Math.hypot(p.x - z.x, p.y - z.y) <= (z.kind === 'brute' ? 28 : 23)
+            )
+        );
+
+      if (touchedByZombie || (this.dlc1Act3MinHoldTimer <= 0 && this.dlc1Act3GraceTimer <= 0)) {
+        this.enterDlc1DawnEpilogue();
+      }
+    }
+  }
+
+  private restartDlc1Act2CabinCheckpoint() {
+    if (!this.dlcRuntime) return;
+    this.status = 'PLAYING';
+    this.showGameOverOverlay = false;
+    this.gameOverReason = null;
+    this.defeatDelayTimer = 0;
+    this.floatingTexts = [];
+    this.particles = [];
+    this.boneDebris = [];
+    this.roundElapsed = this.roundDurationSeconds * 0.5;
+    this.enterDlc1Act2Cabin(true);
+  }
+
+  private enterDlc1Act2Cabin(fromCheckpoint = false) {
+    if (!this.dlcRuntime) return;
+    this.dlcRuntime.phase = 'act2_cabin';
+    this.dlcRuntime.phaseTimer = 0;
+
+    const scaffold = createDefaultDlc1Ato23Scaffold();
+    // Tuned light decay so lights dim appreciably across Act 2
+    for (const light of scaffold.cabinLights) {
+      light.decayRate = light.kind === 'fireplace' ? 0.028 : 0.034;
+    }
+    this.dlcRuntime.ato23Scaffold = scaffold;
+
+    this.dlc1Statues = [];
+    this.dlc1CabinExterior = null;
+    this.dlc1DoorAlertTimer = 0;
+    this.dlc1CompletedAct1 = false;
+    this.dlc1ChannelSoundCooldown = 0;
+
+    this.zombies = [];
+    this.bullets = [];
+    this.acidSpits = [];
+    this.items = [];
+    this.groundWeapons = [];
+    this.groundFireHazards = [];
+    this.thrownDynamites = [];
+    this.boneDebris = [];
+
+    // Solid perimeter walls leaving the 5 barrier openings
+    this.obstacles = [
+      { x: 154, y: 68, radius: 78, halfW: 78, halfH: 10, kind: 'dlc_cabin_wall', variant: 0 },
+      { x: 480, y: 68, radius: 192, halfW: 192, halfH: 10, kind: 'dlc_cabin_wall', variant: 0 },
+      { x: 806, y: 68, radius: 78, halfW: 78, halfH: 10, kind: 'dlc_cabin_wall', variant: 0 },
+      { x: 264, y: 472, radius: 188, halfW: 188, halfH: 10, kind: 'dlc_cabin_wall', variant: 0 },
+      { x: 696, y: 472, radius: 188, halfW: 188, halfH: 10, kind: 'dlc_cabin_wall', variant: 0 },
+      { x: 84, y: 152, radius: 10, halfW: 10, halfH: 90, kind: 'dlc_cabin_wall', variant: 0 },
+      { x: 84, y: 388, radius: 10, halfW: 10, halfH: 90, kind: 'dlc_cabin_wall', variant: 0 },
+      { x: 876, y: 152, radius: 10, halfW: 10, halfH: 90, kind: 'dlc_cabin_wall', variant: 0 },
+      { x: 876, y: 388, radius: 10, halfW: 10, halfH: 90, kind: 'dlc_cabin_wall', variant: 0 },
+    ];
+    this.lanObstacleRev += 1;
+
+    // Gather players just inside south entrance of the cabin
+    const doorOffsets = [
+      { dx: 0, dy: 0 },
+      { dx: -26, dy: -8 },
+      { dx: 26, dy: -8 },
+      { dx: 0, dy: -26 },
+    ];
+    this.players.forEach((p, idx) => {
+      const off = doorOffsets[idx] ?? doorOffsets[0];
+      p.alive = true;
+      p.downed = false;
+      p.eliminated = false;
+      p.carriedByPlayerId = null;
+      p.carryingPlayerId = null;
+      if (fromCheckpoint || this.infiniteHealthCheat) {
+        p.hp = p.maxHp;
+      } else {
+        p.hp = Math.max(1, p.hp);
+      }
+      p.x = 480 + off.dx;
+      p.y = 420 + off.dy;
+      p.vx = 0;
+      p.vy = 0;
+      p.knockVx = 0;
+      p.knockVy = 0;
+      p.aimAngle = -Math.PI / 2;
+      p.lastMoveAngle = -Math.PI / 2;
+      p.rootMeter = 0;
+      p.rootedTimer = 0;
+      p.rootBreakoutCooldown = 0;
+      p.invulnTimer = 1.6;
+      this.resolveSolidCollisions(p, 10, true);
+    });
+
+    this.roundElapsed = fromCheckpoint
+      ? this.roundDurationSeconds * 0.5
+      : Math.max(this.roundElapsed, this.roundDurationSeconds * 0.5);
+    this.waveBreakTimer = 0.6;
+    this.hordeGapTimer = 0;
+    this.currentWaveHordeIndex = 0;
+    this.currentWaveTotalHordes = 3;
+    this.currentHordeRemainingToSpawn = 0;
+    this.spawnTimer = 0.35;
+
+    this.groundCanvas = buildDlc1CabinInteriorGroundCanvas(this.width, this.height, this.mapSeed);
+    soundEngine.playDlcDoorSlam();
+
+    const def = getDlcDefinition('pines_2_dlc_1');
+    const cabinEnterSeq = def.cutscenes.act2_cabin_enter;
+    if (cabinEnterSeq && !fromCheckpoint) {
+      this.cutsceneFocusX = 480;
+      this.cutsceneFocusY = 300;
+      this.startCutscene(cabinEnterSeq);
+    }
+    this.pushHud(true);
+  }
+
+  private enterDlc1Act3Breach(scaffold: Dlc1Ato23ScaffoldState) {
+    if (!this.dlcRuntime) return;
+    this.dlcRuntime.phase = 'act3_breach';
+    this.dlcRuntime.phaseTimer = 0;
+    scaffold.channelByPlayerId = {};
+
+    const litCount = scaffold.cabinLights.filter((l) => l.lit && l.intensity > 0.05).length;
+    const graceIdx = Math.min(4, Math.max(0, litCount));
+    const graceSeconds = scaffold.act3BreachGraceByLitCount[graceIdx] ?? 3.5;
+    this.dlc1Act3GraceTimer = graceSeconds;
+    this.dlc1Act3MinHoldTimer = 0.85;
+
+    // Shatter all 5 cabin barriers at 05:50 simultaneously
+    for (const barrier of scaffold.cabinBarriers) {
+      barrier.integrity = 0;
+      barrier.state = 'broken';
+      this.lightPulses.push({
+        x: barrier.x,
+        y: barrier.y,
+        radius: 14,
+        maxRadius: 96,
+        life: 0.55,
+        maxLife: 0.55,
+      });
+      for (let k = 0; k < 10; k++) {
+        this.particles.push({
+          x: barrier.x + (Math.random() - 0.5) * 26,
+          y: barrier.y + (Math.random() - 0.5) * 18,
+          z: 6 + Math.random() * 10,
+          vx: (Math.random() - 0.5) * 150,
+          vy: (Math.random() - 0.5) * 150,
+          vz: 38 + Math.random() * 55,
+          color: k % 2 === 0 ? '#855836' : '#d7e2f0',
+          size: 3,
+          life: 0.55,
+          maxLife: 0.55,
+          kind: 'wood',
+        });
+      }
+    }
+
+    // Immediate horde breach through every shattered opening
+    for (let idx = 0; idx < 15; idx++) {
+      const b = scaffold.cabinBarriers[idx % scaffold.cabinBarriers.length];
+      const ox = b.side === 'left' ? -24 : b.side === 'right' ? 24 : (this.matchRng() - 0.5) * 24;
+      const oy = b.side === 'top' ? -24 : b.side === 'bottom' ? 24 : (this.matchRng() - 0.5) * 24;
+      const kind: EnemyKind = idx % 3 === 0 ? 'runner' : 'normal';
+      const z = this.createPreparedZombie(kind, b.x + ox, b.y + oy, false, 1.0);
+      z.speed *= 1.32;
+      this.zombies.push(z);
+    }
+
+    if (this.settings.screenShake) {
+      this.screenShake = Math.max(this.screenShake, 11);
+    }
+    soundEngine.playDlcBarrierBreak();
+    this.pushHud(true);
+  }
+
+  private enterDlc1DawnEpilogue() {
+    if (!this.dlcRuntime) return;
+    if ((this.dlcRuntime.phase as Dlc1Phase) === 'epilogue') return;
+    this.dlcRuntime.phase = 'epilogue';
+    this.dlcRuntime.phaseTimer = 0;
+
+    soundEngine.playDlcBlackout();
+    this.cutsceneFadeAlpha = 0;
+    this.cutsceneLetterbox = 0;
+    this.clearInputs();
+
+    this.zombies = [];
+    this.bullets = [];
+    this.acidSpits = [];
+    this.obstacles = [];
+    this.items = [];
+    this.groundWeapons = [];
+    this.groundFireHazards = [];
+    this.thrownDynamites = [];
+    this.floatingTexts = [];
+    this.dlc1Statues = [];
+    this.lanObstacleRev += 1;
+
+    // Keep players alive in match summary without showing them in the finale montage
+    for (const p of this.players) {
+      p.alive = true;
+      p.downed = false;
+      p.eliminated = false;
+      p.vx = 0;
+      p.vy = 0;
+    }
+
+    this.dawnFactor = 1.0;
+    this.roundElapsed = this.roundDurationSeconds;
+    this.dlc1FinaleDirector = new Dlc1FinaleDirector(this.mapSeed, ARENA_WIDTH, ARENA_HEIGHT);
+    soundEngine.setTitleMusicActive(false);
+    soundEngine.startDlcFinaleMusic();
+
+    const def = getDlcDefinition('pines_2_dlc_1');
+    const epilogueSeq = def.cutscenes.act3_dawn_epilogue;
+    if (epilogueSeq) {
+      this.startCutscene(epilogueSeq, () => {
+        this.finishDlc1FinaleToTitle();
+      });
+    } else {
+      this.finishDlc1FinaleToTitle();
+    }
+    this.pushHud(true);
+  }
+
+  private finishDlc1FinaleToTitle() {
+    soundEngine.setDlcFinaleMusicActive(false);
+    if (!this.runRecorded) {
+      this.runRecorded = true;
+      if (this.activeDlcId) {
+        const dlcDef = getDlcDefinition(this.activeDlcId);
+        recordCampaignDlcClear(dlcDef.areaId, dlcDef.slot);
+      }
+      this.finalizeMatchResults(true);
+    }
+    this.returnToTitle();
+  }
+
+  private startDlc1CampgroundMatch(setup: MatchSetupConfig) {
+    this.resetArenaViewportDimensions();
+    this.activeStage = 1;
+    this.lastMatchSetup = {
+      ...setup,
+      selectedAreaId: 'pines_2',
+      selectedStage: 1,
+      selectedDlcId: 'pines_2_dlc_1',
+      coopCharacters: [...setup.coopCharacters],
+    };
+    this.activeMatchMode = setup.mode === 'coop' ? 'coop' : 'solo';
+    this.editorScenario = 'forest';
+    this.editorLightSourceKind = 'campfire';
+    soundEngine.unlock();
+    this.activePresetId = null;
+    this.activeArenaName =
+      setup.mode === 'coop' ? `DLC 1 (${setup.coopPlayerCount}P Co-op)` : 'DLC 1';
+    this.activePlayerCount = setup.mode === 'coop' ? setup.coopPlayerCount : 1;
+    this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
+
+    const cleanSeed = setup.seedText.trim() || generateRandomSeed();
+    saveLastTitleArena({ kind: 'forest', seedText: cleanSeed });
+    this.seedText = cleanSeed;
+    this.mapSeed = hashSeedString(cleanSeed);
+    this.matchRng = createSeededRng(this.mapSeed ^ 0x6d2b79f5);
+
+    this.runRecorded = false;
+    this.lastMatchSummary = null;
+    this.defeatDelayTimer = 0;
+    this.showGameOverOverlay = false;
+
+    this.roundDurationSeconds = Math.max(180, setup.durationMinutes * 60);
+    this.status = 'PLAYING';
+    this.gameOverReason = null;
+
+    // 1. Place Cabin Exterior on top or bottom edge deterministically by seed
+    const cabinSide: 'top' | 'bottom' = this.matchRng() < 0.5 ? 'top' : 'bottom';
+    const cabinX = Math.round(230 + this.matchRng() * (this.width - 460));
+    const wallHalfW = 54;
+    const wallHalfH = 24;
+    const cabinY = cabinSide === 'top' ? 68 : this.height - 68;
+    const doorX = cabinX;
+    const doorY = cabinSide === 'top' ? cabinY + wallHalfH + 6 : cabinY - wallHalfH - 8;
+    this.dlc1CabinExterior = {
+      side: cabinSide,
+      x: cabinX,
+      y: cabinY,
+      doorX,
+      doorY,
+      wallHalfW,
+      wallHalfH,
+      doorState: 'closed',
+      doorOpenProgress: 0,
+    };
+
+    // 2. Distribute 5 eerie statues across campground clearing
+    const poses: Dlc1StatuePose[] = [
+      'couple_fire',
+      'lantern_man',
+      'van_sitter',
+      'can_holder',
+      'pointing',
+    ];
+    // Shuffle pose slots by seed
+    for (let i = poses.length - 1; i > 0; i--) {
+      const j = Math.floor(this.matchRng() * (i + 1));
+      const tmp = poses[i];
+      poses[i] = poses[j];
+      poses[j] = tmp;
+    }
+
+    const anchorZones = [
+      { x: 185, y: 165 },
+      { x: 775, y: 165 },
+      { x: 185, y: 375 },
+      { x: 775, y: 375 },
+      { x: 480, y: cabinSide === 'top' ? 350 : 190 },
+    ];
+    const statues: Dlc1StatueState[] = [];
+    for (let i = 0; i < poses.length; i++) {
+      const pose = poses[i];
+      const base = anchorZones[i];
+      let sx = base.x + (this.matchRng() - 0.5) * 76;
+      let sy = base.y + (this.matchRng() - 0.5) * 44;
+      sx = Math.max(120, Math.min(this.width - 120, sx));
+      sy = Math.max(132, Math.min(this.height - 132, sy));
+      // Push away from cabin porch/walls if close
+      if (Math.hypot(sx - cabinX, sy - cabinY) < 138) {
+        sy = cabinSide === 'top' ? Math.max(sy, cabinY + 132) : Math.min(sy, cabinY - 132);
+      }
+      statues.push({
+        id: i + 1,
+        pose,
+        x: Math.round(sx),
+        y: Math.round(sy),
+        lightRadius: pose === 'pointing' ? 92 : 84,
+        pointingAngle: Math.atan2(doorY - sy, doorX - sx),
+        lootHintKind:
+          pose === 'couple_fire'
+            ? 'ember'
+            : pose === 'lantern_man'
+              ? 'drop'
+              : pose === 'van_sitter'
+                ? 'weapon'
+                : pose === 'can_holder'
+                  ? 'heart'
+                  : 'branch',
+        lootRespawnTimer: 0,
+      });
+    }
+    this.dlc1Statues = statues;
+
+    // 3. Build exclusive campground props + perimeter forest obstacles
+    const obs: Obstacle[] = [
+      {
+        x: cabinX,
+        y: cabinY,
+        radius: wallHalfW,
+        halfW: wallHalfW,
+        halfH: wallHalfH,
+        kind: 'dlc_cabin_wall',
+        variant: 0,
+      },
+    ];
+
+    const isAreaClear = (x: number, y: number, pad: number): boolean => {
+      if (x < 44 || x > this.width - 44 || y < 52 || y > this.height - 44) return false;
+      if (Math.hypot(x - doorX, y - doorY) < 76 + pad) return false;
+      if (Math.hypot(x - cabinX, y - cabinY) < 92 + pad) return false;
+      if (statues.some((st) => Math.hypot(x - st.x, y - st.y) < 42 + pad)) return false;
+      return !obs.some((o) => {
+        if (o.kind === 'camp_van' || o.kind === 'camp_table' || o.kind === 'dlc_cabin_wall') {
+          return (
+            Math.abs(x - o.x) < (o.halfW ?? o.radius) + pad + 10 &&
+            Math.abs(y - o.y) < (o.halfH ?? 14) + pad + 10
+          );
+        }
+        return Math.hypot(x - o.x, y - o.y) < o.radius + pad + 8;
+      });
+    };
+
+    // Place a camper van near the 'van_sitter' statue + one optional extra van
+    const vanStatue = statues.find((s) => s.pose === 'van_sitter');
+    if (vanStatue) {
+      const candidateOffsets = [
+        { dx: -58, dy: -6 },
+        { dx: 58, dy: -6 },
+        { dx: 0, dy: -46 },
+        { dx: 0, dy: 46 },
+      ];
+      for (const off of candidateOffsets) {
+        const vx = Math.round(vanStatue.x + off.dx);
+        const vy = Math.round(vanStatue.y + off.dy);
+        if (isAreaClear(vx, vy, 22)) {
+          obs.push({
+            x: vx,
+            y: vy,
+            radius: 30,
+            halfW: 30,
+            halfH: 15,
+            kind: 'camp_van',
+            variant: 0,
+          });
+          break;
+        }
+      }
+    }
+
+    // Add 1 extra parked van + 2 tents + 2 picnic tables + 3 coolers
+    const propSpecs: Array<{
+      kind: Obstacle['kind'];
+      count: number;
+      radius: number;
+      halfW?: number;
+      halfH?: number;
+    }> = [
+      { kind: 'camp_van', count: 1, radius: 30, halfW: 30, halfH: 15 },
+      { kind: 'camp_tent', count: 2, radius: 17 },
+      { kind: 'camp_table', count: 2, radius: 20, halfW: 20, halfH: 10 },
+      { kind: 'camp_cooler', count: 3, radius: 10 },
+    ];
+    for (const spec of propSpecs) {
+      let placed = 0;
+      for (let attempt = 0; attempt < 40 && placed < spec.count; attempt++) {
+        const px = Math.round(92 + this.matchRng() * (this.width - 184));
+        const py = Math.round(108 + this.matchRng() * (this.height - 216));
+        if (isAreaClear(px, py, spec.radius)) {
+          obs.push({
+            x: px,
+            y: py,
+            radius: spec.radius,
+            halfW: spec.halfW,
+            halfH: spec.halfH,
+            kind: spec.kind,
+            variant: placed % 4,
+          });
+          placed += 1;
+        }
+      }
+    }
+
+    // Perimeter & scattered pines / rocks / bushes
+    for (let i = 0; i < 18; i++) {
+      const ang = (i / 18) * Math.PI * 2 + (this.matchRng() - 0.5) * 0.22;
+      const rx = this.width / 2 + Math.cos(ang) * (this.width * 0.45);
+      const ry = this.height / 2 + Math.sin(ang) * (this.height * 0.43);
+      const px = Math.round(Math.max(40, Math.min(this.width - 40, rx)));
+      const py = Math.round(Math.max(48, Math.min(this.height - 40, ry)));
+      if (isAreaClear(px, py, 16)) {
+        obs.push({
+          x: px,
+          y: py,
+          radius: 14,
+          kind: i % 4 === 0 ? 'rock' : 'pine',
+          variant: Math.floor(this.matchRng() * 4),
+        });
+      }
+    }
+    for (let attempt = 0; attempt < 42; attempt++) {
+      const px = Math.round(76 + this.matchRng() * (this.width - 152));
+      const py = Math.round(88 + this.matchRng() * (this.height - 176));
+      if (Math.hypot(px - this.width / 2, py - this.height / 2) < 95) continue;
+      const roll = this.matchRng();
+      const kind: Obstacle['kind'] = roll < 0.55 ? 'pine' : roll < 0.8 ? 'rock' : 'bush';
+      const r = kind === 'bush' ? 11 : 14;
+      if (isAreaClear(px, py, r + 6)) {
+        obs.push({
+          x: px,
+          y: py,
+          radius: r,
+          kind,
+          variant: Math.floor(this.matchRng() * 4),
+        });
+      }
+    }
+
+    this.graves = [];
+    this.graveyardSpawns = [];
+    this.cityStatues = [];
+    this.citySnowPatches = [];
+    this.cityBones = [];
+    this.activeImpalaSpawns = [];
+    this.redImpalas = [];
+    this.editorWoodpiles = [];
+    this.matchWoodpiles = [];
+    this.editorZombieSpawns = [];
+    this.editorGnawers = [];
+    this.editorPlacedZombies = [];
+    this.editorItems = [];
+    this.editorWeaponDrops = [];
+    this.editorObstacles = obs;
+    this.obstacles = obs.map((o) => ({ ...o }));
+    this.lanObstacleRev += 1;
+
+    // Anchor helper coordinate safely off-campfire (DLC 1 has NO campfire)
+    this.editorCampfire = { x: Math.round(this.width / 2), y: Math.round(this.height / 2) };
+    this.editorLightSources = [];
+    this.matchLightSources = [];
+
+    // 4. Spawn players in clear dark clearing outside statue root radii
+    let spawnBaseX = Math.round(this.width / 2);
+    let spawnBaseY = Math.round(this.height / 2);
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const tx = Math.round(this.width * 0.35 + this.matchRng() * this.width * 0.3);
+      const ty = Math.round(this.height * 0.35 + this.matchRng() * this.height * 0.3);
+      const outsideStatues = statues.every((st) => Math.hypot(tx - st.x, ty - st.y) > st.lightRadius + 16);
+      if (outsideStatues && isAreaClear(tx, ty, 24)) {
+        spawnBaseX = tx;
+        spawnBaseY = ty;
+        break;
+      }
+    }
+
+    const count = this.activePlayerCount;
+    const charIds =
+      setup.mode === 'coop' ? setup.coopCharacters.slice(0, count) : [setup.soloCharacter];
+    const offsets = [
+      { dx: 0, dy: 0 },
+      { dx: -26, dy: 14 },
+      { dx: 26, dy: 14 },
+      { dx: 0, dy: -26 },
+    ];
+    const list: Player[] = [];
+    for (let i = 0; i < count; i++) {
+      const charId = charIds[i] ?? (['red', 'blue', 'green', 'gold'][i] as PlayerColorId);
+      const off = offsets[i] ?? offsets[0];
+      const pl = this.createPlayerInstance(i + 1, charId, spawnBaseX + off.dx, spawnBaseY + off.dy);
+      this.resolveSolidCollisions(pl, 10, true);
+      list.push(pl);
+    }
+    this.players = list;
+    this.botAiState.clear();
+    this.prevActionDown.clear();
+    this.prevShootDown.clear();
+
+    this.zombies = [];
+    this.bullets = [];
+    this.acidSpits = [];
+    this.particles = [];
+    this.boneDebris = [];
+    this.floatingTexts = [];
+    this.lightPulses = [];
+    this.groundFireHazards = [];
+    this.thrownDynamites = [];
+
+    // 5. Pose-based initial loot hints at the 4 non-pointing statues
+    this.items = [];
+    this.groundWeapons = [];
+    for (const st of statues) {
+      if (st.pose !== 'pointing') {
+        this.spawnDlc1StatueHintItem(st);
+      }
+      if (st.pose === 'van_sitter') {
+        const wPool: WeaponId[] = ['shotgun', 'crossbow', 'flaregun'];
+        const chosenW = wPool[Math.floor(this.matchRng() * wPool.length)];
+        const wDef = getWeaponDefinition(chosenW);
+        this.groundWeapons.push({
+          id: this.nextEntityId++,
+          weaponId: chosenW,
+          x: Math.max(56, Math.min(this.width - 56, st.x + 28)),
+          y: Math.max(56, Math.min(this.height - 56, st.y + 26)),
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: wDef.neverDespawnsOnGround ? null : 180,
+        });
+      }
+    }
+
+    this.roundElapsed = 0;
+    this.dawnFactor = 0;
+    this.fireFuel = 0;
+    this.visualFireFuel = 0;
+    this.blueFlameTimer = 0;
+    this.blueFlameNoDecayTimer = 0;
+    this.resetGraveyardEscalationState();
+    this.extinguishedTimer = 0;
+    this.darknessDefeatTimer = 0;
+    this.autoTorchTriggered = false;
+    this.itemsCollected = 0;
+    this.kills = 0;
+    this.lastFireOutBlamePlayerId = null;
+
+    this.completedHordes = 0;
+    this.waveBreakTimer = 0;
+    this.currentWaveHordeIndex = 0;
+    this.currentWaveTotalHordes = 2;
+    this.currentHordeRemainingToSpawn = 0;
+    this.currentHordeSpecialsRemaining = 0;
+    this.lastSpawnedSpecialKind = null;
+    this.hordeGapTimer = 1.4;
+    this.wavePostSpawnWait = 0;
+    this.spawnTimer = 0.2;
+    this.branchSpawnTimer = 999;
+    this.rareEmberTimer = 999;
+    this.dlc1PoseLootRespawnTimer = 28.0;
+    this.dlc1DoorAlertTimer = 0;
+    this.dlc1CompletedAct1 = false;
+    this.screenShake = 0;
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualActionDown = false;
+    this.activeZombieSpawnIndex = 0;
+
+    // Render forest ground WITHOUT a central campfire dirt circle
+    this.groundCanvas = buildGroundCanvas(
+      this.width,
+      this.height,
+      this.obstacles,
+      this.mapSeed,
+      -9999,
+      -9999
+    );
+    this.pushHud(true);
   }
 
   public startDlcMatch(setup: MatchSetupConfig, dlcId: DlcId) {
@@ -3298,6 +4237,26 @@ export class GameEngine {
       selectedDlcId: dlcId,
       seedText: setup.seedText.trim() || generateRandomSeed(),
     };
+    if (dlcId === 'pines_2_dlc_1') {
+      this.startDlc1CampgroundMatch(dlcSetup);
+      this.activeDlcId = dlcId;
+      this.activeArenaName =
+        dlcSetup.mode === 'coop' ? `${def.title} (${dlcSetup.coopPlayerCount}P Co-op)` : def.title;
+      this.dlcRuntime = {
+        dlcId,
+        phase: 'act1_camp',
+        phaseTimer: 0,
+        flags: {},
+        counters: {},
+        triggeredCutscenes: [],
+        ato23Scaffold: createDefaultDlc1Ato23Scaffold(),
+      };
+      if (def.cutscenes.intro) {
+        this.startCutscene(def.cutscenes.intro);
+      }
+      this.pushHud(true);
+      return;
+    }
     if (def.areaId === 'clearing_1') {
       this.startGraveyardMatch(dlcSetup);
     } else if (def.areaId === 'heart_3') {
@@ -4465,6 +5424,9 @@ export class GameEngine {
       friendlyFireDamage: 0,
       sacrificedTeammates: 0,
       idleNearFireSeconds: 0,
+      rootMeter: 0,
+      rootedTimer: 0,
+      rootBreakoutCooldown: 0,
       primaryWeapon: 'axe',
       secondaryWeapon: chosenWeapon,
       activeWeaponSlot: initialSlot,
@@ -4582,6 +5544,7 @@ export class GameEngine {
     this.lanClientDarknessSecondsLeft = null;
     this.lanClientClockText = null;
     this.lanClientIsEndlessClock = false;
+    this.lanClientDlc1State = null;
     this.lanLocalInputSeq = 0;
     this.lanLocalEmberSeq = 0;
     this.lanLocalDropSeq = 0;
@@ -5270,6 +6233,30 @@ export class GameEngine {
         this.activeMatchMode === 'battle' ? this.getBattleLeaderboard() : undefined,
       battleWinnerPlayerId:
         this.activeMatchMode === 'battle' ? this.battleWinnerPlayerId : undefined,
+      dlc1State: this.isDlc1Active()
+        ? {
+            phase: (this.dlcRuntime?.phase as Dlc1Phase) ?? 'act1_camp',
+            statues: this.dlc1Statues.map((st) => ({ ...st })),
+            cabinExterior: this.dlc1CabinExterior ? { ...this.dlc1CabinExterior } : null,
+            doorAlertTimer: this.dlc1DoorAlertTimer,
+            completedAct1: this.dlc1CompletedAct1,
+            ato23Scaffold: this.dlcRuntime?.ato23Scaffold
+              ? {
+                  ...this.dlcRuntime.ato23Scaffold,
+                  cabinLights: this.dlcRuntime.ato23Scaffold.cabinLights.map((l) => ({ ...l })),
+                  cabinBarriers: this.dlcRuntime.ato23Scaffold.cabinBarriers.map((b) => ({ ...b })),
+                  channelByPlayerId: { ...this.dlcRuntime.ato23Scaffold.channelByPlayerId },
+                }
+              : null,
+            breachSecondsLeft:
+              (this.dlcRuntime?.phase as Dlc1Phase) === 'act3_breach'
+                ? Math.max(0, Number(this.dlc1Act3GraceTimer.toFixed(1)))
+                : null,
+            finaleElapsed: this.dlc1FinaleDirector
+              ? Number(this.dlc1FinaleDirector.elapsed.toFixed(2))
+              : undefined,
+          }
+        : undefined,
     };
   }
 
@@ -5368,6 +6355,36 @@ export class GameEngine {
     this.graveyardStarsDismissProgress = snap.graveyardStarsDismissProgress;
     this.snowstormIntensity = snap.snowstormIntensity;
     this.lastMatchSummary = snap.lastMatchSummary;
+    const prevDlcPhase = this.lanClientDlc1State?.phase ?? null;
+    this.lanClientDlc1State = snap.dlc1State ?? null;
+    if (snap.dlc1State) {
+      this.activeDlcId = 'pines_2_dlc_1';
+      this.dlc1Statues = snap.dlc1State.statues.map((st) => ({ ...st }));
+      this.dlc1CabinExterior = snap.dlc1State.cabinExterior
+        ? { ...snap.dlc1State.cabinExterior }
+        : null;
+      this.dlc1CompletedAct1 = snap.dlc1State.completedAct1;
+      this.dlc1Act3GraceTimer = snap.dlc1State.breachSecondsLeft ?? 0;
+      if (snap.dlc1State.phase === 'epilogue') {
+        if (!this.dlc1FinaleDirector) {
+          this.dlc1FinaleDirector = new Dlc1FinaleDirector(this.mapSeed, ARENA_WIDTH, ARENA_HEIGHT);
+          soundEngine.setTitleMusicActive(false);
+          soundEngine.startDlcFinaleMusic();
+        }
+        if (
+          typeof snap.dlc1State.finaleElapsed === 'number' &&
+          Math.abs(snap.dlc1State.finaleElapsed - this.dlc1FinaleDirector.elapsed) > 0.18
+        ) {
+          this.dlc1FinaleDirector.elapsed = snap.dlc1State.finaleElapsed;
+        }
+      } else if (this.dlc1FinaleDirector) {
+        this.dlc1FinaleDirector = null;
+        soundEngine.setDlcFinaleMusicActive(false);
+      }
+      if (prevDlcPhase !== snap.dlc1State.phase) {
+        this.rebuildActiveGroundCanvas();
+      }
+    }
     if (snap.woodpiles) {
       this.matchWoodpiles = snap.woodpiles.map((w) => ({ ...w }));
     }
@@ -5791,6 +6808,9 @@ export class GameEngine {
   public togglePause() {
     if (this.status === 'PLAYING') {
       this.status = 'PAUSED';
+      if (this.isDlc1Active() && this.getActiveDlc1Phase() === 'epilogue') {
+        soundEngine.setDlcFinaleMusicActive(true, true);
+      }
       this.keys.clear();
       this.mouseDown = false;
       this.rightMouseDown = false;
@@ -5798,12 +6818,27 @@ export class GameEngine {
       this.pushHud(true);
     } else if (this.status === 'PAUSED') {
       this.status = 'PLAYING';
+      if (this.isDlc1Active() && this.getActiveDlc1Phase() === 'epilogue') {
+        soundEngine.setDlcFinaleMusicActive(true, false);
+      }
       this.pushHud(true);
     }
   }
 
   public setVirtualAction(down: boolean) {
     this.virtualActionDown = down;
+  }
+
+  public setInfiniteHealthCheat(enabled: boolean) {
+    this.infiniteHealthCheat = enabled;
+    if (enabled) {
+      for (const p of this.players) {
+        if (!p.isBot && !p.eliminated) {
+          p.hp = p.maxHp;
+        }
+      }
+    }
+    this.pushHud(true);
   }
 
   public startControlsPreview(setup?: MatchSetupConfig) {
@@ -6237,6 +7272,19 @@ export class GameEngine {
         return;
       }
 
+      if (
+        this.lanRole !== 'client' &&
+        this.status === 'PLAYING' &&
+        this.activeCutscene?.seq.skippable &&
+        (code === 'Space' || code === 'Enter')
+      ) {
+        if (!this.keys.has(code)) {
+          this.skipActiveCutscene();
+        }
+        this.keys.add(code);
+        return;
+      }
+
       if (!this.keys.has(code) && this.status === 'PLAYING') {
         if (this.lanRole === 'client') {
           const keysCfg = this.settings.playerKeys[0];
@@ -6488,6 +7536,16 @@ export class GameEngine {
       const s = totalSec % 60;
       return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
     }
+    if (this.isDlc1Active()) {
+      const progress = Math.max(
+        0,
+        Math.min(1, this.roundElapsed / Math.max(1, this.roundDurationSeconds))
+      );
+      const totalMinutes = Math.round(progress * 540);
+      const hour24 = (21 + Math.floor(totalMinutes / 60)) % 24;
+      const mins = totalMinutes % 60;
+      return `${hour24.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}`;
+    }
     const hourOffset = this.getCurrentHourIndex();
     const hour24 = (21 + hourOffset) % 24;
     return `${hour24.toString().padStart(2, '0')}:00`;
@@ -6582,7 +7640,13 @@ export class GameEngine {
           : 0.08;
     if (!force && this.time - this.lastHudPush < minInterval) return;
     this.lastHudPush = this.time;
-    soundEngine.setTitleMusicActive(this.status === 'TITLE' && !this.controlsPreviewActive);
+    const isDlcEpilogueAudio =
+      this.isDlc1Active() &&
+      ((this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue' ||
+        this.lanClientDlc1State?.phase === 'epilogue');
+    soundEngine.setTitleMusicActive(
+      (this.status === 'TITLE' && !this.controlsPreviewActive) || isDlcEpilogueAudio
+    );
     const playFogueiraStage3Ost =
       (this.status === 'PLAYING' || this.status === 'PAUSED') &&
       !this.controlsPreviewActive &&
@@ -6665,6 +7729,8 @@ export class GameEngine {
           bowChargeProgress,
           slots: [...p.slots],
           isBot: p.isBot,
+          rootMeter: this.isDlc1Active() ? Math.round(p.rootMeter ?? 0) : 0,
+          rooted: this.isDlc1Active() ? (p.rootedTimer ?? 0) > 0 : false,
         };
       }),
       fireFuel: Math.ceil(this.fireFuel),
@@ -6765,6 +7831,65 @@ export class GameEngine {
           : undefined,
       localMouseAimActive: !this.isTouchMode && this.isLocalPlayerUsingMouseAim(),
       activeDlcId: this.activeDlcId,
+      dlc1Hud: this.isDlc1Active()
+        ? (() => {
+            const clientDlc = this.lanRole === 'client' ? this.lanClientDlc1State : null;
+            const localId = this.lanRole === 'client' ? this.lanLocalPlayerId : 1;
+            const focusP =
+              hudSourcePlayers.find((pl) => pl.id === localId) ?? hudSourcePlayers[0];
+            const phase =
+              clientDlc?.phase ?? ((this.dlcRuntime?.phase as Dlc1Phase) || 'act1_camp');
+            const activeCabin = clientDlc ? clientDlc.cabinExterior : this.dlc1CabinExterior;
+            const doorOpen =
+              activeCabin?.doorState === 'open' || activeCabin?.doorState === 'opening';
+            const scaffold = this.getActiveDlc1Scaffold();
+            const litLightsCount =
+              scaffold?.cabinLights.filter((l) => l.lit && l.intensity > 0.02).length ?? 4;
+            const totalLightsCount = scaffold?.cabinLights.length ?? 4;
+            const damagedBarriersCount =
+              scaffold?.cabinBarriers.filter((b) => b.state === 'damaged').length ?? 0;
+            const brokenBarriersCount =
+              scaffold?.cabinBarriers.filter((b) => b.state === 'broken').length ?? 0;
+            const channel = focusP ? (scaffold?.channelByPlayerId?.[focusP.id] ?? null) : null;
+            const canChannelNearby =
+              phase === 'act2_cabin' &&
+              Boolean(
+                focusP &&
+                  focusP.alive &&
+                  scaffold &&
+                  (scaffold.cabinBarriers.some(
+                    (b) => b.integrity < b.maxIntegrity && Math.hypot(focusP.x - b.x, focusP.y - b.y) <= 56
+                  ) ||
+                    scaffold.cabinLights.some(
+                      (l) => (!l.lit || l.intensity < 0.92) && Math.hypot(focusP.x - l.x, focusP.y - l.y) <= 56
+                    ))
+              );
+            return {
+              active: true,
+              phase,
+              doorOpen,
+              rootMeter: Math.round(focusP?.rootMeter ?? 0),
+              rooted: (focusP?.rootedTimer ?? 0) > 0,
+              doorAlertTimer: clientDlc ? clientDlc.doorAlertTimer : this.dlc1DoorAlertTimer,
+              completedAct1: clientDlc ? clientDlc.completedAct1 : this.dlc1CompletedAct1,
+              reservedLightsCount: litLightsCount,
+              litLightsCount,
+              totalLightsCount,
+              damagedBarriersCount,
+              brokenBarriersCount,
+              channelProgress: channel
+                ? Math.max(0, Math.min(1, channel.progress / Math.max(0.1, channel.durationSeconds)))
+                : 0,
+              channelTargetKind: channel?.targetKind ?? null,
+              canChannelNearby,
+              breachSecondsLeft:
+                phase === 'act3_breach'
+                  ? (clientDlc?.breachSecondsLeft ?? Math.max(0, Number(this.dlc1Act3GraceTimer.toFixed(1))))
+                  : null,
+              epilogueActive: phase === 'epilogue',
+            };
+          })()
+        : null,
       cutscene: this.activeCutscene
         ? {
             active: true,
@@ -6950,6 +8075,11 @@ export class GameEngine {
           bf.bounceTimer = Math.max(0, bf.bounceTimer - clampedDt);
         }
       }
+      if (this.isDlc1Active() && this.getActiveDlc1Phase() === 'epilogue' && this.dlc1FinaleDirector) {
+        this.dlc1FinaleDirector.update(clampedDt);
+        this.pushHud(false);
+        return;
+      }
       this.updateCamera(clampedDt);
       this.updateParticles(clampedDt);
       this.updateLightPulses(clampedDt);
@@ -7020,13 +8150,17 @@ export class GameEngine {
       const slowDt = clampedDt * slowScale;
       this.time += slowDt;
       this.defeatDelayTimer += clampedDt;
-      this.dawnFactor = Math.min(1, this.defeatDelayTimer / VICTORY_BURN_DELAY_SECONDS);
+      this.dawnFactor = this.isDlc1Active()
+        ? (this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue'
+          ? 0.9
+          : 0
+        : Math.min(1, this.defeatDelayTimer / VICTORY_BURN_DELAY_SECONDS);
       this.updateParticles(clampedDt);
       this.updateBoneDebris(slowDt);
       this.updateFloatingTexts(clampedDt);
       this.updateLightPulses(clampedDt);
 
-      if (!this.showGameOverOverlay) {
+      if (!this.showGameOverOverlay && !this.isDlc1Active()) {
         const remainingBurn = Math.max(0.2, VICTORY_BURN_DELAY_SECONDS - this.defeatDelayTimer + 0.15);
         for (const z of this.zombies) {
           z.burnTimer = Math.max(z.burnTimer, remainingBurn);
@@ -7057,21 +8191,23 @@ export class GameEngine {
       }
 
       if (!this.showGameOverOverlay && this.defeatDelayTimer >= VICTORY_BURN_DELAY_SECONDS) {
-        for (const z of this.zombies) {
-          for (let i = 0; i < 8; i++) {
-            this.particles.push({
-              x: z.x + (Math.random() - 0.5) * 14,
-              y: z.y - 8,
-              z: 6 + Math.random() * 12,
-              vx: (Math.random() - 0.5) * 75,
-              vy: (Math.random() - 0.5) * 45,
-              vz: 38 + Math.random() * 55,
-              color: i % 2 === 0 ? '#ffd875' : '#6c7486',
-              size: 3.5,
-              life: 0.6,
-              maxLife: 0.6,
-              kind: 'ember',
-            });
+        if (!this.isDlc1Active()) {
+          for (const z of this.zombies) {
+            for (let i = 0; i < 8; i++) {
+              this.particles.push({
+                x: z.x + (Math.random() - 0.5) * 14,
+                y: z.y - 8,
+                z: 6 + Math.random() * 12,
+                vx: (Math.random() - 0.5) * 75,
+                vy: (Math.random() - 0.5) * 45,
+                vz: 38 + Math.random() * 55,
+                color: i % 2 === 0 ? '#ffd875' : '#6c7486',
+                size: 3.5,
+                life: 0.6,
+                maxLife: 0.6,
+                kind: 'ember',
+              });
+            }
           }
         }
         this.zombies = [];
@@ -7090,6 +8226,23 @@ export class GameEngine {
       return;
     }
 
+    if (this.activeDlcId && (this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue') {
+      if (this.dlc1FinaleDirector) {
+        this.dlc1FinaleDirector.update(clampedDt);
+        if (this.activeCutscene && this.activeCutscene.seq.id === 'act3_dawn_epilogue') {
+          this.activeCutscene.elapsed = this.dlc1FinaleDirector.elapsed;
+        }
+        if (this.dlc1FinaleDirector.isFinished()) {
+          this.finishDlc1FinaleToTitle();
+          return;
+        }
+      } else if (this.activeCutscene) {
+        this.updateCutscene(clampedDt);
+      }
+      this.pushHud(false);
+      return;
+    }
+
     if (this.activeCutscene) {
       this.updateCutscene(clampedDt);
     }
@@ -7098,13 +8251,19 @@ export class GameEngine {
     }
 
     if (this.activeMatchMode !== 'battle') {
-      const flameLevel = this.fireFuel <= 0 ? 0 : Math.ceil((this.fireFuel / 100) * 6);
-      const autoTorch = flameLevel < 3;
-      for (const p of this.players) {
-        if (p.alive) {
-          p.torchActive = autoTorch;
-        } else {
-          p.torchActive = false;
+      if (this.isDlc1Active()) {
+        for (const p of this.players) {
+          p.torchActive = p.alive && p.activeWeaponSlot === 1;
+        }
+      } else {
+        const flameLevel = this.fireFuel <= 0 ? 0 : Math.ceil((this.fireFuel / 100) * 6);
+        const autoTorch = flameLevel < 3;
+        for (const p of this.players) {
+          if (p.alive) {
+            p.torchActive = autoTorch;
+          } else {
+            p.torchActive = false;
+          }
         }
       }
     }
@@ -7118,6 +8277,10 @@ export class GameEngine {
         this.battleWinnerPlayerId = leader?.playerId ?? null;
         this.completeRound();
         return;
+      }
+    } else if (this.isDlc1Active()) {
+      if (this.roundElapsed > this.roundDurationSeconds) {
+        this.roundElapsed = this.roundDurationSeconds;
       }
     } else if (!isEndless && this.roundElapsed >= this.roundDurationSeconds) {
       this.roundElapsed = this.roundDurationSeconds;
@@ -7252,7 +8415,7 @@ export class GameEngine {
     } else if (this.isCityScenario()) {
       this.updateCityStatues(clampedDt, infiniteFire, noDarknessDefeat);
       if (this.status !== 'PLAYING') return;
-    } else {
+    } else if (!this.isDlc1Active()) {
       if (this.cityStatues.length > 0) {
         this.updateBonusCityStatues(clampedDt, infiniteFire);
       }
@@ -7339,7 +8502,9 @@ export class GameEngine {
 
     this.updatePlayers(clampedDt);
     this.updateDownedAndRevive(clampedDt);
-    this.updateCampfireAndWoodpile(clampedDt);
+    if (!this.isDlc1Active()) {
+      this.updateCampfireAndWoodpile(clampedDt);
+    }
     this.updateSnowstorm(clampedDt);
     this.updateSnowmen(clampedDt);
     this.updateRedImpalas(clampedDt);
@@ -7869,6 +9034,17 @@ export class GameEngine {
   }
 
   private triggerGameOver(reason: 'fallen' | 'darkness') {
+    if (this.isDlc1Active()) {
+      const ph = this.getActiveDlc1Phase();
+      if (ph === 'act2_cabin') {
+        this.restartDlc1Act2CabinCheckpoint();
+        return;
+      }
+      if (ph === 'act3_breach') {
+        this.enterDlc1DawnEpilogue();
+        return;
+      }
+    }
     if (this.status === 'GAME_OVER') return;
     if (reason === 'fallen') {
       for (const pl of this.players) {
@@ -7916,6 +9092,15 @@ export class GameEngine {
         recordGraveyardStageStars(this.getActiveCampaignStage(), this.graveyardStarsEarned);
       }
       this.finalizeMatchResults(true);
+    }
+    if (this.isDlc1Active()) {
+      this.dawnFactor = (this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue' ? 0.9 : 0;
+      this.zombies = [];
+      this.bullets = [];
+      this.acidSpits = [];
+      this.showGameOverOverlay = true;
+      this.pushHud(true);
+      return;
     }
     soundEngine.playDawn();
     for (const z of this.zombies) {
@@ -9070,7 +10255,14 @@ export class GameEngine {
             : 1.0;
       const customSpeedMult =
         this.activeMatchMode === 'custom' ? this.activeSandboxRules.playerSpeedMultiplier : 1.0;
-      const speed = baseSpeed * carryFactor * customSpeedMult;
+      const rootFactor = !this.isDlc1Active()
+        ? 1.0
+        : (p.rootedTimer ?? 0) > 0
+          ? 0
+          : (p.rootMeter ?? 0) >= 45
+            ? Math.max(0.38, 1 - (((p.rootMeter ?? 0) - 45) / 55) * 0.62)
+            : 1.0;
+      const speed = baseSpeed * carryFactor * customSpeedMult * rootFactor;
       const onSnow = this.isPointOnCitySnow(p.x, p.y);
       if (onSnow) {
         const targetVx = ix * speed * 1.12;
@@ -9117,8 +10309,13 @@ export class GameEngine {
       p.x += (p.vx + p.knockVx) * dt;
       p.y += (p.vy + p.knockVy) * dt;
 
-      p.x = Math.max(margin, Math.min(this.width - margin, p.x));
-      p.y = Math.max(margin + 8, Math.min(this.height - margin, p.y));
+      if (this.isDlc1CabinInteriorPhase()) {
+        p.x = Math.max(100, Math.min(860, p.x));
+        p.y = Math.max(84, Math.min(456, p.y));
+      } else {
+        p.x = Math.max(margin, Math.min(this.width - margin, p.x));
+        p.y = Math.max(margin + 8, Math.min(this.height - margin, p.y));
+      }
 
       this.resolveSolidCollisions(p, 10, true);
 
@@ -9334,7 +10531,115 @@ export class GameEngine {
         p.rekindleProgress = 0;
       }
 
-      if (wantAction && !isCarryingHeavy) {
+      // DLC 1 Act 2 Cabin Interior: hold Action for 3s near light/barrier (disables weapon & shooting while channeling)
+      let isChannelingDlc1Cabin = false;
+      if (this.isDlc1CabinInteriorPhase() && this.dlcRuntime?.ato23Scaffold) {
+        const scaffold = this.dlcRuntime.ato23Scaffold;
+        const canActChannel =
+          this.getActiveDlc1Phase() === 'act2_cabin' &&
+          wantAction &&
+          !isCarryingHeavy &&
+          p.stunTimer <= 0 &&
+          !p.downed;
+        let currentChannel = scaffold.channelByPlayerId[p.id] ?? null;
+
+        if (!canActChannel) {
+          if (currentChannel) {
+            scaffold.channelByPlayerId[p.id] = null;
+            this.pushHud(true);
+          }
+        } else {
+          // Pick closest eligible barrier (< maxIntegrity) or light (!lit or < 92%) within 56px
+          let bestTarget: { kind: 'light' | 'barrier'; id: string; x: number; y: number; dist: number } | null = null;
+          for (const b of scaffold.cabinBarriers) {
+            if (b.integrity >= b.maxIntegrity) continue;
+            const d = Math.hypot(p.x - b.x, p.y - b.y);
+            if (d <= 56 && (!bestTarget || d < bestTarget.dist)) {
+              bestTarget = { kind: 'barrier', id: b.id, x: b.x, y: b.y, dist: d };
+            }
+          }
+          for (const l of scaffold.cabinLights) {
+            if (l.lit && l.intensity >= 0.92) continue;
+            const d = Math.hypot(p.x - l.x, p.y - l.y);
+            if (d <= 56 && (!bestTarget || d < bestTarget.dist)) {
+              bestTarget = { kind: 'light', id: l.id, x: l.x, y: l.y, dist: d };
+            }
+          }
+
+          if (!bestTarget) {
+            if (currentChannel) {
+              scaffold.channelByPlayerId[p.id] = null;
+              this.pushHud(true);
+            }
+          } else {
+            if (
+              !currentChannel ||
+              currentChannel.targetKind !== bestTarget.kind ||
+              currentChannel.targetId !== bestTarget.id
+            ) {
+              currentChannel = {
+                targetKind: bestTarget.kind,
+                targetId: bestTarget.id,
+                progress: 0,
+                durationSeconds: 3,
+              };
+            }
+            isChannelingDlc1Cabin = true;
+            currentChannel.progress += dt;
+            scaffold.channelByPlayerId[p.id] = currentChannel;
+            p.aimAngle = Math.atan2(bestTarget.y - p.y, bestTarget.x - p.x);
+
+            if (this.dlc1ChannelSoundCooldown <= 0) {
+              this.dlc1ChannelSoundCooldown = 0.45;
+              soundEngine.playDlcChannelTick(bestTarget.kind);
+            }
+            if (Math.random() < dt * 10) {
+              this.particles.push({
+                x: bestTarget.x + (Math.random() - 0.5) * 16,
+                y: bestTarget.y - 4,
+                z: 4,
+                vx: (Math.random() - 0.5) * 44,
+                vy: (Math.random() - 0.5) * 32,
+                vz: 32 + Math.random() * 24,
+                color: bestTarget.kind === 'light' ? '#ffd466' : '#a86b3a',
+                size: 2,
+                life: 0.28,
+                maxLife: 0.28,
+                kind: bestTarget.kind === 'light' ? 'spark' : 'wood',
+              });
+            }
+
+            if (currentChannel.progress >= currentChannel.durationSeconds) {
+              if (bestTarget.kind === 'light') {
+                const lightNode = scaffold.cabinLights.find((l) => l.id === bestTarget!.id);
+                if (lightNode) {
+                  lightNode.intensity = 1;
+                  lightNode.lit = true;
+                  this.lightPulses.push({
+                    x: lightNode.x,
+                    y: lightNode.y,
+                    radius: 14,
+                    maxRadius: 120,
+                    life: 0.45,
+                    maxLife: 0.45,
+                  });
+                }
+              } else {
+                const barrierNode = scaffold.cabinBarriers.find((b) => b.id === bestTarget!.id);
+                if (barrierNode) {
+                  barrierNode.integrity = barrierNode.maxIntegrity;
+                  barrierNode.state = 'closed';
+                }
+              }
+              soundEngine.playDlcChannelComplete(bestTarget.kind);
+              scaffold.channelByPlayerId[p.id] = null;
+              this.pushHud(true);
+            }
+          }
+        }
+      }
+
+      if (!isChannelingDlc1Cabin && wantAction && !isCarryingHeavy) {
         const pine = this.findNearestChoppablePine(p.x, p.y);
         const nearbyEnemy =
           p.torchActive ? this.findNearestZombieInRange(p.x, p.y - 8, 48) : null;
@@ -9361,7 +10666,7 @@ export class GameEngine {
       }
 
       const gpShootDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.shoot]);
-      const wantShoot = cutsceneLocked
+      const rawWantShoot = cutsceneLocked || isChannelingDlc1Cabin
         ? false
         : botCtrl
           ? botCtrl.wantShoot
@@ -9370,12 +10675,13 @@ export class GameEngine {
             : gpShootDown ||
               (allowKeyboard && this.keys.has(keysCfg.shoot)) ||
               (i === 0 && allowKeyboard && this.mouseDown && (!isCoop || !otherPlayersNeedKeyboard || this.isTouchMode || this.lanRole === 'host'));
+      const wantShoot = rawWantShoot;
       const wasShoot = this.prevShootDown.get(p.id) ?? false;
       const shootJustPressed = wantShoot && !wasShoot;
       this.prevShootDown.set(p.id, wantShoot);
 
       const hasNoTorches = this.lastMatchSetup.modifiers?.includes('no_torches');
-      if (allowKeyboard) {
+      if (allowKeyboard && !isChannelingDlc1Cabin) {
         if (this.keys.has('Digit1') || this.keys.has('1')) {
           this.selectPlayerWeaponSlot(p.id, 0);
         } else if (this.keys.has('Digit2') || this.keys.has('2')) {
@@ -9406,7 +10712,7 @@ export class GameEngine {
           soundEngine.playWeaponSwap(other.weaponId);
           this.pushHud(true);
         }
-      } else if (isChainsawPriority) {
+      } else if (isChainsawPriority || isChannelingDlc1Cabin) {
         p.shootHoldTimer = 0;
         p.shootSwitchTriggered = false;
       } else if (wantShoot && !(this.isTouchMode && i === 0)) {
@@ -9444,6 +10750,7 @@ export class GameEngine {
 
       const activeSecWeapon = p.secondaryWeapon;
       const canUsePrimaryWeapon =
+        !isChannelingDlc1Cabin &&
         !isCarryingHeavy &&
         p.axeSwingTimer <= 0 &&
         p.torchSwingTimer <= 0 &&
@@ -9455,7 +10762,7 @@ export class GameEngine {
         p.chainsawHeatTimer = Math.max(0, p.chainsawHeatTimer - dt * 2.2);
       }
 
-      if (activeSecWeapon === null || activeSecWeapon === 'axe') {
+      if (activeSecWeapon === null || activeSecWeapon === 'axe' || isChannelingDlc1Cabin) {
         p.weaponChargeTimer = 0;
       } else if (activeSecWeapon === 'spear') {
         p.weaponChargeTimer = 0;
@@ -10835,31 +12142,57 @@ export class GameEngine {
       }
 
       let hitSolid = false;
-      for (let oi = 0; oi < this.obstacles.length; oi++) {
-        const obs = this.obstacles[oi];
-        if (obs.kind === 'fallen_trunk') continue;
-        const hitR = obs.kind === 'pine' ? 9 : obs.radius;
-        const dx = b.x - obs.x;
-        const dy = b.y - obs.y;
-        if (dx * dx + dy * dy <= hitR * hitR) {
-          hitSolid = true;
-          if (obs.kind === 'snowman') {
-            const shooter = this.players.find((pl) => pl.id === b.ownerPlayerId);
-            this.damageSnowman(oi, shooter?.x ?? b.prevX, shooter?.y ?? b.prevY);
-          } else if (obs.kind === 'barrel') {
-            this.damageBarrel(oi, b.ownerPlayerId);
-          } else {
-            this.spawnHitSparks(
-              b.x,
-              b.y,
-              isFlare
-                ? '#ff9d24'
-                : obs.kind === 'rock' || obs.kind === 'tombstone' || obs.kind === 'car' || obs.kind === 'moto'
-                  ? '#b0bac9'
-                  : '#855836'
-            );
+      if (this.isDlc1Active()) {
+        for (const st of this.dlc1Statues) {
+          const dx = b.x - st.x;
+          const dy = b.y - st.y;
+          if (dx * dx + dy * dy <= 16 * 16) {
+            hitSolid = true;
+            this.spawnHitSparks(b.x, b.y, '#b0bac9');
+            break;
           }
-          break;
+        }
+      }
+      if (!hitSolid) {
+        for (let oi = 0; oi < this.obstacles.length; oi++) {
+          const obs = this.obstacles[oi];
+          if (obs.kind === 'fallen_trunk') continue;
+          const isRectProp =
+            obs.kind === 'camp_van' || obs.kind === 'camp_table' || obs.kind === 'dlc_cabin_wall';
+          const hitObs = isRectProp
+            ? Math.abs(b.x - obs.x) <= (obs.halfW ?? obs.radius) &&
+              Math.abs(b.y - obs.y) <= (obs.halfH ?? 12)
+            : (() => {
+                const hitR = obs.kind === 'pine' ? 9 : obs.radius;
+                const dx = b.x - obs.x;
+                const dy = b.y - obs.y;
+                return dx * dx + dy * dy <= hitR * hitR;
+              })();
+          if (hitObs) {
+            hitSolid = true;
+            if (obs.kind === 'snowman') {
+              const shooter = this.players.find((pl) => pl.id === b.ownerPlayerId);
+              this.damageSnowman(oi, shooter?.x ?? b.prevX, shooter?.y ?? b.prevY);
+            } else if (obs.kind === 'barrel') {
+              this.damageBarrel(oi, b.ownerPlayerId);
+            } else {
+              this.spawnHitSparks(
+                b.x,
+                b.y,
+                isFlare
+                  ? '#ff9d24'
+                  : obs.kind === 'rock' ||
+                      obs.kind === 'tombstone' ||
+                      obs.kind === 'car' ||
+                      obs.kind === 'moto' ||
+                      obs.kind === 'camp_van' ||
+                      obs.kind === 'camp_cooler'
+                    ? '#b0bac9'
+                    : '#855836'
+              );
+            }
+            break;
+          }
         }
       }
       if (hitSolid) {
@@ -12433,7 +13766,11 @@ export class GameEngine {
       (this.isForestStage(5) ? 4 : 0);
     const campaignMultiplier = campaignMode ? 2 : 1;
     const durationCapExtra = this.is15MinuteMatchMode() ? 4 : 0;
-    return baseCap * campaignMultiplier + durationCapExtra;
+    const totalCap = baseCap * campaignMultiplier + durationCapExtra;
+    const isDlc1Act1 =
+      this.isDlc1Active() &&
+      (this.getActiveDlc1Phase() === 'act1_camp' || this.getActiveDlc1Phase() === 'act1_door_open');
+    return isDlc1Act1 ? Math.max(2, Math.round(totalCap * 0.5)) : totalCap;
   }
 
   private startHordeForMilestone(milestone: NightMilestone, progress: number, hourIndex: number) {
@@ -12444,18 +13781,24 @@ export class GameEngine {
     const stage5Extra = this.isForestStage(5) ? 4 : 0;
     const campaignMultiplier = campaignMode ? 2 : 1;
     const durationHordeExtra = this.is15MinuteMatchMode() ? 4 : 0;
-    this.currentHordeRemainingToSpawn = Math.min(
+    const isDlc1Act1 =
+      this.isDlc1Active() &&
+      (this.getActiveDlc1Phase() === 'act1_camp' || this.getActiveDlc1Phase() === 'act1_door_open');
+    const rawHorde = Math.min(
       maxCap,
       (Math.max(2, Math.round(baseSize * coopScale)) + stage5Extra) * campaignMultiplier +
         durationHordeExtra
     );
+    this.currentHordeRemainingToSpawn = isDlc1Act1
+      ? Math.max(2, Math.round(rawHorde * 0.5))
+      : rawHorde;
     const maxSpecialsBase = hourIndex < 2 ? 0 : hourIndex < 4 ? 1 : 2;
     const specialsScaled =
       (maxSpecialsBase + (this.activePlayerCount >= 3 && hourIndex >= 2 ? 1 : 0)) *
       campaignMultiplier;
     this.currentHordeSpecialsRemaining = Math.min(
       this.currentHordeRemainingToSpawn,
-      specialsScaled
+      isDlc1Act1 ? Math.floor(specialsScaled * 0.5) : specialsScaled
     );
     this.lastSpawnedSpecialKind = null;
     this.spawnTimer = 0.12;
@@ -13157,10 +14500,17 @@ export class GameEngine {
     const hourIndex = Math.min(8, Math.floor(progress * 9));
     const milestone = getNightMilestone(hourIndex);
     const phase = getNightPhase(hourIndex);
-    const maxCap = this.getEffectiveMaxConcurrent(milestone);
+    const dlc1Phase = this.isDlc1Active() ? this.getActiveDlc1Phase() : null;
+    const isDlc1Act1 = dlc1Phase === 'act1_camp' || dlc1Phase === 'act1_door_open';
+    const isDlc1Rush =
+      dlc1Phase === 'act1_door_open' || dlc1Phase === 'act3_breach';
+    const rushExtra = dlc1Phase === 'act3_breach' ? 8 : dlc1Phase === 'act1_door_open' ? 4 : 0;
+    const maxCap =
+      this.getEffectiveMaxConcurrent(milestone) +
+      (rushExtra > 0 ? rushExtra : dlc1Phase === 'act2_cabin' ? 3 : 0);
 
     if (this.waveBreakTimer > 0) {
-      this.waveBreakTimer = Math.max(0, this.waveBreakTimer - dt);
+      this.waveBreakTimer = isDlc1Rush ? 0 : Math.max(0, this.waveBreakTimer - dt);
       if (this.waveBreakTimer === 0) {
         this.currentWaveTotalHordes = phase === 'dusk' ? 2 : 3;
         this.currentWaveHordeIndex = 1;
@@ -13172,7 +14522,7 @@ export class GameEngine {
     }
 
     if (this.hordeGapTimer > 0) {
-      this.hordeGapTimer = Math.max(0, this.hordeGapTimer - dt);
+      this.hordeGapTimer = isDlc1Rush ? 0 : Math.max(0, this.hordeGapTimer - dt);
       if (this.hordeGapTimer === 0) {
         if (this.currentWaveHordeIndex === 0) {
           this.currentWaveTotalHordes = phase === 'dusk' ? 2 : 3;
@@ -13190,7 +14540,16 @@ export class GameEngine {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
         const fastRate = phase === 'dawn_hours' ? 0.65 : phase === 'midnight' ? 0.85 : 1.05;
-        const rateScale = this.isForestOrCityCampaignMode() ? 0.42 : 1;
+        const rateScale =
+          dlc1Phase === 'act3_breach'
+            ? 0.25
+            : dlc1Phase === 'act1_door_open'
+              ? 0.5
+              : isDlc1Act1
+                ? 0.84
+                : this.isForestOrCityCampaignMode()
+                  ? 0.42
+                  : 1;
         this.spawnTimer = (fastRate + this.matchRng() * 0.45) * rateScale;
 
         if (this.zombies.length < maxCap) {
@@ -13201,7 +14560,18 @@ export class GameEngine {
       return;
     }
 
-    const gapScale = this.isForestOrCityCampaignMode() ? 0.65 : 1;
+    const gapScale =
+      dlc1Phase === 'act3_breach'
+        ? 0.15
+        : dlc1Phase === 'act1_door_open'
+          ? 0.3
+          : isDlc1Act1
+            ? 0.7
+            : this.isDlc1Active()
+              ? 0.35
+              : this.isForestOrCityCampaignMode()
+                ? 0.65
+                : 1;
     if (this.currentWaveHordeIndex < this.currentWaveTotalHordes) {
       this.completedHordes += 1;
       this.hordeGapTimer = (phase === 'dusk' ? 4.8 : phase === 'midnight' ? 3.8 : 3.0) * gapScale;
@@ -13209,9 +14579,13 @@ export class GameEngine {
     }
 
     this.wavePostSpawnWait += dt;
-    if (this.zombies.length === 0 || this.wavePostSpawnWait >= 9.0) {
+    if (isDlc1Rush || this.zombies.length === 0 || this.wavePostSpawnWait >= 9.0) {
       this.completedHordes += 1;
-      this.waveBreakTimer = (9.0 + this.matchRng() * 5.0) * gapScale;
+      this.waveBreakTimer = isDlc1Rush
+        ? dlc1Phase === 'act1_door_open'
+          ? 0.8
+          : 0.4
+        : (9.0 + this.matchRng() * 5.0) * gapScale;
       this.pushHud(true);
     }
   }
@@ -13321,7 +14695,12 @@ export class GameEngine {
       sy = node.y + (this.matchRng() - 0.5) * 24;
       emergeFromGround = this.fireFuel <= 0;
       spawnAllowedKinds = node.allowedKinds;
-    } else if (this.fireFuel <= 0) {
+    } else if (this.isDlc1CabinInteriorPhase()) {
+      emergeFromGround = false;
+      const edge = this.pickEdgeSpawnCoords();
+      sx = edge.sx;
+      sy = edge.sy;
+    } else if (this.fireFuel <= 0 && !this.isDlc1Active()) {
       emergeFromGround = true;
       const living = this.players.filter((p) => p.alive);
       const anchor = living[Math.floor(this.matchRng() * Math.max(1, living.length))] ?? {
@@ -13398,6 +14777,9 @@ export class GameEngine {
       }
       const filteredPool = enabledPool.filter((kind) => {
         if (kind === 'normal') return true;
+        if (this.isDlc1CabinInteriorPhase() && (kind === 'gnawer' || kind === 'extinguisher')) {
+          return false;
+        }
         const cap = perKindCap[kind] ?? 2;
         return (counts.get(kind) ?? 0) < cap;
       });
@@ -13415,6 +14797,9 @@ export class GameEngine {
         this.currentHordeSpecialsRemaining = Math.max(0, this.currentHordeSpecialsRemaining - 1);
         this.lastSpawnedSpecialKind = chosenKind;
       }
+    }
+    if (this.isDlc1CabinInteriorPhase() && (chosenKind === 'gnawer' || chosenKind === 'extinguisher')) {
+      chosenKind = 'normal';
     }
 
     this.zombies.push(
@@ -14023,6 +15408,102 @@ export class GameEngine {
         } else {
           z.vx = 0;
           z.vy = 0;
+        }
+      }
+
+      // DLC 1 Cabin Interior: exterior zombies seek nearest broken gap or batter windows/door
+      if (this.isDlc1CabinInteriorPhase() && this.dlcRuntime?.ato23Scaffold) {
+        const isOutsideCabin = z.x < 94 || z.x > 866 || z.y < 78 || z.y > 462;
+        if (isOutsideCabin) {
+          const scaffold = this.dlcRuntime.ato23Scaffold;
+          let targetBarrier: DlcCabinBarrierNode | null = null;
+          let bestScore = Infinity;
+          for (const b of scaffold.cabinBarriers) {
+            const d = Math.hypot(b.x - z.x, b.y - z.y);
+            const score = b.state === 'broken' ? d - 70 : d;
+            if (score < bestScore) {
+              bestScore = score;
+              targetBarrier = b;
+            }
+          }
+          if (targetBarrier) {
+            const outOffX = targetBarrier.side === 'left' ? -18 : targetBarrier.side === 'right' ? 18 : 0;
+            const outOffY = targetBarrier.side === 'top' ? -18 : targetBarrier.side === 'bottom' ? 18 : 0;
+            if (targetBarrier.state === 'broken') {
+              // Step straight through the shattered gap into the cabin
+              const enterX = targetBarrier.x - outOffX * 1.4;
+              const enterY = targetBarrier.y - outOffY * 1.4;
+              const dx = enterX - z.x;
+              const dy = enterY - z.y;
+              const d = Math.hypot(dx, dy) || 1;
+              z.vx = (dx / d) * z.speed;
+              z.vy = (dy / d) * z.speed;
+            } else {
+              const appX = targetBarrier.x + outOffX;
+              const appY = targetBarrier.y + outOffY;
+              const dx = appX - z.x;
+              const dy = appY - z.y;
+              const d = Math.hypot(dx, dy) || 1;
+              if (d <= 22 && Math.hypot(z.x - targetBarrier.x, z.y - targetBarrier.y) <= 34) {
+                z.vx = 0;
+                z.vy = 0;
+                z.facingAngle = Math.atan2(targetBarrier.y - z.y, targetBarrier.x - z.x);
+                z.attackCooldown = Math.max(0, (z.attackCooldown ?? 0) - dt);
+                if (z.attackCooldown <= 0) {
+                  z.attackCooldown = 0.9;
+                  const bDmg = z.kind === 'brute' ? 24 : 13;
+                  const prevState = targetBarrier.state;
+                  targetBarrier.integrity = Math.max(0, targetBarrier.integrity - bDmg);
+                  const nextState =
+                    targetBarrier.integrity <= 0
+                      ? 'broken'
+                      : targetBarrier.integrity <= Math.round(targetBarrier.maxIntegrity * 0.55)
+                        ? 'damaged'
+                        : 'closed';
+                  targetBarrier.state = nextState;
+                  for (let k = 0; k < 4; k++) {
+                    this.particles.push({
+                      x: targetBarrier.x + (Math.random() - 0.5) * 14,
+                      y: targetBarrier.y,
+                      z: 6,
+                      vx: (Math.random() - 0.5) * 90,
+                      vy: (Math.random() - 0.5) * 90,
+                      vz: 26 + Math.random() * 24,
+                      color: '#855836',
+                      size: 2,
+                      life: 0.3,
+                      maxLife: 0.3,
+                      kind: 'wood',
+                    });
+                  }
+                  if (nextState === 'broken') {
+                    soundEngine.playDlcBarrierBreak();
+                    if (this.settings.screenShake) {
+                      this.screenShake = Math.max(this.screenShake, 5.5);
+                    }
+                    this.pushHud(true);
+                  } else {
+                    soundEngine.playChop();
+                  }
+                }
+              } else {
+                z.vx = (dx / d) * z.speed;
+                z.vy = (dy / d) * z.speed;
+              }
+            }
+          }
+          this.steerAroundFallenTrunks(z, dt);
+          if (Math.hypot(z.vx, z.vy) > 0.5) {
+            z.facingAngle = Math.atan2(z.vy, z.vx);
+          }
+          z.walkPhase += dt * 7.5;
+          z.x += (z.vx + z.knockX) * dt;
+          z.y += (z.vy + z.knockY) * dt;
+          z.knockX *= Math.pow(0.01, dt);
+          z.knockY *= Math.pow(0.01, dt);
+          this.resolveSolidCollisions(z, z.kind === 'brute' ? 14 : 10, false);
+          survivors.push(z);
+          continue;
         }
       }
 
@@ -14696,6 +16177,24 @@ export class GameEngine {
     attackerPlayerId: number | null = null,
     skipHurtSound = false
   ) {
+    if (this.isDlc1Active()) {
+      const ph = this.getActiveDlc1Phase();
+      if (ph === 'act1_complete' || ph === 'epilogue') {
+        return;
+      }
+      // Act 3 breach completion is guaranteed: touching zombie triggers dawn epilogue blackout cleanly
+      if (ph === 'act3_breach') {
+        if (this.dlc1Act3MinHoldTimer <= 0) {
+          this.enterDlc1DawnEpilogue();
+        }
+        return;
+      }
+    }
+    if (this.infiniteHealthCheat && !p.isBot) {
+      p.hp = p.maxHp;
+      p.invulnTimer = 0.25;
+      return;
+    }
     p.hp = Math.max(0, p.hp - amount);
     p.invulnTimer = PLAYER_INVULN_SECONDS;
     const hurtIdx = this.players.indexOf(p);
@@ -14854,6 +16353,14 @@ export class GameEngine {
       } else if (this.players.length > 1) {
         const anyAlive = this.players.some((pl) => pl.alive);
         if (!anyAlive) {
+          if (this.isDlc1Active() && this.getActiveDlc1Phase() === 'act2_cabin') {
+            this.restartDlc1Act2CabinCheckpoint();
+            return;
+          }
+          if (this.isDlc1Active() && this.getActiveDlc1Phase() === 'act3_breach') {
+            this.enterDlc1DawnEpilogue();
+            return;
+          }
           p.downed = true;
           this.triggerGameOver('fallen');
           return;
@@ -14867,6 +16374,14 @@ export class GameEngine {
           this.spawnFloatingText(p.x, p.y - 32, `P${p.id} CAIU`, theme?.uiHex ?? '#ff6b6b');
         }
       } else {
+        if (this.isDlc1Active() && this.getActiveDlc1Phase() === 'act2_cabin') {
+          this.restartDlc1Act2CabinCheckpoint();
+          return;
+        }
+        if (this.isDlc1Active() && this.getActiveDlc1Phase() === 'act3_breach') {
+          this.enterDlc1DawnEpilogue();
+          return;
+        }
         p.eliminated = true;
         this.spawnPlayerDeathBones(p);
         this.triggerGameOver('fallen');
@@ -15221,7 +16736,11 @@ export class GameEngine {
           }
         }
       }
-    } else if (this.activeMatchMode !== 'battle' && this.lastMatchSetup.itemGeneration) {
+    } else if (
+      this.activeMatchMode !== 'battle' &&
+      this.lastMatchSetup.itemGeneration &&
+      !this.isDlc1Active()
+    ) {
       if (this.lastMatchSetup.spawnBranches) {
         this.branchSpawnTimer -= dt;
         const groundBranches = this.items.filter((i) => i.kind === 'branch').length;
@@ -15787,7 +17306,21 @@ export class GameEngine {
         entity.y = bf.y + (dy / d) * minFire;
       }
     }
-    if (this.activeMatchMode !== 'battle') {
+    if (this.isDlc1Active()) {
+      for (const st of this.dlc1Statues) {
+        const stR = 17;
+        dx = entity.x - st.x;
+        dy = entity.y - st.y;
+        d2 = dx * dx + dy * dy;
+        const minSt = stR + radius;
+        if (d2 < minSt * minSt && d2 > 0.001) {
+          const d = Math.sqrt(d2);
+          entity.x = st.x + (dx / d) * minSt;
+          entity.y = st.y + (dy / d) * minSt;
+        }
+      }
+    }
+    if (this.activeMatchMode !== 'battle' && !this.isDlc1Active()) {
       const lightsForCollision =
         this.status === 'EDITOR' || this.status === 'TITLE' || this.controlsPreviewActive
           ? this.editorLightSources
@@ -15810,9 +17343,35 @@ export class GameEngine {
       }
     }
 
-    // Troncos caídos (Fogueira Nível 3) bloqueiam tanto jogadores quanto mobs, obrigando a contornar pelas arestas
+    if (this.isDlc1CabinInteriorPhase()) {
+      const scaffold = this.getActiveDlc1Scaffold();
+      if (scaffold) {
+        // Intact/damaged barriers block zombies & players at the wall gap
+        for (const b of scaffold.cabinBarriers) {
+          if (b.state === 'broken') continue;
+          const hw = b.side === 'top' || b.side === 'bottom' ? 28 : 10;
+          const hh = b.side === 'top' || b.side === 'bottom' ? 10 : 28;
+          this.pushCircleOutOfRect(entity, radius, b.x, b.y, hw, hh);
+        }
+        // Indoor furniture solids (table_cake, snow_tv, fireplace)
+        const tableProp = scaffold.decorProps.find((d) => d.kind === 'table_cake');
+        if (tableProp) {
+          this.pushCircleOutOfRect(entity, radius, tableProp.x, tableProp.y, 26, 13);
+        }
+        const tvProp = scaffold.decorProps.find((d) => d.kind === 'snow_tv');
+        if (tvProp) {
+          this.pushCircleOutOfRect(entity, radius, tvProp.x, tvProp.y, 15, 9);
+        }
+        const hearth = scaffold.cabinLights.find((l) => l.kind === 'fireplace');
+        if (hearth) {
+          this.pushCircleOutOfRect(entity, radius, hearth.x, hearth.y - 6, 22, 10);
+        }
+      }
+    }
+
+    // Troncos caídos e fachada da cabana bloqueiam jogadores e mobs
     for (const obs of this.obstacles) {
-      if (obs.kind !== 'fallen_trunk') continue;
+      if (obs.kind !== 'fallen_trunk' && obs.kind !== 'dlc_cabin_wall') continue;
       this.pushCircleOutOfRect(entity, radius, obs.x, obs.y, obs.halfW ?? 72, obs.halfH ?? 12);
     }
 
@@ -15831,7 +17390,18 @@ export class GameEngine {
       }
 
       for (const obs of this.obstacles) {
-        if (obs.kind === 'fallen_trunk') continue;
+        if (obs.kind === 'fallen_trunk' || obs.kind === 'dlc_cabin_wall') continue;
+        if (obs.kind === 'camp_van' || obs.kind === 'camp_table') {
+          this.pushCircleOutOfRect(
+            entity,
+            radius,
+            obs.x,
+            obs.y,
+            obs.halfW ?? obs.radius,
+            obs.halfH ?? 12
+          );
+          continue;
+        }
         dx = entity.x - obs.x;
         dy = entity.y - obs.y;
         d2 = dx * dx + dy * dy;
@@ -15985,6 +17555,19 @@ export class GameEngine {
   public render(ctx: CanvasRenderingContext2D) {
     ctx.imageSmoothingEnabled = false;
     ctx.save();
+
+    if (
+      this.status !== 'TITLE' &&
+      this.status !== 'EDITOR' &&
+      this.isDlc1Active() &&
+      this.getActiveDlc1Phase() === 'epilogue' &&
+      this.dlc1FinaleDirector
+    ) {
+      const { width: fViewW, height: fViewH } = this.getActiveViewportSize();
+      this.dlc1FinaleDirector.render(ctx, fViewW, fViewH);
+      ctx.restore();
+      return;
+    }
 
     if (this.settings.screenShake && this.screenShake > 0.1) {
       const sx = Math.round((Math.random() - 0.5) * this.screenShake);
@@ -16173,9 +17756,74 @@ export class GameEngine {
         });
       }
     } else {
+      if (this.dlc1Statues.length > 0) {
+        for (const st of this.dlc1Statues) {
+          drawList.push({
+            y: st.y,
+            draw: () => drawDlc1Statue(ctx, st, this.time),
+          });
+        }
+      }
+      if (this.dlc1CabinExterior) {
+        const cab = this.dlc1CabinExterior;
+        drawList.push({
+          y: cab.y,
+          draw: () => drawDlc1CabinExterior(ctx, cab, this.time),
+        });
+      }
+      if (this.isDlc1CabinInteriorPhase()) {
+        const scaffold = this.getActiveDlc1Scaffold();
+        if (scaffold) {
+          const showIntroClues =
+            this.getActiveDlc1Phase() === 'act2_cabin' &&
+            (this.dlcRuntime?.phaseTimer ?? 0) < 16;
+          const livingPlayers = this.players.filter((pl) => pl.alive && !pl.downed && !pl.eliminated);
+          const nearBarrierIds = new Set<string>();
+          for (const b of scaffold.cabinBarriers) {
+            if (livingPlayers.some((pl) => Math.hypot(pl.x - b.x, pl.y - b.y) <= 56)) {
+              nearBarrierIds.add(b.id);
+            }
+          }
+          const nearLightIds = new Set<string>();
+          for (const l of scaffold.cabinLights) {
+            if (livingPlayers.some((pl) => Math.hypot(pl.x - l.x, pl.y - l.y) <= 56)) {
+              nearLightIds.add(l.id);
+            }
+          }
+          drawList.push({
+            y: -50,
+            draw: () =>
+              drawDlc1CabinInteriorWallsAndBarriers(
+                ctx,
+                scaffold,
+                this.time,
+                showIntroClues,
+                nearBarrierIds
+              ),
+          });
+          for (const light of scaffold.cabinLights) {
+            const isNear = nearLightIds.has(light.id);
+            drawList.push({
+              y: light.y,
+              draw: () => drawDlc1CabinLightNode(ctx, light, this.time, showIntroClues, isNear),
+            });
+          }
+          for (const prop of scaffold.decorProps) {
+            if (prop.kind === 'table_cake' || prop.kind === 'snow_tv') {
+              const kind = prop.kind;
+              drawList.push({
+                y: prop.y,
+                draw: () => drawDlc1CabinDecorProp(ctx, kind, prop.x, prop.y, this.time),
+              });
+            }
+          }
+        }
+      }
       const useStaticPreviewLights =
         this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE';
-      const sourcesToDraw = useStaticPreviewLights
+      const sourcesToDraw = this.isDlc1Active()
+        ? []
+        : useStaticPreviewLights
         ? this.editorLightSources.length > 0
           ? this.editorLightSources.map((ls) => ({
               x: ls.x,
@@ -16406,15 +18054,29 @@ export class GameEngine {
         draw: () => drawPlayer(ctx, pp, this.time, false, undefined),
       });
     } else {
-      if (this.status !== 'TITLE' && this.status !== 'EDITOR') {
+      if (
+        this.status !== 'TITLE' &&
+        this.status !== 'EDITOR' &&
+        !(this.isDlc1Active() && this.getActiveDlc1Phase() === 'epilogue')
+      ) {
+        const activeScaffold = this.isDlc1CabinInteriorPhase() ? this.getActiveDlc1Scaffold() : null;
         for (const p of this.players) {
           const carried =
             p.carryingPlayerId !== null
               ? this.players.find((pl) => pl.id === p.carryingPlayerId)?.colorId
               : undefined;
+          const channel = activeScaffold?.channelByPlayerId?.[p.id] ?? null;
           drawList.push({
             y: p.y,
-            draw: () => drawPlayer(ctx, p, this.time, isCoop, carried),
+            draw: () => {
+              drawPlayer(ctx, p, this.time, isCoop, carried);
+              if (this.isDlc1Active()) {
+                drawPlayerRootVines(ctx, p, this.time);
+                if (channel) {
+                  drawDlc1ChannelBar(ctx, p, channel);
+                }
+              }
+            },
           });
         }
       }
@@ -16557,8 +18219,11 @@ export class GameEngine {
                 const ownerFuel = isBattle
                   ? (this.battleCampfires.find((bf) => bf.playerId === p.id)?.fuel ?? 0)
                   : this.fireFuel;
-                const baseR =
-                  p.torchActive
+                const baseR = this.isDlc1Active()
+                  ? p.torchActive
+                    ? torchLightR
+                    : 86
+                  : p.torchActive
                     ? torchLightR
                     : ownerFuel <= 0
                       ? DARK_UNLIT_PLAYER_RADIUS
@@ -16595,7 +18260,7 @@ export class GameEngine {
       this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE';
     const editorCamShiftX = this.status === 'EDITOR' ? camX : 0;
     const editorCamShiftY = this.status === 'EDITOR' ? camY : 0;
-    const renderLightSources = isBattle
+    const renderLightSources = isBattle || this.isDlc1Active()
       ? []
       : useEditorLightsPreview
         ? this.editorLightSources.length > 0
@@ -16618,11 +18283,13 @@ export class GameEngine {
             : [];
 
     const primaryLight = renderLightSources[0];
-    const activeFuel = useEditorLightsPreview
-      ? MAX_FIRE_FUEL
-      : isBattle
-        ? (ownBattleCampfire?.lit ? ownBattleCampfire.fuel : 0)
-        : (primaryLight ? primaryLight.fuel : this.fireFuel);
+    const activeFuel = this.isDlc1Active()
+      ? 48
+      : useEditorLightsPreview
+        ? MAX_FIRE_FUEL
+        : isBattle
+          ? (ownBattleCampfire?.lit ? ownBattleCampfire.fuel : 0)
+          : (primaryLight ? primaryLight.fuel : this.fireFuel);
     const activeStage = getFireStage(activeFuel);
 
     const stormRadiusScale = 1 - 0.58 * this.snowstormIntensity;
@@ -16695,6 +18362,63 @@ export class GameEngine {
       ? this.lightPulses.map((pu) => ({ ...pu, x: pu.x - camX, y: pu.y - camY }))
       : this.lightPulses;
 
+    const dlc1ExtraFires: Array<{ x: number; y: number; radius: number; intensity?: number }> = [];
+    if (this.isDlc1Active()) {
+      for (const st of this.dlc1Statues) {
+        dlc1ExtraFires.push({
+          x: st.x - camX,
+          y: st.y - camY,
+          radius: st.lightRadius + 18,
+          intensity: 0.72,
+        });
+      }
+      if (this.dlc1CabinExterior) {
+        const cab = this.dlc1CabinExterior;
+        if (cab.doorState === 'open' || cab.doorState === 'opening') {
+          dlc1ExtraFires.push({
+            x: cab.doorX - camX,
+            y: cab.doorY - camY,
+            radius: 145,
+            intensity: 0.98,
+          });
+        }
+        if (cab.overgrown) {
+          const winX = cab.x - cab.wallHalfW + 21;
+          const winY = cab.side === 'bottom' ? cab.y - cab.wallHalfH - 5 : cab.y + cab.wallHalfH - 9;
+          dlc1ExtraFires.push({
+            x: winX - camX,
+            y: winY - camY,
+            radius: 128,
+            intensity: 0.92,
+          });
+        }
+      }
+      if (this.isDlc1CabinInteriorPhase()) {
+        const scaffold = this.getActiveDlc1Scaffold();
+        if (scaffold) {
+          for (const light of scaffold.cabinLights) {
+            if (light.lit && light.intensity > 0.02) {
+              dlc1ExtraFires.push({
+                x: light.x - camX,
+                y: light.y - camY,
+                radius: 44 + light.intensity * 196,
+                intensity: 0.25 + light.intensity * 0.72,
+              });
+            }
+          }
+          const tvProp = scaffold.decorProps.find((d) => d.kind === 'snow_tv');
+          if (tvProp) {
+            dlc1ExtraFires.push({
+              x: tvProp.x - camX,
+              y: tvProp.y - camY,
+              radius: 64,
+              intensity: 0.34,
+            });
+          }
+        }
+      }
+    }
+
     this.lightRenderer.render(
       ctx,
       viewW,
@@ -16708,7 +18432,9 @@ export class GameEngine {
       this.time,
       this.dawnFactor,
       isBlueFlame,
-      isBattle ? [...battleExtraFires, ...cityExtraFires] : [...multiExtraFires, ...cityExtraFires],
+      isBattle
+        ? [...battleExtraFires, ...cityExtraFires]
+        : [...multiExtraFires, ...cityExtraFires, ...dlc1ExtraFires],
       zombieLights,
       isRedFlame
     );

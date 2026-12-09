@@ -479,6 +479,11 @@ const CHEAT_CATALOG: Array<{ code: string; title: string; description: string }>
     description: 'Desbloqueia todos os níveis, áreas e itens do editor imediatamente.',
   },
   {
+    code: 'cárdio',
+    title: 'Vida Infinita',
+    description: 'Ativa ou desativa vida infinita para os jogadores durante a partida.',
+  },
+  {
     code: 'não sei',
     title: 'Lista de Cheats',
     description: 'Abre esta lista completa com todos os cheats disponíveis no jogo.',
@@ -799,7 +804,8 @@ function StageNodeButton({
   );
 }
 
-function PixelBookDlcIcon() {
+function PixelBookDlcIcon({ bookTheme = 'default' }: { bookTheme?: 'default' | 'black' }) {
+  const isBlack = bookTheme === 'black';
   return (
     <svg
       viewBox="0 0 64 64"
@@ -807,23 +813,39 @@ function PixelBookDlcIcon() {
       shapeRendering="crispEdges"
     >
       {/* Book cover & shadow */}
-      <rect x="12" y="10" width="40" height="44" fill="#2c1d18" stroke="#0d0806" strokeWidth="2.5" />
+      <rect
+        x="12"
+        y="10"
+        width="40"
+        height="44"
+        fill={isBlack ? '#090a0e' : '#2c1d18'}
+        stroke={isBlack ? '#030406' : '#0d0806'}
+        strokeWidth="2.5"
+      />
       {/* Spine */}
-      <rect x="12" y="10" width="9" height="44" fill="#4f2f21" />
-      <rect x="14" y="15" width="5" height="3" fill="#c79546" />
-      <rect x="14" y="29" width="5" height="3" fill="#c79546" />
-      <rect x="14" y="44" width="5" height="3" fill="#c79546" />
+      <rect x="12" y="10" width="9" height="44" fill={isBlack ? '#1d212b' : '#4f2f21'} />
+      <rect x="14" y="15" width="5" height="3" fill={isBlack ? '#788296' : '#c79546'} />
+      <rect x="14" y="29" width="5" height="3" fill={isBlack ? '#788296' : '#c79546'} />
+      <rect x="14" y="44" width="5" height="3" fill={isBlack ? '#788296' : '#c79546'} />
       {/* Cover front */}
-      <rect x="21" y="12" width="29" height="40" fill="#6b3d28" />
-      <rect x="25" y="17" width="20" height="24" fill="#522c1c" stroke="#c79546" strokeWidth="1.5" />
+      <rect x="21" y="12" width="29" height="40" fill={isBlack ? '#12151c' : '#6b3d28'} />
+      <rect
+        x="25"
+        y="17"
+        width="20"
+        height="24"
+        fill={isBlack ? '#0b0d12' : '#522c1c'}
+        stroke={isBlack ? '#5f687a' : '#c79546'}
+        strokeWidth="1.5"
+      />
       {/* Pages bottom edge */}
-      <rect x="21" y="48" width="28" height="4" fill="#dfd2b5" />
-      <rect x="21" y="50" width="28" height="1.5" fill="#a8997a" />
+      <rect x="21" y="48" width="28" height="4" fill={isBlack ? '#9fa6b5' : '#dfd2b5'} />
+      <rect x="21" y="50" width="28" height="1.5" fill={isBlack ? '#5e6573' : '#a8997a'} />
       {/* Bookmark ribbon */}
-      <rect x="33" y="51" width="5" height="7" fill="#b8382c" />
+      <rect x="33" y="51" width="5" height="7" fill={isBlack ? '#2b303d' : '#b8382c'} />
       {/* Emblem */}
-      <rect x="32" y="24" width="6" height="8" fill="#e8b85b" />
-      <rect x="30" y="26" width="10" height="4" fill="#e8b85b" />
+      <rect x="32" y="24" width="6" height="8" fill={isBlack ? '#98a1b3' : '#e8b85b'} />
+      <rect x="30" y="26" width="10" height="4" fill={isBlack ? '#98a1b3' : '#e8b85b'} />
     </svg>
   );
 }
@@ -864,6 +886,7 @@ function PixelSkullDlcIcon() {
 
 function DlcStageNodeButton({
   kind,
+  bookTheme = 'default',
   slotIndex,
   title,
   unlocked,
@@ -872,6 +895,7 @@ function DlcStageNodeButton({
   onClick,
 }: {
   kind: 'book' | 'skull';
+  bookTheme?: 'default' | 'black';
   slotIndex: number;
   title: string;
   unlocked: boolean;
@@ -889,17 +913,21 @@ function DlcStageNodeButton({
       } ${!implemented ? 'opacity-85' : ''}`}
     >
       <div className="relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center brightness-90 group-hover:brightness-105">
-        {kind === 'skull' ? <PixelSkullDlcIcon /> : <PixelBookDlcIcon />}
+        {kind === 'skull' ? <PixelSkullDlcIcon /> : <PixelBookDlcIcon bookTheme={bookTheme} />}
         {cleared && (
           <div className="absolute top-1 right-1 px-1 py-0.5 bg-[#193524] border border-[#86d49c] font-pixel-ui text-[7px] text-[#86d49c] shadow">
             OK
           </div>
         )}
         <div
-          className={`absolute -bottom-1 px-1.5 py-0.5 bg-[#0e1118] border font-pixel-display text-[7px] tracking-wider shadow-[0_2px_0_#000] ${
-            unlocked
-              ? 'border-[#5a4a35] text-[#ffcf70]'
-              : 'border-[#343b4d] text-[#8b94a8]'
+          className={`absolute -bottom-1 px-1.5 py-0.5 border font-pixel-display text-[7px] tracking-wider shadow-[0_2px_0_#000] ${
+            bookTheme === 'black'
+              ? unlocked
+                ? 'bg-[#08090d] border-[#4b5263] text-[#e5e9f0]'
+                : 'bg-[#08090d] border-[#2c313d] text-[#8b94a8]'
+              : unlocked
+                ? 'bg-[#0e1118] border-[#5a4a35] text-[#ffcf70]'
+                : 'bg-[#0e1118] border-[#343b4d] text-[#8b94a8]'
           }`}
         >
           DLC {slotIndex}
@@ -1424,6 +1452,7 @@ function DirectArenaLevelSelector({
                     key={`dlc-${dlcSlot}`}
                     slotIndex={dlcSlot}
                     title={dlcDef.title}
+                    bookTheme={dlcDef.bookTheme}
                     unlocked={dlcUnlocked}
                     implemented={dlcDef.implemented}
                     cleared={dlcCleared}
@@ -1540,6 +1569,33 @@ export default function App() {
   const [secretCheatOpen, setSecretCheatOpen] = useState(false);
   const [secretCheatInput, setSecretCheatInput] = useState('');
   const [cheatsListOpen, setCheatsListOpen] = useState(false);
+  const [infiniteHealthCheat, setInfiniteHealthCheat] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('mg_cheat_cardio') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleInfiniteHealthCheat = useCallback(() => {
+    setInfiniteHealthCheat((prev) => {
+      const next = !prev;
+      engineRef.current?.setInfiniteHealthCheat(next);
+      try {
+        window.localStorage.setItem('mg_cheat_cardio', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      if (next) {
+        soundEngine.playFireLevelUp();
+        setTitleUnlockToast('Cheat Cárdio ativado: Vida infinita!');
+      } else {
+        soundEngine.playUiClick();
+        setTitleUnlockToast('Cheat Cárdio desativado.');
+      }
+      window.setTimeout(() => setTitleUnlockToast(null), 2800);
+      return next;
+    });
+  }, []);
   const [soloBattleModalOpen, setSoloBattleModalOpen] = useState(false);
   const [soloBattleConfig, setSoloBattleConfig] = useState<{
     soloCharacter: PlayerColorId;
@@ -2001,8 +2057,13 @@ export default function App() {
   }, [hud.status]);
 
   useEffect(() => {
+    if (hud.dlc1Hud?.epilogueActive) return;
     soundEngine.setTitleMusicActive(hud.status === 'TITLE' && !mobileArenaPreviewOpen);
-  }, [hud.status, mobileArenaPreviewOpen]);
+  }, [hud.status, hud.dlc1Hud?.epilogueActive, mobileArenaPreviewOpen]);
+
+  useEffect(() => {
+    engineRef.current?.setInfiniteHealthCheat(infiniteHealthCheat);
+  }, [infiniteHealthCheat]);
 
   // Track connected controllers (Xbox, PlayStation, generic)
   useEffect(() => {
@@ -2190,6 +2251,7 @@ export default function App() {
     engine.activeEditorTool = activeEditorTool;
     engine.activeEditorZombieKind = selectedEditorZombieKind;
     engine.activeEditorSpawnKinds = selectedEditorSpawnKinds;
+    engine.setInfiniteHealthCheat(infiniteHealthCheat);
     engineRef.current = engine;
 
     const handleResize = () => {
@@ -2210,10 +2272,12 @@ export default function App() {
         target instanceof HTMLInputElement &&
         target.type !== 'range' &&
         target.type !== 'checkbox';
-      if (!isTyping && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
-        // Prevent viewport scroll; UI nav handles arrows separately when menus are open
+      if (!isTyping && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Enter'].includes(e.code)) {
+        // Prevent viewport scroll / focused button re-trigger during gameplay & cutscenes
         if (engine.getStatus() === 'PLAYING') {
-          e.preventDefault();
+          if (e.code !== 'Enter' || engine.isSkippableCutsceneActive()) {
+            e.preventDefault();
+          }
         }
       }
       if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -2590,6 +2654,9 @@ export default function App() {
           soundEngine.playFireLevelUp();
           setTitleUnlockToast('Todos os níveis e áreas liberados!');
           window.setTimeout(() => setTitleUnlockToast(null), 2800);
+        } else if (nextBuf.endsWith('cardio')) {
+          cheatBufferRef.current = '';
+          toggleInfiniteHealthCheat();
         } else if (nextBuf.endsWith('nao sei') || nextBuf.endsWith('naosei')) {
           cheatBufferRef.current = '';
           soundEngine.playUiClick();
@@ -5069,27 +5136,146 @@ export default function App() {
             style={isMobile ? { top: mobileTopSafe, left: mobileLeftSafe } : undefined}
             className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2.5"
           >
-            {/* Campfire / Statues Fire Level: Icon + Quantity */}
-            <div
-              className={`flex items-center gap-1.5 bg-[#0e1118]/85 px-2 py-1 border w-max ${
-                hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
-                  ? 'border-[#ff5247]'
-                  : 'border-[#2a3040]'
-              }`}
-            >
-              <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} size={18} />
-              <span
-                className={`font-pixel-ui text-[11px] tabular-nums drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
+            {/* Campfire / Statues Fire Level OR DLC 1 Root Meter */}
+            {hud.dlc1Hud?.active ? (
+              hud.dlc1Hud.epilogueActive ? null : hud.dlc1Hud.phase === 'act2_cabin' ||
+                hud.dlc1Hud.phase === 'act3_breach' ? (
+                <div
+                  className={`flex flex-col gap-1 bg-[#0e1118]/90 px-2.5 py-1.5 border w-max ${
+                    hud.dlc1Hud.phase === 'act3_breach'
+                      ? 'border-[#ff5247]'
+                      : hud.dlc1Hud.litLightsCount <= 1 || hud.dlc1Hud.brokenBarriersCount > 0
+                        ? 'border-[#e6b84d]'
+                        : 'border-[#4b5670]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <PixelFlame
+                        level={Math.max(0, Math.min(6, hud.dlc1Hud.litLightsCount + 1))}
+                        size={16}
+                      />
+                      <span
+                        className={`font-pixel-ui text-[9px] tabular-nums drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
+                          hud.dlc1Hud.phase === 'act3_breach'
+                            ? 'text-[#ff6b6b]'
+                            : hud.dlc1Hud.litLightsCount <= 1
+                              ? 'text-[#ffd466]'
+                              : 'text-[#ffcf70]'
+                        }`}
+                      >
+                        {hud.dlc1Hud.litLightsCount}/{hud.dlc1Hud.totalLightsCount}
+                      </span>
+                    </div>
+                    {(hud.dlc1Hud.brokenBarriersCount > 0 || hud.dlc1Hud.damagedBarriersCount > 0) && (
+                      <div className="flex items-center gap-1">
+                        <svg width="14" height="14" viewBox="0 0 14 14" shapeRendering="crispEdges" aria-hidden="true">
+                          <rect x="2" y="3" width="10" height="3" fill="#9c663b" />
+                          <rect x="2" y="8" width="10" height="3" fill="#855836" />
+                          <rect x="3" y="4" width="1" height="1" fill="#d8e0eb" />
+                          <rect x="10" y="9" width="1" height="1" fill="#d8e0eb" />
+                        </svg>
+                        <span
+                          className={`font-pixel-ui text-[9px] tabular-nums ${
+                            hud.dlc1Hud.brokenBarriersCount > 0 ? 'text-[#ff6b6b]' : 'text-[#ffd466]'
+                          }`}
+                        >
+                          {hud.dlc1Hud.brokenBarriersCount > 0
+                            ? hud.dlc1Hud.brokenBarriersCount
+                            : hud.dlc1Hud.damagedBarriersCount}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  {hud.dlc1Hud.channelProgress > 0 && (
+                    <div className="w-28 h-1.5 bg-[#151821] border border-[#2a3040] overflow-hidden">
+                      <div
+                        className={`h-full transition-[width] duration-75 ${
+                          hud.dlc1Hud.channelTargetKind === 'light' ? 'bg-[#ffd466]' : 'bg-[#6fe388]'
+                        }`}
+                        style={{
+                          width: `${Math.max(0, Math.min(100, hud.dlc1Hud.channelProgress * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div
+                  className={`flex items-center gap-2 bg-[#0e1118]/88 px-2.5 py-1 border w-max ${
+                    hud.dlc1Hud.rooted
+                      ? 'border-[#ff5247]'
+                      : hud.dlc1Hud.rootMeter >= 45
+                        ? 'border-[#e6b84d]'
+                        : 'border-[#2f4534]'
+                  }`}
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 16 16"
+                    shapeRendering="crispEdges"
+                    aria-hidden="true"
+                  >
+                    <rect x="7" y="2" width="2" height="6" fill="#4f8c4a" />
+                    <rect x="5" y="4" width="2" height="3" fill="#3a6b36" />
+                    <rect x="9" y="5" width="2" height="3" fill="#3a6b36" />
+                    <rect x="4" y="8" width="8" height="2" fill="#6b4b30" />
+                    <rect x="2" y="10" width="3" height="4" fill="#523722" />
+                    <rect x="7" y="10" width="2" height="5" fill="#523722" />
+                    <rect x="11" y="10" width="3" height="4" fill="#523722" />
+                  </svg>
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`font-pixel-ui text-[9px] tabular-nums drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
+                          hud.dlc1Hud.rooted
+                            ? 'text-[#ff6b6b]'
+                            : hud.dlc1Hud.rootMeter >= 45
+                              ? 'text-[#ffd466]'
+                              : 'text-[#86d49c]'
+                        }`}
+                      >
+                        {Math.round(hud.dlc1Hud.rootMeter)}%
+                      </span>
+                    </div>
+                    <div className="w-28 h-1.5 bg-[#151821] border border-[#2a3040] overflow-hidden">
+                      <div
+                        className={`h-full transition-[width] duration-75 ${
+                          hud.dlc1Hud.rooted
+                            ? 'bg-[#ff5247]'
+                            : hud.dlc1Hud.rootMeter >= 45
+                              ? 'bg-[#e6b84d]'
+                              : 'bg-[#5ab868]'
+                        }`}
+                        style={{ width: `${Math.max(0, Math.min(100, hud.dlc1Hud.rootMeter))}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )
+            ) : (
+              <div
+                className={`flex items-center gap-1.5 bg-[#0e1118]/85 px-2 py-1 border w-max ${
                   hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
-                    ? 'text-[#ff6b6b]'
-                    : 'text-[#ffcf70]'
+                    ? 'border-[#ff5247]'
+                    : 'border-[#2a3040]'
                 }`}
               >
-                {hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
-                  ? 'APAGADA!'
-                  : `${Math.round(hud.fireFuel)}%`}
-              </span>
-            </div>
+                <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} size={18} />
+                <span
+                  className={`font-pixel-ui text-[11px] tabular-nums drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
+                    hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
+                      ? 'text-[#ff6b6b]'
+                      : 'text-[#ffcf70]'
+                  }`}
+                >
+                  {hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
+                    ? 'APAGADA!'
+                    : `${Math.round(hud.fireFuel)}%`}
+                </span>
+              </div>
+            )}
 
             {/* Solo Player HUD */}
             {!isCoop && hud.players[0] && (
@@ -5371,6 +5557,7 @@ export default function App() {
         {isPlaying &&
           !mobileArenaPreviewOpen &&
           !hideHudForCutscene &&
+          !hud.dlc1Hud?.active &&
           hud.activeMatchMode !== 'battle' && (
           <div
             className={`pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-700 ${
@@ -5391,9 +5578,9 @@ export default function App() {
             type="button"
             onClick={() => engineRef.current?.skipActiveCutscene()}
             style={isMobile ? { bottom: mobileBottomSafe, right: mobileRightSafe } : undefined}
-            className="pointer-events-auto absolute bottom-5 right-5 z-30 px-3 py-1.5 bg-[#0e1118]/85 border border-[#4a5268] text-[#ded6c3] hover:text-white font-pixel-ui text-[9px] cursor-pointer"
+            className="pointer-events-auto absolute bottom-5 right-5 z-30 px-3 py-1.5 bg-[#0e1118]/88 border border-[#4a5268] text-[#ded6c3] hover:text-white font-pixel-ui text-[9px] cursor-pointer"
           >
-            PULAR &gt;&gt;
+            {isMobile ? 'PULAR >>' : 'PULAR [ESPAÇO] >>'}
           </button>
         )}
 
@@ -5901,12 +6088,18 @@ export default function App() {
                       className={`mobile-btn-tactile w-full h-full rounded-full border-2 flex items-center justify-center shadow-[0_4px_0_#10131a] ${
                         actionHeld
                           ? 'mobile-btn-pressed bg-[#9e7440] border-[#ffcf70] text-white shadow-[0_0_12px_rgba(255,207,112,0.35),0_2px_0_#10131a]'
-                          : actionPopTick > 0
-                            ? 'mobile-btn-rebound bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
-                            : 'bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
+                          : hud.dlc1Hud?.canChannelNearby
+                            ? 'bg-[#2a3142]/95 border-[#ffcf70] text-[#ffcf70]'
+                            : actionPopTick > 0
+                              ? 'mobile-btn-rebound bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
+                              : 'bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
                       }`}
                     >
-                      <WeaponIconPreview weaponId="axe" size={36} />
+                      {hud.dlc1Hud?.phase === 'act2_cabin' ? (
+                        <PixelTorchIcon size={30} />
+                      ) : (
+                        <WeaponIconPreview weaponId="axe" size={36} />
+                      )}
                     </div>
                   </button>
                 </div>
@@ -6308,6 +6501,10 @@ export default function App() {
                   window.setTimeout(() => setTitleUnlockToast(null), 2800);
                   setSecretCheatInput('');
                   setSecretCheatOpen(false);
+                } else if (normalized === 'cardio') {
+                  toggleInfiniteHealthCheat();
+                  setSecretCheatInput('');
+                  setSecretCheatOpen(false);
                 } else if (normalized === 'nao sei' || normalized === 'naosei') {
                   setSecretCheatInput('');
                   setSecretCheatOpen(false);
@@ -6372,24 +6569,43 @@ export default function App() {
               </div>
 
               <div className="flex flex-col gap-2 max-h-[60vh] overflow-y-auto pr-0.5">
-                {CHEAT_CATALOG.map((cheat) => (
-                  <div
-                    key={cheat.code}
-                    className="bg-[#0b0e15] border border-[#2a3040] p-2.5 flex flex-col gap-1"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="px-2 py-0.5 bg-[#231910] border border-[#ffaa5e] font-pixel-display text-[10px] text-[#ffcf70]">
-                        {cheat.code}
-                      </span>
-                      <span className="font-pixel-ui text-[9.5px] text-[#9ef0b6]">
-                        {cheat.title}
-                      </span>
+                {CHEAT_CATALOG.map((cheat) => {
+                  const isCardio = cheat.code === 'cárdio';
+                  const isActive = isCardio && infiniteHealthCheat;
+                  return (
+                    <div
+                      key={cheat.code}
+                      className={`bg-[#0b0e15] border p-2.5 flex flex-col gap-1 ${
+                        isActive ? 'border-[#5ce085]' : 'border-[#2a3040]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-2 py-0.5 bg-[#231910] border border-[#ffaa5e] font-pixel-display text-[10px] text-[#ffcf70]">
+                          {cheat.code}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {isCardio && (
+                            <span
+                              className={`px-1.5 py-0.5 border font-pixel-display text-[8px] ${
+                                isActive
+                                  ? 'bg-[#122b1b] border-[#5ce085] text-[#9ef0b6]'
+                                  : 'bg-[#151821] border-[#3a4056] text-[#9fa6b8]'
+                              }`}
+                            >
+                              {isActive ? 'ATIVO' : 'OFF'}
+                            </span>
+                          )}
+                          <span className="font-pixel-ui text-[9.5px] text-[#9ef0b6]">
+                            {cheat.title}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="font-pixel-ui text-[9px] text-[#c7c0b0] leading-relaxed">
+                        {cheat.description}
+                      </p>
                     </div>
-                    <p className="font-pixel-ui text-[9px] text-[#c7c0b0] leading-relaxed">
-                      {cheat.description}
-                    </p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <button
@@ -8741,13 +8957,17 @@ export default function App() {
                     </>
                   );
                 })() : hud.status === 'ROUND_CLEAR' || hud.graveyardRedLineActive ? (
-                  <h2
-                    className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]"
-                  >
-                    {hud.status === 'ROUND_CLEAR'
-                      ? '06:00 · AMANHECEU!'
-                      : 'LINHA VERMELHA · VITÓRIA!'}
-                  </h2>
+                  <div className="flex flex-col items-center gap-1">
+                    <h2
+                      className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]"
+                    >
+                      {hud.activeDlcId === 'pines_2_dlc_1'
+                        ? 'DLC 1'
+                        : hud.status === 'ROUND_CLEAR'
+                          ? '06:00 · AMANHECEU!'
+                          : 'LINHA VERMELHA · VITÓRIA!'}
+                    </h2>
+                  </div>
                 ) : (
                   <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ff5247]">
                     FIM DE JOGO

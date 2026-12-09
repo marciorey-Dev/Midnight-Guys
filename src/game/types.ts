@@ -349,6 +349,95 @@ export interface DlcCutsceneSequence {
   events?: DlcCutsceneEvent[];
 }
 
+export type DlcBookTheme = 'default' | 'black';
+
+export type Dlc1Phase =
+  | 'act1_camp'
+  | 'act1_door_open'
+  | 'act1_complete'
+  | 'act2_cabin'
+  | 'act3_breach'
+  | 'epilogue';
+
+export type Dlc1StatuePose =
+  | 'couple_fire'
+  | 'lantern_man'
+  | 'van_sitter'
+  | 'can_holder'
+  | 'pointing';
+
+export interface Dlc1StatueState {
+  id: number;
+  x: number;
+  y: number;
+  pose: Dlc1StatuePose;
+  lightRadius: number;
+  pointingAngle: number;
+  lootHintKind: DropKind | 'weapon';
+  lootRespawnTimer: number;
+}
+
+export interface Dlc1CabinExteriorState {
+  x: number;
+  y: number;
+  wallHalfW: number;
+  wallHalfH: number;
+  doorX: number;
+  doorY: number;
+  side: 'top' | 'left' | 'right' | 'bottom';
+  doorState: 'locked' | 'opening' | 'open' | 'closed';
+  doorOpenProgress: number;
+  overgrown?: boolean;
+  litWindowIndex?: number;
+}
+
+// Reserved structural scaffolding for Ato 2 & Ato 3 (inactive during Ato 1 cut)
+export type DlcCabinLightKind = 'fireplace' | 'lamp' | 'lantern' | 'fixture';
+
+export interface DlcCabinLightNode {
+  id: string;
+  kind: DlcCabinLightKind;
+  x: number;
+  y: number;
+  intensity: number; // 0..1
+  decayRate: number;
+  lit: boolean;
+}
+
+export type DlcCabinBarrierKind = 'window' | 'door';
+
+export interface DlcCabinBarrierNode {
+  id: string;
+  kind: DlcCabinBarrierKind;
+  side: 'top' | 'bottom' | 'left' | 'right';
+  x: number;
+  y: number;
+  integrity: number;
+  maxIntegrity: number;
+  state: 'closed' | 'damaged' | 'broken';
+}
+
+export interface DlcChannelActionState {
+  targetKind: 'light' | 'barrier';
+  targetId: string;
+  progress: number;
+  durationSeconds: 3;
+}
+
+export type DlcDecorPropKind =
+  | 'vacation_photos'
+  | 'table_cake'
+  | 'snow_tv'
+  | 'overgrown_cabin';
+
+export interface Dlc1Ato23ScaffoldState {
+  cabinLights: DlcCabinLightNode[];
+  cabinBarriers: DlcCabinBarrierNode[];
+  channelByPlayerId: Record<number, DlcChannelActionState | null>;
+  decorProps: Array<{ kind: DlcDecorPropKind; x: number; y: number }>;
+  act3BreachGraceByLitCount: [number, number, number, number, number];
+}
+
 export interface DlcDefinition {
   id: DlcId;
   areaId: CampaignAreaId;
@@ -356,6 +445,7 @@ export interface DlcDefinition {
   scenario: EditorScenario;
   implemented: boolean;
   title: string;
+  bookTheme?: DlcBookTheme;
   mechanicTags: string[];
   cutscenes: Record<string, DlcCutsceneSequence>;
 }
@@ -367,6 +457,7 @@ export interface DlcRuntimeState {
   flags: Record<string, boolean>;
   counters: Record<string, number>;
   triggeredCutscenes: string[];
+  ato23Scaffold?: Dlc1Ato23ScaffoldState;
 }
 
 export interface StageProgressData {
@@ -451,6 +542,9 @@ export interface Player {
   campfireLitSeconds?: number;
   respawnTimer?: number;
   rattleTimer?: number;
+  rootMeter?: number;
+  rootedTimer?: number;
+  rootBreakoutCooldown?: number;
   isBot?: boolean;
   botDifficulty?: BotDifficulty;
 }
@@ -681,7 +775,12 @@ export type ObstacleKind =
   | 'car'
   | 'moto'
   | 'snowman'
-  | 'fallen_trunk';
+  | 'fallen_trunk'
+  | 'camp_van'
+  | 'camp_tent'
+  | 'camp_table'
+  | 'camp_cooler'
+  | 'dlc_cabin_wall';
 
 export interface Obstacle {
   x: number;
@@ -784,6 +883,8 @@ export interface HudPlayerState {
   reloadRemainingSeconds: number;
   bowChargeProgress: number;
   slots: [WeaponId, WeaponId, WeaponId, WeaponId];
+  rootMeter?: number;
+  rooted?: boolean;
   isBot?: boolean;
 }
 
@@ -891,6 +992,25 @@ export interface HudSnapshot {
   battleCampfires?: BattleCampfireState[];
   localMouseAimActive?: boolean;
   activeDlcId?: DlcId | null;
+  dlc1Hud?: {
+    active: boolean;
+    phase: Dlc1Phase;
+    doorOpen: boolean;
+    rootMeter: number;
+    rooted: boolean;
+    doorAlertTimer: number;
+    completedAct1: boolean;
+    reservedLightsCount: number;
+    litLightsCount: number;
+    totalLightsCount: number;
+    damagedBarriersCount: number;
+    brokenBarriersCount: number;
+    channelProgress: number;
+    channelTargetKind: 'light' | 'barrier' | null;
+    canChannelNearby: boolean;
+    breachSecondsLeft: number | null;
+    epilogueActive: boolean;
+  } | null;
   cutscene?: {
     active: boolean;
     hideHud: boolean;
@@ -1101,4 +1221,14 @@ export interface LanWorldSnapshot {
   battleCampfires?: BattleCampfireState[];
   battleLeaderboard?: BattleLeaderboardEntry[];
   battleWinnerPlayerId?: number | null;
+  dlc1State?: {
+    phase: Dlc1Phase;
+    statues: Dlc1StatueState[];
+    cabinExterior: Dlc1CabinExteriorState | null;
+    doorAlertTimer: number;
+    completedAct1: boolean;
+    ato23Scaffold?: Dlc1Ato23ScaffoldState | null;
+    breachSecondsLeft?: number | null;
+    finaleElapsed?: number;
+  } | null;
 }

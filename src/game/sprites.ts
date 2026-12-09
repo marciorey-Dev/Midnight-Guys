@@ -1,5 +1,5 @@
 import { PLAYER_COLORS } from './settings';
-import { AcidSpit, ArenaPresetLayout, BoneDebris, Bullet, CityBoneDecal, CitySnowPatch, CityStatueState, DropItem, EditorTool, EnemyKind, FloatingIconKind, GroundFireHazard, LightPulse, Obstacle, Particle, Player, PlayerColorId, RedImpala, ThrownDynamite, WeaponId, Zombie } from './types';
+import { AcidSpit, ArenaPresetLayout, BoneDebris, Bullet, CityBoneDecal, CitySnowPatch, CityStatueState, Dlc1Ato23ScaffoldState, Dlc1CabinExteriorState, Dlc1StatueState, DlcCabinBarrierNode, DlcCabinLightNode, DlcChannelActionState, DropItem, EditorTool, EnemyKind, FloatingIconKind, GroundFireHazard, LightPulse, Obstacle, Particle, Player, PlayerColorId, RedImpala, ThrownDynamite, WeaponId, Zombie } from './types';
 
 // Ordered 4x4 Bayer dithering matrix normalized 0..15
 const BAYER_4X4 = [
@@ -226,8 +226,8 @@ export function buildGroundCanvas(
     if (obs.kind === 'barrel' || obs.kind === 'snowman') continue;
     const ox = Math.round(obs.x);
     const oy = Math.round(obs.y);
-    if (obs.kind === 'fallen_trunk') {
-      const hw = Math.round((obs.halfW ?? 72) + 5);
+    if (obs.kind === 'fallen_trunk' || obs.kind === 'camp_van' || obs.kind === 'camp_table' || obs.kind === 'dlc_cabin_wall') {
+      const hw = Math.round((obs.halfW ?? obs.radius) + 5);
       const hh = Math.round((obs.halfH ?? 12) + 4);
       ctx.fillStyle = 'rgba(4, 7, 6, 0.36)';
       ctx.fillRect(ox - hw, oy - hh + 2, hw * 2, hh * 2 + 2);
@@ -1036,7 +1036,10 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
     Boolean(obs.angle && Math.abs(obs.angle) > 0.001) &&
     obs.kind !== 'car' &&
     obs.kind !== 'moto' &&
-    obs.kind !== 'fallen_trunk';
+    obs.kind !== 'fallen_trunk' &&
+    obs.kind !== 'camp_van' &&
+    obs.kind !== 'camp_table' &&
+    obs.kind !== 'dlc_cabin_wall';
 
   if (hasGenericRotation) {
     ctx.save();
@@ -1525,9 +1528,937 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
     ctx.fillRect(x - 2, y - 9, 4, 2);
   }
 
+  if (obs.kind === 'camp_van') {
+    const hw = Math.round(obs.halfW ?? 34);
+    const hh = Math.round(obs.halfH ?? 17);
+    const palettes = [
+      { top: '#3c6e68', front: '#22403c', hi: '#58948d', stripe: '#d9c698' },
+      { top: '#8c5a3c', front: '#54331f', hi: '#b57852', stripe: '#e0d3b6' },
+      { top: '#576273', front: '#313842', hi: '#78869c', stripe: '#c9853b' },
+    ];
+    const pal = palettes[Math.abs(obs.variant ?? 0) % palettes.length];
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(x - hw - 3, y - hh + 3, hw * 2 + 6, hh * 2 + 4);
+    // Tires
+    ctx.fillStyle = '#12141a';
+    ctx.fillRect(x - hw + 6, y - hh - 3, 10, 4);
+    ctx.fillRect(x + hw - 16, y - hh - 3, 10, 4);
+    ctx.fillRect(x - hw + 6, y + hh - 1, 10, 4);
+    ctx.fillRect(x + hw - 16, y + hh - 1, 10, 4);
+    // Van body
+    drawVoxel(ctx, x - hw, y - hh, hw * 2, hh * 2, 13, pal.top, pal.front, pal.hi, '#171b21');
+    // Camper stripe
+    ctx.fillStyle = pal.stripe;
+    ctx.fillRect(x - hw + 2, y + hh - 7, hw * 2 - 4, 2);
+    // Roof rack & luggage
+    ctx.fillStyle = '#252933';
+    ctx.fillRect(x - hw + 8, y - hh - 11, hw * 2 - 22, 2);
+    ctx.fillRect(x - hw + 8, y + hh - 16, hw * 2 - 22, 2);
+    drawVoxel(ctx, x - hw + 12, y - hh - 3, 12, 8, 4, '#6e4c2e', '#402916', '#8f653f');
+    // Windshield on right front
+    ctx.fillStyle = '#233747';
+    ctx.fillRect(x + hw - 11, y - hh - 9, 7, hh * 2 - 6);
+    ctx.fillStyle = '#486a85';
+    ctx.fillRect(x + hw - 10, y - hh - 8, 2, hh * 2 - 8);
+    // Rear door seam & dead headlights
+    ctx.fillStyle = '#1d222b';
+    ctx.fillRect(x - hw + 1, y - 4, 2, 8);
+    ctx.fillStyle = '#6f7785';
+    ctx.fillRect(x + hw - 2, y - hh + 3, 2, 4);
+    ctx.fillRect(x + hw - 2, y + hh - 7, 2, 4);
+  } else if (obs.kind === 'camp_tent') {
+    const palettes = [
+      { main: '#3f6e49', dark: '#24422a', hi: '#5a9968', trim: '#c7a454' },
+      { main: '#8a4c2d', dark: '#522a16', hi: '#b56a45', trim: '#d6c294' },
+      { main: '#3c5c7a', dark: '#213547', hi: '#5780a6', trim: '#cf9748' },
+    ];
+    const pal = palettes[Math.abs(obs.variant ?? 0) % palettes.length];
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(x - 19, y - 7, 38, 17);
+    // Tent stakes
+    ctx.fillStyle = '#705136';
+    ctx.fillRect(x - 20, y - 4, 2, 3);
+    ctx.fillRect(x + 18, y - 4, 2, 3);
+    ctx.fillRect(x - 20, y + 6, 2, 3);
+    ctx.fillRect(x + 18, y + 6, 2, 3);
+    // Tent prism + ridge
+    drawVoxel(ctx, x - 16, y - 9, 32, 16, 10, pal.main, pal.dark, pal.hi, '#14191f');
+    drawVoxel(ctx, x - 11, y - 7, 22, 11, 5, pal.hi, pal.main);
+    ctx.fillStyle = pal.trim;
+    ctx.fillRect(x - 15, y - 14, 30, 2);
+    // Dark zipped doorway flap
+    ctx.fillStyle = '#12151c';
+    ctx.fillRect(x - 5, y - 1, 10, 8);
+    ctx.fillStyle = pal.trim;
+    ctx.fillRect(x, y - 1, 1, 8);
+  } else if (obs.kind === 'camp_table') {
+    const hw = Math.round(obs.halfW ?? 19);
+    const hh = Math.round(obs.halfH ?? 10);
+    ctx.fillStyle = 'rgba(0,0,0,0.36)';
+    ctx.fillRect(x - hw - 2, y - hh + 2, hw * 2 + 4, hh * 2 + 4);
+    // Benches
+    drawVoxel(ctx, x - hw + 2, y - hh - 4, hw * 2 - 4, 4, 3, '#6e4526', '#3d2412', '#8c5b34');
+    drawVoxel(ctx, x - hw + 2, y + hh, hw * 2 - 4, 4, 3, '#6e4526', '#3d2412', '#8c5b34');
+    // Table top planks
+    drawVoxel(ctx, x - hw, y - hh + 2, hw * 2, hh * 2 - 4, 6, '#8c5932', '#523118', '#ab7144');
+    ctx.fillStyle = '#472a14';
+    ctx.fillRect(x - hw + 1, y - 5, hw * 2 - 2, 1);
+  } else if (obs.kind === 'camp_cooler') {
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    ctx.fillRect(x - 9, y - 4, 18, 9);
+    const isRed = (obs.variant ?? 0) % 2 === 1;
+    drawVoxel(
+      ctx,
+      x - 8,
+      y - 5,
+      16,
+      9,
+      6,
+      isRed ? '#a83c32' : '#35668c',
+      isRed ? '#6b231d' : '#1f3e57',
+      '#d4dce6'
+    );
+    ctx.fillStyle = '#cfd8e3';
+    ctx.fillRect(x - 7, y - 11, 14, 3);
+  } else if (obs.kind === 'dlc_cabin_wall') {
+    // Collision footprint only; visual facade is drawn by drawDlc1CabinExterior
+  }
+
   if (hasGenericRotation) {
     ctx.restore();
   }
+}
+
+export function drawDlc1Statue(
+  ctx: CanvasRenderingContext2D,
+  statue: Dlc1StatueState,
+  time: number
+) {
+  const rx = Math.round(statue.x);
+  const ry = Math.round(statue.y);
+  const pulse = Math.sin(time * 4.2 + statue.id * 1.7) * 4;
+
+  ctx.save();
+
+  // Safe light aura circle on the forest ground
+  ctx.beginPath();
+  ctx.arc(rx, ry, statue.lightRadius, 0, Math.PI * 2);
+  ctx.fillStyle =
+    statue.pose === 'pointing'
+      ? 'rgba(182, 206, 232, 0.09)'
+      : 'rgba(218, 224, 198, 0.08)';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([5, 5]);
+  ctx.strokeStyle =
+    statue.pose === 'pointing'
+      ? 'rgba(170, 205, 240, 0.24)'
+      : 'rgba(148, 190, 140, 0.20)';
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Soft pale sanctuary glow at pedestal
+  ctx.beginPath();
+  ctx.arc(rx, ry - 4, 34 + pulse, 0, Math.PI * 2);
+  ctx.fillStyle =
+    statue.pose === 'lantern_man'
+      ? 'rgba(255, 218, 138, 0.22)'
+      : statue.pose === 'pointing'
+        ? 'rgba(175, 215, 255, 0.20)'
+        : 'rgba(220, 232, 210, 0.18)';
+  ctx.fill();
+
+  // Mossy roots around pedestal base (hints at root hazard)
+  ctx.fillStyle = '#2d4d2c';
+  ctx.fillRect(rx - 18, ry - 2, 6, 4);
+  ctx.fillRect(rx + 12, ry - 1, 6, 4);
+  ctx.fillRect(rx - 8, ry + 5, 16, 3);
+
+  // Pedestal base
+  ctx.fillStyle = 'rgba(0,0,0,0.48)';
+  ctx.fillRect(rx - 16, ry - 2, 32, 11);
+  drawVoxel(ctx, rx - 14, ry - 5, 28, 11, 5, '#58606e', '#323740', '#798496', '#1e2126');
+  drawVoxel(ctx, rx - 11, ry - 8, 22, 9, 4, '#6a7485', '#3e4452', '#8c97ab');
+
+  // Moss accents on pedestal
+  ctx.fillStyle = '#406e3e';
+  ctx.fillRect(rx - 12, ry - 11, 5, 2);
+  ctx.fillRect(rx + 7, ry - 7, 4, 3);
+
+  if (statue.pose === 'couple_fire') {
+    // Cold stone campfire ring between two huddled statues
+    drawVoxel(ctx, rx - 4, ry - 9, 8, 5, 2, '#484f5c', '#2b3038');
+    // Left figure
+    drawVoxel(ctx, rx - 10, ry - 21, 7, 6, 9, '#838da1', '#4d5566', '#adb8cc');
+    drawVoxel(ctx, rx - 9, ry - 27, 6, 5, 6, '#939eb3', '#596275', '#bdc8db');
+    // Right figure leaning close
+    drawVoxel(ctx, rx + 3, ry - 20, 7, 6, 8, '#7a8496', '#464e5e', '#a4b0c4');
+    drawVoxel(ctx, rx + 4, ry - 26, 6, 5, 6, '#8d97ab', '#535c6e', '#b7c2d6');
+  } else if (statue.pose === 'lantern_man') {
+    // Standing figure raising a stone lantern
+    drawVoxel(ctx, rx - 4, ry - 14, 3, 4, 7, '#757f91', '#454c59');
+    drawVoxel(ctx, rx + 1, ry - 14, 3, 4, 7, '#757f91', '#454c59');
+    drawVoxel(ctx, rx - 6, ry - 24, 12, 6, 11, '#8892a6', '#515a6b', '#b0bcd1');
+    drawVoxel(ctx, rx - 4, ry - 32, 8, 5, 7, '#99a4ba', '#5d6678', '#c6d1e6');
+    // Raised arm + glowing stone lantern
+    drawVoxel(ctx, rx + 6, ry - 32, 4, 4, 10, '#8d97ab', '#525b6b');
+    drawVoxel(ctx, rx + 7, ry - 39, 5, 4, 5, '#464d59', '#2b3038');
+    ctx.fillStyle = '#ffe28a';
+    ctx.fillRect(rx + 8, ry - 41, 3, 3);
+  } else if (statue.pose === 'van_sitter') {
+    // Seated statue leaning against a small travel crate
+    drawVoxel(ctx, rx - 10, ry - 14, 8, 6, 7, '#646e80', '#3d4452', '#828da1');
+    drawVoxel(ctx, rx - 1, ry - 16, 10, 6, 7, '#808a9e', '#4c5463', '#a6b2c7');
+    drawVoxel(ctx, rx + 1, ry - 23, 8, 5, 7, '#8f99ad', '#565f70', '#b8c3d9');
+    drawVoxel(ctx, rx + 2, ry - 30, 7, 5, 6, '#9ca7bd', '#60697d', '#c7d2e8');
+  } else if (statue.pose === 'can_holder') {
+    // Camper kneeling/holding a tin can with both hands
+    drawVoxel(ctx, rx - 5, ry - 17, 10, 6, 9, '#838da1', '#4e5666', '#abb6cc');
+    drawVoxel(ctx, rx - 4, ry - 25, 8, 5, 7, '#949fb5', '#5a6375', '#bfcbe0');
+    drawVoxel(ctx, rx - 7, ry - 20, 4, 4, 6, '#768091', '#474f5c');
+    drawVoxel(ctx, rx + 3, ry - 20, 4, 4, 6, '#768091', '#474f5c');
+    // Tin can held forward
+    drawVoxel(ctx, rx - 2, ry - 18, 4, 4, 4, '#b8c4d6', '#727c8f', '#e0eaf7');
+  } else {
+    // 'pointing' — Tall sentinel statue with arm outstretched directly along pointingAngle
+    drawVoxel(ctx, rx - 5, ry - 15, 4, 4, 8, '#7c8799', '#4a5261');
+    drawVoxel(ctx, rx + 1, ry - 15, 4, 4, 8, '#7c8799', '#4a5261');
+    drawVoxel(ctx, rx - 6, ry - 27, 12, 7, 13, '#8f99ad', '#545d6e', '#b9c5db');
+    drawVoxel(ctx, rx - 4, ry - 35, 8, 5, 8, '#a0abc2', '#616b7d', '#d0dcf2');
+
+    // Outstretched directional pointing arm & hand in top-down space
+    const ang = statue.pointingAngle;
+    ctx.save();
+    ctx.translate(rx, ry - 26);
+    ctx.rotate(ang);
+    ctx.fillStyle = '#363d4a';
+    ctx.fillRect(2, -3, 18, 6);
+    ctx.fillStyle = '#9aa5ba';
+    ctx.fillRect(2, -3, 17, 4);
+    ctx.fillStyle = '#d5e3f7';
+    ctx.fillRect(15, -2, 6, 3);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+export function drawDlc1CabinExterior(
+  ctx: CanvasRenderingContext2D,
+  cabin: Dlc1CabinExteriorState,
+  time: number
+) {
+  const cx = Math.round(cabin.x);
+  const cy = Math.round(cabin.y);
+  const hw = Math.round(cabin.wallHalfW);
+  const hh = Math.round(cabin.wallHalfH);
+  const dx = Math.round(cabin.doorX);
+  const dy = Math.round(cabin.doorY);
+  const isDoorOpen = cabin.doorState === 'open' || cabin.doorState === 'opening';
+
+  ctx.save();
+
+  // Warm interior spill beam when the cabin door opens at ~01:30
+  if (isDoorOpen) {
+    const openScale = cabin.doorState === 'open' ? 1 : Math.max(0.25, cabin.doorOpenProgress);
+    const flicker = 0.85 + Math.sin(time * 12) * 0.1;
+    const dirY = cabin.side === 'bottom' ? -1 : 1;
+    ctx.fillStyle = `rgba(255, 194, 102, ${(0.28 * openScale * flicker).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(dx - 11, dy);
+    ctx.lineTo(dx + 11, dy);
+    ctx.lineTo(dx + 32 * openScale, dy + 54 * dirY * openScale);
+    ctx.lineTo(dx - 32 * openScale, dy + 54 * dirY * openScale);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Porch step
+  const porchY = cabin.side === 'bottom' ? cy - hh - 8 : cy + hh - 2;
+  drawVoxel(ctx, dx - 18, porchY, 36, 10, 3, '#6e492c', '#3d2614', '#8c5e3a');
+
+  // Cabin wooden walls & shingle roof
+  ctx.fillStyle = 'rgba(0,0,0,0.52)';
+  ctx.fillRect(cx - hw - 4, cy - hh + 4, hw * 2 + 8, hh * 2 + 6);
+  drawVoxel(ctx, cx - hw, cy - hh, hw * 2, hh * 2, 22, '#4a3222', '#2b1b11', '#664631', '#1a0f08');
+
+  // Timber log slats on front wall
+  ctx.fillStyle = '#3b2517';
+  for (let row = -16; row <= -4; row += 4) {
+    ctx.fillRect(cx - hw + 3, cy + hh + row, hw * 2 - 6, 1);
+  }
+
+  // Shingle pitched roof overhang
+  drawVoxel(ctx, cx - hw - 4, cy - hh - 4, hw * 2 + 8, hh * 2 + 2, 10, '#362724', '#211614', '#4d3935');
+  ctx.fillStyle = '#261a18';
+  ctx.fillRect(cx - hw - 2, cy - hh - 11, hw * 2 + 4, 2);
+  ctx.fillRect(cx - hw - 2, cy - hh - 5, hw * 2 + 4, 2);
+
+  // Stone chimney
+  drawVoxel(ctx, cx + hw - 24, cy - hh - 2, 14, 12, 16, '#626978', '#3c414d', '#828b9e');
+
+  // Front windows (dim / boarded, or 1 lit interior window in overgrown dawn epilogue)
+  const winOffsets = [-hw + 14, hw - 28];
+  winOffsets.forEach((wxOffset, wIdx) => {
+    const wx = cx + wxOffset;
+    const wy = cabin.side === 'bottom' ? cy - hh - 10 : cy + hh - 14;
+    const isEpilogueLit = Boolean(cabin.overgrown && wIdx === (cabin.litWindowIndex ?? 0));
+    ctx.fillStyle = '#181c24';
+    ctx.fillRect(wx, wy, 14, 10);
+    if (isEpilogueLit) {
+      const glow = 0.88 + Math.sin(time * 7) * 0.08;
+      ctx.fillStyle = `rgba(255, 206, 104, ${glow.toFixed(2)})`;
+      ctx.fillRect(wx + 1, wy + 1, 12, 8);
+      ctx.fillStyle = '#fff3c4';
+      ctx.fillRect(wx + 3, wy + 3, 8, 4);
+      // Warm light spill on porch/ground below lit window
+      ctx.fillStyle = 'rgba(255, 198, 92, 0.22)';
+      ctx.fillRect(wx - 4, wy + 10, 22, 18);
+    } else {
+      ctx.fillStyle = isDoorOpen ? '#8c6334' : '#252b38';
+      ctx.fillRect(wx + 2, wy + 2, 10, 6);
+      // Crossed wooden board
+      ctx.fillStyle = '#6e492c';
+      ctx.fillRect(wx - 1, wy + 4, 16, 2);
+    }
+  });
+
+  // Cabin Door (dark wood when locked, glowing doorway when open)
+  const doorFrameX = dx - 11;
+  const doorFrameY = cabin.side === 'bottom' ? cy - hh - 12 : cy + hh - 18;
+  ctx.fillStyle = '#1a120c';
+  ctx.fillRect(doorFrameX - 2, doorFrameY - 2, 26, 20);
+  if (isDoorOpen) {
+    ctx.fillStyle = '#ffcf70';
+    ctx.fillRect(doorFrameX, doorFrameY, 22, 18);
+    ctx.fillStyle = '#ffe9b0';
+    ctx.fillRect(doorFrameX + 4, doorFrameY + 2, 14, 14);
+    // Swung open door leaf
+    ctx.fillStyle = '#5c371f';
+    ctx.fillRect(doorFrameX - 6, doorFrameY + 2, 6, 18);
+  } else {
+    ctx.fillStyle = '#5c371f';
+    ctx.fillRect(doorFrameX, doorFrameY, 22, 18);
+    ctx.fillStyle = '#3d2211';
+    ctx.fillRect(doorFrameX + 10, doorFrameY + 1, 1, 16);
+    ctx.fillStyle = '#b89656';
+    ctx.fillRect(doorFrameX + 17, doorFrameY + 8, 2, 2);
+  }
+
+  // Thick creeping vines, moss patches & roots when overgrown at dawn (Act 3 Epilogue)
+  if (cabin.overgrown) {
+    // Roof moss cushions
+    ctx.fillStyle = '#2d5731';
+    ctx.fillRect(cx - hw - 2, cy - hh - 12, 28, 7);
+    ctx.fillRect(cx + 6, cy - hh - 13, 34, 6);
+    ctx.fillRect(cx - 18, cy - hh - 5, 24, 5);
+    ctx.fillStyle = '#477d48';
+    ctx.fillRect(cx - hw + 2, cy - hh - 11, 18, 3);
+    ctx.fillRect(cx + 12, cy - hh - 12, 20, 3);
+    ctx.fillRect(cx - hw + 10, cy + hh - 10, 14, 4);
+
+    // Chimney ivy
+    ctx.fillStyle = '#366638';
+    ctx.fillRect(cx + hw - 23, cy - hh - 14, 6, 12);
+    ctx.fillStyle = '#528f50';
+    ctx.fillRect(cx + hw - 21, cy - hh - 11, 4, 6);
+
+    // Hanging wall & porch vines
+    ctx.fillStyle = '#274d2a';
+    ctx.fillRect(cx - hw + 3, cy - hh + 2, 4, 24);
+    ctx.fillRect(cx + hw - 10, cy - hh + 4, 5, 22);
+    ctx.fillRect(cx - 16, cy + hh - 6, 5, 16);
+    ctx.fillRect(cx + 18, cy + hh - 8, 4, 15);
+    ctx.fillStyle = '#488246';
+    ctx.fillRect(cx - hw + 4, cy - hh + 5, 2, 18);
+    ctx.fillRect(cx + hw - 9, cy - hh + 7, 3, 14);
+    ctx.fillRect(cx - 15, cy + hh - 4, 3, 10);
+    // Creeping roots near porch
+    ctx.fillStyle = '#3c2a1d';
+    ctx.fillRect(dx - 22, dy - 4, 10, 4);
+    ctx.fillRect(dx + 14, dy - 2, 12, 4);
+    ctx.fillStyle = '#4f8c4a';
+    ctx.fillRect(dx - 18, dy - 6, 6, 3);
+    ctx.fillRect(dx + 16, dy - 5, 7, 3);
+  }
+
+  ctx.restore();
+}
+
+export function drawPlayerRootVines(
+  ctx: CanvasRenderingContext2D,
+  player: Player,
+  time: number
+) {
+  const meter = player.rootMeter ?? 0;
+  const rooted = (player.rootedTimer ?? 0) > 0;
+  if (!player.alive || (meter < 28 && !rooted)) return;
+  const rx = Math.round(player.x);
+  const ry = Math.round(player.y);
+  const intensity = rooted ? 1 : Math.min(1, (meter - 28) / 72);
+
+  ctx.save();
+  ctx.fillStyle = rooted ? '#3c6e38' : '#33572f';
+  const spread = Math.round(6 + intensity * 7);
+  ctx.fillRect(rx - spread, ry + 1, spread * 2, 2);
+  ctx.fillStyle = '#4e3522';
+  ctx.fillRect(rx - 7, ry - 1, 3, Math.round(3 + intensity * 4));
+  ctx.fillRect(rx + 4, ry - 1, 3, Math.round(3 + intensity * 4));
+  if (intensity > 0.45) {
+    const sway = Math.round(Math.sin(time * 9 + player.id) * 1);
+    ctx.fillStyle = '#4d8a47';
+    ctx.fillRect(rx - 9 + sway, ry - 6, 2, 5);
+    ctx.fillRect(rx + 7 - sway, ry - 6, 2, 5);
+  }
+  if (rooted) {
+    ctx.fillStyle = '#6ec466';
+    ctx.fillRect(rx - 8, ry - 9, 16, 2);
+    ctx.fillStyle = '#2a1a10';
+    ctx.fillRect(rx - 6, ry - 4, 12, 3);
+  }
+  ctx.restore();
+}
+
+export function buildDlc1CabinInteriorGroundCanvas(
+  width: number,
+  height: number,
+  seed = 1
+): HTMLCanvasElement {
+  const base = buildBaseTerrainCanvas(width, height, seed, -9999, -9999);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(base, 0, 0);
+
+  // Dark forest shadow rim around outside cabin perimeter
+  const wallLeft = 78;
+  const wallRight = width - 78;
+  const wallTop = 60;
+  const wallBottom = height - 60;
+  ctx.fillStyle = 'rgba(2, 4, 6, 0.36)';
+  ctx.fillRect(0, 0, width, wallTop);
+  ctx.fillRect(0, wallBottom, width, height - wallBottom);
+  ctx.fillRect(0, wallTop, wallLeft, wallBottom - wallTop);
+  ctx.fillRect(wallRight, wallTop, width - wallRight, wallBottom - wallTop);
+
+  // Interior hardwood floorboards
+  const plankColors = ['#4a3121', '#543826', '#432c1d', '#5c3e2b'];
+  const plankH = 14;
+  for (let py = wallTop + 8; py < wallBottom - 8; py += plankH) {
+    const rowIdx = Math.floor((py - wallTop) / plankH);
+    const colOffset = (rowIdx % 2) * 32;
+    for (let px = wallLeft + 8 - colOffset; px < wallRight - 8; px += 64) {
+      const startX = Math.max(wallLeft + 8, px);
+      const endX = Math.min(wallRight - 8, px + 64);
+      const w = endX - startX;
+      if (w <= 0) continue;
+      const n = hash2d(rowIdx, Math.floor(px / 64), seed + 77);
+      const col = plankColors[Math.floor(n * plankColors.length) % plankColors.length];
+      ctx.fillStyle = col;
+      ctx.fillRect(startX, py, w, Math.min(plankH - 1, wallBottom - 8 - py));
+      // Subtle seam highlight & dark joint
+      ctx.fillStyle = '#2d1c12';
+      ctx.fillRect(startX, py + plankH - 2, w, 2);
+      if (px >= wallLeft + 8) {
+        ctx.fillRect(px, py, 2, plankH);
+      }
+    }
+  }
+
+  // Stone hearth apron below fireplace (center-north)
+  ctx.fillStyle = '#3b414d';
+  ctx.fillRect(436, 76, 88, 52);
+  ctx.fillStyle = '#505868';
+  ctx.fillRect(442, 82, 76, 40);
+  ctx.fillStyle = '#292e38';
+  for (let hx = 446; hx < 512; hx += 16) {
+    ctx.fillRect(hx, 82, 2, 40);
+  }
+
+  // Woven holiday rug under center dining table
+  ctx.fillStyle = '#5e2329';
+  ctx.fillRect(390, 214, 180, 120);
+  ctx.fillStyle = '#7d3138';
+  ctx.fillRect(398, 222, 164, 104);
+  ctx.fillStyle = '#b58d52';
+  ctx.fillRect(404, 228, 152, 92);
+  ctx.fillStyle = '#471a20';
+  ctx.fillRect(410, 234, 140, 80);
+
+  // Welcome mat near south cabin door
+  ctx.fillStyle = '#63472d';
+  ctx.fillRect(448, 434, 64, 24);
+  ctx.fillStyle = '#856241';
+  ctx.fillRect(452, 438, 56, 16);
+
+  return canvas;
+}
+
+function drawDlc1PixelClueBadge(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  kind: 'barrier' | 'light',
+  time: number,
+  urgent = false,
+  playerNear = false
+) {
+  const bob = Math.round(Math.sin(time * 4.5 + x * 0.05) * 1.5);
+  const rx = Math.round(x);
+  const ry = Math.round(y) + bob;
+  const pulse = 0.65 + 0.35 * Math.sin(time * (urgent ? 9 : 4.5));
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(10, 13, 20, 0.92)';
+  ctx.fillRect(rx - 9, ry - 9, 18, 18);
+  ctx.strokeStyle = playerNear
+    ? '#9ef0b6'
+    : urgent
+      ? `rgba(255, 107, 107, ${pulse.toFixed(2)})`
+      : `rgba(255, 207, 112, ${pulse.toFixed(2)})`;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(rx - 8.5, ry - 8.5, 17, 17);
+
+  if (kind === 'barrier') {
+    // Wooden plank + steel hammer pixel icon
+    ctx.fillStyle = '#9c663b';
+    ctx.fillRect(rx - 6, ry + 1, 12, 4);
+    ctx.fillStyle = '#c9ccd4';
+    ctx.fillRect(rx - 4, ry + 2, 1, 2);
+    ctx.fillRect(rx + 3, ry + 2, 1, 2);
+    // Hammer handle & head striking plank
+    ctx.fillStyle = '#c4834b';
+    ctx.fillRect(rx - 1, ry - 5, 2, 6);
+    ctx.fillStyle = '#d8e0eb';
+    ctx.fillRect(rx - 4, ry - 6, 7, 3);
+  } else {
+    // Match / flame spark pixel icon
+    ctx.fillStyle = '#ff6a1a';
+    ctx.fillRect(rx - 3, ry - 4, 6, 7);
+    ctx.fillStyle = '#ffd466';
+    ctx.fillRect(rx - 2, ry - 6, 4, 6);
+    ctx.fillStyle = '#fff7d6';
+    ctx.fillRect(rx - 1, ry - 3, 2, 3);
+    // Wooden base wick
+    ctx.fillStyle = '#8a542f';
+    ctx.fillRect(rx - 1, ry + 3, 2, 3);
+  }
+
+  // When player is within reach, draw compact downward hold-pulse arrow dot above sign
+  if (playerNear) {
+    const pressOffset = Math.round((Math.sin(time * 8) * 0.5 + 0.5) * 2);
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(rx - 4, ry - 15 + pressOffset, 8, 5);
+    ctx.fillStyle = '#9ef0b6';
+    ctx.fillRect(rx - 3, ry - 14 + pressOffset, 6, 2);
+    ctx.fillRect(rx - 1, ry - 12 + pressOffset, 2, 2);
+  }
+  ctx.restore();
+}
+
+export function drawDlc1CabinInteriorWallsAndBarriers(
+  ctx: CanvasRenderingContext2D,
+  scaffold: Dlc1Ato23ScaffoldState,
+  time: number,
+  showIntroClues = false,
+  nearPlayerBarrierIds?: Set<string>
+) {
+  ctx.save();
+  const topY = 68;
+  const botY = 472;
+  const leftX = 84;
+  const rightX = 876;
+
+  // Solid cabin timber wall segments around the 5 barrier gaps
+  const wallSegments: Array<[number, number, number, number]> = [
+    // Top wall (gaps at x=260, x=700 +/- 28)
+    [76, topY - 10, 156, 20],
+    [288, topY - 10, 384, 20],
+    [728, topY - 10, 156, 20],
+    // Bottom wall (gap at x=480 +/- 28)
+    [76, botY - 10, 376, 20],
+    [508, botY - 10, 376, 20],
+    // Left wall (gap at y=270 +/- 28)
+    [leftX - 10, 62, 20, 180],
+    [leftX - 10, 298, 20, 180],
+    // Right wall (gap at y=270 +/- 28)
+    [rightX - 10, 62, 20, 180],
+    [rightX - 10, 298, 20, 180],
+  ];
+
+  for (const [wx, wy, ww, wh] of wallSegments) {
+    drawVoxel(ctx, wx, wy + 6, ww, wh, 12, '#5c3c27', '#2e1d12', '#734d34', '#1a0f09');
+  }
+
+  // Draw the 5 barrier nodes (windows + south door)
+  for (const b of scaffold.cabinBarriers) {
+    const bx = Math.round(b.x);
+    const by = Math.round(b.y);
+    const isHoriz = b.side === 'top' || b.side === 'bottom';
+    const ratio = Math.max(0, Math.min(1, b.integrity / Math.max(1, b.maxIntegrity)));
+
+    if (isHoriz) {
+      // Frame jambs
+      ctx.fillStyle = '#21140d';
+      ctx.fillRect(bx - 30, by - 11, 60, 22);
+      ctx.fillStyle = b.kind === 'door' ? '#4f321e' : '#323f52';
+      ctx.fillRect(bx - 26, by - 8, 52, 16);
+
+      if (b.state === 'broken') {
+        // Shattered open gap with splintered plank stubs
+        ctx.fillStyle = '#12151c';
+        ctx.fillRect(bx - 24, by - 7, 48, 14);
+        ctx.fillStyle = '#855836';
+        ctx.fillRect(bx - 24, by - 4, 8, 3);
+        ctx.fillRect(bx + 15, by + 1, 9, 3);
+        const pulse = 0.25 + Math.sin(time * 8) * 0.12;
+        ctx.fillStyle = `rgba(255, 76, 66, ${pulse.toFixed(2)})`;
+        ctx.fillRect(bx - 24, by - 7, 48, 14);
+      } else {
+        // Intact or damaged wooden planks across window/door
+        ctx.fillStyle = b.kind === 'door' ? '#6e4529' : '#855836';
+        ctx.fillRect(bx - 25, by - 6, 50, 5);
+        ctx.fillRect(bx - 25, by + 1, 50, 5);
+        if (b.state === 'damaged') {
+          ctx.fillStyle = '#26170d';
+          ctx.fillRect(bx - 6, by - 6, 4, 5);
+          ctx.fillRect(bx + 7, by + 1, 5, 5);
+        }
+        // Nails
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(bx - 22, by - 4, 2, 2);
+        ctx.fillRect(bx + 20, by - 4, 2, 2);
+        ctx.fillRect(bx - 22, by + 2, 2, 2);
+        ctx.fillRect(bx + 20, by + 2, 2, 2);
+      }
+    } else {
+      ctx.fillStyle = '#21140d';
+      ctx.fillRect(bx - 11, by - 30, 22, 60);
+      ctx.fillStyle = '#323f52';
+      ctx.fillRect(bx - 8, by - 26, 16, 52);
+
+      if (b.state === 'broken') {
+        ctx.fillStyle = '#12151c';
+        ctx.fillRect(bx - 7, by - 24, 14, 48);
+        ctx.fillStyle = '#855836';
+        ctx.fillRect(bx - 4, by - 24, 3, 8);
+        ctx.fillRect(bx + 1, by + 15, 3, 9);
+        const pulse = 0.25 + Math.sin(time * 8) * 0.12;
+        ctx.fillStyle = `rgba(255, 76, 66, ${pulse.toFixed(2)})`;
+        ctx.fillRect(bx - 7, by - 24, 14, 48);
+      } else {
+        ctx.fillStyle = '#855836';
+        ctx.fillRect(bx - 6, by - 25, 5, 50);
+        ctx.fillRect(bx + 1, by - 25, 5, 50);
+        if (b.state === 'damaged') {
+          ctx.fillStyle = '#26170d';
+          ctx.fillRect(bx - 6, by - 5, 5, 4);
+          ctx.fillRect(bx + 1, by + 8, 5, 5);
+        }
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(bx - 4, by - 22, 2, 2);
+        ctx.fillRect(bx - 4, by + 20, 2, 2);
+        ctx.fillRect(bx + 2, by - 22, 2, 2);
+        ctx.fillRect(bx + 2, by + 20, 2, 2);
+      }
+    }
+
+    // Always draw barricade resistance/durability bar inside cabin view
+    const barW = 36;
+    const barX =
+      b.side === 'left' ? bx + 14 : b.side === 'right' ? bx - barW - 14 : bx - barW / 2;
+    const barY = b.side === 'bottom' ? by - 20 : b.side === 'top' ? by + 16 : by - 2;
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(barX - 1, barY - 1, barW + 2, 6);
+    ctx.fillStyle = '#1c212e';
+    ctx.fillRect(barX, barY, barW, 4);
+    if (ratio > 0) {
+      ctx.fillStyle = ratio <= 0.3 ? '#ff5247' : ratio <= 0.65 ? '#ffcf4d' : '#6fe388';
+      ctx.fillRect(barX, barY, Math.max(1, Math.round(barW * ratio)), 4);
+    }
+
+    // Visual clue sign near barricades during intro cue or when damaged/broken/nearby
+    const isNear = Boolean(nearPlayerBarrierIds?.has(b.id));
+    if (showIntroClues || b.integrity < b.maxIntegrity || isNear) {
+      const signX = b.side === 'left' ? bx + 26 : b.side === 'right' ? bx - 26 : bx;
+      const signY = b.side === 'bottom' ? by - 34 : b.side === 'top' ? by + 32 : by - 18;
+      drawDlc1PixelClueBadge(
+        ctx,
+        signX,
+        signY,
+        'barrier',
+        time,
+        b.state === 'broken' || ratio <= 0.35,
+        isNear && b.integrity < b.maxIntegrity
+      );
+    }
+  }
+
+  // Vacation photos frame hanging on north cabin wall (story detail)
+  const photoProp = scaffold.decorProps.find((d) => d.kind === 'vacation_photos');
+  if (photoProp) {
+    const px = Math.round(photoProp.x);
+    const py = Math.round(photoProp.y);
+    ctx.fillStyle = '#2b1b11';
+    ctx.fillRect(px - 22, py - 11, 44, 18);
+    ctx.fillStyle = '#5c3c24';
+    ctx.fillRect(px - 20, py - 9, 40, 14);
+    // 3 tiny polaroids (sun/lake, forest tent, campers)
+    ctx.fillStyle = '#e8e2d0';
+    ctx.fillRect(px - 17, py - 7, 10, 10);
+    ctx.fillRect(px - 5, py - 7, 10, 10);
+    ctx.fillRect(px + 7, py - 7, 10, 10);
+    ctx.fillStyle = '#4e91c7';
+    ctx.fillRect(px - 15, py - 5, 6, 5);
+    ctx.fillStyle = '#47824a';
+    ctx.fillRect(px - 3, py - 5, 6, 5);
+    ctx.fillStyle = '#d9843b';
+    ctx.fillRect(px + 9, py - 5, 6, 5);
+  }
+
+  ctx.restore();
+}
+
+export function drawDlc1CabinDecorProp(
+  ctx: CanvasRenderingContext2D,
+  kind: 'table_cake' | 'snow_tv',
+  x: number,
+  y: number,
+  time: number
+) {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  ctx.save();
+
+  if (kind === 'table_cake') {
+    // Central cabin dining table with birthday cake & 3 candles
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fillRect(rx - 28, ry - 4, 56, 20);
+    drawVoxel(ctx, rx - 26, ry - 8, 52, 22, 10, '#784c2c', '#452915', '#96633d', '#2b180b');
+    // Lace table runner
+    ctx.fillStyle = '#e6dec8';
+    ctx.fillRect(rx - 14, ry - 15, 28, 16);
+    // Birthday cake plate + two-tier frosted cake
+    ctx.fillStyle = '#b8c4d6';
+    ctx.fillRect(rx - 9, ry - 16, 18, 12);
+    drawVoxel(ctx, rx - 7, ry - 15, 14, 9, 5, '#f2d9e2', '#c97b96', '#fff5f8');
+    ctx.fillStyle = '#ff77a8';
+    ctx.fillRect(rx - 6, ry - 19, 12, 2);
+    // 3 flickering cake candles
+    const flicker = Math.sin(time * 16) > 0 ? '#ffe57f' : '#ff9f43';
+    ctx.fillStyle = '#7cd4ff';
+    ctx.fillRect(rx - 4, ry - 23, 2, 4);
+    ctx.fillRect(rx - 1, ry - 24, 2, 4);
+    ctx.fillRect(rx + 2, ry - 23, 2, 4);
+    ctx.fillStyle = flicker;
+    ctx.fillRect(rx - 4, ry - 25, 2, 2);
+    ctx.fillRect(rx - 1, ry - 26, 2, 2);
+    ctx.fillRect(rx + 2, ry - 25, 2, 2);
+  } else {
+    // Retro wooden CRT TV displaying snowy winter static screen
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(rx - 17, ry - 2, 34, 16);
+    drawVoxel(ctx, rx - 15, ry - 7, 30, 16, 13, '#5c3c27', '#382214', '#7a5237');
+    // Rabbit-ear antennas
+    ctx.fillStyle = '#9aa6ba';
+    ctx.fillRect(rx - 7, ry - 25, 2, 7);
+    ctx.fillRect(rx + 5, ry - 25, 2, 7);
+    // Snowy TV screen with subtle flicker & snow pixels
+    ctx.fillStyle = '#182436';
+    ctx.fillRect(rx - 12, ry - 18, 20, 12);
+    ctx.fillStyle = '#cce6ff';
+    ctx.fillRect(rx - 11, ry - 17, 18, 10);
+    // Distant cabin silhouette in snowy static + moving snow grains
+    ctx.fillStyle = '#5c7c9e';
+    ctx.fillRect(rx - 11, ry - 10, 18, 3);
+    const tStep = Math.floor(time * 14);
+    for (let s = 0; s < 5; s++) {
+      const sx = rx - 10 + ((tStep * 7 + s * 5) % 16);
+      const sy = ry - 16 + ((tStep * 3 + s * 3) % 8);
+      ctx.fillStyle = s % 2 === 0 ? '#ffffff' : '#8fb7de';
+      ctx.fillRect(sx, sy, 2, 2);
+    }
+    // Control knobs
+    ctx.fillStyle = '#cfd8e3';
+    ctx.fillRect(rx + 10, ry - 16, 3, 3);
+    ctx.fillRect(rx + 10, ry - 11, 3, 3);
+  }
+
+  ctx.restore();
+}
+
+export function drawDlc1CabinLightNode(
+  ctx: CanvasRenderingContext2D,
+  light: DlcCabinLightNode,
+  time: number,
+  showIntroClues = false,
+  isPlayerNear = false
+) {
+  const lx = Math.round(light.x);
+  const ly = Math.round(light.y);
+  const active = light.lit && light.intensity > 0.02;
+  const glowRatio = active ? light.intensity : 0;
+
+  ctx.save();
+
+  if (active) {
+    const pulse = 0.85 + Math.sin(time * 8 + lx) * 0.12;
+    ctx.beginPath();
+    ctx.arc(lx, ly - 4, (22 + glowRatio * 20) * pulse, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255, 198, 98, ${(0.22 * glowRatio).toFixed(3)})`;
+    ctx.fill();
+  }
+
+  if (light.kind === 'fireplace') {
+    // Stone hearth against north wall
+    drawVoxel(ctx, lx - 22, ly - 10, 44, 16, 16, '#626978', '#3c414d', '#828b9e', '#262930');
+    ctx.fillStyle = '#181414';
+    ctx.fillRect(lx - 13, ly - 10, 26, 10);
+    // Fire logs
+    ctx.fillStyle = '#4a2b18';
+    ctx.fillRect(lx - 10, ly - 5, 20, 4);
+    if (active) {
+      const fh = Math.round(5 + glowRatio * 7 + Math.sin(time * 14) * 1.5);
+      ctx.fillStyle = '#ff6a1a';
+      ctx.fillRect(lx - 8, ly - 5 - fh, 16, fh);
+      ctx.fillStyle = '#ffd466';
+      ctx.fillRect(lx - 4, ly - 4 - Math.max(2, fh - 3), 8, Math.max(2, fh - 3));
+    }
+  } else if (light.kind === 'lamp') {
+    // Floor lamp / abajur on wooden side stand
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(lx - 8, ly - 2, 16, 8);
+    drawVoxel(ctx, lx - 6, ly - 4, 12, 8, 6, '#5c3c27', '#382214');
+    ctx.fillStyle = '#2d1c12';
+    ctx.fillRect(lx - 1, ly - 18, 2, 12);
+    drawVoxel(
+      ctx,
+      lx - 7,
+      ly - 17,
+      14,
+      9,
+      7,
+      active ? '#ffe49c' : '#585c66',
+      active ? '#d99843' : '#393c45',
+      active ? '#fff7d6' : '#737885'
+    );
+  } else if (light.kind === 'lantern') {
+    // Brass storm lantern on crate
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(lx - 8, ly - 2, 16, 8);
+    drawVoxel(ctx, lx - 7, ly - 5, 14, 9, 7, '#6e492c', '#3d2614');
+    drawVoxel(
+      ctx,
+      lx - 4,
+      ly - 13,
+      8,
+      6,
+      8,
+      active ? '#ffcf70' : '#4a4f5c',
+      active ? '#e08926' : '#2b2f38'
+    );
+    ctx.fillStyle = '#2c313b';
+    ctx.fillRect(lx - 5, ly - 22, 10, 2);
+  } else {
+    // Luminária / floor standing fixture near south door
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(lx - 7, ly - 2, 14, 7);
+    drawVoxel(ctx, lx - 5, ly - 4, 10, 7, 5, '#464e5e', '#282c36');
+    ctx.fillStyle = '#6c758a';
+    ctx.fillRect(lx - 1, ly - 20, 2, 14);
+    ctx.fillStyle = active ? '#fff1b8' : '#4f5563';
+    ctx.fillRect(lx - 5, ly - 25, 10, 6);
+  }
+
+  // Always show light energy bar below each interior light
+  const barW = 28;
+  const barX = lx - barW / 2;
+  const barY = ly + 8;
+  ctx.fillStyle = '#090b10';
+  ctx.fillRect(barX - 1, barY - 1, barW + 2, 6);
+  ctx.fillStyle = '#181c26';
+  ctx.fillRect(barX, barY, barW, 4);
+  if (active) {
+    ctx.fillStyle = light.intensity < 0.35 ? '#ff6b6b' : '#ffcf70';
+    ctx.fillRect(barX, barY, Math.max(1, Math.round(barW * light.intensity)), 4);
+  }
+
+  // Visual clue sign above light during intro cue, low energy, or when player is nearby
+  if (showIntroClues || !active || light.intensity < 0.78 || isPlayerNear) {
+    drawDlc1PixelClueBadge(
+      ctx,
+      lx,
+      ly - 34,
+      'light',
+      time,
+      !active || light.intensity < 0.35,
+      isPlayerNear && (!active || light.intensity < 0.92)
+    );
+  }
+
+  ctx.restore();
+}
+
+export function drawDlc1ChannelBar(
+  ctx: CanvasRenderingContext2D,
+  player: Player,
+  channel: DlcChannelActionState
+) {
+  if (!player.alive) return;
+  const ratio = Math.max(0, Math.min(1, channel.progress / Math.max(0.1, channel.durationSeconds)));
+  const px = Math.round(player.x);
+  const py = Math.round(player.y) - 34;
+  const barW = 36;
+
+  ctx.save();
+  ctx.fillStyle = '#090b10';
+  ctx.fillRect(px - barW / 2 - 2, py - 2, barW + 4, 9);
+  ctx.fillStyle = '#1c212e';
+  ctx.fillRect(px - barW / 2, py, barW, 5);
+  ctx.fillStyle = channel.targetKind === 'light' ? '#ffd466' : '#6fe388';
+  ctx.fillRect(px - barW / 2, py, Math.round(barW * ratio), 5);
+
+  // Purely visual icon badge above progress bar (zero explanatory text)
+  ctx.fillStyle = '#090b10';
+  ctx.fillRect(px - 6, py - 14, 12, 10);
+  if (channel.targetKind === 'light') {
+    ctx.fillStyle = '#ff6a1a';
+    ctx.fillRect(px - 3, py - 11, 6, 5);
+    ctx.fillStyle = '#ffd466';
+    ctx.fillRect(px - 2, py - 13, 4, 5);
+  } else {
+    ctx.fillStyle = '#9c663b';
+    ctx.fillRect(px - 5, py - 8, 10, 3);
+    ctx.fillStyle = '#d8e0eb';
+    ctx.fillRect(px - 2, py - 13, 5, 3);
+    ctx.fillStyle = '#c4834b';
+    ctx.fillRect(px, py - 10, 2, 3);
+  }
+  ctx.restore();
+}
+
+export function drawDlc1FinaleQuote(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  alpha: number
+) {
+  if (alpha <= 0.01) return;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.font = 'bold 14px "Press Start 2P", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const text = 'Essa é a história de como você morreu';
+  const cx = Math.round(width / 2);
+  const cy = Math.round(height / 2);
+  ctx.fillStyle = '#000000';
+  ctx.fillText(text, cx + 2, cy + 2);
+  ctx.fillStyle = '#f5efe0';
+  ctx.fillText(text, cx, cy);
+  ctx.restore();
 }
 
 /**
