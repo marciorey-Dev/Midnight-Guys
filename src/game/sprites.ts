@@ -376,7 +376,7 @@ export function isPointOnGraveyardTrail(
   if (extraCampfires && extraCampfires.length > 0) {
     const anchors = [{ x: lampX, y: lampY }, ...extraCampfires];
     const plazaR = 54 + pad;
-    const segR = 23 + pad;
+    const segR = 25 + pad;
     const segRSq = segR * segR;
 
     for (let i = 0; i < anchors.length; i++) {
@@ -386,16 +386,26 @@ export function isPointOnGraveyardTrail(
       if (dx * dx + dy * dy < plazaR * plazaR) return true;
     }
 
-    // Center crossing plaza where diagonal/inner trails intersect
+    // Center crossing plaza where diagonal, cardinal, and inner trails intersect
     let cx = 0;
     let cy = 0;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
     for (let i = 0; i < anchors.length; i++) {
-      cx += anchors[i].x;
-      cy += anchors[i].y;
+      const ax = anchors[i].x;
+      const ay = anchors[i].y;
+      cx += ax;
+      cy += ay;
+      if (ax < minX) minX = ax;
+      if (ax > maxX) maxX = ax;
+      if (ay < minY) minY = ay;
+      if (ay > maxY) maxY = ay;
     }
     cx /= anchors.length;
     cy /= anchors.length;
-    const hubR = 46 + pad;
+    const hubR = 52 + pad;
     const hdx = x - cx;
     const hdy = (y - cy) * 1.1;
     if (hdx * hdx + hdy * hdy < hubR * hubR) return true;
@@ -412,13 +422,11 @@ export function isPointOnGraveyardTrail(
       }
     }
 
-    // For 2-player arenas (nearly colinear), also add a perpendicular cross walkway at center
-    if (anchors.length === 2) {
-      const mx = cx;
-      const my = cy;
-      if (Math.abs(x - mx) < 22 + pad && Math.abs(y - my) < 210 + pad) return true;
-      if (Math.abs(y - my) < 22 + pad && Math.abs(x - mx) < 320 + pad) return true;
-    }
+    // Cross-axes through the central crossroads so trails visibly mix and intersect across the arena
+    const spanX = Math.max(260, (maxX - minX) * 0.55);
+    const spanY = Math.max(190, (maxY - minY) * 0.65);
+    if (Math.abs(x - cx) < 20 + pad && Math.abs(y - cy) < spanY + pad) return true;
+    if (Math.abs(y - cy) < 20 + pad && Math.abs(x - cx) < spanX + pad) return true;
     return false;
   }
 
@@ -461,16 +469,28 @@ export function buildGraveyardGroundCanvas(
   const anchors = isMulti ? [{ x: lampX, y: lampY }, ...extraCampfires!] : [];
   let hubX = lampX;
   let hubY = lampY;
+  let spanX = 260;
+  let spanY = 190;
   const edges: Array<{ ax: number; ay: number; vx: number; vy: number; invLenSq: number }> = [];
   if (isMulti) {
     let sx = 0;
     let sy = 0;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
     for (const a of anchors) {
       sx += a.x;
       sy += a.y;
+      if (a.x < minX) minX = a.x;
+      if (a.x > maxX) maxX = a.x;
+      if (a.y < minY) minY = a.y;
+      if (a.y > maxY) maxY = a.y;
     }
     hubX = sx / anchors.length;
     hubY = sy / anchors.length;
+    spanX = Math.max(260, (maxX - minX) * 0.55);
+    spanY = Math.max(190, (maxY - minY) * 0.65);
     const pushEdge = (ax: number, ay: number, bx: number, by: number) => {
       const vx = bx - ax;
       const vy = by - ay;
@@ -493,6 +513,7 @@ export function buildGraveyardGroundCanvas(
       const n2 = hash2d((x >> 2) + 19, (y >> 2) + 29, 777);
 
       let onPath = false;
+      let pathOverlapCount = 0;
       if (!isMulti) {
         const dx = x - lampX;
         const dy = (y - lampY) * 1.1;
@@ -504,41 +525,43 @@ export function buildGraveyardGroundCanvas(
           const dy = (y - anchors[i].y) * 1.1;
           if (dx * dx + dy * dy < 54 * 54) {
             onPath = true;
+            pathOverlapCount += 1;
             break;
           }
         }
-        if (!onPath) {
-          const hdx = x - hubX;
-          const hdy = (y - hubY) * 1.1;
-          if (hdx * hdx + hdy * hdy < 46 * 46) {
+        const hdx = x - hubX;
+        const hdy = (y - hubY) * 1.1;
+        if (hdx * hdx + hdy * hdy < 52 * 52) {
+          onPath = true;
+          pathOverlapCount += 1;
+        }
+        for (let e = 0; e < edges.length; e++) {
+          const edge = edges[e];
+          const t = Math.max(
+            0,
+            Math.min(1, ((x - edge.ax) * edge.vx + (y - edge.ay) * edge.vy) * edge.invLenSq)
+          );
+          const dx = x - (edge.ax + edge.vx * t);
+          const dy = y - (edge.ay + edge.vy * t);
+          if (dx * dx + dy * dy < 25 * 25) {
             onPath = true;
+            pathOverlapCount += 1;
+            if (pathOverlapCount >= 2) break;
           }
         }
-        if (!onPath) {
-          for (let e = 0; e < edges.length; e++) {
-            const edge = edges[e];
-            const t = Math.max(
-              0,
-              Math.min(1, ((x - edge.ax) * edge.vx + (y - edge.ay) * edge.vy) * edge.invLenSq)
-            );
-            const dx = x - (edge.ax + edge.vx * t);
-            const dy = y - (edge.ay + edge.vy * t);
-            if (dx * dx + dy * dy < 23 * 23) {
-              onPath = true;
-              break;
-            }
-          }
-        }
-        if (!onPath && anchors.length === 2) {
-          onPath =
-            (Math.abs(x - hubX) < 22 && Math.abs(y - hubY) < 210) ||
-            (Math.abs(y - hubY) < 22 && Math.abs(x - hubX) < 320);
+        if (
+          (Math.abs(x - hubX) < 20 && Math.abs(y - hubY) < spanY) ||
+          (Math.abs(y - hubY) < 20 && Math.abs(x - hubX) < spanX)
+        ) {
+          onPath = true;
+          pathOverlapCount += 1;
         }
       }
 
       let col = cGrass2;
       if (onPath) {
-        if (n > 0.72) col = cPath2;
+        if (pathOverlapCount >= 2 && n > 0.45) col = cPath2;
+        else if (n > 0.72) col = cPath2;
         else if (n > 0.35) col = cPath1;
         else col = cPath3;
       } else {
@@ -559,13 +582,13 @@ export function buildGraveyardGroundCanvas(
   ctx.putImageData(imgData, 0, 0);
 
   if (extraCampfires && extraCampfires.length > 0) {
-    for (const cf of [ { x: lampX, y: lampY }, ...extraCampfires ]) {
+    for (const cf of [{ x: lampX, y: lampY }, ...extraCampfires]) {
       const fcx = Math.round(cf.x);
       const fcy = Math.round(cf.y);
       ctx.fillStyle = '#2b303a';
-      ctx.fillRect(fcx - 32, fcy - 24, 64, 48);
+      ctx.fillRect(fcx - 24, fcy - 18, 48, 36);
       ctx.fillStyle = '#1f232b';
-      ctx.fillRect(fcx - 18, fcy - 14, 36, 28);
+      ctx.fillRect(fcx - 14, fcy - 11, 28, 22);
     }
   }
 
@@ -5300,12 +5323,16 @@ export function drawCrosshair(
   const mainCol = isReloading ? '#ffaa44' : theme.uiHex;
   const hiCol = isReloading ? '#ffe099' : '#fff7e6';
 
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1.5, 1.5);
+
   if (colorId === 'blue') {
-    // ELLEN (VIGIA): Sniper diamond-scope sight (32x32)
-    drawOutlinedRect(ctx, x - 16, y - 1, 8, 2, mainCol);
-    drawOutlinedRect(ctx, x + 8, y - 1, 8, 2, mainCol);
-    drawOutlinedRect(ctx, x - 1, y - 16, 2, 8, mainCol);
-    drawOutlinedRect(ctx, x - 1, y + 8, 2, 8, mainCol);
+    // ELLEN (VIGIA): Sniper diamond-scope sight (scaled ~48x48)
+    drawOutlinedRect(ctx, -16, -1, 8, 2, mainCol);
+    drawOutlinedRect(ctx, 8, -1, 8, 2, mainCol);
+    drawOutlinedRect(ctx, -1, -16, 2, 8, mainCol);
+    drawOutlinedRect(ctx, -1, 8, 2, 8, mainCol);
     // Diamond corners
     const diagOffsets: Array<[number, number]> = [
       [-10, -2], [-8, -4], [-6, -6], [-4, -8], [-2, -10],
@@ -5315,15 +5342,15 @@ export function drawCrosshair(
     ];
     ctx.fillStyle = '#0b0e14';
     for (const [dx, dy] of diagOffsets) {
-      ctx.fillRect(x + dx - 1, y + dy - 1, 4, 4);
+      ctx.fillRect(dx - 1, dy - 1, 4, 4);
     }
     ctx.fillStyle = mainCol;
     for (const [dx, dy] of diagOffsets) {
-      ctx.fillRect(x + dx, y + dy, 2, 2);
+      ctx.fillRect(dx, dy, 2, 2);
     }
-    drawOutlinedRect(ctx, x - 2, y - 2, 4, 4, hiCol);
+    drawOutlinedRect(ctx, -2, -2, 4, 4, hiCol);
   } else if (colorId === 'green') {
-    // STEVE (ATLETA): Kinetic X-chevron crosshair (32x32)
+    // STEVE (ATLETA): Kinetic X-chevron crosshair (scaled ~48x48)
     const chevrons: Array<[number, number]> = [
       [-14, -14], [-12, -12], [-10, -10], [-8, -8], [-14, -10], [-10, -14],
       [10, -14], [12, -12], [8, -10], [6, -8], [12, -10], [8, -14],
@@ -5332,58 +5359,60 @@ export function drawCrosshair(
     ];
     ctx.fillStyle = '#0b0e14';
     for (const [dx, dy] of chevrons) {
-      ctx.fillRect(x + dx - 1, y + dy - 1, 5, 5);
+      ctx.fillRect(dx - 1, dy - 1, 5, 5);
     }
     ctx.fillStyle = mainCol;
     for (const [dx, dy] of chevrons) {
-      ctx.fillRect(x + dx, y + dy, 3, 3);
+      ctx.fillRect(dx, dy, 3, 3);
     }
-    drawOutlinedRect(ctx, x - 6, y - 1, 3, 2, hiCol);
-    drawOutlinedRect(ctx, x + 3, y - 1, 3, 2, hiCol);
-    drawOutlinedRect(ctx, x - 1, y - 6, 2, 3, hiCol);
-    drawOutlinedRect(ctx, x - 1, y + 3, 2, 3, hiCol);
-    drawOutlinedRect(ctx, x - 1, y - 1, 2, 2, hiCol);
+    drawOutlinedRect(ctx, -6, -1, 3, 2, hiCol);
+    drawOutlinedRect(ctx, 3, -1, 3, 2, hiCol);
+    drawOutlinedRect(ctx, -1, -6, 2, 3, hiCol);
+    drawOutlinedRect(ctx, -1, 3, 2, 3, hiCol);
+    drawOutlinedRect(ctx, -1, -1, 2, 2, hiCol);
   } else if (colorId === 'gold') {
-    // TOBI (LENHADOR): Heavy ranger axe-bracket sight (32x32)
-    drawOutlinedRect(ctx, x - 16, y - 2, 7, 4, mainCol);
-    drawOutlinedRect(ctx, x + 9, y - 2, 7, 4, mainCol);
-    drawOutlinedRect(ctx, x - 2, y - 16, 4, 7, mainCol);
-    drawOutlinedRect(ctx, x - 2, y + 9, 4, 7, mainCol);
+    // TOBI (LENHADOR): Heavy ranger axe-bracket sight (scaled ~48x48)
+    drawOutlinedRect(ctx, -16, -2, 7, 4, mainCol);
+    drawOutlinedRect(ctx, 9, -2, 7, 4, mainCol);
+    drawOutlinedRect(ctx, -2, -16, 4, 7, mainCol);
+    drawOutlinedRect(ctx, -2, 9, 4, 7, mainCol);
     // Heavy outer corner blades
-    drawOutlinedRect(ctx, x - 13, y - 13, 6, 3, hiCol);
-    drawOutlinedRect(ctx, x - 13, y - 10, 3, 3, hiCol);
-    drawOutlinedRect(ctx, x + 7, y - 13, 6, 3, hiCol);
-    drawOutlinedRect(ctx, x + 10, y - 10, 3, 3, hiCol);
-    drawOutlinedRect(ctx, x - 13, y + 10, 6, 3, hiCol);
-    drawOutlinedRect(ctx, x - 13, y + 7, 3, 3, hiCol);
-    drawOutlinedRect(ctx, x + 7, y + 10, 6, 3, hiCol);
-    drawOutlinedRect(ctx, x + 10, y + 7, 3, 3, hiCol);
-    drawOutlinedRect(ctx, x - 2, y - 2, 4, 4, hiCol);
+    drawOutlinedRect(ctx, -13, -13, 6, 3, hiCol);
+    drawOutlinedRect(ctx, -13, -10, 3, 3, hiCol);
+    drawOutlinedRect(ctx, 7, -13, 6, 3, hiCol);
+    drawOutlinedRect(ctx, 10, -10, 3, 3, hiCol);
+    drawOutlinedRect(ctx, -13, 10, 6, 3, hiCol);
+    drawOutlinedRect(ctx, -13, 7, 3, 3, hiCol);
+    drawOutlinedRect(ctx, 7, 10, 6, 3, hiCol);
+    drawOutlinedRect(ctx, 10, 7, 3, 3, hiCol);
+    drawOutlinedRect(ctx, -2, -2, 4, 4, hiCol);
   } else {
-    // JEAN (GUARDA): Tactical guard bracket crosshair (32x32)
-    drawOutlinedRect(ctx, x - 16, y - 2, 9, 4, mainCol);
-    drawOutlinedRect(ctx, x + 7, y - 2, 9, 4, mainCol);
-    drawOutlinedRect(ctx, x - 2, y - 16, 4, 9, mainCol);
-    drawOutlinedRect(ctx, x - 2, y + 7, 4, 9, mainCol);
+    // JEAN (GUARDA): Tactical guard bracket crosshair (scaled ~48x48)
+    drawOutlinedRect(ctx, -16, -2, 9, 4, mainCol);
+    drawOutlinedRect(ctx, 7, -2, 9, 4, mainCol);
+    drawOutlinedRect(ctx, -2, -16, 4, 9, mainCol);
+    drawOutlinedRect(ctx, -2, 7, 4, 9, mainCol);
     // Corner ticks
-    drawOutlinedRect(ctx, x - 12, y - 12, 5, 2, mainCol);
-    drawOutlinedRect(ctx, x - 12, y - 10, 2, 3, mainCol);
-    drawOutlinedRect(ctx, x + 7, y - 12, 5, 2, mainCol);
-    drawOutlinedRect(ctx, x + 10, y - 10, 2, 3, mainCol);
-    drawOutlinedRect(ctx, x - 12, y + 10, 5, 2, mainCol);
-    drawOutlinedRect(ctx, x - 12, y + 7, 2, 3, mainCol);
-    drawOutlinedRect(ctx, x + 7, y + 10, 5, 2, mainCol);
-    drawOutlinedRect(ctx, x + 10, y + 7, 2, 3, mainCol);
-    drawOutlinedRect(ctx, x - 2, y - 2, 4, 4, hiCol);
+    drawOutlinedRect(ctx, -12, -12, 5, 2, mainCol);
+    drawOutlinedRect(ctx, -12, -10, 2, 3, mainCol);
+    drawOutlinedRect(ctx, 7, -12, 5, 2, mainCol);
+    drawOutlinedRect(ctx, 10, -10, 2, 3, mainCol);
+    drawOutlinedRect(ctx, -12, 10, 5, 2, mainCol);
+    drawOutlinedRect(ctx, -12, 7, 2, 3, mainCol);
+    drawOutlinedRect(ctx, 7, 10, 5, 2, mainCol);
+    drawOutlinedRect(ctx, 10, 7, 2, 3, mainCol);
+    drawOutlinedRect(ctx, -2, -2, 4, 4, hiCol);
   }
 
   if (isReloading) {
     const pct = 1 - Math.min(1, reloadTimer / reloadDuration);
     ctx.fillStyle = '#0b0e14';
-    ctx.fillRect(x - 17, y + 20, 34, 6);
+    ctx.fillRect(-17, 20, 34, 6);
     ctx.fillStyle = '#ffaa44';
-    ctx.fillRect(x - 16, y + 21, Math.round(32 * pct), 4);
+    ctx.fillRect(-16, 21, Math.round(32 * pct), 4);
   }
+
+  ctx.restore();
 }
 
 /**
@@ -5925,6 +5954,15 @@ export function renderArenaThumbnail(
       draw: () => {
         fctx.fillStyle = '#e05248';
         fctx.fillRect(Math.round(zs.x * scale) - 10, Math.round(zs.y * scale) - 10, 20, 20);
+      },
+    });
+  }
+  for (const bs of layout.barrelSpawns || []) {
+    list.push({
+      y: bs.y * scale,
+      draw: () => {
+        fctx.fillStyle = '#ffae42';
+        fctx.fillRect(Math.round(bs.x * scale) - 9, Math.round(bs.y * scale) - 9, 18, 18);
       },
     });
   }

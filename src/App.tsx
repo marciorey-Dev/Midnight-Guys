@@ -79,13 +79,21 @@ import {
   unlockAllCampaignStages,
 } from './game/storage';
 import {
+  getDlcDefinition,
+  getDlcId,
+  isDlcUnlocked,
+} from './game/dlc';
+import {
   AimMode,
   ArenaPreset,
   ArenaPresetLayout,
   BattleAimPolicy,
   BattleWinRule,
   BotDifficulty,
+  CampaignAreaId,
   CustomSandboxRules,
+  DlcId,
+  DlcSlotNumber,
   EditorScenario,
   EditorTool,
   EnemyKind,
@@ -174,6 +182,25 @@ function PixelWifiIcon({ size = 14 }: { size?: number }) {
       <rect x="11" y="9" width="2" height="1" fill="currentColor" />
       <rect x="6" y="10" width="4" height="2" fill="currentColor" />
       <rect x="7" y="13" width="2" height="2" fill="currentColor" />
+    </svg>
+  );
+}
+
+function PixelLockIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 12 12"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect x="4" y="1" width="4" height="1" fill="currentColor" />
+      <rect x="3" y="2" width="1" height="3" fill="currentColor" />
+      <rect x="8" y="2" width="1" height="3" fill="currentColor" />
+      <rect x="2" y="5" width="8" height="6" fill="currentColor" />
+      <rect x="5" y="7" width="2" height="2" fill="#0e1118" />
     </svg>
   );
 }
@@ -311,7 +338,8 @@ const KEY_ACTION_LABELS: Array<{ field: keyof PlayerKeybinds; label: string }> =
 
 const MOBILE_CONTROL_LABELS: Record<MobileControlId, string> = {
   move: 'Movimento',
-  shoot: 'Atirar / Trocar',
+  swap: 'Trocar Arma',
+  shoot: 'Atirar',
   action: 'Machado / Ação',
   ember: 'Usar Brasa',
   drop: 'Soltar Item',
@@ -320,6 +348,7 @@ const MOBILE_CONTROL_LABELS: Record<MobileControlId, string> = {
 
 const MOBILE_CONTROL_ORDER: MobileControlId[] = [
   'move',
+  'swap',
   'shoot',
   'action',
   'ember',
@@ -342,6 +371,7 @@ const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string 
   { tool: 'stump', shortLabel: 'Toco', label: 'Toco' },
   { tool: 'bush', shortLabel: 'Arbusto', label: 'Arbusto' },
   { tool: 'barrel', shortLabel: 'Barril', label: 'Barril (2 HP -> arma aleatória)' },
+  { tool: 'barrel_spawn', shortLabel: 'Sp. Barril', label: 'Gerador de Barril (aleatório no mapa)' },
   { tool: 'branch', shortLabel: 'Galho', label: 'Galho (+8 lenha)' },
   { tool: 'trunk', shortLabel: 'Tronco', label: 'Tronco (+30 lenha)' },
   { tool: 'fallen_trunk', shortLabel: 'Tronco L.', label: 'Tronco Caído (Estágio 3)' },
@@ -362,6 +392,107 @@ const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string 
   { tool: 'heart', shortLabel: 'Coração', label: 'Coração (+1 Vida)' },
   { tool: 'weapon_drop', shortLabel: 'Armas', label: 'Colocar Arma no Chão' },
 ];
+
+const EDITOR_TOOL_META = new Map(EDITOR_TOOLS.map((item) => [item.tool, item]));
+
+const EDITOR_AREA_GROUPS: Array<{
+  areaId: CampaignAreaId;
+  scenario: EditorScenario;
+  title: string;
+  accentBorder: string;
+  accentText: string;
+  tools: EditorTool[];
+}> = [
+  {
+    areaId: 'pines_2',
+    scenario: 'forest',
+    title: 'Fogueira Pinhal',
+    accentBorder: 'border-[#3b664d]',
+    accentText: 'text-[#9ef0b6]',
+    tools: [
+      'campfire',
+      'woodpile',
+      'player',
+      'zombie_spawn',
+      'zombie_unit',
+      'pine',
+      'rock',
+      'stump',
+      'bush',
+      'barrel',
+      'barrel_spawn',
+      'branch',
+      'trunk',
+      'fallen_trunk',
+      'ember',
+      'match',
+      'heart',
+      'weapon_drop',
+    ],
+  },
+  {
+    areaId: 'heart_3',
+    scenario: 'city',
+    title: 'Cidade Nevada',
+    accentBorder: 'border-[#3a618c]',
+    accentText: 'text-[#89c9ff]',
+    tools: [
+      'city_statue',
+      'snow_patch',
+      'city_bones',
+      'car',
+      'car_wreck',
+      'moto',
+      'moto_wreck',
+      'snowman',
+      'impala_spawn',
+      'charcoal',
+      'moto_part',
+    ],
+  },
+  {
+    areaId: 'clearing_1',
+    scenario: 'graveyard',
+    title: 'Cemitério',
+    accentBorder: 'border-[#673e8a]',
+    accentText: 'text-[#e0a8ff]',
+    tools: ['lamp_post', 'grave_spawn', 'tombstone', 'bone_fuel'],
+  },
+];
+
+const EDITOR_TOOL_TO_AREA = new Map<EditorTool, CampaignAreaId>(
+  EDITOR_AREA_GROUPS.flatMap((group) =>
+    group.tools.map((tool) => [tool, group.areaId] as [EditorTool, CampaignAreaId])
+  )
+);
+
+function getScenarioAreaId(scenario: EditorScenario): CampaignAreaId {
+  if (scenario === 'city') return 'heart_3';
+  if (scenario === 'graveyard') return 'clearing_1';
+  return 'pines_2';
+}
+
+const CHEAT_CATALOG: Array<{ code: string; title: string; description: string }> = [
+  {
+    code: 'fogueira',
+    title: 'Liberar Tudo',
+    description: 'Desbloqueia todos os níveis, áreas e itens do editor imediatamente.',
+  },
+  {
+    code: 'não sei',
+    title: 'Lista de Cheats',
+    description: 'Abre esta lista completa com todos os cheats disponíveis no jogo.',
+  },
+];
+
+function normalizeCheatInput(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
 
 function PresetThumbnail({ preset }: { preset: ArenaPreset }) {
   const src = useMemo(() => {
@@ -734,22 +865,43 @@ function PixelSkullDlcIcon() {
 function DlcStageNodeButton({
   kind,
   slotIndex,
+  title,
+  unlocked,
+  implemented,
+  cleared,
   onClick,
 }: {
   kind: 'book' | 'skull';
   slotIndex: number;
+  title: string;
+  unlocked: boolean;
+  implemented: boolean;
+  cleared: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      aria-label={`Conteúdo DLC ${slotIndex} em breve`}
-      className="ui-focusable group relative flex flex-col items-center justify-center cursor-pointer transition-transform duration-150 hover:scale-105 opacity-85"
+      aria-label={implemented ? title : `${title} (em breve)`}
+      className={`ui-focusable group relative flex flex-col items-center justify-center cursor-pointer transition-transform duration-150 ${
+        unlocked ? 'hover:scale-105' : 'opacity-55 grayscale-[0.55]'
+      } ${!implemented ? 'opacity-85' : ''}`}
     >
       <div className="relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center brightness-90 group-hover:brightness-105">
         {kind === 'skull' ? <PixelSkullDlcIcon /> : <PixelBookDlcIcon />}
-        <div className="absolute -bottom-1 px-1.5 py-0.5 bg-[#0e1118] border border-[#5a4a35] font-pixel-display text-[7px] text-[#ffcf70] tracking-wider shadow-[0_2px_0_#000]">
+        {cleared && (
+          <div className="absolute top-1 right-1 px-1 py-0.5 bg-[#193524] border border-[#86d49c] font-pixel-ui text-[7px] text-[#86d49c] shadow">
+            OK
+          </div>
+        )}
+        <div
+          className={`absolute -bottom-1 px-1.5 py-0.5 bg-[#0e1118] border font-pixel-display text-[7px] tracking-wider shadow-[0_2px_0_#000] ${
+            unlocked
+              ? 'border-[#5a4a35] text-[#ffcf70]'
+              : 'border-[#343b4d] text-[#8b94a8]'
+          }`}
+        >
           DLC {slotIndex}
         </div>
       </div>
@@ -762,12 +914,16 @@ const WORLD_MAP_INTRO_SEEN_KEY = 'midnight_guys_world_map_intro_seen_v1';
 function DirectArenaLevelSelector({
   matchSetup,
   progressRev = 0,
+  isMobile = false,
   onSelectStage,
+  onSelectDlc,
   onBack,
 }: {
   matchSetup: MatchSetupConfig;
   progressRev?: number;
+  isMobile?: boolean;
   onSelectStage: (areaId: 'clearing_1' | 'pines_2' | 'heart_3', stageNum: number) => void;
+  onSelectDlc?: (areaId: 'clearing_1' | 'pines_2' | 'heart_3', dlcId: DlcId) => void;
   onBack: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -794,31 +950,19 @@ function DirectArenaLevelSelector({
     [stageProgress]
   );
 
-  const [hoveredNode, setHoveredNode] = useState<string | null>(() => {
-    const initial = matchSetup.selectedAreaId ?? 'pines_2';
-    return isAreaUnlocked(initial, stageProgress) ? initial : 'pines_2';
-  });
+  const [hoveredNode, setHoveredNode] = useState<string | null>(null);
+  const selectionInputModeRef = useRef<'pointer' | 'keyboard'>('pointer');
+  const [showKeyboardBracket, setShowKeyboardBracket] = useState(false);
 
-  const [fogueiraLit, setFogueiraLit] = useState<boolean>(() => {
+  const [introDone, setIntroDone] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(WORLD_MAP_INTRO_SEEN_KEY) === '1';
     } catch {
       return true;
     }
   });
-
-  useEffect(() => {
-    if (fogueiraLit) return;
-    const timer = window.setTimeout(() => {
-      setFogueiraLit(true);
-      try {
-        window.localStorage.setItem(WORLD_MAP_INTRO_SEEN_KEY, '1');
-      } catch {
-        // Ignore storage errors
-      }
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [fogueiraLit]);
+  const introStartMsRef = useRef<number | null>(null);
+  const timeRef = useRef<number>(0);
 
   const [selectedNodeForStages, setSelectedNodeForStages] = useState<{
     id: 'clearing_1' | 'pines_2' | 'heart_3';
@@ -846,6 +990,15 @@ function DirectArenaLevelSelector({
         }
         return;
       }
+      if (
+        !isMobile &&
+        ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(
+          e.code
+        )
+      ) {
+        selectionInputModeRef.current = 'keyboard';
+        setShowKeyboardBracket(true);
+      }
       if (e.code === 'KeyW') {
         e.preventDefault();
         moveSpatialFocus('up');
@@ -862,7 +1015,7 @@ function DirectArenaLevelSelector({
     };
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
-  }, [selectedNodeForStages, onBack]);
+  }, [selectedNodeForStages, onBack, isMobile]);
 
   const mapScene = useMemo(() => {
     const cemeteryPos = levelNodes[0];
@@ -876,15 +1029,41 @@ function DirectArenaLevelSelector({
 
   useEffect(() => {
     let animId: number;
-    let time = 0;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const smooth01 = (v: number) => {
+      const c = Math.max(0, Math.min(1, v));
+      return c * c * (3 - 2 * c);
+    };
+
     const render = () => {
-      time += 0.02;
+      timeRef.current += 0.02;
+      const time = timeRef.current;
+      const nowMs = performance.now();
+
+      let campfireT = 1;
+      let revealRestT = 1;
+      if (!introDone) {
+        if (introStartMsRef.current === null) {
+          introStartMsRef.current = nowMs;
+        }
+        const elapsed = Math.max(0, nowMs - introStartMsRef.current);
+        campfireT = smooth01(elapsed / 2000);
+        revealRestT = smooth01((elapsed - 2000) / 1000);
+        if (elapsed >= 3000) {
+          try {
+            window.localStorage.setItem(WORLD_MAP_INTRO_SEEN_KEY, '1');
+          } catch {
+            // Ignore storage errors
+          }
+          setIntroDone(true);
+        }
+      }
+
       ctx.clearRect(0, 0, 960, 540);
       ctx.imageSmoothingEnabled = false;
 
@@ -904,7 +1083,6 @@ function DirectArenaLevelSelector({
         })
       );
 
-      const nowMs = performance.now();
       const activeAreaShake = shakingAreaRef.current;
       const getAreaShake = (nodeId: string): { ox: number; oy: number } => {
         if (!activeAreaShake || activeAreaShake.id !== nodeId || nowMs >= activeAreaShake.untilMs) {
@@ -918,7 +1096,7 @@ function DirectArenaLevelSelector({
       };
 
       for (const node of levelNodes) {
-        const isHover = fogueiraLit && hoveredNode === node.id;
+        const isHover = introDone && !isMobile && hoveredNode === node.id;
         const { ox, oy } = getAreaShake(node.id);
         if (node.type === 'graveyard') {
           drawables.push({
@@ -930,7 +1108,7 @@ function DirectArenaLevelSelector({
                 node.y + oy,
                 time,
                 isHover,
-                fogueiraLit && node.enabled
+                (introDone || revealRestT > 0.35) && node.enabled
               ),
           });
         } else if (node.type === 'city') {
@@ -943,10 +1121,11 @@ function DirectArenaLevelSelector({
                 node.y + oy,
                 time,
                 isHover,
-                fogueiraLit && node.enabled
+                (introDone || revealRestT > 0.35) && node.enabled
               ),
           });
         } else {
+          const fuel = campfireT < 0.04 ? 0 : Math.max(1, Math.round(32 * campfireT));
           drawables.push({
             sortY: node.y,
             draw: () => {
@@ -955,10 +1134,10 @@ function DirectArenaLevelSelector({
                 ctx,
                 node.x + ox,
                 node.y + oy,
-                fogueiraLit ? 32 : 0,
+                fuel,
                 time,
                 false,
-                isHover ? 0.16 : 0
+                isHover ? 0.3 : 0
               );
             },
           });
@@ -972,116 +1151,105 @@ function DirectArenaLevelSelector({
 
       ctx.restore();
 
-      if (!fogueiraLit) {
-        mapScene.lightRenderer.renderMultiLights(ctx, 960, 540, [], time, 255);
-      } else {
-        const lights = levelNodes.map((node) => {
-          const sx = (node.x - 480) * 2.0 + 480;
-          const sy = (node.y - 270) * 2.0 + 270;
-          const isHover = hoveredNode === node.id;
-          if (node.type === 'graveyard') {
-            if (!node.enabled) {
-              return {
-                x: sx,
-                y: sy - 16,
-                radius: isHover ? 124 : 112,
-                tint: 'rgba(90, 125, 115, 0.01)',
-                glowAlpha: 0,
-                glowRadius: 56,
-                maxIntensity: 0.34,
-              };
-            }
-            return {
+      const lights: Array<{
+        x: number;
+        y: number;
+        radius: number;
+        tint: string;
+        glowAlpha: number;
+        glowRadius: number;
+        maxIntensity: number;
+      }> = [];
+
+      for (const node of levelNodes) {
+        const sx = (node.x - 480) * 2.0 + 480;
+        const sy = (node.y - 270) * 2.0 + 270;
+        const isHover = introDone && !isMobile && hoveredNode === node.id;
+        if (node.type === 'graveyard') {
+          if (revealRestT <= 0.01) continue;
+          if (!node.enabled) {
+            lights.push({
               x: sx,
               y: sy - 16,
-              radius: isHover ? 174 : 158,
-              tint: 'rgba(130, 235, 195, 0.09)',
-              glowAlpha: 0.09,
-              glowRadius: 78,
-              maxIntensity: 1,
-            };
+              radius: (isHover ? 168 : 112) * (0.35 + 0.65 * revealRestT),
+              tint: isHover ? 'rgba(110, 170, 155, 0.05)' : 'rgba(90, 125, 115, 0.01)',
+              glowAlpha: (isHover ? 0.08 : 0) * revealRestT,
+              glowRadius: (isHover ? 86 : 56) * (0.4 + 0.6 * revealRestT),
+              maxIntensity: (isHover ? 0.68 : 0.34) * revealRestT,
+            });
+          } else {
+            lights.push({
+              x: sx,
+              y: sy - 16,
+              radius: (isHover ? 214 : 158) * (0.35 + 0.65 * revealRestT),
+              tint: isHover ? 'rgba(145, 248, 205, 0.14)' : 'rgba(130, 235, 195, 0.09)',
+              glowAlpha: (isHover ? 0.2 : 0.09) * revealRestT,
+              glowRadius: (isHover ? 116 : 78) * (0.4 + 0.6 * revealRestT),
+              maxIntensity: revealRestT,
+            });
           }
-          if (node.type === 'city') {
-            if (!node.enabled) {
-              return {
-                x: sx - 10,
-                y: sy - 10,
-                radius: isHover ? 156 : 144,
-                tint: 'rgba(130, 175, 230, 0.02)',
-                glowAlpha: 0.015,
-                glowRadius: 68,
-                maxIntensity: 0.62,
-              };
-            }
-            return {
+        } else if (node.type === 'city') {
+          if (revealRestT <= 0.01) continue;
+          if (!node.enabled) {
+            lights.push({
               x: sx - 10,
               y: sy - 10,
-              radius: isHover ? 182 : 166,
-              tint: 'rgba(130, 195, 255, 0.11)',
-              glowAlpha: 0.11,
-              glowRadius: 82,
-              maxIntensity: 1,
-            };
+              radius: (isHover ? 196 : 144) * (0.35 + 0.65 * revealRestT),
+              tint: isHover ? 'rgba(135, 190, 245, 0.07)' : 'rgba(130, 175, 230, 0.02)',
+              glowAlpha: (isHover ? 0.09 : 0.015) * revealRestT,
+              glowRadius: (isHover ? 96 : 68) * (0.4 + 0.6 * revealRestT),
+              maxIntensity: (isHover ? 0.88 : 0.62) * revealRestT,
+            });
+          } else {
+            lights.push({
+              x: sx - 10,
+              y: sy - 10,
+              radius: (isHover ? 222 : 166) * (0.35 + 0.65 * revealRestT),
+              tint: isHover ? 'rgba(145, 210, 255, 0.16)' : 'rgba(130, 195, 255, 0.11)',
+              glowAlpha: (isHover ? 0.21 : 0.11) * revealRestT,
+              glowRadius: (isHover ? 118 : 82) * (0.4 + 0.6 * revealRestT),
+              maxIntensity: revealRestT,
+            });
           }
-          return {
+        } else {
+          if (campfireT <= 0.01) continue;
+          lights.push({
             x: sx,
             y: sy - 8,
-            radius: isHover ? 178 : 162,
-            tint: 'rgba(255, 145, 45, 0.11)',
-            glowAlpha: 0.11,
-            glowRadius: 80,
-            maxIntensity: 1,
-          };
-        });
+            radius: (isHover ? 216 : 162) * (0.28 + 0.72 * campfireT),
+            tint: isHover ? 'rgba(255, 165, 65, 0.17)' : 'rgba(255, 145, 45, 0.11)',
+            glowAlpha: (isHover ? 0.21 : 0.11) * campfireT,
+            glowRadius: (isHover ? 118 : 80) * (0.35 + 0.65 * campfireT),
+            maxIntensity: campfireT,
+          });
+        }
+      }
 
-        mapScene.lightRenderer.renderMultiLights(ctx, 960, 540, lights, time, 251);
+      const ambientAlpha = 255 - Math.round(4 * campfireT);
+      mapScene.lightRenderer.renderMultiLights(ctx, 960, 540, lights, time, ambientAlpha);
 
-        // Draw crisp area labels & keyboard/hover selector brackets once campfire ignites
+      // Show keyboard corner selector brackets ONLY when navigating via keyboard on desktop
+      if (introDone && !isMobile && showKeyboardBracket && !selectedNodeForStages) {
         ctx.save();
-        ctx.textAlign = 'center';
         for (const node of levelNodes) {
+          if (hoveredNode !== node.id) continue;
           const { ox, oy } = getAreaShake(node.id);
           const sx = Math.round((node.x + ox - 480) * 2.0 + 480);
           const sy = Math.round((node.y + oy - 270) * 2.0 + 270);
-          const isHover = hoveredNode === node.id;
-          const labelY = node.type === 'city' ? sy - 122 : sy - 104;
-
-          ctx.font = '10px "Press Start 2P", monospace';
-          ctx.fillStyle = '#07080d';
-          ctx.fillText(node.name.toUpperCase(), sx + 2, labelY + 2);
-          ctx.fillStyle = !node.enabled
-            ? isHover
-              ? '#cbd5e1'
-              : '#7d8699'
-            : isHover
-              ? '#ffffff'
-              : '#ffcf70';
-          ctx.fillText(node.name.toUpperCase(), sx, labelY);
-
-          if (isHover && !selectedNodeForStages) {
-            const pulse = Math.round(Math.sin(time * 5) * 2);
-            const bx = sx - 58 - pulse;
-            const bw = 116 + pulse * 2;
-            const by = sy - 64 - pulse;
-            const bh = 128 + pulse * 2;
-            ctx.fillStyle = node.enabled ? '#ffcf70' : '#7b8599';
-            ctx.fillRect(bx, by, 14, 3);
-            ctx.fillRect(bx, by, 3, 14);
-            ctx.fillRect(bx + bw - 14, by, 14, 3);
-            ctx.fillRect(bx + bw - 3, by, 3, 14);
-            ctx.fillRect(bx, by + bh - 3, 14, 3);
-            ctx.fillRect(bx, by + bh - 14, 3, 14);
-            ctx.fillRect(bx + bw - 14, by + bh - 3, 14, 3);
-            ctx.fillRect(bx + bw - 3, by + bh - 14, 3, 14);
-          }
-
-          if (!node.enabled) {
-            ctx.font = '7px "Silkscreen", monospace';
-            ctx.fillStyle = '#07080d';
-            ctx.fillText('TRANCADO', sx + 1, labelY + 13);
-            ctx.fillStyle = '#8b94a8';
-            ctx.fillText('TRANCADO', sx, labelY + 12);
-          }
+          const pulse = Math.round(Math.sin(time * 5) * 2);
+          const bx = sx - 58 - pulse;
+          const bw = 116 + pulse * 2;
+          const by = sy - 64 - pulse;
+          const bh = 128 + pulse * 2;
+          ctx.fillStyle = node.enabled ? '#ffcf70' : '#7b8599';
+          ctx.fillRect(bx, by, 14, 3);
+          ctx.fillRect(bx, by, 3, 14);
+          ctx.fillRect(bx + bw - 14, by, 14, 3);
+          ctx.fillRect(bx + bw - 3, by, 3, 14);
+          ctx.fillRect(bx, by + bh - 3, 14, 3);
+          ctx.fillRect(bx, by + bh - 14, 3, 14);
+          ctx.fillRect(bx + bw - 14, by + bh - 3, 14, 3);
+          ctx.fillRect(bx + bw - 3, by + bh - 14, 3, 14);
         }
         ctx.restore();
       }
@@ -1091,7 +1259,7 @@ function DirectArenaLevelSelector({
 
     render();
     return () => cancelAnimationFrame(animId);
-  }, [levelNodes, hoveredNode, mapScene, selectedNodeForStages, fogueiraLit]);
+  }, [levelNodes, hoveredNode, mapScene, selectedNodeForStages, introDone, isMobile, showKeyboardBracket]);
 
   const getCanvasWorldCoords = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
@@ -1105,8 +1273,10 @@ function DirectArenaLevelSelector({
   };
 
   const openAreaNode = (node: (typeof levelNodes)[number]) => {
-    if (!fogueiraLit) return;
-    setHoveredNode(node.id);
+    if (!introDone) return;
+    if (!isMobile && selectionInputModeRef.current === 'keyboard') {
+      setHoveredNode(node.id);
+    }
     if (!node.enabled) {
       soundEngine.playLockedRattle();
       shakingAreaRef.current = {
@@ -1136,7 +1306,9 @@ function DirectArenaLevelSelector({
   };
 
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!fogueiraLit) return;
+    if (!introDone || isMobile) return;
+    selectionInputModeRef.current = 'pointer';
+    setShowKeyboardBracket(false);
     const { x: mouseX, y: mouseY } = getCanvasWorldCoords(e.clientX, e.clientY);
 
     let found: string | null = null;
@@ -1147,14 +1319,20 @@ function DirectArenaLevelSelector({
         break;
       }
     }
-    if (found) {
-      setHoveredNode(found);
-    }
+    setHoveredNode(found);
   };
 
   return (
     <div
       data-nav-scope={!selectedNodeForStages ? 'active' : undefined}
+      onPointerMove={() => {
+        selectionInputModeRef.current = 'pointer';
+        if (showKeyboardBracket) setShowKeyboardBracket(false);
+      }}
+      onPointerDown={() => {
+        selectionInputModeRef.current = 'pointer';
+        if (showKeyboardBracket) setShowKeyboardBracket(false);
+      }}
       className="absolute inset-0 flex flex-col items-center justify-center bg-[#030508] z-50 overflow-hidden select-none"
     >
       {/* Top-left Back Button */}
@@ -1233,38 +1411,58 @@ function DirectArenaLevelSelector({
                 );
               })}
 
-              {[1, 2, 3].map((dlcSlot) => (
-                <DlcStageNodeButton
-                  key={`dlc-${dlcSlot}`}
-                  slotIndex={dlcSlot}
-                  kind={selectedNodeForStages.type === 'graveyard' ? 'skull' : 'book'}
-                  onClick={() => {
-                    setAlertMsg(
-                      'DLC ainda não está pronta! Este conteúdo extra chegará em breve.'
-                    );
-                    if (alertTimerRef.current !== null) {
-                      window.clearTimeout(alertTimerRef.current);
-                    }
-                    alertTimerRef.current = window.setTimeout(() => setAlertMsg(null), 2800);
-                  }}
-                />
-              ))}
+              {([1, 2, 3] as DlcSlotNumber[]).map((dlcSlot) => {
+                const dlcId = getDlcId(selectedNodeForStages.id, dlcSlot);
+                const dlcDef = getDlcDefinition(dlcId);
+                const dlcUnlocked =
+                  selectedNodeForStages.enabled && isDlcUnlocked(dlcId, stageProgress);
+                const dlcCleared = (
+                  stageProgress.clearedDlcs?.[selectedNodeForStages.id] ?? []
+                ).includes(dlcSlot);
+                return (
+                  <DlcStageNodeButton
+                    key={`dlc-${dlcSlot}`}
+                    slotIndex={dlcSlot}
+                    title={dlcDef.title}
+                    unlocked={dlcUnlocked}
+                    implemented={dlcDef.implemented}
+                    cleared={dlcCleared}
+                    kind={selectedNodeForStages.type === 'graveyard' ? 'skull' : 'book'}
+                    onClick={() => {
+                      if (!dlcUnlocked) {
+                        soundEngine.playLockedRattle();
+                        setAlertMsg('Libere esta área na campanha para acessar esta DLC!');
+                        if (alertTimerRef.current !== null) {
+                          window.clearTimeout(alertTimerRef.current);
+                        }
+                        alertTimerRef.current = window.setTimeout(() => setAlertMsg(null), 2600);
+                        return;
+                      }
+                      if (!dlcDef.implemented || !onSelectDlc) {
+                        setAlertMsg(
+                          'DLC ainda não está pronta! Este conteúdo extra chegará em breve.'
+                        );
+                        if (alertTimerRef.current !== null) {
+                          window.clearTimeout(alertTimerRef.current);
+                        }
+                        alertTimerRef.current = window.setTimeout(() => setAlertMsg(null), 2800);
+                        return;
+                      }
+                      const chosenArea = selectedNodeForStages.id;
+                      setSelectedNodeForStages(null);
+                      onSelectDlc(chosenArea, dlcId);
+                    }}
+                  />
+                );
+              })}
             </div>
-
-            <span className="font-pixel-ui text-[9px] text-[#cbd5e1] drop-shadow-[0_2px_0_#000] text-center">
-              {selectedNodeForStages.enabled
-                ? selectedNodeForStages.id === 'clearing_1'
-                  ? 'Ganhe 3 de 7 estrelas para abrir o próximo nível • Caveiras: DLC em breve'
-                  : 'Escolha um estágio • Livros: DLCs extras em breve'
-                : 'Área bloqueada — pressione ESC para fechar'}
-            </span>
           </div>
         </div>
       )}
 
       <div
         className={`relative aspect-video w-full max-w-full max-h-full flex items-center justify-center ${
-          hoveredNode ? 'cursor-pointer' : 'cursor-default'
+          hoveredNode && !isMobile ? 'cursor-pointer' : 'cursor-default'
         }`}
       >
         <canvas
@@ -1273,6 +1471,11 @@ function DirectArenaLevelSelector({
           height={540}
           onClick={handleCanvasClick}
           onMouseMove={handleCanvasMouseMove}
+          onMouseLeave={() => {
+            if (selectionInputModeRef.current === 'pointer') {
+              setHoveredNode(null);
+            }
+          }}
           className="w-full h-full object-contain pixel-canvas block"
         />
 
@@ -1281,7 +1484,7 @@ function DirectArenaLevelSelector({
           levelNodes.map((node) => {
             const sxPct = (((node.x - 480) * 2.0 + 480) / 960) * 100;
             const syPct = (((node.y - 270) * 2.0 + 270) / 540) * 100;
-            const isDefault = node.id === (hoveredNode ?? 'pines_2');
+            const isDefault = node.id === (hoveredNode ?? matchSetup.selectedAreaId ?? 'pines_2');
             return (
               <button
                 key={node.id}
@@ -1293,8 +1496,23 @@ function DirectArenaLevelSelector({
                   left: `${sxPct}%`,
                   top: `${syPct}%`,
                 }}
-                onFocus={() => setHoveredNode(node.id)}
-                onMouseEnter={() => setHoveredNode(node.id)}
+                onFocus={() => {
+                  if (!isMobile && selectionInputModeRef.current === 'keyboard') {
+                    setHoveredNode(node.id);
+                  }
+                }}
+                onMouseEnter={() => {
+                  if (!isMobile) {
+                    selectionInputModeRef.current = 'pointer';
+                    setShowKeyboardBracket(false);
+                    setHoveredNode(node.id);
+                  }
+                }}
+                onMouseLeave={() => {
+                  if (!isMobile && selectionInputModeRef.current === 'pointer') {
+                    setHoveredNode(null);
+                  }
+                }}
                 onClick={() => openAreaNode(node)}
                 className="absolute -translate-x-1/2 -translate-y-1/2 w-[14%] h-[25%] bg-transparent border-0 outline-none focus:outline-none focus-visible:outline-none cursor-pointer z-20"
               />
@@ -1310,6 +1528,7 @@ export default function App() {
   const engineRef = useRef<GameEngine | null>(null);
   const stickRef = useRef<HTMLDivElement | null>(null);
   const stickPointerIdRef = useRef<number | null>(null);
+  const canvasTouchPointerIdRef = useRef<number | null>(null);
 
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [matchSetup, setMatchSetup] = useState<MatchSetupConfig>(() => loadMatchSetup());
@@ -1320,6 +1539,7 @@ export default function App() {
   const cheatBufferRef = useRef('');
   const [secretCheatOpen, setSecretCheatOpen] = useState(false);
   const [secretCheatInput, setSecretCheatInput] = useState('');
+  const [cheatsListOpen, setCheatsListOpen] = useState(false);
   const [soloBattleModalOpen, setSoloBattleModalOpen] = useState(false);
   const [soloBattleConfig, setSoloBattleConfig] = useState<{
     soloCharacter: PlayerColorId;
@@ -1384,6 +1604,11 @@ export default function App() {
   const [mobileEditorDrawerOpen, setMobileEditorDrawerOpen] = useState(false);
   const [desktopEditorSidebarOpen, setDesktopEditorSidebarOpen] = useState(true);
   const [editorToolbarOpen, setEditorToolbarOpen] = useState(true);
+  const [editorExpandedAreas, setEditorExpandedAreas] = useState<Record<CampaignAreaId, boolean>>({
+    pines_2: false,
+    heart_3: false,
+    clearing_1: false,
+  });
   const [selectedEditorZombieKind, setSelectedEditorZombieKind] = useState<EnemyKind>('normal');
   const [selectedEditorSpawnKinds, setSelectedEditorSpawnKinds] = useState<EnemyKind[]>([]);
   const [selectedEditorWeaponId, setSelectedEditorWeaponId] = useState<WeaponId>('starter');
@@ -1460,11 +1685,13 @@ export default function App() {
     active: false,
   });
   const [shootHeld, setShootHeld] = useState(false);
+  const [swapHeld, setSwapHeld] = useState(false);
   const [actionHeld, setActionHeld] = useState(false);
   const [emberHeld, setEmberHeld] = useState(false);
   const [dropHeld, setDropHeld] = useState(false);
   const [pauseHeld, setPauseHeld] = useState(false);
   const [shootPopTick, setShootPopTick] = useState(0);
+  const [swapPopTick, setSwapPopTick] = useState(0);
   const [actionPopTick, setActionPopTick] = useState(0);
   const [emberPopTick, setEmberPopTick] = useState(0);
   const [dropPopTick, setDropPopTick] = useState(0);
@@ -1544,6 +1771,12 @@ export default function App() {
     lastMatchSummary: null,
   });
 
+  const editorStageProgress = useMemo(
+    () => loadStageProgress(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [campaignProgressRev, hud.status]
+  );
+
   // LAN Wi-Fi / Hotspot Multiplayer state
   const [lanModalOpen, setLanModalOpen] = useState(false);
   const [lanBrowserNoticeOpen, setLanBrowserNoticeOpen] = useState(false);
@@ -1595,6 +1828,24 @@ export default function App() {
       engineRef.current.activeEditorTool = activeEditorTool;
     }
   }, [activeEditorTool]);
+
+  useEffect(() => {
+    if (hud.status === 'EDITOR') {
+      setEditorExpandedAreas({
+        pines_2: false,
+        heart_3: false,
+        clearing_1: false,
+      });
+    }
+  }, [hud.status]);
+
+  useEffect(() => {
+    if (activeEditorTool === 'select') return;
+    const areaId = EDITOR_TOOL_TO_AREA.get(activeEditorTool);
+    if (areaId && !isAreaUnlocked(areaId, editorStageProgress)) {
+      setActiveEditorTool('select');
+    }
+  }, [activeEditorTool, editorStageProgress]);
 
   useEffect(() => {
     if (engineRef.current) {
@@ -1980,8 +2231,11 @@ export default function App() {
     const handleBlur = () => {
       engine.clearInputs();
       stickPointerIdRef.current = null;
+      canvasTouchPointerIdRef.current = null;
+      engine.touchAimActive = false;
       setStickState({ x: 0, y: 0, active: false });
       setShootHeld(false);
+      setSwapHeld(false);
       setActionHeld(false);
       engine.releaseEditorEntity();
     };
@@ -2114,6 +2368,7 @@ export default function App() {
 
   const activeScopeKey = useMemo(() => {
     if (mobileArenaPreviewOpen || mobileLayoutEditorOpen) return 'none';
+    if (cheatsListOpen) return 'cheats_list';
     if (secretCheatOpen) return 'secret_cheat';
     if (soloBattleModalOpen) return 'solo_battle';
     if (lanBrowserNoticeOpen) return 'lan_browser_notice';
@@ -2132,6 +2387,7 @@ export default function App() {
   }, [
     mobileArenaPreviewOpen,
     mobileLayoutEditorOpen,
+    cheatsListOpen,
     secretCheatOpen,
     soloBattleModalOpen,
     lanBrowserNoticeOpen,
@@ -2309,6 +2565,7 @@ export default function App() {
         hud.status === 'TITLE' &&
         !showSettings &&
         !secretCheatOpen &&
+        !cheatsListOpen &&
         !soloBattleModalOpen &&
         !mobileLayoutEditorOpen &&
         !mobileArenaPreviewOpen &&
@@ -2323,7 +2580,8 @@ export default function App() {
         !e.altKey &&
         e.key.length === 1
       ) {
-        const nextBuf = `${cheatBufferRef.current}${keyLower}`.slice(-16);
+        const cleanChar = keyLower.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const nextBuf = `${cheatBufferRef.current}${cleanChar}`.slice(-16);
         cheatBufferRef.current = nextBuf;
         if (nextBuf.endsWith('fogueira')) {
           cheatBufferRef.current = '';
@@ -2332,6 +2590,10 @@ export default function App() {
           soundEngine.playFireLevelUp();
           setTitleUnlockToast('Todos os níveis e áreas liberados!');
           window.setTimeout(() => setTitleUnlockToast(null), 2800);
+        } else if (nextBuf.endsWith('nao sei') || nextBuf.endsWith('naosei')) {
+          cheatBufferRef.current = '';
+          soundEngine.playUiClick();
+          setCheatsListOpen(true);
         }
       }
 
@@ -2363,7 +2625,9 @@ export default function App() {
 
       if (e.code === 'Escape') {
         e.preventDefault();
-        if (secretCheatOpen) {
+        if (cheatsListOpen) {
+          setCheatsListOpen(false);
+        } else if (secretCheatOpen) {
           setSecretCheatOpen(false);
           setSecretCheatInput('');
         } else if (soloBattleModalOpen) {
@@ -2445,10 +2709,13 @@ export default function App() {
     matchSetup.mode,
     mobileArenaPreviewOpen,
     mobileLayoutEditorOpen,
+    cheatsListOpen,
+    secretCheatOpen,
     setupModalMode,
     showSandboxModal,
     showSavedArenas,
     showSettings,
+    soloBattleModalOpen,
   ]);
 
   const getCanvasCoords = (clientX: number, clientY: number): { x: number; y: number } => {
@@ -2668,6 +2935,18 @@ export default function App() {
             : prev.coopPlayerCount,
         seedText: prev.seedText.trim() || generateRandomSeed(),
       }));
+    } else if (mode === 'custom') {
+      const editorBots = sandboxRules.coopBotCount ?? 0;
+      if (editorBots > 0 && sandboxRules.gameMode !== 'battle') {
+        setMatchSetup((prev) => ({
+          ...prev,
+          mode: 'coop',
+          coopBotCount: editorBots,
+          coopPlayerCount: Math.max(prev.coopPlayerCount, Math.min(4, 1 + editorBots)) as 2 | 3 | 4,
+          botDifficulty: sandboxRules.botDifficulty ?? prev.botDifficulty ?? 'medium',
+          seedText: prev.seedText.trim() || generateRandomSeed(),
+        }));
+      }
     }
     setSetupModalMode(mode);
   };
@@ -2771,6 +3050,9 @@ export default function App() {
         coopPlayerCount: nextCount,
       };
     });
+    if (setupModalMode === 'custom') {
+      updateSandboxRules((prev) => ({ ...prev, coopBotCount: effectiveBots }));
+    }
     if (activeCoopSlot >= minPlayers) {
       setActiveCoopSlot(0);
     }
@@ -2830,6 +3112,26 @@ export default function App() {
     } else {
       engine.startMatchFromSetup(nextSetup);
     }
+  };
+
+  const handleSelectDlcForSetup = (
+    areaId: 'clearing_1' | 'pines_2' | 'heart_3',
+    dlcId: DlcId
+  ) => {
+    const engine = engineRef.current;
+    const nextSetup: MatchSetupConfig = {
+      ...matchSetup,
+      coopBotCount: 0,
+      selectedAreaId: areaId,
+      selectedStage: 1,
+      selectedDlcId: dlcId,
+      seedText: matchSetup.seedText.trim() || generateRandomSeed(),
+    };
+    setMatchSetup(nextSetup);
+    setSetupModalMode(null);
+    if (!engine) return;
+    triggerMatchLoadingTransition();
+    engine.startDlcMatch(nextSetup, dlcId);
   };
 
   const handleLoadPresetInEditor = (preset: ArenaPreset) => {
@@ -3322,7 +3624,9 @@ export default function App() {
   };
 
   const isPlaying = hud.status === 'PLAYING';
-  const showMobileHudControls = (isMobile && isPlaying) || mobileArenaPreviewOpen;
+  const hideHudForCutscene = Boolean(hud.cutscene?.active && hud.cutscene.hideHud);
+  const showMobileHudControls =
+    ((isMobile && isPlaying) || mobileArenaPreviewOpen) && !hideHudForCutscene;
   const mobileControlsCfg = useMemo(
     () => normalizeMobileControls(settings.mobileControls),
     [settings.mobileControls]
@@ -3580,63 +3884,147 @@ export default function App() {
                   ] as Array<{ id: EditorScenario; label: string }>
                 ).map((sc) => {
                   const active = hud.editorScenario === sc.id;
+                  const unlocked = isAreaUnlocked(getScenarioAreaId(sc.id), editorStageProgress);
                   return (
                     <button
                       key={sc.id}
                       type="button"
+                      title={
+                        unlocked
+                          ? sc.label
+                          : `${sc.label} — bloqueado (libere esta área na campanha)`
+                      }
                       onClick={() => {
+                        if (!unlocked) {
+                          soundEngine.playLockedRattle();
+                          return;
+                        }
                         engineRef.current?.setEditorScenario(sc.id, false);
                         if (engineRef.current) {
                           setSandboxRules(engineRef.current.getEditorSandboxRules());
                         }
                       }}
-                      className={`py-1.5 px-1 font-pixel-ui text-[8px] border cursor-pointer ${
-                        active
-                          ? sc.id === 'graveyard'
-                            ? 'bg-[#2c192b] border-[#d478ff] text-white'
-                            : sc.id === 'city'
-                              ? 'bg-[#192838] border-[#66b8ff] text-white'
-                              : 'bg-[#1a2e21] border-[#86d49c] text-white'
-                          : 'bg-[#151923] border-[#2c3345] text-[#858d9e] hover:text-white'
+                      className={`py-1.5 px-1 font-pixel-ui text-[8px] border flex items-center justify-center gap-1 ${
+                        !unlocked
+                          ? 'bg-[#11141c] border-[#242938] text-[#5c6375] opacity-65 cursor-not-allowed'
+                          : active
+                            ? sc.id === 'graveyard'
+                              ? 'bg-[#2c192b] border-[#d478ff] text-white cursor-pointer'
+                              : sc.id === 'city'
+                                ? 'bg-[#192838] border-[#66b8ff] text-white cursor-pointer'
+                                : 'bg-[#1a2e21] border-[#86d49c] text-white cursor-pointer'
+                            : 'bg-[#151923] border-[#2c3345] text-[#858d9e] hover:text-white cursor-pointer'
                       }`}
                     >
-                      {sc.label}
+                      {!unlocked && <PixelLockIcon size={9} />}
+                      <span className="truncate">{sc.label}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <span className="font-pixel-ui text-[9px] text-[#858d9e] px-0.5">ELEMENTOS</span>
+            <span className="font-pixel-ui text-[9px] text-[#858d9e] px-0.5">ELEMENTOS POR ÁREA</span>
 
-            {/* 3-Column Pixel Sprite Palette */}
-            <div className="grid grid-cols-3 gap-1.5">
-              {EDITOR_TOOLS.filter((t) => t.tool !== 'select').map((t) => {
-                const selected = !editorEraseMode && activeEditorTool === t.tool;
+            {/* Collapsible Area-Grouped Editor Tool Accordions (start closed) */}
+            <div className="flex flex-col gap-1.5">
+              {EDITOR_AREA_GROUPS.map((group) => {
+                const areaUnlocked = isAreaUnlocked(group.areaId, editorStageProgress);
+                const isOpen = editorExpandedAreas[group.areaId];
                 return (
-                  <button
-                    key={t.tool}
-                    type="button"
-                    title={t.label}
-                    onClick={() => {
-                      setEditorEraseMode(false);
-                      setActiveEditorTool(t.tool);
-                    }}
-                    className={`aspect-square p-1 border-2 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
-                      selected
-                        ? 'bg-[#381d14] border-[#ffaa5e] text-white'
-                        : 'bg-[#181c26] border-[#2c3345] text-[#b8b2a2] hover:border-[#556182] hover:text-white'
+                  <div
+                    key={group.areaId}
+                    className={`bg-[#0e1118] border ${
+                      areaUnlocked ? group.accentBorder : 'border-[#252a38]'
                     }`}
                   >
-                    <EditorSpritePreview
-                      tool={t.tool}
-                      zombieKind={t.tool === 'zombie_unit' ? selectedEditorZombieKind : undefined}
-                      weaponId={t.tool === 'weapon_drop' ? selectedEditorWeaponId : undefined}
-                    />
-                    <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
-                      {t.shortLabel}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditorExpandedAreas((prev) => ({
+                          ...prev,
+                          [group.areaId]: !prev[group.areaId],
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 flex items-center justify-between gap-1.5 cursor-pointer hover:bg-[#171c28] text-left"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {!areaUnlocked && (
+                          <span className="text-[#858d9e] shrink-0">
+                            <PixelLockIcon size={11} />
+                          </span>
+                        )}
+                        <span
+                          className={`font-pixel-ui text-[8.5px] truncate ${
+                            areaUnlocked ? group.accentText : 'text-[#737b8e]'
+                          }`}
+                        >
+                          {group.title}
+                        </span>
+                      </div>
+                      <span className="text-[#9fa6b8] shrink-0">
+                        <PixelChevronIcon dir={isOpen ? 'down' : 'right'} size={10} />
+                      </span>
+                    </button>
+
+                    {isOpen && (
+                      <div className="p-1.5 pt-1 border-t border-[#1e2433] grid grid-cols-3 gap-1.5">
+                        {group.tools.map((toolId) => {
+                          const t = EDITOR_TOOL_META.get(toolId);
+                          if (!t) return null;
+                          const selected =
+                            areaUnlocked && !editorEraseMode && activeEditorTool === t.tool;
+                          return (
+                            <button
+                              key={t.tool}
+                              type="button"
+                              aria-disabled={!areaUnlocked}
+                              title={
+                                areaUnlocked
+                                  ? t.label
+                                  : `${t.label} (Bloqueado: libere ${group.title})`
+                              }
+                              onClick={() => {
+                                if (!areaUnlocked) {
+                                  soundEngine.playLockedRattle();
+                                  return;
+                                }
+                                setEditorEraseMode(false);
+                                setActiveEditorTool(t.tool);
+                              }}
+                              className={`relative aspect-square p-1 border-2 flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                                !areaUnlocked
+                                  ? 'bg-[#12151d] border-[#232836] text-[#5e6678] opacity-55 cursor-not-allowed'
+                                  : selected
+                                    ? 'bg-[#381d14] border-[#ffaa5e] text-white cursor-pointer'
+                                    : 'bg-[#181c26] border-[#2c3345] text-[#b8b2a2] hover:border-[#556182] hover:text-white cursor-pointer'
+                              }`}
+                            >
+                              {!areaUnlocked && (
+                                <span className="absolute top-1 right-1 text-[#9fa6b8]">
+                                  <PixelLockIcon size={9} />
+                                </span>
+                              )}
+                              <div className={!areaUnlocked ? 'grayscale opacity-50' : ''}>
+                                <EditorSpritePreview
+                                  tool={t.tool}
+                                  zombieKind={
+                                    t.tool === 'zombie_unit' ? selectedEditorZombieKind : undefined
+                                  }
+                                  weaponId={
+                                    t.tool === 'weapon_drop' ? selectedEditorWeaponId : undefined
+                                  }
+                                />
+                              </div>
+                              <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
+                                {t.shortLabel}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -3775,6 +4163,20 @@ export default function App() {
             updatePointerPos(e.clientX, e.clientY);
             if (isEditor) {
               handleCanvasMouseDown(e);
+            } else if (e.pointerType === 'touch' && engineRef.current) {
+              if (isPlaying || mobileArenaPreviewOpen) {
+                if (canvasTouchPointerIdRef.current === null) {
+                  canvasTouchPointerIdRef.current = e.pointerId;
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {}
+                }
+                engineRef.current.isTouchMode = true;
+                engineRef.current.touchAimActive = true;
+                if (mobileControlsCfg.tapAnywhereShoot) {
+                  engineRef.current.mouseDown = true;
+                }
+              }
             } else if (e.pointerType !== 'touch' && !isMobile && engineRef.current) {
               if (e.button === 2) {
                 engineRef.current.rightMouseDown = true;
@@ -3784,10 +4186,18 @@ export default function App() {
             }
           }}
           onPointerEnter={(e) => {
-            updatePointerPos(e.clientX, e.clientY);
+            if (e.pointerType !== 'touch') {
+              updatePointerPos(e.clientX, e.clientY);
+            }
           }}
           onPointerMove={(e) => {
-            updatePointerPos(e.clientX, e.clientY);
+            if (e.pointerType === 'touch') {
+              if (isEditor || canvasTouchPointerIdRef.current === e.pointerId) {
+                updatePointerPos(e.clientX, e.clientY);
+              }
+            } else {
+              updatePointerPos(e.clientX, e.clientY);
+            }
           }}
           onPointerLeave={() => {
             if (engineRef.current) {
@@ -3796,7 +4206,20 @@ export default function App() {
           }}
           onPointerUp={(e) => {
             handleCanvasMouseUp();
-            if (e.pointerType !== 'touch' && !isMobile && engineRef.current) {
+            if (e.pointerType === 'touch' && engineRef.current) {
+              if (canvasTouchPointerIdRef.current === e.pointerId) {
+                canvasTouchPointerIdRef.current = null;
+                engineRef.current.touchAimActive = false;
+                if (mobileControlsCfg.tapAnywhereShoot) {
+                  engineRef.current.mouseDown = false;
+                }
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {}
+              }
+            } else if (e.pointerType !== 'touch' && !isMobile && engineRef.current) {
               if (e.button === 2) {
                 engineRef.current.rightMouseDown = false;
               } else if (e.button === 0) {
@@ -3807,9 +4230,13 @@ export default function App() {
               }
             }
           }}
-          onPointerCancel={() => {
+          onPointerCancel={(e) => {
             handleCanvasMouseUp();
+            if (e.pointerType === 'touch' && canvasTouchPointerIdRef.current === e.pointerId) {
+              canvasTouchPointerIdRef.current = null;
+            }
             if (engineRef.current) {
+              engineRef.current.touchAimActive = false;
               engineRef.current.mouseDown = false;
               engineRef.current.rightMouseDown = false;
               engineRef.current.editorPointerOver = false;
@@ -3827,7 +4254,7 @@ export default function App() {
           }}
           onContextMenu={(e) => e.preventDefault()}
           className={`pixel-canvas block w-full h-full object-contain touch-none ${
-            isPlaying && !isMobile && settings.aimMode === 'mouse' && (!isCoop || hud.lanRole !== 'none')
+            isPlaying && !isMobile && hud.localMouseAimActive
               ? 'cursor-none'
               : isEditor
                 ? activeEditorTool === 'select'
@@ -4000,6 +4427,7 @@ export default function App() {
             <DirectArenaLevelSelector
               matchSetup={matchSetup}
               progressRev={campaignProgressRev}
+              isMobile={isMobile}
               onSelectStage={(areaId, stageNum) => {
                 if (lanPickingMode === 'world_map') {
                   const nextMap = buildDefaultCampaignMapSelection(areaId, stageNum);
@@ -4011,6 +4439,11 @@ export default function App() {
                   handleSelectStageForSetup(areaId, stageNum);
                 }
               }}
+              onSelectDlc={
+                lanPickingMode === 'world_map'
+                  ? undefined
+                  : (areaId, dlcId) => handleSelectDlcForSetup(areaId, dlcId)
+              }
               onBack={() => {
                 if (lanPickingMode === 'world_map') {
                   setLanPickingMode('none');
@@ -4147,27 +4580,35 @@ export default function App() {
                       ] as Array<{ id: EditorScenario; label: string }>
                     ).map((sc) => {
                       const active = hud.editorScenario === sc.id;
+                      const unlocked = isAreaUnlocked(getScenarioAreaId(sc.id), editorStageProgress);
                       return (
                         <button
                           key={sc.id}
                           type="button"
                           onClick={() => {
+                            if (!unlocked) {
+                              soundEngine.playLockedRattle();
+                              return;
+                            }
                             engineRef.current?.setEditorScenario(sc.id, false);
                             if (engineRef.current) {
                               setSandboxRules(engineRef.current.getEditorSandboxRules());
                             }
                           }}
-                          className={`min-h-[40px] px-1 font-pixel-ui text-[9px] border cursor-pointer ${
-                            active
-                              ? sc.id === 'graveyard'
-                                ? 'bg-[#2c192b] border-[#d478ff] text-white'
-                                : sc.id === 'city'
-                                  ? 'bg-[#192838] border-[#66b8ff] text-white'
-                                  : 'bg-[#1a2e21] border-[#86d49c] text-white'
-                              : 'bg-[#151923] border-[#2c3345] text-[#9fa6b8]'
+                          className={`min-h-[40px] px-1 font-pixel-ui text-[9px] border flex items-center justify-center gap-1 ${
+                            !unlocked
+                              ? 'bg-[#11141c] border-[#242938] text-[#5c6375] opacity-65 cursor-not-allowed'
+                              : active
+                                ? sc.id === 'graveyard'
+                                  ? 'bg-[#2c192b] border-[#d478ff] text-white cursor-pointer'
+                                  : sc.id === 'city'
+                                    ? 'bg-[#192838] border-[#66b8ff] text-white cursor-pointer'
+                                    : 'bg-[#1a2e21] border-[#86d49c] text-white cursor-pointer'
+                                : 'bg-[#151923] border-[#2c3345] text-[#9fa6b8] cursor-pointer'
                           }`}
                         >
-                          {sc.label}
+                          {!unlocked && <PixelLockIcon size={9} />}
+                          <span className="truncate">{sc.label}</span>
                         </button>
                       );
                     })}
@@ -4186,42 +4627,117 @@ export default function App() {
                     <span>APLICAR BASE</span>
                   </button>
 
-                  {/* 3-Col Icon Palette */}
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {EDITOR_TOOLS.filter((t) => t.tool !== 'select').map((t) => {
-                      const selected = !editorEraseMode && activeEditorTool === t.tool;
-                      const needsSubPicker =
-                        t.tool === 'zombie_spawn' ||
-                        t.tool === 'grave_spawn' ||
-                        t.tool === 'zombie_unit' ||
-                        t.tool === 'weapon_drop';
+                  {/* Collapsible Area-Grouped Mobile Icon Palette (starts closed) */}
+                  <div className="flex flex-col gap-1.5">
+                    {EDITOR_AREA_GROUPS.map((group) => {
+                      const areaUnlocked = isAreaUnlocked(group.areaId, editorStageProgress);
+                      const isOpen = editorExpandedAreas[group.areaId];
                       return (
-                        <button
-                          key={t.tool}
-                          type="button"
-                          title={t.label}
-                          onClick={() => {
-                            setEditorEraseMode(false);
-                            setActiveEditorTool(t.tool);
-                            if (!needsSubPicker) {
-                              setMobileEditorDrawerOpen(false);
-                            }
-                          }}
-                          className={`min-h-[54px] p-1 border-2 flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-                            selected
-                              ? 'bg-[#381d14] border-[#ffaa5e] text-white'
-                              : 'bg-[#181c26] border-[#2c3345] text-[#b8b2a2]'
+                        <div
+                          key={group.areaId}
+                          className={`bg-[#0e1118] border ${
+                            areaUnlocked ? group.accentBorder : 'border-[#252a38]'
                           }`}
                         >
-                          <EditorSpritePreview
-                            tool={t.tool}
-                            zombieKind={t.tool === 'zombie_unit' ? selectedEditorZombieKind : undefined}
-                            weaponId={t.tool === 'weapon_drop' ? selectedEditorWeaponId : undefined}
-                          />
-                          <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
-                            {t.shortLabel}
-                          </span>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditorExpandedAreas((prev) => ({
+                                ...prev,
+                                [group.areaId]: !prev[group.areaId],
+                              }))
+                            }
+                            className="w-full min-h-[38px] px-2 py-1.5 flex items-center justify-between gap-1.5 cursor-pointer text-left"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {!areaUnlocked && (
+                                <span className="text-[#858d9e] shrink-0">
+                                  <PixelLockIcon size={11} />
+                                </span>
+                              )}
+                              <span
+                                className={`font-pixel-ui text-[9px] truncate ${
+                                  areaUnlocked ? group.accentText : 'text-[#737b8e]'
+                                }`}
+                              >
+                                {group.title}
+                              </span>
+                            </div>
+                            <span className="text-[#9fa6b8] shrink-0">
+                              <PixelChevronIcon dir={isOpen ? 'down' : 'right'} size={10} />
+                            </span>
+                          </button>
+
+                          {isOpen && (
+                            <div className="p-1.5 pt-1 border-t border-[#1e2433] grid grid-cols-3 gap-1.5">
+                              {group.tools.map((toolId) => {
+                                const t = EDITOR_TOOL_META.get(toolId);
+                                if (!t) return null;
+                                const selected =
+                                  areaUnlocked && !editorEraseMode && activeEditorTool === t.tool;
+                                const needsSubPicker =
+                                  t.tool === 'zombie_spawn' ||
+                                  t.tool === 'grave_spawn' ||
+                                  t.tool === 'zombie_unit' ||
+                                  t.tool === 'weapon_drop';
+                                return (
+                                  <button
+                                    key={t.tool}
+                                    type="button"
+                                    aria-disabled={!areaUnlocked}
+                                    title={
+                                      areaUnlocked
+                                        ? t.label
+                                        : `${t.label} (Bloqueado: libere ${group.title})`
+                                    }
+                                    onClick={() => {
+                                      if (!areaUnlocked) {
+                                        soundEngine.playLockedRattle();
+                                        return;
+                                      }
+                                      setEditorEraseMode(false);
+                                      setActiveEditorTool(t.tool);
+                                      if (!needsSubPicker) {
+                                        setMobileEditorDrawerOpen(false);
+                                      }
+                                    }}
+                                    className={`relative min-h-[54px] p-1 border-2 flex flex-col items-center justify-center gap-0.5 ${
+                                      !areaUnlocked
+                                        ? 'bg-[#12151d] border-[#232836] text-[#5e6678] opacity-55 cursor-not-allowed'
+                                        : selected
+                                          ? 'bg-[#381d14] border-[#ffaa5e] text-white cursor-pointer'
+                                          : 'bg-[#181c26] border-[#2c3345] text-[#b8b2a2] cursor-pointer'
+                                    }`}
+                                  >
+                                    {!areaUnlocked && (
+                                      <span className="absolute top-1 right-1 text-[#9fa6b8]">
+                                        <PixelLockIcon size={9} />
+                                      </span>
+                                    )}
+                                    <div className={!areaUnlocked ? 'grayscale opacity-50' : ''}>
+                                      <EditorSpritePreview
+                                        tool={t.tool}
+                                        zombieKind={
+                                          t.tool === 'zombie_unit'
+                                            ? selectedEditorZombieKind
+                                            : undefined
+                                        }
+                                        weaponId={
+                                          t.tool === 'weapon_drop'
+                                            ? selectedEditorWeaponId
+                                            : undefined
+                                        }
+                                      />
+                                    </div>
+                                    <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
+                                      {t.shortLabel}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -4546,6 +5062,7 @@ export default function App() {
         {/* Top-Left HUD (Icon + Quantity only: Campfire level, Hearts, Embers, Branches, Trunks) */}
         {hud.status !== 'TITLE' &&
           hud.status !== 'EDITOR' &&
+          !hideHudForCutscene &&
           !mobileLayoutEditorOpen &&
           !mobileArenaPreviewOpen && (
           <div
@@ -4726,7 +5243,10 @@ export default function App() {
         )}
 
         {/* Upper-Left-Center 7-Star Milestone Counter (5m..18m in Graveyard & Endless Editor maps) */}
-        {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && hud.graveyardStarsVisible && (
+        {hud.status !== 'TITLE' &&
+          hud.status !== 'EDITOR' &&
+          !hideHudForCutscene &&
+          hud.graveyardStarsVisible && (
           <div
             style={{
               transform: `translateY(-${Math.round(hud.graveyardStarsDismissProgress * 92)}px)`,
@@ -4759,7 +5279,7 @@ export default function App() {
         )}
 
         {/* Top-Right Clock, LAN Ping & Optional FPS */}
-        {!mobileArenaPreviewOpen && (
+        {!mobileArenaPreviewOpen && !hideHudForCutscene && (
           <div
             style={isMobile ? { top: mobileTopSafe, right: mobileRightSafe } : undefined}
             className="absolute top-4 right-5 flex items-center gap-3 z-20 pointer-events-auto"
@@ -4848,7 +5368,10 @@ export default function App() {
         )}
 
         {/* Wave-break Horde Counter (Non-Battle) */}
-        {isPlaying && !mobileArenaPreviewOpen && hud.activeMatchMode !== 'battle' && (
+        {isPlaying &&
+          !mobileArenaPreviewOpen &&
+          !hideHudForCutscene &&
+          hud.activeMatchMode !== 'battle' && (
           <div
             className={`pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-700 ${
               hud.waveBreakActive && hud.completedHordes > 0 ? 'opacity-100' : 'opacity-0'
@@ -4862,9 +5385,22 @@ export default function App() {
           </div>
         )}
 
+        {/* Optional Cutscene Skip Button (zero-dialogue cinematic mode) */}
+        {isPlaying && hud.cutscene?.active && hud.cutscene.skippable && (
+          <button
+            type="button"
+            onClick={() => engineRef.current?.skipActiveCutscene()}
+            style={isMobile ? { bottom: mobileBottomSafe, right: mobileRightSafe } : undefined}
+            className="pointer-events-auto absolute bottom-5 right-5 z-30 px-3 py-1.5 bg-[#0e1118]/85 border border-[#4a5268] text-[#ded6c3] hover:text-white font-pixel-ui text-[9px] cursor-pointer"
+          >
+            PULAR &gt;&gt;
+          </button>
+        )}
+
         {/* Battle Mode Compact Top-Center Leader Strip */}
         {isPlaying &&
           !mobileArenaPreviewOpen &&
+          !hideHudForCutscene &&
           hud.activeMatchMode === 'battle' &&
           !(hud.battleLocalRespawnTimer && hud.battleLocalRespawnTimer > 0) &&
           hud.battleLeaderboard &&
@@ -4971,11 +5507,13 @@ export default function App() {
           (() => {
             const slots = mobileControlsCfg.controls;
             const moveSlot = slots.move;
+            const swapSlot = slots.swap;
             const shootSlot = slots.shoot;
             const actionSlot = slots.action;
             const emberSlot = slots.ember;
             const dropSlot = slots.drop;
             const pauseSlot = slots.pause;
+            const tapAnywhereShoot = Boolean(mobileControlsCfg.tapAnywhereShoot);
             const hasDroppableItem = Boolean(
               localMobilePlayer &&
                 (localMobilePlayer.carriedTrunks > 0 ||
@@ -4985,20 +5523,12 @@ export default function App() {
                   localMobilePlayer.pocketEmbers > 0)
             );
             const hasEmbers = Boolean(localMobilePlayer && localMobilePlayer.pocketEmbers > 0);
-            const shootHoldProg = localMobilePlayer?.shootHoldProgress ?? 0;
             const reloadProg = localMobilePlayer?.reloadProgress ?? 0;
             const isReloading = Boolean(localMobilePlayer?.isReloading);
             const bowProg = localMobilePlayer?.bowChargeProgress ?? 0;
             const ringRadius = 35;
             const ringCircumference = 2 * Math.PI * ringRadius;
-            const ringActiveProgress =
-              shootHoldProg > 0
-                ? shootHoldProg
-                : isReloading
-                  ? reloadProg
-                  : bowProg > 0
-                    ? bowProg
-                    : 0;
+            const ringActiveProgress = isReloading ? reloadProg : bowProg > 0 ? bowProg : 0;
             const ringDashOffset = ringCircumference * (1 - Math.max(0, Math.min(1, ringActiveProgress)));
 
             return (
@@ -5381,59 +5911,50 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* SHOOT / RELOAD RING / HOLD-SWAP RING */}
+                {/* SWAP WEAPON (Always anchored cleanly at previous shoot spot) */}
                 <div
                   style={{
-                    left: `${shootSlot.x}%`,
-                    top: `${shootSlot.y}%`,
+                    left: `${swapSlot.x}%`,
+                    top: `${swapSlot.y}%`,
                     opacity: mobileControlsCfg.opacity,
-                    transform: `translate(-50%, -50%) scale(${shootSlot.scale})`,
+                    transform: `translate(-50%, -50%) scale(${swapSlot.scale})`,
                   }}
                   className="pointer-events-auto absolute z-20"
                 >
                   <button
                     type="button"
-                    aria-label="Atirar ou atacar"
+                    aria-label="Trocar arma"
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       try {
                         e.currentTarget.setPointerCapture(e.pointerId);
                       } catch {}
-                      setShootHeld(true);
-                      triggerButtonHaptic(12);
-                      if (engineRef.current) {
-                        engineRef.current.mouseDown = true;
-                      }
+                      setSwapHeld(true);
+                      triggerButtonHaptic(10);
+                      engineRef.current?.triggerMobileSwap();
                     }}
                     onPointerUp={() => {
-                      setShootHeld(false);
-                      setShootPopTick((t) => t + 1);
-                      if (engineRef.current) {
-                        engineRef.current.mouseDown = false;
-                      }
+                      setSwapHeld(false);
+                      setSwapPopTick((t) => t + 1);
                     }}
                     onPointerCancel={() => {
-                      setShootHeld(false);
-                      if (engineRef.current) {
-                        engineRef.current.mouseDown = false;
-                      }
+                      setSwapHeld(false);
                     }}
-                    className="relative w-[82px] h-[82px] cursor-pointer touch-none select-none bg-transparent border-0 p-0 flex items-center justify-center"
+                    className="relative w-[70px] h-[70px] cursor-pointer touch-none select-none bg-transparent border-0 p-0 flex items-center justify-center"
                   >
                     <div
-                      key={shootPopTick}
+                      key={swapPopTick}
                       className={`mobile-btn-tactile relative w-full h-full rounded-full border-2 flex items-center justify-center overflow-visible ${
-                        shootHeld
-                          ? 'mobile-btn-pressed bg-[#ff7235] border-[#ffd480] text-white shadow-[0_0_18px_rgba(255,170,94,0.5),0_2px_0_#260d04]'
-                          : isReloading
-                            ? 'bg-[#7d3618]/92 border-[#f59e0b] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
-                            : shootPopTick > 0
-                              ? 'mobile-btn-rebound bg-[#d9531e]/92 border-[#ffaa5e] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
-                              : 'bg-[#d9531e]/92 border-[#ffaa5e] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
+                        swapHeld
+                          ? 'mobile-btn-pressed bg-[#284a70] border-[#7dd3fc] text-white shadow-[0_0_16px_rgba(125,211,252,0.45),0_2px_0_#0b1524]'
+                          : isReloading && tapAnywhereShoot
+                            ? 'bg-[#2a3346]/92 border-[#f59e0b] text-[#fff8e7] shadow-[0_4px_0_#0b1524]'
+                            : swapPopTick > 0
+                              ? 'mobile-btn-rebound bg-[#1b2a3e]/92 border-[#5fa3e6] text-[#fff8e7] shadow-[0_4px_0_#0b1524]'
+                              : 'bg-[#1b2a3e]/92 border-[#5fa3e6] text-[#fff8e7] shadow-[0_4px_0_#0b1524]'
                       }`}
                     >
-                      {/* Radial reload clock sweep overlay */}
-                      {isReloading && (
+                      {tapAnywhereShoot && isReloading && (
                         <div
                           className="absolute inset-0 rounded-full pointer-events-none"
                           style={{
@@ -5445,16 +5966,14 @@ export default function App() {
                         />
                       )}
 
-                      {/* Reload-complete flash ring */}
-                      {reloadReadyPopTick > 0 && (
+                      {tapAnywhereShoot && reloadReadyPopTick > 0 && (
                         <div
                           key={reloadReadyPopTick}
                           className="mobile-reload-pop absolute -inset-1 rounded-full border-2 border-[#6ee7b7] pointer-events-none"
                         />
                       )}
 
-                      {/* Circular SVG Progress Ring (Reload / Weapon Swap / Bow Draw) */}
-                      {(isReloading || shootHoldProg > 0 || bowProg > 0) && (
+                      {tapAnywhereShoot && (isReloading || bowProg > 0) && (
                         <svg
                           viewBox="0 0 84 84"
                           className="absolute -inset-[3px] w-[calc(100%+6px)] h-[calc(100%+6px)] -rotate-90 pointer-events-none"
@@ -5473,13 +5992,7 @@ export default function App() {
                             r={ringRadius}
                             fill="none"
                             stroke={
-                              shootHoldProg > 0
-                                ? '#38bdf8'
-                                : bowProg > 0
-                                  ? '#7dd3fc'
-                                  : reloadProg > 0.8
-                                    ? '#6ee7b7'
-                                    : '#fbbf24'
+                              bowProg > 0 ? '#7dd3fc' : reloadProg > 0.8 ? '#6ee7b7' : '#fbbf24'
                             }
                             strokeWidth="5"
                             strokeLinecap="round"
@@ -5489,37 +6002,149 @@ export default function App() {
                         </svg>
                       )}
 
-                      <div className="absolute inset-0 flex items-center justify-center text-[#ffe4ad]/35 pointer-events-none">
-                        <PixelCrosshairIcon size={58} />
-                      </div>
-
-                      <div
-                        className={`relative z-10 flex items-center justify-center transition-opacity ${
-                          isReloading ? 'opacity-80' : 'opacity-100'
-                        }`}
-                      >
+                      <div className="relative z-10 flex items-center justify-center">
                         <WeaponIconPreview
                           weaponId={localMobilePlayer?.activeWeaponId ?? 'starter'}
-                          size={44}
+                          size={38}
                         />
                       </div>
 
-                      {/* Weapon-Swap Hold Badge (0.6s hold) */}
-                      {shootHoldProg > 0.04 && (
-                        <span className="absolute -top-2 right-0 px-1.5 py-0.5 rounded-full bg-[#0e1726] border border-[#38bdf8] font-pixel-display text-[7px] text-[#7dd3fc] shadow-md pointer-events-none">
-                          TROCA
-                        </span>
-                      )}
+                      <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-[#0e1726] border border-[#7dd3fc] flex items-center justify-center font-pixel-display text-[9px] text-[#7dd3fc] shadow-md pointer-events-none">
+                        ⇄
+                      </span>
 
-                      {/* Reload Remaining Timer Badge */}
-                      {isReloading && (localMobilePlayer?.reloadRemainingSeconds ?? 0) > 0.05 && (
-                        <span className="absolute -bottom-2 px-1.5 py-0.5 rounded-full bg-[#121622] border border-[#fbbf24] font-pixel-display text-[8px] text-[#fde68a] tabular-nums shadow-md pointer-events-none">
-                          {(localMobilePlayer?.reloadRemainingSeconds ?? 0).toFixed(1)}s
-                        </span>
-                      )}
+                      {tapAnywhereShoot &&
+                        isReloading &&
+                        (localMobilePlayer?.reloadRemainingSeconds ?? 0) > 0.05 && (
+                          <span className="absolute -bottom-2 px-1.5 py-0.5 rounded-full bg-[#121622] border border-[#fbbf24] font-pixel-display text-[8px] text-[#fde68a] tabular-nums shadow-md pointer-events-none">
+                            {(localMobilePlayer?.reloadRemainingSeconds ?? 0).toFixed(1)}s
+                          </span>
+                        )}
                     </div>
                   </button>
                 </div>
+
+                {/* SHOOT (Parallel independent button when Tap Anywhere is disabled) */}
+                {!tapAnywhereShoot && (
+                  <div
+                    style={{
+                      left: `${shootSlot.x}%`,
+                      top: `${shootSlot.y}%`,
+                      opacity: mobileControlsCfg.opacity,
+                      transform: `translate(-50%, -50%) scale(${shootSlot.scale})`,
+                    }}
+                    className="pointer-events-auto absolute z-20"
+                  >
+                    <button
+                      type="button"
+                      aria-label="Atirar"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {}
+                        setShootHeld(true);
+                        triggerButtonHaptic(12);
+                        if (engineRef.current) {
+                          engineRef.current.mouseDown = true;
+                        }
+                      }}
+                      onPointerUp={() => {
+                        setShootHeld(false);
+                        setShootPopTick((t) => t + 1);
+                        if (engineRef.current) {
+                          engineRef.current.mouseDown = false;
+                        }
+                      }}
+                      onPointerCancel={() => {
+                        setShootHeld(false);
+                        if (engineRef.current) {
+                          engineRef.current.mouseDown = false;
+                        }
+                      }}
+                      className="relative w-[82px] h-[82px] cursor-pointer touch-none select-none bg-transparent border-0 p-0 flex items-center justify-center"
+                    >
+                      <div
+                        key={shootPopTick}
+                        className={`mobile-btn-tactile relative w-full h-full rounded-full border-2 flex items-center justify-center overflow-visible ${
+                          shootHeld
+                            ? 'mobile-btn-pressed bg-[#ff7235] border-[#ffd480] text-white shadow-[0_0_18px_rgba(255,170,94,0.5),0_2px_0_#260d04]'
+                            : isReloading
+                              ? 'bg-[#7d3618]/92 border-[#f59e0b] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
+                              : shootPopTick > 0
+                                ? 'mobile-btn-rebound bg-[#d9531e]/92 border-[#ffaa5e] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
+                                : 'bg-[#d9531e]/92 border-[#ffaa5e] text-[#fff8e7] shadow-[0_4px_0_#260d04]'
+                        }`}
+                      >
+                        {/* Radial reload clock sweep overlay */}
+                        {isReloading && (
+                          <div
+                            className="absolute inset-0 rounded-full pointer-events-none"
+                            style={{
+                              background: `conic-gradient(rgba(10, 14, 22, 0.55) ${(
+                                (1 - reloadProg) *
+                                360
+                              ).toFixed(1)}deg, rgba(255, 212, 128, 0.14) 0deg)`,
+                            }}
+                          />
+                        )}
+
+                        {/* Reload-complete flash ring */}
+                        {reloadReadyPopTick > 0 && (
+                          <div
+                            key={reloadReadyPopTick}
+                            className="mobile-reload-pop absolute -inset-1 rounded-full border-2 border-[#6ee7b7] pointer-events-none"
+                          />
+                        )}
+
+                        {/* Circular SVG Progress Ring (Reload / Bow Draw) */}
+                        {(isReloading || bowProg > 0) && (
+                          <svg
+                            viewBox="0 0 84 84"
+                            className="absolute -inset-[3px] w-[calc(100%+6px)] h-[calc(100%+6px)] -rotate-90 pointer-events-none"
+                          >
+                            <circle
+                              cx="42"
+                              cy="42"
+                              r={ringRadius}
+                              fill="none"
+                              stroke="rgba(12, 16, 26, 0.55)"
+                              strokeWidth="5"
+                            />
+                            <circle
+                              cx="42"
+                              cy="42"
+                              r={ringRadius}
+                              fill="none"
+                              stroke={
+                                bowProg > 0
+                                  ? '#7dd3fc'
+                                  : reloadProg > 0.8
+                                    ? '#6ee7b7'
+                                    : '#fbbf24'
+                              }
+                              strokeWidth="5"
+                              strokeLinecap="round"
+                              strokeDasharray={ringCircumference}
+                              strokeDashoffset={ringDashOffset}
+                            />
+                          </svg>
+                        )}
+
+                        <div className="relative z-10 flex items-center justify-center text-[#fff8e7]">
+                          <PixelCrosshairIcon size={46} />
+                        </div>
+
+                        {/* Reload Remaining Timer Badge */}
+                        {isReloading && (localMobilePlayer?.reloadRemainingSeconds ?? 0) > 0.05 && (
+                          <span className="absolute -bottom-2 px-1.5 py-0.5 rounded-full bg-[#121622] border border-[#fbbf24] font-pixel-display text-[8px] text-[#fde68a] tabular-nums shadow-md pointer-events-none">
+                            {(localMobilePlayer?.reloadRemainingSeconds ?? 0).toFixed(1)}s
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })()}
@@ -5674,16 +6299,23 @@ export default function App() {
               onClick={(e) => e.stopPropagation()}
               onSubmit={(e) => {
                 e.preventDefault();
-                const normalized = secretCheatInput.trim().toLowerCase();
+                const normalized = normalizeCheatInput(secretCheatInput);
                 if (normalized === 'fogueira') {
                   unlockAllCampaignStages();
                   setCampaignProgressRev((v) => v + 1);
                   soundEngine.playFireLevelUp();
                   setTitleUnlockToast('Todos os níveis e áreas liberados!');
                   window.setTimeout(() => setTitleUnlockToast(null), 2800);
+                  setSecretCheatInput('');
+                  setSecretCheatOpen(false);
+                } else if (normalized === 'nao sei' || normalized === 'naosei') {
+                  setSecretCheatInput('');
+                  setSecretCheatOpen(false);
+                  setCheatsListOpen(true);
+                } else {
+                  setSecretCheatInput('');
+                  setSecretCheatOpen(false);
                 }
-                setSecretCheatInput('');
-                setSecretCheatOpen(false);
               }}
               className="bg-[#12151e] border-2 border-[#3a435c] px-5 py-4 pixel-box w-full max-w-[360px] flex flex-col gap-3 shadow-2xl"
             >
@@ -5710,6 +6342,64 @@ export default function App() {
                 </button>
               </div>
             </form>
+          </div>
+        )}
+
+        {/* Full Cheats Directory Modal (opened by typing "não sei" / "nao sei") */}
+        {cheatsListOpen && hud.status === 'TITLE' && (
+          <div
+            data-nav-scope="active"
+            onClick={() => setCheatsListOpen(false)}
+            className="pointer-events-auto absolute inset-0 z-[82] flex items-center justify-center bg-[#04060a]/88 px-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[#12151e] border-2 border-[#ffcf70] px-5 py-4 pixel-box w-full max-w-[440px] flex flex-col gap-3 shadow-2xl animate-slide-up"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[#2a3040] pb-2">
+                <span className="font-pixel-display text-[12px] text-[#ffcf70]">
+                  LISTA DE CHEATS
+                </span>
+                <button
+                  type="button"
+                  data-default-focus="true"
+                  onClick={() => setCheatsListOpen(false)}
+                  aria-label="Fechar lista de cheats"
+                  className="ui-focusable px-2.5 py-1 bg-[#1b202e] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-display text-[10px] cursor-pointer"
+                >
+                  X
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-2 max-h-[60vh] overflow-y-auto pr-0.5">
+                {CHEAT_CATALOG.map((cheat) => (
+                  <div
+                    key={cheat.code}
+                    className="bg-[#0b0e15] border border-[#2a3040] p-2.5 flex flex-col gap-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="px-2 py-0.5 bg-[#231910] border border-[#ffaa5e] font-pixel-display text-[10px] text-[#ffcf70]">
+                        {cheat.code}
+                      </span>
+                      <span className="font-pixel-ui text-[9.5px] text-[#9ef0b6]">
+                        {cheat.title}
+                      </span>
+                    </div>
+                    <p className="font-pixel-ui text-[9px] text-[#c7c0b0] leading-relaxed">
+                      {cheat.description}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCheatsListOpen(false)}
+                className="ui-focusable w-full py-2 bg-[#1c2230] border-2 border-[#3a435c] text-[#f5efe0] hover:text-white font-pixel-display text-[10px] cursor-pointer"
+              >
+                FECHAR
+              </button>
+            </div>
           </div>
         )}
 
@@ -5786,7 +6476,10 @@ export default function App() {
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setMatchSetup((prev) => ({ ...prev, mode: 'solo' }))}
+                        onClick={() => {
+                          setMatchSetup((prev) => ({ ...prev, mode: 'solo', coopBotCount: 0 }));
+                          updateSandboxRules((prev) => ({ ...prev, coopBotCount: 0 }));
+                        }}
                         className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 cursor-pointer ${
                           matchSetup.mode === 'solo'
                             ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
@@ -5797,12 +6490,12 @@ export default function App() {
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          const nextBots =
+                            isMobile && connectedGamepads.length === 0
+                              ? (Math.max(1, matchSetup.coopBotCount ?? 1) as 0 | 1 | 2 | 3)
+                              : (matchSetup.coopBotCount ?? 0);
                           setMatchSetup((prev) => {
-                            const nextBots =
-                              isMobile && connectedGamepads.length === 0
-                                ? (Math.max(1, prev.coopBotCount ?? 1) as 0 | 1 | 2 | 3)
-                                : (prev.coopBotCount ?? 0);
                             const minCount = nextBots > 0 ? Math.min(4, 1 + nextBots) : 2;
                             return {
                               ...prev,
@@ -5810,8 +6503,9 @@ export default function App() {
                               coopBotCount: nextBots,
                               coopPlayerCount: Math.max(prev.coopPlayerCount, minCount) as 2 | 3 | 4,
                             };
-                          })
-                        }
+                          });
+                          updateSandboxRules((prev) => ({ ...prev, coopBotCount: nextBots }));
+                        }}
                         className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 cursor-pointer ${
                           matchSetup.mode === 'coop'
                             ? 'bg-[#244c7a] border-[#6ea8f0] text-white'
@@ -5967,9 +6661,12 @@ export default function App() {
                                 <button
                                   key={lvl.id}
                                   type="button"
-                                  onClick={() =>
-                                    setMatchSetup((prev) => ({ ...prev, botDifficulty: lvl.id }))
-                                  }
+                                  onClick={() => {
+                                    setMatchSetup((prev) => ({ ...prev, botDifficulty: lvl.id }));
+                                    if (setupModalMode === 'custom') {
+                                      updateSandboxRules((prev) => ({ ...prev, botDifficulty: lvl.id }));
+                                    }
+                                  }}
                                   className={`ui-focusable py-1 px-1 font-pixel-ui text-[7.5px] border cursor-pointer ${
                                     (matchSetup.botDifficulty ?? 'medium') === lvl.id
                                       ? 'bg-[#2a1f36] border-[#a85ce6] text-[#f4dcff]'
@@ -6102,6 +6799,58 @@ export default function App() {
                       })}
                     </div>
                   </div>
+
+                  {/* Seed below Character selector in Solo Match Setup */}
+                  {setupModalMode !== 'custom' && !effectiveCoop && (
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">SEED</span>
+                        {setupSeedNote && (
+                          <span className="font-pixel-ui text-[8px] text-[#86d49c]">
+                            {setupSeedNote}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={matchSetup.seedText}
+                          onChange={(e) =>
+                            setMatchSetup((prev) => ({ ...prev, seedText: e.target.value }))
+                          }
+                          placeholder="Seed..."
+                          maxLength={24}
+                          className={`ui-focusable flex-1 min-w-0 px-2.5 bg-[#0e1017] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#ffcf70] ${
+                            isMobile ? 'min-h-[44px]' : 'py-1.5'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={handlePasteSetupSeed}
+                          title="Colar seed"
+                          aria-label="Colar seed"
+                          className={`ui-focusable bg-[#1c2230] border-2 border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1 ${
+                            isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
+                          }`}
+                        >
+                          <PixelCopyIcon size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMatchSetup((prev) => ({ ...prev, seedText: generateRandomSeed() }))
+                          }
+                          title="Gerar seed"
+                          aria-label="Gerar seed"
+                          className={`ui-focusable bg-[#18261e] border-2 border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1 ${
+                            isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
+                          }`}
+                        >
+                          <PixelDiceIcon size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Right Column: Weapons or Battle Rules + Duration & Seed */}
@@ -6334,8 +7083,8 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Seed Input + Paste + Generate */}
-                  {setupModalMode !== 'custom' && (
+                  {/* Seed Input + Paste + Generate (Co-op remains in right column; Solo sits under Character selector) */}
+                  {setupModalMode !== 'custom' && effectiveCoop && (
                     <div className="flex flex-col gap-1">
                       <div className="flex items-center justify-between">
                         <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">SEED</span>
@@ -7063,6 +7812,38 @@ export default function App() {
                           </div>
                         </div>
 
+                        {/* Tap Anywhere to Shoot & Aim Toggle */}
+                        <div className="bg-[#161a26] border border-[#283044] p-2 flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex flex-col">
+                            <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                              TOCAR NA TELA PARA ATIRAR
+                            </span>
+                            <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">
+                              {mobileControlsCfg.tapAnywhereShoot
+                                ? 'Toque em qualquer área aberta para mirar e atirar · Trocar fica no canto'
+                                : 'Botão de Atirar e botão de Trocar Arma paralelos na tela'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateMobileControls((prev) => ({
+                                ...prev,
+                                tapAnywhereShoot: !prev.tapAnywhereShoot,
+                              }))
+                            }
+                            className={`ui-focusable ${
+                              isMobile ? 'min-h-[40px]' : 'py-1.5'
+                            } px-3 font-pixel-display text-[8.5px] border-2 cursor-pointer shrink-0 ${
+                              mobileControlsCfg.tapAnywhereShoot
+                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                            }`}
+                          >
+                            {mobileControlsCfg.tapAnywhereShoot ? 'ATIVADO' : 'DESATIVADO'}
+                          </button>
+                        </div>
+
                         {/* Selected Control Quick Scale Bar */}
                         {(() => {
                           const selSlot = mobileControlsCfg.controls[selectedMobileControl];
@@ -7566,12 +8347,29 @@ export default function App() {
                       </div>
                     ))}
 
+                  {id === 'swap' && (
+                    <div className="relative w-[70px] h-[70px] rounded-full border-2 bg-[#1b2a3e]/92 border-[#5fa3e6] text-[#fff8e7] flex items-center justify-center shadow-lg">
+                      <WeaponIconPreview weaponId="starter" size={38} />
+                      <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-[#0e1726] border border-[#7dd3fc] flex items-center justify-center font-pixel-display text-[9px] text-[#7dd3fc]">
+                        ⇄
+                      </span>
+                    </div>
+                  )}
+
                   {id === 'shoot' && (
-                    <div className="relative w-[82px] h-[82px] rounded-full border-2 bg-[#d9531e]/92 border-[#ffaa5e] text-[#fff8e7] flex items-center justify-center shadow-lg">
-                      <div className="absolute inset-0 flex items-center justify-center text-[#ffe4ad]/35">
-                        <PixelCrosshairIcon size={58} />
-                      </div>
-                      <WeaponIconPreview weaponId="starter" size={42} />
+                    <div
+                      className={`relative w-[82px] h-[82px] rounded-full border-2 flex items-center justify-center shadow-lg ${
+                        mobileControlsCfg.tapAnywhereShoot
+                          ? 'bg-[#7d3618]/50 border-dashed border-[#ffaa5e]/60 text-[#fff8e7]/55'
+                          : 'bg-[#d9531e]/92 border-[#ffaa5e] text-[#fff8e7]'
+                      }`}
+                    >
+                      <PixelCrosshairIcon size={46} />
+                      {mobileControlsCfg.tapAnywhereShoot && (
+                        <span className="absolute -bottom-2 px-1.5 py-0.5 bg-[#0e1726] border border-[#ffaa5e]/70 font-pixel-ui text-[7px] text-[#ffcf70]">
+                          OCULTO
+                        </span>
+                      )}
                     </div>
                   )}
 
@@ -7626,6 +8424,22 @@ export default function App() {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <button
                         type="button"
+                        onClick={() =>
+                          updateMobileControls((prev) => ({
+                            ...prev,
+                            tapAnywhereShoot: !prev.tapAnywhereShoot,
+                          }))
+                        }
+                        className={`px-2 py-1.5 border font-pixel-ui text-[8px] cursor-pointer ${
+                          mobileControlsCfg.tapAnywhereShoot
+                            ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                            : 'bg-[#1b202e] border-[#3a435c] text-[#cbd5e1] hover:text-white'
+                        }`}
+                      >
+                        TOQUE TELA: {mobileControlsCfg.tapAnywhereShoot ? 'ON' : 'OFF'}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setMobileEditorDockTop((v) => !v)}
                         className="px-2 py-1.5 bg-[#1b202e] border border-[#3a435c] text-[#cbd5e1] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
                       >
@@ -7662,7 +8476,7 @@ export default function App() {
                   </div>
 
                   {/* Quick Control Selector Chips */}
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
+                  <div className="grid grid-cols-4 sm:grid-cols-7 gap-1">
                     {MOBILE_CONTROL_ORDER.map((cid) => (
                       <button
                         key={cid}
@@ -8660,25 +9474,38 @@ export default function App() {
                             { id: 'graveyard', label: 'CEMITÉRIO', cls: 'bg-[#2c192b] border-[#d478ff] text-white' },
                             { id: 'city', label: 'CIDADE', cls: 'bg-[#192838] border-[#66b8ff] text-white' },
                           ] as const
-                        ).map((sc) => (
-                          <button
-                            key={sc.id}
-                            type="button"
-                            onClick={() => {
-                              engineRef.current?.setEditorScenario(sc.id, false);
-                              if (engineRef.current) {
-                                setSandboxRules(engineRef.current.getEditorSandboxRules());
-                              }
-                            }}
-                            className={`py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
-                              sandboxRules.scenario === sc.id
-                                ? sc.cls
-                                : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
-                            }`}
-                          >
-                            {sc.label}
-                          </button>
-                        ))}
+                        ).map((sc) => {
+                          const unlocked = isAreaUnlocked(
+                            getScenarioAreaId(sc.id),
+                            editorStageProgress
+                          );
+                          return (
+                            <button
+                              key={sc.id}
+                              type="button"
+                              onClick={() => {
+                                if (!unlocked) {
+                                  soundEngine.playLockedRattle();
+                                  return;
+                                }
+                                engineRef.current?.setEditorScenario(sc.id, false);
+                                if (engineRef.current) {
+                                  setSandboxRules(engineRef.current.getEditorSandboxRules());
+                                }
+                              }}
+                              className={`py-1.5 font-pixel-ui text-[8px] border flex items-center justify-center gap-1 ${
+                                !unlocked
+                                  ? 'bg-[#0c0e14] border-[#242938] text-[#5c6375] opacity-65 cursor-not-allowed'
+                                  : sandboxRules.scenario === sc.id
+                                    ? `${sc.cls} cursor-pointer`
+                                    : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8] cursor-pointer'
+                              }`}
+                            >
+                              {!unlocked && <PixelLockIcon size={9} />}
+                              <span>{sc.label}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -8727,6 +9554,85 @@ export default function App() {
                       </div>
                     </div>
                   </div>
+
+                  {(sandboxRules.gameMode ?? 'survival') !== 'battle' && (
+                    <div className="bg-[#151a28] border border-[#32466e] p-2.5 flex flex-col gap-2">
+                      <span className="font-pixel-display text-[9px] text-[#90c4ff]">
+                        CO-OP COM BOTS ALIADOS
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="flex flex-col gap-1">
+                          <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">
+                            BOTS ALIADOS NA PARTIDA
+                          </span>
+                          <div className="grid grid-cols-4 gap-1">
+                            {([0, 1, 2, 3] as const).map((cnt) => (
+                              <button
+                                key={cnt}
+                                type="button"
+                                onClick={() => {
+                                  updateSandboxRules((prev) => ({ ...prev, coopBotCount: cnt }));
+                                  setMatchSetup((prev) => ({
+                                    ...prev,
+                                    mode: cnt > 0 ? 'coop' : prev.mode,
+                                    coopBotCount: cnt,
+                                    coopPlayerCount:
+                                      cnt > 0
+                                        ? (Math.max(prev.coopPlayerCount, Math.min(4, 1 + cnt)) as
+                                            | 2
+                                            | 3
+                                            | 4)
+                                        : prev.coopPlayerCount,
+                                  }));
+                                }}
+                                className={`py-1.5 font-pixel-display text-[8px] border cursor-pointer ${
+                                  (sandboxRules.coopBotCount ?? 0) === cnt
+                                    ? 'bg-[#244c7a] border-[#6ea8f0] text-white'
+                                    : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                                }`}
+                              >
+                                {cnt === 0 ? 'OFF' : `${cnt} ${cnt === 1 ? 'BOT' : 'BOTS'}`}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {(sandboxRules.coopBotCount ?? 0) > 0 && (
+                          <div className="flex flex-col gap-1">
+                            <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">
+                              PERFORMANCE BOTS
+                            </span>
+                            <div className="grid grid-cols-4 gap-1">
+                              {(
+                                [
+                                  { id: 'easy', label: 'FÁCIL' },
+                                  { id: 'medium', label: 'MÉDIO' },
+                                  { id: 'hard', label: 'DIF.' },
+                                  { id: 'extreme', label: 'EXTR.' },
+                                ] as const
+                              ).map((lvl) => (
+                                <button
+                                  key={lvl.id}
+                                  type="button"
+                                  onClick={() => {
+                                    updateSandboxRules((prev) => ({ ...prev, botDifficulty: lvl.id }));
+                                    setMatchSetup((prev) => ({ ...prev, botDifficulty: lvl.id }));
+                                  }}
+                                  className={`py-1.5 px-1 font-pixel-ui text-[7.5px] border cursor-pointer ${
+                                    (sandboxRules.botDifficulty ?? 'medium') === lvl.id
+                                      ? 'bg-[#361c38] border-[#d478ff] text-white'
+                                      : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                                  }`}
+                                >
+                                  {lvl.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {sandboxRules.gameMode === 'battle' && (
                     <div className="bg-[#1b1218] border border-[#6b2d3c] p-2.5 flex flex-col gap-2">

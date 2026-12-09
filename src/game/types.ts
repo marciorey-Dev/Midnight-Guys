@@ -302,6 +302,7 @@ export interface MatchSetupConfig {
   coopWeapons2?: [WeaponId, WeaponId, WeaponId, WeaponId];
   selectedAreaId?: 'clearing_1' | 'pines_2' | 'heart_3';
   selectedStage?: number;
+  selectedDlcId?: DlcId | null;
   coopBotCount?: 0 | 1 | 2 | 3;
   botDifficulty?: BotDifficulty;
 }
@@ -315,8 +316,62 @@ export interface PersistedGameData {
 
 export type CampaignAreaId = 'clearing_1' | 'pines_2' | 'heart_3';
 
+export type DlcSlotNumber = 1 | 2 | 3;
+
+export type DlcId = `${CampaignAreaId}_dlc_${DlcSlotNumber}`;
+
+export interface DlcCutsceneEvent {
+  atSeconds: number;
+  kind: 'sound' | 'shake' | 'light_pulse' | 'custom';
+  soundMethod?: string;
+  shakeStrength?: number;
+  x?: number;
+  y?: number;
+  key?: string;
+}
+
+export interface DlcCutsceneKeyframe {
+  t: number; // normalized 0..1 of sequence duration
+  cameraX?: number;
+  cameraY?: number;
+  cameraZoom?: number;
+  letterbox?: number; // 0..1 black bars
+  fadeAlpha?: number; // 0..1 screen fade
+}
+
+export interface DlcCutsceneSequence {
+  id: string;
+  duration: number;
+  lockPlayerInput: boolean;
+  hideHud: boolean;
+  skippable: boolean;
+  keyframes: DlcCutsceneKeyframe[];
+  events?: DlcCutsceneEvent[];
+}
+
+export interface DlcDefinition {
+  id: DlcId;
+  areaId: CampaignAreaId;
+  slot: DlcSlotNumber;
+  scenario: EditorScenario;
+  implemented: boolean;
+  title: string;
+  mechanicTags: string[];
+  cutscenes: Record<string, DlcCutsceneSequence>;
+}
+
+export interface DlcRuntimeState {
+  dlcId: DlcId;
+  phase: string;
+  phaseTimer: number;
+  flags: Record<string, boolean>;
+  counters: Record<string, number>;
+  triggeredCutscenes: string[];
+}
+
 export interface StageProgressData {
   clearedStages: Record<CampaignAreaId, number[]>;
+  clearedDlcs?: Record<CampaignAreaId, number[]>;
   graveyardBestStars: Record<number, number>;
   allUnlocked?: boolean;
 }
@@ -834,6 +889,15 @@ export interface HudSnapshot {
   battleLocalRespawnTimer?: number;
   battleWinnerPlayerId?: number | null;
   battleCampfires?: BattleCampfireState[];
+  localMouseAimActive?: boolean;
+  activeDlcId?: DlcId | null;
+  cutscene?: {
+    active: boolean;
+    hideHud: boolean;
+    letterboxProgress: number;
+    fadeAlpha: number;
+    skippable: boolean;
+  } | null;
 }
 
 export type LanRole = 'none' | 'host' | 'client';

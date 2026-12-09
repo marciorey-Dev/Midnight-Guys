@@ -1,4 +1,5 @@
 import { soundEngine } from './audio';
+import { evaluateCutsceneAt, getDlcDefinition } from './dlc';
 import { NormalizedGamepadState, readNormalizedGamepad, triggerGamepadRumble } from './gamepad';
 import { buildLanRoomToMatchSetup } from './lan';
 import {
@@ -38,10 +39,12 @@ import {
   drawThrownDynamite,
   drawWoodpile,
   drawZombie,
+  isPointOnGraveyardTrail,
   PixelLightRenderer,
 } from './sprites';
 import {
   loadLastTitleArena,
+  recordCampaignDlcClear,
   recordCampaignStageClear,
   recordGraveyardStageStars,
   recordMatchData,
@@ -63,6 +66,10 @@ import {
   CitySnowPatch,
   CityStatueState,
   CustomSandboxRules,
+  DlcCutsceneEvent,
+  DlcCutsceneSequence,
+  DlcId,
+  DlcRuntimeState,
   DropItem,
   DropKind,
   EditorScenario,
@@ -290,6 +297,7 @@ interface EditorSnapshot {
   snowPatches: CitySnowPatch[];
   cityBones: CityBoneDecal[];
   impalaSpawns: Array<{ y: number }>;
+  barrelSpawns?: Array<{ x: number; y: number }>;
 }
 
 export class GameEngine {
@@ -351,6 +359,8 @@ export class GameEngine {
   private battleCampfires: BattleCampfireState[] = [];
   private battleWinnerPlayerId: number | null = null;
   private battleBarrelRespawnTimer = 12.0;
+  private customBarrelRespawnTimer = 11.0;
+  private activeBarrelSpawns: Array<{ x: number; y: number }> = [];
   private battlePlayerNames = new Map<number, string>();
   private battleZombieSpawnTimer = 2.6;
   private lanClientBattleLeaderboard: BattleLeaderboardEntry[] = [];
@@ -446,6 +456,21 @@ export class GameEngine {
   private activeStage = 1;
   private runRecorded = false;
 
+  // Cinematic DLC & zero-dialogue Cutscene Director state
+  private activeDlcId: DlcId | null = null;
+  private dlcRuntime: DlcRuntimeState | null = null;
+  private activeCutscene: {
+    seq: DlcCutsceneSequence;
+    elapsed: number;
+    triggeredEventIndices: Set<number>;
+    onComplete?: () => void;
+  } | null = null;
+  private cutsceneLetterbox = 0;
+  private cutsceneFadeAlpha = 0;
+  private cutsceneCameraZoom = 1;
+  private cutsceneFocusX: number | null = null;
+  private cutsceneFocusY: number | null = null;
+
   private getActiveCampaignStage(): number {
     const raw = this.lastMatchSetup.selectedStage ?? this.activeStage ?? 1;
     return Math.max(1, Math.min(6, Math.floor(raw)));
@@ -540,6 +565,7 @@ export class GameEngine {
   public editorSnowPatches: CitySnowPatch[] = [];
   public editorCityBones: CityBoneDecal[] = [];
   public editorImpalaSpawns: Array<{ y: number }> = [];
+  public editorBarrelSpawns: Array<{ x: number; y: number }> = [];
   private activeZombieSpawnIndex = 0;
 
   private editorUndoStack: EditorSnapshot[] = [];
@@ -562,7 +588,8 @@ export class GameEngine {
       | 'cityStatue'
       | 'snowPatch'
       | 'cityBone'
-      | 'impalaSpawn';
+      | 'impalaSpawn'
+      | 'barrelSpawn';
     index: number;
   } | null = null;
 
@@ -578,6 +605,7 @@ export class GameEngine {
   private virtualMoveY = 0;
   private virtualActionDown = false;
   public isTouchMode = false;
+  public touchAimActive = false;
   public mouseX = ARENA_WIDTH / 2;
   public mouseY = ARENA_HEIGHT / 2;
   public mouseDown = false;
@@ -669,7 +697,10 @@ export class GameEngine {
     for (let gx = 135; gx <= 825; gx += 115) {
       let rowIdx = 0;
       for (let gy = 92; gy <= 452; gy += 90) {
-        if (Math.hypot(gx - 480, gy - 270) > 92) {
+        if (
+          Math.hypot(gx - 480, gy - 270) > 92 &&
+          !isPointOnGraveyardTrail(gx, gy, 480, 270, undefined, 22)
+        ) {
           const variant = (colIdx * 3 + rowIdx) % 4;
           graves.push({ x: gx, y: gy, radius: 15, kind: 'tombstone', variant, shakeTimer: 0 });
         }
@@ -940,6 +971,7 @@ export class GameEngine {
       snowPatches: this.editorSnowPatches.map((sp) => ({ ...sp })),
       cityBones: this.editorCityBones.map((b) => ({ ...b })),
       impalaSpawns: this.editorImpalaSpawns.map((imp) => ({ ...imp })),
+      barrelSpawns: this.editorBarrelSpawns.map((bs) => ({ ...bs })),
     };
   }
 
@@ -977,6 +1009,7 @@ export class GameEngine {
     this.editorSnowPatches = (snap.snowPatches || []).map((sp) => ({ ...sp }));
     this.editorCityBones = (snap.cityBones || []).map((b) => ({ ...b }));
     this.editorImpalaSpawns = (snap.impalaSpawns || []).map((imp) => ({ ...imp }));
+    this.editorBarrelSpawns = (snap.barrelSpawns || []).map((bs) => ({ ...bs }));
     this.selectedEditorEntity = null;
     this.syncPrimaryLightSourceFromEditor();
     this.buildArenaFromEditor();
@@ -1151,13 +1184,18 @@ export class GameEngine {
         }
       }
     } else if (scenario === 'graveyard') {
+      const mainAnchor = anchors[0] ?? { x: worldW / 2, y: worldH / 2 };
+      const extraAnchors = anchors.length > 1 ? anchors.slice(1) : undefined;
       let colIdx = 0;
       for (let gx = 118; gx <= worldW - 118; gx += 128) {
         let rowIdx = 0;
         for (let gy = 92; gy <= worldH - 92; gy += 104) {
           const px = gx + Math.round((rng() - 0.5) * 24);
           const py = gy + Math.round((rng() - 0.5) * 18);
-          if (isClearFromQuadrants(px, py, 15, 18)) {
+          if (
+            isClearFromQuadrants(px, py, 15, 18) &&
+            !isPointOnGraveyardTrail(px, py, mainAnchor.x, mainAnchor.y, extraAnchors, 22)
+          ) {
             obs.push({
               x: px,
               y: py,
@@ -1172,10 +1210,13 @@ export class GameEngine {
         colIdx++;
       }
       for (let i = 0; i < 14; i++) {
-        for (let attempt = 0; attempt < 20; attempt++) {
+        for (let attempt = 0; attempt < 24; attempt++) {
           const px = Math.round(90 + rng() * (worldW - 180));
           const py = Math.round(80 + rng() * (worldH - 160));
-          if (isClearFromQuadrants(px, py, 15, 18)) {
+          if (
+            isClearFromQuadrants(px, py, 15, 18) &&
+            !isPointOnGraveyardTrail(px, py, mainAnchor.x, mainAnchor.y, extraAnchors, 22)
+          ) {
             obs.push({
               x: px,
               y: py,
@@ -1196,10 +1237,13 @@ export class GameEngine {
       ];
       for (let i = 0; i < 42; i++) {
         const spec = gyProps[i % gyProps.length];
-        for (let attempt = 0; attempt < 25; attempt++) {
+        for (let attempt = 0; attempt < 28; attempt++) {
           const px = Math.round(58 + rng() * (worldW - 116));
           const py = Math.round(58 + rng() * (worldH - 116));
-          if (isClearFromQuadrants(px, py, spec.r, 16)) {
+          if (
+            isClearFromQuadrants(px, py, spec.r, 16) &&
+            !isPointOnGraveyardTrail(px, py, mainAnchor.x, mainAnchor.y, extraAnchors, 20)
+          ) {
             obs.push({
               x: px,
               y: py,
@@ -1213,12 +1257,19 @@ export class GameEngine {
       }
       const gyBones: CityBoneDecal[] = [];
       for (let i = 0; i < 40; i++) {
-        gyBones.push({
-          x: Math.round(64 + rng() * (worldW - 128)),
-          y: Math.round(56 + rng() * (worldH - 112)),
-          variant: i,
-          angle: (rng() - 0.5) * 1.4,
-        });
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const bx = Math.round(64 + rng() * (worldW - 128));
+          const by = Math.round(56 + rng() * (worldH - 112));
+          if (!isPointOnGraveyardTrail(bx, by, mainAnchor.x, mainAnchor.y, extraAnchors, 16)) {
+            gyBones.push({
+              x: bx,
+              y: by,
+              variant: i,
+              angle: (rng() - 0.5) * 1.4,
+            });
+            break;
+          }
+        }
       }
       cityBones = gyBones;
     } else {
@@ -1411,6 +1462,7 @@ export class GameEngine {
     this.editorPlacedZombies = [];
     this.editorWeaponDrops = [];
     this.editorImpalaSpawns = [];
+    this.editorBarrelSpawns = [];
     this.editorCityStatues = [];
     this.cityStatues = [];
     this.editorObstacles = env.obstacles;
@@ -1596,6 +1648,7 @@ export class GameEngine {
       snowPatches: this.editorSnowPatches.map((sp) => ({ ...sp })),
       cityBones: this.editorCityBones.map((b) => ({ ...b })),
       impalaSpawns: this.editorImpalaSpawns.map((imp) => ({ ...imp })),
+      barrelSpawns: this.editorBarrelSpawns.map((bs) => ({ ...bs })),
     };
   }
 
@@ -1713,6 +1766,10 @@ export class GameEngine {
     this.editorImpalaSpawns = (l.impalaSpawns || []).map((imp) => ({
       y: Math.max(48, Math.min(this.height - 48, imp.y * scale)),
     }));
+    this.editorBarrelSpawns = (l.barrelSpawns || []).map((bs) => ({
+      x: Math.max(40, Math.min(this.width - 40, bs.x * scale)),
+      y: Math.max(40, Math.min(this.height - 40, bs.y * scale)),
+    }));
     this.syncPrimaryLightSourceFromEditor();
     this.buildArenaFromEditor();
   }
@@ -1773,6 +1830,7 @@ export class GameEngine {
       ];
       this.editorWeaponDrops = [];
       this.editorImpalaSpawns = [];
+      this.editorBarrelSpawns = [];
       this.buildArenaFromEditor();
       this.pushHud(true);
       return;
@@ -1782,6 +1840,7 @@ export class GameEngine {
     this.editorSnowPatches = [];
     this.editorCityBones = [];
     this.editorImpalaSpawns = [];
+    this.editorBarrelSpawns = [];
     this.cityStatues = [];
     this.citySnowPatches = [];
     this.cityBones = [];
@@ -1796,15 +1855,19 @@ export class GameEngine {
             const variant = (colIdx * 3 + rowIdx + Math.floor(rng() * 4)) % 4;
             const jx = Math.round((rng() - 0.5) * 14);
             const jy = Math.round((rng() - 0.5) * 10);
-            graves.push({
-              x: gx + jx,
-              y: gy + jy,
-              radius: 15,
-              kind: 'tombstone',
-              variant,
-              shakeTimer: 0,
-              isGraveSpawner: true,
-            });
+            const tx = gx + jx;
+            const ty = gy + jy;
+            if (!isPointOnGraveyardTrail(tx, ty, cx, cy, undefined, 22)) {
+              graves.push({
+                x: tx,
+                y: ty,
+                radius: 15,
+                kind: 'tombstone',
+                variant,
+                shakeTimer: 0,
+                isGraveSpawner: true,
+              });
+            }
           }
           rowIdx++;
         }
@@ -2084,6 +2147,7 @@ export class GameEngine {
     this.editorSnowPatches = [];
     this.editorCityBones = [];
     this.editorImpalaSpawns = [];
+    this.editorBarrelSpawns = [];
     this.selectedEditorEntity = null;
     this.syncPrimaryLightSourceFromEditor();
     this.buildArenaFromEditor();
@@ -2322,6 +2386,12 @@ export class GameEngine {
         hitFlash: 0,
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
+    } else if (tool === 'barrel_spawn') {
+      this.editorBarrelSpawns.push({ x: nx, y: ny });
+      this.selectedEditorEntity = {
+        type: 'barrelSpawn',
+        index: this.editorBarrelSpawns.length - 1,
+      };
     } else if (tool === 'fallen_trunk') {
       this.editorObstacles.push({
         x: nx,
@@ -2525,6 +2595,15 @@ export class GameEngine {
       this.pushEditorUndoSnapshot();
       this.editorImpalaSpawns.splice(impIdx, 1);
       this.pushHud(true);
+      return;
+    }
+    const barrelSpawnIdx = this.editorBarrelSpawns.findIndex(
+      (bs) => Math.hypot(bs.x - x, bs.y - y) < 28
+    );
+    if (barrelSpawnIdx >= 0) {
+      this.pushEditorUndoSnapshot();
+      this.editorBarrelSpawns.splice(barrelSpawnIdx, 1);
+      this.pushHud(true);
     }
   }
 
@@ -2615,6 +2694,12 @@ export class GameEngine {
       const dy = (y - sp.y) / Math.max(1, sp.ry);
       if (dx * dx + dy * dy <= 1.0) {
         return pick('snowPatch', i);
+      }
+    }
+    for (let i = 0; i < this.editorBarrelSpawns.length; i++) {
+      const bs = this.editorBarrelSpawns[i];
+      if (Math.hypot(bs.x - x, bs.y - y) < 28) {
+        return pick('barrelSpawn', i);
       }
     }
     for (let i = 0; i < this.editorImpalaSpawns.length; i++) {
@@ -2733,6 +2818,12 @@ export class GameEngine {
       const imp = this.editorImpalaSpawns[this.draggedEntity.index];
       if (imp) {
         imp.y = ny;
+      }
+    } else if (this.draggedEntity.type === 'barrelSpawn') {
+      const bs = this.editorBarrelSpawns[this.draggedEntity.index];
+      if (bs) {
+        bs.x = nx;
+        bs.y = ny;
       }
     }
   }
@@ -3089,7 +3180,150 @@ export class GameEngine {
             );
   }
 
+  private resetDlcAndCutsceneState(clearDlcId = true) {
+    this.activeCutscene = null;
+    this.cutsceneLetterbox = 0;
+    this.cutsceneFadeAlpha = 0;
+    this.cutsceneCameraZoom = 1;
+    this.cutsceneFocusX = null;
+    this.cutsceneFocusY = null;
+    if (clearDlcId) {
+      this.activeDlcId = null;
+      this.dlcRuntime = null;
+    }
+  }
+
+  public isCutsceneInputLocked(): boolean {
+    return Boolean(this.activeCutscene?.seq.lockPlayerInput);
+  }
+
+  public startCutscene(seq: DlcCutsceneSequence, onComplete?: () => void) {
+    this.activeCutscene = {
+      seq,
+      elapsed: 0,
+      triggeredEventIndices: new Set<number>(),
+      onComplete,
+    };
+    if (this.dlcRuntime && !this.dlcRuntime.triggeredCutscenes.includes(seq.id)) {
+      this.dlcRuntime.triggeredCutscenes.push(seq.id);
+    }
+    if (seq.lockPlayerInput) {
+      this.clearInputs();
+    }
+    const sample = evaluateCutsceneAt(seq, 0);
+    this.cutsceneLetterbox = sample.letterboxProgress;
+    this.cutsceneFadeAlpha = sample.fadeAlpha;
+    this.cutsceneCameraZoom = sample.cameraZoom;
+    this.cutsceneFocusX = sample.cameraX ?? null;
+    this.cutsceneFocusY = sample.cameraY ?? null;
+    this.pushHud(true);
+  }
+
+  public skipActiveCutscene() {
+    if (!this.activeCutscene || !this.activeCutscene.seq.skippable) return;
+    const cb = this.activeCutscene.onComplete;
+    this.resetDlcAndCutsceneState(false);
+    cb?.();
+    this.pushHud(true);
+  }
+
+  private triggerDlcCutsceneEvent(ev: DlcCutsceneEvent) {
+    if (ev.kind === 'shake') {
+      this.screenShake = Math.max(this.screenShake, ev.shakeStrength ?? 8);
+      return;
+    }
+    if (ev.kind === 'light_pulse') {
+      const px = ev.x ?? this.editorCampfire.x;
+      const py = ev.y ?? this.editorCampfire.y;
+      this.lightPulses.push({
+        x: px,
+        y: py,
+        radius: 16,
+        maxRadius: 210,
+        life: 0.55,
+        maxLife: 0.55,
+      });
+      return;
+    }
+    if (ev.kind === 'sound' && ev.soundMethod) {
+      const fn = (soundEngine as unknown as Record<string, unknown>)[ev.soundMethod];
+      if (typeof fn === 'function') {
+        (fn as () => void).call(soundEngine);
+      }
+      return;
+    }
+    if (ev.kind === 'custom' && ev.key && this.dlcRuntime) {
+      this.dlcRuntime.flags[ev.key] = true;
+    }
+  }
+
+  private updateCutscene(dt: number) {
+    if (!this.activeCutscene) return;
+    const active = this.activeCutscene;
+    active.elapsed += dt;
+    const events = active.seq.events ?? [];
+    for (let idx = 0; idx < events.length; idx++) {
+      if (!active.triggeredEventIndices.has(idx) && active.elapsed >= events[idx].atSeconds) {
+        active.triggeredEventIndices.add(idx);
+        this.triggerDlcCutsceneEvent(events[idx]);
+      }
+    }
+    const sample = evaluateCutsceneAt(active.seq, active.elapsed);
+    this.cutsceneLetterbox = sample.letterboxProgress;
+    this.cutsceneFadeAlpha = sample.fadeAlpha;
+    this.cutsceneCameraZoom = sample.cameraZoom;
+    this.cutsceneFocusX = sample.cameraX ?? null;
+    this.cutsceneFocusY = sample.cameraY ?? null;
+    if (active.elapsed >= active.seq.duration) {
+      const cb = active.onComplete;
+      this.resetDlcAndCutsceneState(false);
+      cb?.();
+      this.pushHud(true);
+    }
+  }
+
+  private updateDlcGameplay(dt: number) {
+    if (!this.activeDlcId || !this.dlcRuntime) return;
+    this.dlcRuntime.phaseTimer += dt;
+    // Per-DLC custom mechanics and cutscene triggers hook in here cleanly as each DLC is added.
+  }
+
+  public startDlcMatch(setup: MatchSetupConfig, dlcId: DlcId) {
+    const def = getDlcDefinition(dlcId);
+    const dlcSetup: MatchSetupConfig = {
+      ...setup,
+      coopBotCount: 0,
+      selectedAreaId: def.areaId,
+      selectedStage: 1,
+      selectedDlcId: dlcId,
+      seedText: setup.seedText.trim() || generateRandomSeed(),
+    };
+    if (def.areaId === 'clearing_1') {
+      this.startGraveyardMatch(dlcSetup);
+    } else if (def.areaId === 'heart_3') {
+      this.startCityMatch(dlcSetup);
+    } else {
+      this.startMatchFromSetup(dlcSetup);
+    }
+    this.activeDlcId = dlcId;
+    this.activeArenaName =
+      dlcSetup.mode === 'coop' ? `${def.title} (${dlcSetup.coopPlayerCount}P Co-op)` : def.title;
+    this.dlcRuntime = {
+      dlcId,
+      phase: 'init',
+      phaseTimer: 0,
+      flags: {},
+      counters: {},
+      triggeredCutscenes: [],
+    };
+    if (def.cutscenes.intro) {
+      this.startCutscene(def.cutscenes.intro);
+    }
+    this.pushHud(true);
+  }
+
   public startMatchFromSetup(setup: MatchSetupConfig) {
+    this.resetDlcAndCutsceneState(true);
     if (setup.selectedAreaId === 'clearing_1') {
       this.startGraveyardMatch(setup);
       return;
@@ -3142,6 +3376,7 @@ export class GameEngine {
   }
 
   public startCityMatch(setup: MatchSetupConfig) {
+    this.resetDlcAndCutsceneState(true);
     this.resetArenaViewportDimensions();
     const stage = Math.max(1, Math.min(6, Math.floor(setup.selectedStage ?? 1)));
     this.activeStage = stage;
@@ -3299,6 +3534,7 @@ export class GameEngine {
   }
 
   public startGraveyardMatch(setup: MatchSetupConfig) {
+    this.resetDlcAndCutsceneState(true);
     this.resetArenaViewportDimensions();
     const stage = Math.max(1, Math.min(6, Math.floor(setup.selectedStage ?? 1)));
     this.activeStage = stage;
@@ -3358,13 +3594,16 @@ export class GameEngine {
     this.editorItems = [];
     this.editorWeaponDrops = [];
 
-    // Ordered rows and columns of varied graves with wide walkways between them
+    // Ordered rows and columns of varied graves with wide walkways between them (never on stone paths)
     const graves: Obstacle[] = [];
     let colIdx = 0;
     for (let gx = 135; gx <= 825; gx += 115) {
       let rowIdx = 0;
       for (let gy = 92; gy <= 452; gy += 90) {
-        if (Math.hypot(gx - 480, gy - 270) > 92) {
+        if (
+          Math.hypot(gx - 480, gy - 270) > 92 &&
+          !isPointOnGraveyardTrail(gx, gy, 480, 270, undefined, 22)
+        ) {
           const variant = (colIdx * 3 + rowIdx) % 4;
           graves.push({ x: gx, y: gy, radius: 15, kind: 'tombstone', variant, shakeTimer: 0 });
         }
@@ -3483,9 +3722,17 @@ export class GameEngine {
   private applyCoopBotsFromSetup(setup: MatchSetupConfig) {
     this.botAiState.clear();
     if (this.lanRole !== 'none' || this.activeMatchMode !== 'custom') return;
-    if (setup.mode !== 'coop' || this.players.length <= 1) return;
-    const requestedBots = Math.max(0, Math.min(this.players.length - 1, setup.coopBotCount ?? 0));
-    const diff: BotDifficulty = setup.botDifficulty ?? 'medium';
+    if (this.players.length <= 1) return;
+    const requestedBots = Math.max(
+      0,
+      Math.min(
+        this.players.length - 1,
+        setup.coopBotCount ?? this.activeSandboxRules.coopBotCount ?? 0
+      )
+    );
+    if (setup.mode !== 'coop' && requestedBots <= 0) return;
+    const diff: BotDifficulty =
+      setup.botDifficulty ?? this.activeSandboxRules.botDifficulty ?? 'medium';
     for (let i = 0; i < this.players.length; i++) {
       const isBot = i >= this.players.length - requestedBots;
       this.players[i].isBot = isBot;
@@ -3503,6 +3750,7 @@ export class GameEngine {
     botDifficulty: BotDifficulty;
     seedText?: string;
   }) {
+    this.resetDlcAndCutsceneState(true);
     this.stopLanSession();
     const cleanSeed = opts.seedText?.trim() || generateRandomSeed();
     const botCount = Math.max(1, Math.min(3, opts.botCount)) as 1 | 2 | 3;
@@ -3715,8 +3963,13 @@ export class GameEngine {
     });
 
     // Ensure breakable weapon barrels exist across the custom Battle arena
+    this.activeBarrelSpawns = this.editorBarrelSpawns.map((bs) => ({ ...bs }));
     const existingBarrels = obs.filter((o) => o.kind === 'barrel').length;
-    const targetBarrels = this.width >= BATTLE_ARENA_WIDTH ? 14 : 8;
+    const baseBattleBarrels = this.width >= BATTLE_ARENA_WIDTH ? 14 : 8;
+    const targetBarrels =
+      this.activeBarrelSpawns.length > 0
+        ? Math.max(baseBattleBarrels, Math.min(20, this.activeBarrelSpawns.length * 2))
+        : baseBattleBarrels;
     for (let b = existingBarrels; b < targetBarrels; b++) {
       for (let attempt = 0; attempt < 26; attempt++) {
         const bx = Math.round(72 + this.matchRng() * (this.width - 144));
@@ -3839,6 +4092,7 @@ export class GameEngine {
     presetId: string | null = this.activePresetId,
     arenaName: string | null = this.activeArenaName
   ) {
+    this.resetDlcAndCutsceneState(true);
     this.lastSoloBattleConfig = null;
     this.isCustomBattleActive = false;
     this.lastMatchSetup = { ...setup, coopCharacters: [...setup.coopCharacters] };
@@ -3861,23 +4115,36 @@ export class GameEngine {
     }
     this.resetArenaViewportDimensions();
     this.activeMatchMode = 'custom';
-    const count = setup.mode === 'coop' ? setup.coopPlayerCount : 1;
-    const chars =
-      setup.mode === 'coop'
-        ? setup.coopCharacters.slice(0, count)
-        : [setup.soloCharacter];
+    const sandboxBots = Math.max(0, Math.min(3, this.activeSandboxRules.coopBotCount ?? 0));
+    const effectiveCoop = setup.mode === 'coop' || sandboxBots > 0;
+    const count = effectiveCoop
+      ? (Math.max(
+          2,
+          Math.min(
+            4,
+            Math.max(setup.mode === 'coop' ? setup.coopPlayerCount : 1 + sandboxBots, 1 + sandboxBots)
+          )
+        ) as 2 | 3 | 4)
+      : 1;
+    const chars = effectiveCoop
+      ? setup.coopCharacters.slice(0, count)
+      : [setup.soloCharacter];
     this.startMatchInternal(
       presetId,
       arenaName ?? 'Arena Personalizada',
       count,
       chars,
-      setup.mode === 'coop' ? setup.friendlyFire : false,
+      effectiveCoop ? setup.friendlyFire : false,
       setup.durationMinutes,
       this.seedText
     );
   }
 
   public restartCurrentMode() {
+    if (this.activeDlcId) {
+      this.startDlcMatch(this.lastMatchSetup, this.activeDlcId);
+      return;
+    }
     if (this.activeMatchMode === 'battle') {
       if (this.lastSoloBattleConfig) {
         this.startSoloBattleMatch(this.lastSoloBattleConfig);
@@ -4082,6 +4349,19 @@ export class GameEngine {
 
     this.buildArenaFromEditor();
     if (this.activeMatchMode === 'custom') {
+      this.activeBarrelSpawns = this.editorBarrelSpawns.map((bs) => ({ ...bs }));
+      this.customBarrelRespawnTimer = 8.0;
+      if (this.activeBarrelSpawns.length > 0) {
+        const initialSpawnBarrels = Math.min(8, this.activeBarrelSpawns.length);
+        const lights =
+          this.matchLightSources.length > 0
+            ? this.matchLightSources.map((ls) => ({ x: ls.x, y: ls.y }))
+            : [{ x: this.editorCampfire.x, y: this.editorCampfire.y }];
+        const isGrave = this.activeSandboxRules.scenario === 'graveyard';
+        for (let b = 0; b < initialSpawnBarrels; b++) {
+          this.spawnRandomBarrelOnMap(lights, isGrave);
+        }
+      }
       const explicitGraves = this.obstacles.filter(
         (o) => o.kind === 'tombstone' && o.isGraveSpawner
       );
@@ -4090,6 +4370,8 @@ export class GameEngine {
       } else if (this.activeSandboxRules.spawnFromGraves) {
         this.graves = this.obstacles.filter((o) => o.kind === 'tombstone');
       }
+    } else {
+      this.activeBarrelSpawns = [];
     }
     this.pushHud(true);
   }
@@ -4349,6 +4631,7 @@ export class GameEngine {
     this.extinguishedTimer = 0;
     this.darknessDefeatTimer = 0;
     this.autoTorchTriggered = false;
+    this.resetDlcAndCutsceneState(true);
     this.runRecorded = false;
     this.lastMatchSummary = null;
     this.defeatDelayTimer = 0;
@@ -4391,6 +4674,7 @@ export class GameEngine {
     this.citySnowPatches = [];
     this.cityBones = [];
     this.activeImpalaSpawns = [];
+    this.activeBarrelSpawns = [];
     this.redImpalas = [];
     this.graves = [];
     this.graveyardSpawns = [];
@@ -5004,6 +5288,7 @@ export class GameEngine {
     const prevStatus = this.status;
     const prevShowOverlay = this.showGameOverOverlay;
     const prevLocal = this.players.find((pl) => pl.id === this.lanLocalPlayerId);
+    const prevLocalHp = prevLocal ? prevLocal.hp : null;
     const prevLocalSig = prevLocal
       ? `${prevLocal.alive}:${prevLocal.downed}:${prevLocal.eliminated}:${prevLocal.activeWeaponSlot}:${prevLocal.slots.join(',')}`
       : '';
@@ -5246,6 +5531,15 @@ export class GameEngine {
     }
 
     const curLocal = this.players.find((pl) => pl.id === this.lanLocalPlayerId);
+    if (
+      prevLocalHp !== null &&
+      curLocal &&
+      curLocal.hp < prevLocalHp &&
+      this.settings.screenShake &&
+      this.lanRole === 'client'
+    ) {
+      this.screenShake = Math.max(this.screenShake, 9.0);
+    }
     const curLocalSig = curLocal
       ? `${curLocal.alive}:${curLocal.downed}:${curLocal.eliminated}:${curLocal.activeWeaponSlot}:${curLocal.slots.join(',')}`
       : '';
@@ -5311,7 +5605,7 @@ export class GameEngine {
     const useMouseAim =
       !battleNearestForced &&
       (this.settings.aimMode === 'mouse' || battleManualForced) &&
-      !this.isTouchMode &&
+      (!this.isTouchMode || this.touchAimActive) &&
       allowKeyboard;
     if (!battleNearestForced && gpState && Math.hypot(gpState.aimX, gpState.aimY) > 0.15) {
       hasExplicitAim = true;
@@ -5323,6 +5617,9 @@ export class GameEngine {
         (this.mouseY * viewH) / ARENA_HEIGHT + this.cameraY - (localPlayer.y - 14),
         (this.mouseX * viewW) / ARENA_WIDTH + this.cameraX - localPlayer.x
       );
+    } else if (this.isTouchMode && this.settings.aimMode === 'mouse' && localPlayer) {
+      hasExplicitAim = true;
+      aimAngle = localPlayer.aimAngle;
     } else if (battleManualForced && localPlayer) {
       hasExplicitAim = true;
       aimAngle =
@@ -5365,6 +5662,7 @@ export class GameEngine {
   }
 
   public returnToTitle() {
+    this.resetDlcAndCutsceneState(true);
     this.stopLanSession();
     if (this.activeMatchMode === 'custom' || this.isCustomBattleActive) {
       this.isCustomBattleActive = false;
@@ -5600,7 +5898,17 @@ export class GameEngine {
       p.walkPhase += dt * 11;
       p.lastMoveAngle = Math.atan2(p.vy, p.vx);
     }
-    p.aimAngle = p.lastMoveAngle;
+    if (this.isTouchMode && this.settings.aimMode === 'mouse') {
+      if (this.touchAimActive) {
+        const { width: viewW, height: viewH } = this.getActiveViewportSize();
+        p.aimAngle = Math.atan2(
+          (this.mouseY * viewH) / ARENA_HEIGHT + this.cameraY - (p.y - 14),
+          (this.mouseX * viewW) / ARENA_WIDTH + this.cameraX - p.x
+        );
+      }
+    } else {
+      p.aimAngle = p.lastMoveAngle;
+    }
 
     p.x = Math.max(margin, Math.min(this.width - margin, p.x + (p.vx + p.knockVx) * dt));
     p.y = Math.max(margin + 8, Math.min(this.height - margin, p.y + (p.vy + p.knockVy) * dt));
@@ -5638,7 +5946,7 @@ export class GameEngine {
       this.mouseDown || Boolean(keysCfg && this.keys.has(keysCfg.shoot));
     this.previewPrevShootDown = wantShoot;
 
-    if (wantShoot) {
+    if (wantShoot && !this.isTouchMode) {
       p.shootHoldTimer += dt;
       if (p.shootHoldTimer >= 0.6 && !p.shootSwitchTriggered) {
         p.shootSwitchTriggered = true;
@@ -5824,6 +6132,100 @@ export class GameEngine {
     if (p1 && p1.alive && p1.stunTimer <= 0 && this.status === 'PLAYING') {
       this.dropOrPassItem(p1);
     }
+  }
+
+  public triggerMobileSwap() {
+    if (this.controlsPreviewActive && this.previewPlayer) {
+      const p = this.previewPlayer;
+      const switchable = this.getSwitchableSecondarySlots(p);
+      if (switchable.length > 1) {
+        const curPos = switchable.findIndex((s) => s.slotIndex === p.activeWeaponSlot);
+        const nextPos = curPos >= 0 ? (curPos + 1) % switchable.length : 0;
+        const nextSlot = switchable[nextPos];
+        p.activeWeaponSlot = nextSlot.slotIndex;
+        p.activeSecondaryIndex = nextSlot.slotIndex - 2;
+        p.secondaryWeapon = nextSlot.weaponId;
+        p.reloadTimer = 0;
+        p.reloadDuration = getWeaponDefinition(nextSlot.weaponId).reloadSeconds;
+        soundEngine.playWeaponSwap(nextSlot.weaponId);
+        this.spawnFloatingText(
+          p.x,
+          p.y - 30,
+          getWeaponDefinition(nextSlot.weaponId).name.toUpperCase(),
+          '#ffcf70'
+        );
+        this.pushHud(true);
+      }
+      return;
+    }
+    if (this.status !== 'PLAYING') return;
+    if (this.lanRole === 'client') {
+      const localPlayer =
+        this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
+      if (!localPlayer || !localPlayer.alive) return;
+      const switchable = this.getSwitchableSecondarySlots(localPlayer);
+      if (switchable.length > 1) {
+        const curPos = switchable.findIndex((s) => s.slotIndex === localPlayer.activeWeaponSlot);
+        const nextPos = curPos >= 0 ? (curPos + 1) % switchable.length : 0;
+        const nextSlot = switchable[nextPos];
+        if (nextSlot.weaponId === 'chainsaw' && localPlayer.chainsawOverheatTimer > 0) {
+          this.spawnFloatingText(
+            localPlayer.x,
+            localPlayer.y - 34,
+            `RECARREGANDO (${Math.ceil(localPlayer.chainsawOverheatTimer)}s)`,
+            '#ffaa33'
+          );
+          soundEngine.playReloadReady();
+        } else {
+          this.lanLocalSelectSlot = nextSlot.slotIndex;
+        }
+      }
+      return;
+    }
+    const p1 = this.players[0];
+    if (!p1 || !p1.alive) return;
+    const switchable = this.getSwitchableSecondarySlots(p1);
+    if (switchable.length > 1) {
+      const curPos = switchable.findIndex((s) => s.slotIndex === p1.activeWeaponSlot);
+      const nextPos = curPos >= 0 ? (curPos + 1) % switchable.length : 0;
+      const nextSlot = switchable[nextPos];
+      if (nextSlot.weaponId === 'chainsaw' && p1.chainsawOverheatTimer > 0) {
+        this.spawnFloatingText(
+          p1.x,
+          p1.y - 34,
+          `RECARREGANDO (${Math.ceil(p1.chainsawOverheatTimer)}s)`,
+          '#ffaa33'
+        );
+        soundEngine.playReloadReady();
+      } else {
+        this.selectPlayerWeaponSlot(p1.id, nextSlot.slotIndex);
+      }
+    }
+  }
+
+  public isLocalPlayerUsingMouseAim(): boolean {
+    if (this.controlsPreviewActive) return false;
+    if (this.status !== 'PLAYING' && this.status !== 'PAUSED') return false;
+    const targetPlayer =
+      this.lanRole === 'client'
+        ? this.players.find((pl) => pl.id === this.lanLocalPlayerId)
+        : this.players[0];
+    if (!targetPlayer || !targetPlayer.alive) return false;
+    const battleNearestForced =
+      this.activeMatchMode === 'battle' && this.battleAimPolicy === 'nearest';
+    if (battleNearestForced) return false;
+    const battleManualForced =
+      this.activeMatchMode === 'battle' && this.battleAimPolicy === 'manual';
+    if (this.settings.aimMode !== 'mouse' && !battleManualForced) return false;
+    const isCoop = this.isCoopSession();
+    const otherPlayersNeedKeyboard =
+      this.lanRole !== 'host' &&
+      isCoop &&
+      this.players.some(
+        (pl, idx) =>
+          idx !== 0 && pl.alive && !pl.isBot && !this.activeGamepadStates[idx]
+      );
+    return this.lanRole !== 'none' || !isCoop || !otherPlayersNeedKeyboard;
   }
 
   public setKey(code: string, down: boolean) {
@@ -6361,6 +6763,17 @@ export class GameEngine {
         this.activeMatchMode === 'battle'
           ? this.battleCampfires.map((bf) => ({ ...bf }))
           : undefined,
+      localMouseAimActive: !this.isTouchMode && this.isLocalPlayerUsingMouseAim(),
+      activeDlcId: this.activeDlcId,
+      cutscene: this.activeCutscene
+        ? {
+            active: true,
+            hideHud: this.activeCutscene.seq.hideHud,
+            letterboxProgress: this.cutsceneLetterbox,
+            fadeAlpha: this.cutsceneFadeAlpha,
+            skippable: this.activeCutscene.seq.skippable,
+          }
+        : null,
     });
   }
 
@@ -6675,6 +7088,13 @@ export class GameEngine {
     this.pollGamepads();
     if ((this.status as GameStatus) !== 'PLAYING') {
       return;
+    }
+
+    if (this.activeCutscene) {
+      this.updateCutscene(clampedDt);
+    }
+    if (this.activeDlcId) {
+      this.updateDlcGameplay(clampedDt);
     }
 
     if (this.activeMatchMode !== 'battle') {
@@ -7130,11 +7550,15 @@ export class GameEngine {
       this.battleCampfires.find((c) => c.playerId === focusId) ?? this.battleCampfires[0];
     this.fireFuel = focusCampfire ? focusCampfire.fuel : MAX_FIRE_FUEL;
 
-    // 3. Respawn breakable weapon barrels up to 12 across the 4x arena (8 on standard custom)
+    // 3. Respawn breakable weapon barrels up to target across the battle arena
     this.battleBarrelRespawnTimer -= dt;
     if (this.battleBarrelRespawnTimer <= 0) {
       this.battleBarrelRespawnTimer = 12.0;
-      const targetBarrels = this.width > ARENA_WIDTH ? 12 : 8;
+      const baseTarget = this.width > ARENA_WIDTH ? 12 : 8;
+      const targetBarrels =
+        this.activeBarrelSpawns.length > 0
+          ? Math.max(baseTarget, Math.min(20, this.activeBarrelSpawns.length * 2))
+          : baseTarget;
       const barrelCount = this.obstacles.filter((o) => o.kind === 'barrel').length;
       if (barrelCount < targetBarrels) {
         for (let attempt = 0; attempt < 24; attempt++) {
@@ -7481,7 +7905,10 @@ export class GameEngine {
     this.showGameOverOverlay = false;
     if (!this.runRecorded) {
       this.runRecorded = true;
-      if (this.activeMatchMode === 'solo' || this.activeMatchMode === 'coop') {
+      if (this.activeDlcId) {
+        const dlcDef = getDlcDefinition(this.activeDlcId);
+        recordCampaignDlcClear(dlcDef.areaId, dlcDef.slot);
+      } else if (this.activeMatchMode === 'solo' || this.activeMatchMode === 'coop') {
         recordCampaignStageClear('pines_2', this.getActiveCampaignStage());
       } else if (this.activeMatchMode === 'city') {
         recordCampaignStageClear('heart_3', this.getActiveCampaignStage());
@@ -7898,6 +8325,7 @@ export class GameEngine {
     let moveToY: number | null = null;
     let wantAction = false;
     let shootTarget: { x: number; y: number; vx: number; vy: number } | null = null;
+    let shootTargetIsZombie = false;
     let holdStillAtFire = false;
     let suppressCombatShots = false;
 
@@ -7987,9 +8415,9 @@ export class GameEngine {
 
       // Immediate safety overrides & state-machine transition when modeTimer expires
       const urgentZombieDanger =
-        closeZombies >= 2 ||
+        closeZombies >= (diff === 'easy' || diff === 'medium' ? 3 : 2) ||
         (closestZombie !== null &&
-          closestZombieD < 82 &&
+          closestZombieD < 64 &&
           (p.hp <= 2 || p.reloadTimer > 0.25 || state.specialty === 'evader'));
       const playerIntrudingFire =
         priorityOpp !== null &&
@@ -8150,6 +8578,7 @@ export class GameEngine {
               vx: closestZombie.vx,
               vy: closestZombie.vy,
             };
+            shootTargetIsZombie = true;
           } else {
             suppressCombatShots = true;
           }
@@ -8196,6 +8625,7 @@ export class GameEngine {
             vx: zTarget.vx,
             vy: zTarget.vy,
           };
+          shootTargetIsZombie = true;
         }
       } else if (state.mode === 'attack_player' && priorityOpp) {
         const dx = priorityOpp.x - p.x;
@@ -8233,6 +8663,7 @@ export class GameEngine {
             vx: closestZombie.vx,
             vy: closestZombie.vy,
           };
+          shootTargetIsZombie = true;
         } else if (
           priorityOpp &&
           Math.hypot(priorityOpp.x - p.x, priorityOpp.y - p.y) < 165 &&
@@ -8296,8 +8727,8 @@ export class GameEngine {
       }
 
       const urgentCoopZombieDanger =
-        closeZombies >= 3 ||
-        (closestZombie !== null && closestZombieD < 75 && (p.hp <= 1 || p.reloadTimer > 0.3));
+        closeZombies >= (diff === 'easy' || diff === 'medium' ? 4 : 3) ||
+        (closestZombie !== null && closestZombieD < 58 && (p.hp <= 1 || p.reloadTimer > 0.3));
 
       if (p.carryingPlayerId !== null || (fireOut && (totalCarriedFuel > 0 || p.pocketEmbers > 0))) {
         setBotMode('tend_fire');
@@ -8365,6 +8796,7 @@ export class GameEngine {
             vx: closestZombie.vx,
             vy: closestZombie.vy,
           };
+          shootTargetIsZombie = true;
         } else {
           suppressCombatShots = true;
         }
@@ -8385,6 +8817,7 @@ export class GameEngine {
           moveToY = p.y + (dx / d) * 90 * dirSign;
         }
         shootTarget = { x: zT.x, y: zT.y - 12, vx: zT.vx, vy: zT.vy };
+        shootTargetIsZombie = true;
       } else {
         suppressCombatShots = true;
         moveToX = fireX + Math.cos(state.wanderAngle) * 105;
@@ -8398,6 +8831,7 @@ export class GameEngine {
           vx: closestZombie.vx,
           vy: closestZombie.vy,
         };
+        shootTargetIsZombie = true;
       }
       if (closestZombie && closestZombieD < 48 && (p.torchActive || p.reloadTimer > 0)) {
         wantAction = true;
@@ -8431,13 +8865,16 @@ export class GameEngine {
       if (shootTarget && state.shootPauseTimer <= 0 && state.decisionCooldown <= 0) {
         const dist = Math.hypot(shootTarget.x - p.x, shootTarget.y - (p.y - 14));
         const projSpeed = 520;
-        const tLead = (dist / projSpeed) * prof.leadFactor;
+        const effectiveLead = shootTargetIsZombie ? prof.leadFactor * 0.55 : prof.leadFactor;
+        const effectiveJitter = shootTargetIsZombie ? prof.aimJitter + 0.11 : prof.aimJitter;
+        const effectiveFireDuty = shootTargetIsZombie ? prof.fireDuty * 0.78 : prof.fireDuty;
+        const tLead = (dist / projSpeed) * effectiveLead;
         const predX = shootTarget.x + shootTarget.vx * tLead;
         const predY = shootTarget.y + shootTarget.vy * tLead;
         const baseAng = Math.atan2(predY - (p.y - 14), predX - p.x);
-        state.cachedAimAngle = baseAng + (Math.random() - 0.5) * 2 * prof.aimJitter;
+        state.cachedAimAngle = baseAng + (Math.random() - 0.5) * 2 * effectiveJitter;
         state.cachedShoot =
-          dist <= (isMeleeSecondary ? 64 : 430) && Math.random() < prof.fireDuty;
+          dist <= (isMeleeSecondary ? 64 : 430) && Math.random() < effectiveFireDuty;
       } else {
         state.cachedAimAngle =
           Math.hypot(state.cachedMoveX, state.cachedMoveY) > 0.1
@@ -8552,8 +8989,9 @@ export class GameEngine {
         }
       }
 
+      const cutsceneLocked = this.isCutsceneInputLocked();
       const isBot = Boolean(p.isBot && this.lanRole !== 'client');
-      const botCtrl = isBot ? this.computeBotInput(p, dt) : null;
+      const botCtrl = !cutsceneLocked && isBot ? this.computeBotInput(p, dt) : null;
       if (botCtrl) {
         if (botCtrl.selectSlot !== null && botCtrl.selectSlot !== p.activeWeaponSlot) {
           this.selectPlayerWeaponSlot(p.id, botCtrl.selectSlot);
@@ -8568,24 +9006,28 @@ export class GameEngine {
         isRemoteLanGuest && remoteEntry && performance.now() - remoteEntry.receivedAtMs > 450
       );
       const remoteFrame = isRemoteLanGuest ? remoteEntry?.frame : undefined;
-      const allowKeyboard = !isBot && !isRemoteLanGuest;
-      const gpState = !isBot && !isRemoteLanGuest ? this.activeGamepadStates[i] : null;
+      const allowKeyboard = !cutsceneLocked && !isBot && !isRemoteLanGuest;
+      const gpState = !cutsceneLocked && !isBot && !isRemoteLanGuest ? this.activeGamepadStates[i] : null;
       const gpBind = this.settings.gamepadBindings[i] ?? this.settings.gamepadBindings[0];
 
-      let ix = botCtrl
-        ? botCtrl.moveX
-        : isRemoteLanGuest
-          ? (remoteInputStale ? 0 : (remoteFrame?.moveX ?? 0))
-          : i === 0
-            ? this.virtualMoveX
-            : 0;
-      let iy = botCtrl
-        ? botCtrl.moveY
-        : isRemoteLanGuest
-          ? (remoteInputStale ? 0 : (remoteFrame?.moveY ?? 0))
-          : i === 0
-            ? this.virtualMoveY
-            : 0;
+      let ix = cutsceneLocked
+        ? 0
+        : botCtrl
+          ? botCtrl.moveX
+          : isRemoteLanGuest
+            ? (remoteInputStale ? 0 : (remoteFrame?.moveX ?? 0))
+            : i === 0
+              ? this.virtualMoveX
+              : 0;
+      let iy = cutsceneLocked
+        ? 0
+        : botCtrl
+          ? botCtrl.moveY
+          : isRemoteLanGuest
+            ? (remoteInputStale ? 0 : (remoteFrame?.moveY ?? 0))
+            : i === 0
+              ? this.virtualMoveY
+              : 0;
 
       if (allowKeyboard) {
         const useArrowsSolo = !isCoop && i === 0 && this.settings.soloMovementProfile === 'arrows';
@@ -8708,7 +9150,7 @@ export class GameEngine {
         !isBot &&
         !battleNearestForced &&
         (this.settings.aimMode === 'mouse' || battleManualForced) &&
-        !this.isTouchMode &&
+        (!this.isTouchMode || this.touchAimActive) &&
         i === 0 &&
         allowKeyboard &&
         (!isCoop || !otherPlayersNeedKeyboard || this.lanRole === 'host');
@@ -8751,6 +9193,8 @@ export class GameEngine {
           (this.mouseY * viewH) / ARENA_HEIGHT + this.cameraY - (p.y - 14),
           (this.mouseX * viewW) / ARENA_WIDTH + this.cameraX - p.x
         );
+      } else if (this.isTouchMode && i === 0 && this.settings.aimMode === 'mouse') {
+        // Keep current touch free aim direction when no touch drag is active
       } else if (battleManualForced) {
         p.aimAngle = p.lastMoveAngle;
       } else {
@@ -8763,14 +9207,16 @@ export class GameEngine {
       }
 
       const gpActionDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.action]);
-      const wantAction = botCtrl
-        ? botCtrl.wantAction
-        : isRemoteLanGuest
-          ? Boolean(!remoteInputStale && remoteFrame?.actionDown)
-          : gpActionDown ||
-            (allowKeyboard && useMouseAim && !this.isTouchMode
-              ? this.rightMouseDown || this.keys.has(keysCfg.action)
-              : (allowKeyboard && this.keys.has(keysCfg.action)) || (i === 0 && this.virtualActionDown));
+      const wantAction = cutsceneLocked
+        ? false
+        : botCtrl
+          ? botCtrl.wantAction
+          : isRemoteLanGuest
+            ? Boolean(!remoteInputStale && remoteFrame?.actionDown)
+            : gpActionDown ||
+              (allowKeyboard && useMouseAim && !this.isTouchMode
+                ? this.rightMouseDown || this.keys.has(keysCfg.action)
+                : (allowKeyboard && this.keys.has(keysCfg.action)) || (i === 0 && this.virtualActionDown));
       const wasAction = this.prevActionDown.get(p.id) ?? false;
       const actionJustPressed = wantAction && !wasAction;
       this.prevActionDown.set(p.id, wantAction);
@@ -8915,13 +9361,15 @@ export class GameEngine {
       }
 
       const gpShootDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.shoot]);
-      const wantShoot = botCtrl
-        ? botCtrl.wantShoot
-        : isRemoteLanGuest
-          ? Boolean(!remoteInputStale && remoteFrame?.shooting)
-          : gpShootDown ||
-            (allowKeyboard && this.keys.has(keysCfg.shoot)) ||
-            (i === 0 && allowKeyboard && this.mouseDown && (!isCoop || !otherPlayersNeedKeyboard || this.isTouchMode || this.lanRole === 'host'));
+      const wantShoot = cutsceneLocked
+        ? false
+        : botCtrl
+          ? botCtrl.wantShoot
+          : isRemoteLanGuest
+            ? Boolean(!remoteInputStale && remoteFrame?.shooting)
+            : gpShootDown ||
+              (allowKeyboard && this.keys.has(keysCfg.shoot)) ||
+              (i === 0 && allowKeyboard && this.mouseDown && (!isCoop || !otherPlayersNeedKeyboard || this.isTouchMode || this.lanRole === 'host'));
       const wasShoot = this.prevShootDown.get(p.id) ?? false;
       const shootJustPressed = wantShoot && !wasShoot;
       this.prevShootDown.set(p.id, wantShoot);
@@ -8961,7 +9409,7 @@ export class GameEngine {
       } else if (isChainsawPriority) {
         p.shootHoldTimer = 0;
         p.shootSwitchTriggered = false;
-      } else if (wantShoot) {
+      } else if (wantShoot && !(this.isTouchMode && i === 0)) {
         p.shootHoldTimer += dt;
         if (p.shootHoldTimer >= 0.6 && !p.shootSwitchTriggered) {
           p.shootSwitchTriggered = true;
@@ -14252,7 +14700,13 @@ export class GameEngine {
     p.invulnTimer = PLAYER_INVULN_SECONDS;
     const hurtIdx = this.players.indexOf(p);
     if (hurtIdx >= 0) this.rumblePlayerSlot(hurtIdx, 160, 0.5, 0.7);
-    if (this.settings.screenShake) {
+    const isLocalHurt =
+      this.lanRole === 'client'
+        ? p.id === this.lanLocalPlayerId
+        : this.lanRole === 'host'
+          ? p.id === 1
+          : !p.isBot && (this.activeMatchMode !== 'battle' || p.id === 1);
+    if (this.settings.screenShake && isLocalHurt) {
       this.screenShake = 9.0;
     }
     if (!skipHurtSound) {
@@ -14752,6 +15206,21 @@ export class GameEngine {
           }
         }
       }
+      if (this.activeBarrelSpawns.length > 0) {
+        this.customBarrelRespawnTimer -= dt;
+        if (this.customBarrelRespawnTimer <= 0) {
+          this.customBarrelRespawnTimer = 11.0;
+          const targetBarrels = Math.min(16, this.activeBarrelSpawns.length * 2);
+          const barrelCount = this.obstacles.filter((o) => o.kind === 'barrel').length;
+          if (barrelCount < targetBarrels) {
+            const lights =
+              this.matchLightSources.length > 0
+                ? this.matchLightSources.map((ls) => ({ x: ls.x, y: ls.y }))
+                : [{ x: this.editorCampfire.x, y: this.editorCampfire.y }];
+            this.spawnRandomBarrelOnMap(lights, r.scenario === 'graveyard');
+          }
+        }
+      }
     } else if (this.activeMatchMode !== 'battle' && this.lastMatchSetup.itemGeneration) {
       if (this.lastMatchSetup.spawnBranches) {
         this.branchSpawnTimer -= dt;
@@ -14925,6 +15394,53 @@ export class GameEngine {
         });
         return;
       }
+    }
+  }
+
+  private spawnRandomBarrelOnMap(
+    avoidLights: Array<{ x: number; y: number }>,
+    checkGraveyardPaths: boolean
+  ) {
+    const mainLight = avoidLights[0] ?? { x: this.width / 2, y: this.height / 2 };
+    const extraLights = avoidLights.length > 1 ? avoidLights.slice(1) : undefined;
+    for (let attempt = 0; attempt < 28; attempt++) {
+      const bx = Math.round(72 + this.matchRng() * Math.max(40, this.width - 144));
+      const by = Math.round(72 + this.matchRng() * Math.max(40, this.height - 144));
+      const nearLight = avoidLights.some((l) => Math.hypot(bx - l.x, by - l.y) < 84);
+      if (nearLight) continue;
+      const nearPlayer = this.players.some(
+        (pl) => pl.alive && Math.hypot(bx - pl.x, by - pl.y) < 48
+      );
+      if (nearPlayer) continue;
+      if (
+        checkGraveyardPaths &&
+        isPointOnGraveyardTrail(bx, by, mainLight.x, mainLight.y, extraLights, 18)
+      ) {
+        continue;
+      }
+      const nearObs = this.obstacles.some((o) => {
+        if (o.kind === 'fallen_trunk') {
+          const hw = (o.halfW ?? 72) + 24;
+          const hh = (o.halfH ?? 12) + 24;
+          return Math.abs(bx - o.x) < hw && Math.abs(by - o.y) < hh;
+        }
+        return Math.hypot(bx - o.x, by - o.y) < o.radius + 26;
+      });
+      if (nearObs) continue;
+
+      this.obstacles.push({
+        x: bx,
+        y: by,
+        radius: 12,
+        kind: 'barrel',
+        variant: Math.floor(this.matchRng() * 4),
+        hp: 2,
+        hitFlash: 0,
+        chopProgress: 0,
+        shakeTimer: 0,
+      });
+      this.lanObstacleRev += 1;
+      return;
     }
   }
 
@@ -15491,6 +16007,18 @@ export class GameEngine {
     if (isBattle && (viewW !== ARENA_WIDTH || viewH !== ARENA_HEIGHT)) {
       ctx.scale(ARENA_WIDTH / viewW, ARENA_HEIGHT / viewH);
     }
+    if (
+      this.activeCutscene &&
+      (Math.abs(this.cutsceneCameraZoom - 1) > 0.002 ||
+        this.cutsceneFocusX !== null ||
+        this.cutsceneFocusY !== null)
+    ) {
+      const targetScreenX = (this.cutsceneFocusX ?? viewW / 2 + camX) - camX;
+      const targetScreenY = (this.cutsceneFocusY ?? viewH / 2 + camY) - camY;
+      ctx.translate(viewW / 2, viewH / 2);
+      ctx.scale(this.cutsceneCameraZoom, this.cutsceneCameraZoom);
+      ctx.translate(-targetScreenX, -targetScreenY);
+    }
 
     const isCityGround =
       this.status === 'EDITOR'
@@ -15907,6 +16435,38 @@ export class GameEngine {
     }
 
     if (this.status === 'EDITOR') {
+      for (const bs of this.editorBarrelSpawns) {
+        drawList.push({
+          y: bs.y,
+          draw: () => {
+            const bx = Math.round(bs.x);
+            const by = Math.round(bs.y);
+            ctx.save();
+            ctx.fillStyle = 'rgba(255, 174, 66, 0.22)';
+            ctx.fillRect(bx - 16, by - 16, 32, 32);
+            ctx.strokeStyle = '#ffae42';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([4, 3]);
+            ctx.strokeRect(bx - 16, by - 16, 32, 32);
+            ctx.setLineDash([]);
+            drawObstacle(ctx, {
+              x: bx,
+              y: by,
+              radius: 12,
+              kind: 'barrel',
+              variant: 0,
+              hp: 2,
+            });
+            ctx.font = 'bold 9px "Press Start 2P", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#090b10';
+            ctx.fillText('B?', bx + 1, by - 19);
+            ctx.fillStyle = '#ffcf70';
+            ctx.fillText('B?', bx, by - 20);
+            ctx.restore();
+          },
+        });
+      }
       for (const imp of this.editorImpalaSpawns) {
         drawList.push({
           y: imp.y,
@@ -15988,6 +16548,7 @@ export class GameEngine {
             ...this.editorZombieSpawns.map((z) => ({ x: z.x - camX, y: z.y - camY, radius: 60 })),
             ...this.editorGnawers.map((g) => ({ x: g.x - camX, y: g.y - camY, radius: 52 })),
             ...this.editorPlacedZombies.map((pz) => ({ x: pz.x - camX, y: pz.y - camY, radius: 52 })),
+            ...this.editorBarrelSpawns.map((bs) => ({ x: bs.x - camX, y: bs.y - camY, radius: 52 })),
           ]
         : [
             ...this.players
@@ -16438,6 +16999,11 @@ export class GameEngine {
         sy = this.editorWeaponDrops[sel.index].y;
         sr = 20;
         validSel = true;
+      } else if (sel.type === 'barrelSpawn' && this.editorBarrelSpawns[sel.index]) {
+        sx = this.editorBarrelSpawns[sel.index].x;
+        sy = this.editorBarrelSpawns[sel.index].y;
+        sr = 22;
+        validSel = true;
       }
       if (validSel) {
         const screenSelX = sx - camX;
@@ -16470,25 +17036,34 @@ export class GameEngine {
       this.drawEditorCursorPreview(ctx, this.activeEditorTool, this.mouseX, this.mouseY);
     }
 
-    if (
-      this.status === 'PLAYING' &&
-      !this.isTouchMode &&
-      this.settings.aimMode === 'mouse' &&
-      (this.activePlayerCount === 1 || this.lanRole !== 'none')
-    ) {
+    if (!this.isTouchMode && !this.isCutsceneInputLocked() && this.isLocalPlayerUsingMouseAim()) {
       const targetPlayer =
         this.lanRole === 'client'
           ? this.players.find((pl) => pl.id === this.lanLocalPlayerId)
           : this.players[0];
-      if (targetPlayer && targetPlayer.alive && targetPlayer.carriedTrunks === 0) {
+      if (targetPlayer && targetPlayer.alive) {
         drawCrosshair(
           ctx,
           this.mouseX,
           this.mouseY,
           targetPlayer.reloadTimer,
-          targetPlayer.reloadDuration
+          targetPlayer.reloadDuration,
+          targetPlayer.colorId
         );
       }
+    }
+
+    if (this.cutsceneLetterbox > 0.005) {
+      const barH = Math.round(ARENA_HEIGHT * 0.125 * Math.max(0, Math.min(1, this.cutsceneLetterbox)));
+      if (barH > 0) {
+        ctx.fillStyle = '#030407';
+        ctx.fillRect(0, 0, ARENA_WIDTH, barH);
+        ctx.fillRect(0, ARENA_HEIGHT - barH, ARENA_WIDTH, barH);
+      }
+    }
+    if (this.cutsceneFadeAlpha > 0.005) {
+      ctx.fillStyle = `rgba(3, 4, 7, ${Math.max(0, Math.min(1, this.cutsceneFadeAlpha))})`;
+      ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
     }
 
     ctx.restore();
@@ -16646,6 +17221,26 @@ export class GameEngine {
         this.time,
         this.width
       );
+    } else if (tool === 'barrel_spawn') {
+      ctx.fillStyle = 'rgba(255, 174, 66, 0.25)';
+      ctx.fillRect(mx - 16, my - 16, 32, 32);
+      ctx.strokeStyle = '#ffae42';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(mx - 16, my - 16, 32, 32);
+      ctx.setLineDash([]);
+      drawObstacle(ctx, {
+        x: mx,
+        y: my,
+        radius: 12,
+        kind: 'barrel',
+        variant: 0,
+        hp: 2,
+      });
+      ctx.font = 'bold 9px "Press Start 2P", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffcf70';
+      ctx.fillText('B?', mx, my - 20);
     } else if (
       tool === 'pine' ||
       tool === 'rock' ||

@@ -1,4 +1,11 @@
-import { ArenaPreset, ArenaPresetLayout, CampaignAreaId, PersistedGameData, StageProgressData } from './types';
+import {
+  ArenaPreset,
+  ArenaPresetLayout,
+  CampaignAreaId,
+  DlcSlotNumber,
+  PersistedGameData,
+  StageProgressData,
+} from './types';
 
 const PRESETS_KEY = 'midnight_guys_arena_presets_v1';
 const GAME_DATA_KEY = 'midnight_guys_game_data_v1';
@@ -135,6 +142,11 @@ function getDefaultStageProgress(): StageProgressData {
       pines_2: [],
       heart_3: [],
     },
+    clearedDlcs: {
+      clearing_1: [],
+      pines_2: [],
+      heart_3: [],
+    },
     graveyardBestStars: {},
   };
 }
@@ -156,6 +168,16 @@ export function loadStageProgress(): StageProgressData {
             )
           ).sort((a, b) => a - b)
         : [];
+    const sanitizeDlcArray = (arr: unknown): number[] =>
+      Array.isArray(arr)
+        ? Array.from(
+            new Set(
+              arr.filter(
+                (n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 3
+              )
+            )
+          ).sort((a, b) => a - b)
+        : [];
     const graveyardBestStars: Record<number, number> = {};
     if (parsed.graveyardBestStars && typeof parsed.graveyardBestStars === 'object') {
       for (let s = 1; s <= 6; s++) {
@@ -170,6 +192,11 @@ export function loadStageProgress(): StageProgressData {
         clearing_1: sanitizeStageArray(parsed.clearedStages?.clearing_1),
         pines_2: sanitizeStageArray(parsed.clearedStages?.pines_2),
         heart_3: sanitizeStageArray(parsed.clearedStages?.heart_3),
+      },
+      clearedDlcs: {
+        clearing_1: sanitizeDlcArray(parsed.clearedDlcs?.clearing_1),
+        pines_2: sanitizeDlcArray(parsed.clearedDlcs?.pines_2),
+        heart_3: sanitizeDlcArray(parsed.clearedDlcs?.heart_3),
       },
       graveyardBestStars,
       allUnlocked: Boolean(parsed.allUnlocked),
@@ -194,6 +221,28 @@ export function recordCampaignStageClear(areaId: CampaignAreaId, stage: number):
   const existing = current.clearedStages[areaId] ?? [];
   if (!existing.includes(cleanStage)) {
     current.clearedStages[areaId] = [...existing, cleanStage].sort((a, b) => a - b);
+    persistStageProgress(current);
+  }
+  return current;
+}
+
+export function recordCampaignDlcClear(
+  areaId: CampaignAreaId,
+  slot: DlcSlotNumber
+): StageProgressData {
+  const cleanSlot = Math.max(1, Math.min(3, Math.floor(slot))) as DlcSlotNumber;
+  const current = loadStageProgress();
+  const clearedDlcs = current.clearedDlcs ?? {
+    clearing_1: [],
+    pines_2: [],
+    heart_3: [],
+  };
+  const existing = clearedDlcs[areaId] ?? [];
+  if (!existing.includes(cleanSlot)) {
+    current.clearedDlcs = {
+      ...clearedDlcs,
+      [areaId]: [...existing, cleanSlot].sort((a, b) => a - b),
+    };
     persistStageProgress(current);
   }
   return current;
