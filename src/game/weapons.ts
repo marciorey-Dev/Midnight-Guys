@@ -272,7 +272,7 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponDefinition> = {
     recoilTier: 'none',
     recoilDesignPx: 0,
     knockbackDesignPx: 0,
-    knockbackNote: 'Alcance reduzido; ricocheteia em alvos próximos 1–4× e interrompe por 0,3 s',
+    knockbackNote: 'Alcance ampliado; ricocheteia em alvos próximos 1–4× e interrompe por 0,3 s',
     interruptSeconds: 0.3,
     ricochetMin: 1,
     ricochetMax: 4,
@@ -542,61 +542,22 @@ export function isAllWeaponsCheatActive(): boolean {
 }
 
 export function loadUnlockedWeapons(): WeaponId[] {
-  const base: WeaponId[] = ['starter'];
-  if (typeof window === 'undefined') return base;
-  try {
-    const raw = window.localStorage.getItem(UNLOCKED_WEAPONS_STORAGE_KEY);
-    if (!raw) return base;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return base;
-    const set = new Set<WeaponId>(base);
-    for (const item of parsed) {
-      if (isValidWeaponId(item)) {
-        const def = WEAPON_CATALOG[item];
-        if (def.hasSpriteImplemented && def.selectableInArmory && item !== 'axe' && item !== 'torch') {
-          set.add(item);
-        }
-      }
-    }
-    return WEAPON_CATALOG_ORDER.filter((id) => set.has(id));
-  } catch {
-    return base;
-  }
-}
-
-export function recordUnlockedWeapons(weaponIds: WeaponId[]): WeaponId[] {
-  const current = loadUnlockedWeapons();
-  const currentSet = new Set<WeaponId>(current);
-  const newlyUnlocked: WeaponId[] = [];
-  for (const id of weaponIds) {
-    if (!isValidWeaponId(id)) continue;
+  return WEAPON_CATALOG_ORDER.filter((id) => {
     const def = WEAPON_CATALOG[id];
-    if (!def.hasSpriteImplemented || !def.selectableInArmory || id === 'axe' || id === 'torch') {
-      continue;
-    }
-    if (!currentSet.has(id)) {
-      currentSet.add(id);
-      newlyUnlocked.push(id);
-    }
-  }
-  if (newlyUnlocked.length > 0 && typeof window !== 'undefined') {
-    const nextList = WEAPON_CATALOG_ORDER.filter((id) => currentSet.has(id));
-    try {
-      window.localStorage.setItem(UNLOCKED_WEAPONS_STORAGE_KEY, JSON.stringify(nextList));
-    } catch {
-      // ignore storage quota errors
-    }
-  }
-  return newlyUnlocked;
+    return def.hasSpriteImplemented && def.selectableInArmory && id !== 'axe' && id !== 'torch';
+  });
 }
 
-export function isArmoryWeaponUnlocked(weaponId: WeaponId, includeCheat = true): boolean {
+export function recordUnlockedWeapons(_weaponIds: WeaponId[]): WeaponId[] {
+  return [];
+}
+
+export function isArmoryWeaponUnlocked(weaponId: WeaponId, _includeCheat = true): boolean {
   if (weaponId === 'starter') return true;
   const def = WEAPON_CATALOG[weaponId];
   if (!def || !def.hasSpriteImplemented || !def.selectableInArmory) return false;
   if (weaponId === 'axe' || weaponId === 'torch') return false;
-  if (includeCheat && isAllWeaponsCheatActive()) return true;
-  return loadUnlockedWeapons().includes(weaponId);
+  return true;
 }
 
 export function normalizeInitialArmoryWeapon(

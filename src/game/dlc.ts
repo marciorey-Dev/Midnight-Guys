@@ -155,8 +155,8 @@ export function getAreaDlcs(areaId: CampaignAreaId): DlcDefinition[] {
   return ([1, 2, 3] as DlcSlotNumber[]).map((slot) => DLC_CATALOG[getDlcId(areaId, slot)]);
 }
 
-export function areAreaDlcsVisible(areaId: CampaignAreaId, progress: StageProgressData): boolean {
-  return Boolean(progress.allUnlocked || UNLOCK_ALL_STAGES_FOR_NOW || isAreaCompleted(areaId, progress));
+export function areAreaDlcsVisible(_areaId: CampaignAreaId, progress: StageProgressData): boolean {
+  return Boolean(progress.allUnlocked || UNLOCK_ALL_STAGES_FOR_NOW || isAreaCompleted('heart_3', progress));
 }
 
 export function isDlcUnlocked(dlcId: DlcId, progress: StageProgressData): boolean {

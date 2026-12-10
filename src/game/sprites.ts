@@ -223,7 +223,7 @@ export function buildGroundCanvas(
 
   // Baked AO shadows under obstacles
   for (const obs of obstacles) {
-    if (obs.kind === 'barrel' || obs.kind === 'snowman') continue;
+    if (obs.kind === 'barrel' || obs.kind === 'chest' || obs.kind === 'snowman') continue;
     const ox = Math.round(obs.x);
     const oy = Math.round(obs.y);
     if (obs.kind === 'fallen_trunk' || obs.kind === 'camp_van' || obs.kind === 'camp_table' || obs.kind === 'dlc_cabin_wall') {
@@ -753,9 +753,9 @@ export function buildCityGroundCanvas(
     ctx.fillRect(sx - 15, sy - 10, 30, 20);
   }
 
-  // Baked AO shadows under fixed large obstacles (cars, motos) — skip snowmen & barrels so destroyed ones leave no shadow
+  // Baked AO shadows under fixed large obstacles (cars, motos) — skip snowmen, barrels & chests
   for (const obs of obstacles) {
-    if (obs.kind === 'snowman' || obs.kind === 'barrel') continue;
+    if (obs.kind === 'snowman' || obs.kind === 'barrel' || obs.kind === 'chest') continue;
     const ox = Math.round(obs.x);
     const oy = Math.round(obs.y);
     const r = Math.round(obs.radius + 5);
@@ -1411,6 +1411,83 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
       ctx.fillRect(bx - 3, by - 10, 2, 5);
       ctx.fillRect(bx - 1, by - 7, 3, 2);
       ctx.fillRect(bx + 2, by - 6, 2, 4);
+    }
+  } else if (obs.kind === 'chest') {
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.44)';
+    ctx.fillRect(x - 12, y - 1, 24, 8);
+
+    // Voxel wooden chest base & stepped lid
+    drawVoxel(ctx, x - 10, y - 7, 20, 10, 10, '#995b2c', '#593115', '#ba7641', '#261206');
+    // Lid top bevel
+    ctx.fillStyle = '#b36e3b';
+    ctx.fillRect(x - 8, y - 16, 16, 6);
+    ctx.fillStyle = '#cc8750';
+    ctx.fillRect(x - 6, y - 15, 12, 3);
+    // Lid seam
+    ctx.fillStyle = '#2b1407';
+    ctx.fillRect(x - 10, y - 9, 20, 2);
+
+    // Iron side straps
+    ctx.fillStyle = '#3a4252';
+    ctx.fillRect(x - 8, y - 17, 3, 20);
+    ctx.fillRect(x + 5, y - 17, 3, 20);
+    ctx.fillStyle = '#68758f';
+    ctx.fillRect(x - 8, y - 17, 3, 3);
+    ctx.fillRect(x + 5, y - 17, 3, 3);
+
+    // Brass / gold lock clasp in front center
+    ctx.fillStyle = '#d99a26';
+    ctx.fillRect(x - 3, y - 11, 6, 6);
+    ctx.fillStyle = '#ffe585';
+    ctx.fillRect(x - 2, y - 11, 4, 2);
+    ctx.fillStyle = '#241408';
+    ctx.fillRect(x - 1, y - 8, 2, 2);
+
+    // Swap progress ring while player stands next to chest (1.2s)
+    const prog = Math.max(0, Math.min(1, obs.chestSwapProgress ?? 0));
+    if (prog > 0.01) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(10, 13, 20, 0.78)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(x, y - 8, 17, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffcf70';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(x, y - 8, 17, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * prog);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Weapon / random indicator floating above the chest
+    if (obs.chestWeaponId) {
+      const sprite = WEAPON_ICON_SPRITES[obs.chestWeaponId] ?? STARTER_REVOLVER_SPRITE;
+      const sh = sprite.rows.length;
+      const sw = sprite.rows[0]?.length ?? 16;
+      const centeredWeapon: PixelSpriteMatrix = {
+        rows: sprite.rows,
+        pivotX: (sw - 1) / 2,
+        pivotY: (sh - 1) / 2,
+        palette: sprite.palette,
+      };
+      ctx.fillStyle = 'rgba(10, 13, 20, 0.62)';
+      ctx.fillRect(x - 10, y - 31, 20, 12);
+      ctx.strokeStyle = 'rgba(255, 207, 112, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x - 10, y - 31, 20, 12);
+      drawPixelSpriteRotated(ctx, centeredWeapon, x, y - 25, -0.14, false, 1);
+    } else if (obs.chestMode === 'random') {
+      ctx.fillStyle = '#12151e';
+      ctx.fillRect(x - 6, y - 31, 12, 11);
+      ctx.strokeStyle = '#ffaa5e';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x - 6, y - 31, 12, 11);
+      ctx.font = 'bold 8px "Press Start 2P", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffcf70';
+      ctx.fillText('?', x, y - 22);
     }
   } else {
     // 32x32 Detailed Tree Stump with growth rings & bark ridges
@@ -6428,7 +6505,8 @@ export function drawEditorToolIcon(
   tool: EditorTool,
   size: number,
   zombieKind: EnemyKind = 'normal',
-  weaponId: WeaponId = 'starter'
+  weaponId: WeaponId = 'starter',
+  chestMode: 'empty' | 'random' | 'specific' = 'random'
 ) {
   ctx.clearRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = false;
@@ -6564,6 +6642,22 @@ export function drawEditorToolIcon(
     ctx.translate(cx, cy + 8);
     ctx.scale(0.95, 0.95);
     drawObstacle(ctx, { x: 0, y: 0, radius: 12, kind: 'barrel', variant: 0, hp: 2 });
+    ctx.restore();
+    return;
+  }
+  if (tool === 'chest') {
+    ctx.save();
+    ctx.translate(cx, cy + 12);
+    ctx.scale(0.88, 0.88);
+    drawObstacle(ctx, {
+      x: 0,
+      y: 0,
+      radius: 13,
+      kind: 'chest',
+      variant: 0,
+      chestMode,
+      chestWeaponId: chestMode === 'specific' ? weaponId : undefined,
+    });
     ctx.restore();
     return;
   }

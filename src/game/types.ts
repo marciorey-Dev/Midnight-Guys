@@ -63,6 +63,7 @@ export type EditorTool =
   | 'stump'
   | 'bush'
   | 'barrel'
+  | 'chest'
   | 'barrel_spawn'
   | 'branch'
   | 'trunk'
@@ -221,10 +222,8 @@ export interface PlayerKeybinds {
   left: string;
   right: string;
   shoot: string;
-  swapWeapon: string;
   action: string;
   useEmber: string;
-  dropItem: string;
 }
 
 export type PlayerInputMode = 'auto' | 'keyboard' | 'gamepad';
@@ -233,16 +232,14 @@ export type GamepadProfile = 'auto' | GamepadFamily;
 
 export interface GamepadBindings {
   shoot: number;
-  swapWeapon: number;
   action: number;
   useEmber: number;
-  dropItem: number;
   pause: number;
 }
 
 export type MobileMoveStyle = 'joystick' | 'dpad';
 
-export type MobileControlId = 'move' | 'shoot' | 'swap' | 'action' | 'ember' | 'drop' | 'pause';
+export type MobileControlId = 'move' | 'shoot' | 'action' | 'ember' | 'pause';
 
 export interface MobileControlSlotLayout {
   x: number; // percentage 0..100 (center X)
@@ -269,7 +266,6 @@ export interface GameSettings {
   pixelOutline: boolean; // prepared option
   vsync: boolean; // prepared option
   vibration: boolean;
-  soloMovementProfile?: 'wasd' | 'arrows';
   playerKeys: PlayerKeybinds[]; // P1..P4 keybinds
   playerInputTypes: PlayerInputMode[]; // P1..P4 input device type
   gamepadIndices: number[]; // P1..P4 connected gamepad index
@@ -307,9 +303,7 @@ export interface MatchSetupConfig {
   spawnTreeDrops: boolean;
   modifiers?: MatchModifierId[];
   soloWeapon?: WeaponId;
-  soloWeapon2?: WeaponId;
   coopWeapons?: [WeaponId, WeaponId, WeaponId, WeaponId];
-  coopWeapons2?: [WeaponId, WeaponId, WeaponId, WeaponId];
   selectedAreaId?: 'clearing_1' | 'pines_2' | 'heart_3';
   selectedStage?: number;
   selectedDlcId?: DlcId | null;
@@ -782,6 +776,7 @@ export type ObstacleKind =
   | 'stump'
   | 'bush'
   | 'barrel'
+  | 'chest'
   | 'tombstone'
   | 'car'
   | 'moto'
@@ -814,6 +809,9 @@ export interface Obstacle {
   fleeFromY?: number;
   fleeHitCooldown?: number;
   regrowTimer?: number;
+  chestMode?: 'empty' | 'random' | 'specific';
+  chestWeaponId?: WeaponId;
+  chestSwapProgress?: number;
 }
 
 export interface CitySnowPatch {
@@ -1030,7 +1028,6 @@ export interface HudSnapshot {
     fadeAlpha: number;
     skippable: boolean;
   } | null;
-  newlyUnlockedWeapons?: WeaponId[];
 }
 
 export type LanRole = 'none' | 'host' | 'client';
@@ -1068,7 +1065,6 @@ export interface LanLobbySlot {
   name: string;
   colorId: PlayerColorId;
   weapon1: WeaponId;
-  weapon2: WeaponId;
   isHost: boolean;
 }
 
@@ -1113,9 +1109,7 @@ export interface LanClientInputFrame {
   shooting: boolean;
   actionDown: boolean;
   useEmberCount?: number;
-  dropCount?: number;
   selectSlot?: number | null;
-  swapWeaponCount?: number;
 }
 
 export interface LanSoundEvent {

@@ -200,6 +200,8 @@ export class Dlc1FinaleDirector {
   private jeanFireCooldown = 0.2;
   private steveFireCooldown = 0.14;
   private impalaPass1Triggered = false;
+  private cityImpalaCrushed = false;
+  private cityPostImpalaTimer = 0;
   private nextActorId = 90000;
 
   constructor(seed: number, viewW: number, viewH: number) {
@@ -760,42 +762,62 @@ export class Dlc1FinaleDirector {
     const hasLivingZombies = this.cityZombies.some((z) => z.hp > 0);
     const fleeSpeed = 56;
 
+    if (!hasLivingZombies && (this.cityImpalaCrushed || this.impalaPass1Triggered)) {
+      this.cityPostImpalaTimer += dt;
+    }
+
+    const postT = this.cityPostImpalaTimer;
+    const walkingPostImpala = !hasLivingZombies && postT < 1.0;
+    const lookingAtEachOther = !hasLivingZombies && postT >= 1.0 && postT < 2.3;
+    const angleJeanToSteve = Math.atan2(this.steve.y - this.jean.y, this.steve.x - this.jean.x);
+    const angleSteveToJean = Math.atan2(this.jean.y - this.steve.y, this.jean.x - this.steve.x);
+
     const jeanDodgeVy = computeImpalaDodgeVy(this.jean.x, this.jean.y);
-    if (hasLivingZombies) {
+    if (hasLivingZombies || walkingPostImpala) {
       this.jean.vx = -fleeSpeed;
       this.jean.vy = Math.abs(jeanDodgeVy) > 5 ? jeanDodgeVy : Math.sin(segT * 2.4) * 14;
       this.jean.x = Math.max(220, this.jean.x + this.jean.vx * dt);
       this.jean.y = Math.max(150, Math.min(380, this.jean.y + this.jean.vy * dt));
-      this.jean.aimAngle = findShotTargetAngle(this.jean);
+      this.jean.aimAngle = hasLivingZombies ? findShotTargetAngle(this.jean) : 0;
       this.jean.walkPhase += dt * 11;
     } else if (Math.abs(jeanDodgeVy) > 5) {
       this.jean.vx = 0;
       this.jean.vy = jeanDodgeVy;
       this.jean.y = Math.max(150, Math.min(380, this.jean.y + this.jean.vy * dt));
       this.jean.walkPhase += dt * 8;
+      if (lookingAtEachOther) {
+        this.jean.aimAngle = angleJeanToSteve;
+      } else {
+        this.jean.aimAngle = 0;
+      }
     } else {
       this.jean.vx = 0;
       this.jean.vy = 0;
-      this.jean.aimAngle = 0;
+      this.jean.aimAngle = lookingAtEachOther ? angleJeanToSteve : 0;
     }
 
     const steveDodgeVy = computeImpalaDodgeVy(this.steve.x, this.steve.y);
-    if (hasLivingZombies) {
+    if (hasLivingZombies || walkingPostImpala) {
       this.steve.vx = -fleeSpeed * 0.96;
       this.steve.vy = Math.abs(steveDodgeVy) > 5 ? steveDodgeVy : Math.cos(segT * 2.1) * 14;
       this.steve.x = Math.max(200, this.steve.x + this.steve.vx * dt);
       this.steve.y = Math.max(150, Math.min(390, this.steve.y + this.steve.vy * dt));
-      this.steve.aimAngle = findShotTargetAngle(this.steve);
+      this.steve.aimAngle = hasLivingZombies ? findShotTargetAngle(this.steve) : 0;
       this.steve.walkPhase += dt * 11;
     } else if (Math.abs(steveDodgeVy) > 5) {
       this.steve.vx = 0;
       this.steve.vy = steveDodgeVy;
       this.steve.y = Math.max(150, Math.min(390, this.steve.y + this.steve.vy * dt));
       this.steve.walkPhase += dt * 8;
+      if (lookingAtEachOther) {
+        this.steve.aimAngle = angleSteveToJean;
+      } else {
+        this.steve.aimAngle = 0;
+      }
     } else {
       this.steve.vx = 0;
       this.steve.vy = 0;
-      this.steve.aimAngle = 0;
+      this.steve.aimAngle = lookingAtEachOther ? angleSteveToJean : 0;
     }
 
     // Continuous aimed gunfire focused on pursuing zombies (stops when all zombies are down)
@@ -873,6 +895,7 @@ export class Dlc1FinaleDirector {
       for (const z of this.cityZombies) {
         if (z.hp <= 0) continue;
         if (Math.abs(z.x - car.x) < 52 && Math.abs(z.y - car.y) < 42) {
+          this.cityImpalaCrushed = true;
           z.hp = 0;
           z.hitFlash = 0.2;
           this.spawnCitySparks(z.x, z.y - 8, '#ff4d4d', 8);

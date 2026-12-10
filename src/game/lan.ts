@@ -206,8 +206,7 @@ function randomToken(): string {
 export function createInitialLanSlots(
   hostName: string,
   hostColor: PlayerColorId,
-  weapon1: WeaponId,
-  weapon2: WeaponId
+  weapon1: WeaponId
 ): LanLobbySlot[] {
   const otherColors = ALL_COLORS.filter((c) => c !== hostColor);
   return [0, 1, 2, 3].map((idx) => {
@@ -223,7 +222,6 @@ export function createInitialLanSlots(
       name: isHost ? hostName : `Jogador ${idx + 1}`,
       colorId: isHost ? hostColor : otherColors[idx - 1] ?? ALL_COLORS[idx],
       weapon1: isHost ? normalizeInitialArmoryWeapon(weapon1, 'starter') : 'starter',
-      weapon2: isHost ? normalizeInitialArmoryWeapon(weapon2, 'starter') : 'starter',
       isHost,
     };
   });
@@ -771,7 +769,6 @@ export class LanHostSession {
       freeSlot.name = playerName;
       freeSlot.colorId = this.pickUnusedColor(preferredColor);
       freeSlot.weapon1 = normalizeRemoteArmoryWeapon(msg.weapon1, 'starter');
-      freeSlot.weapon2 = normalizeRemoteArmoryWeapon(msg.weapon2, 'starter');
 
       this.connToSlot.set(connId, freeSlot.slotIndex);
       this.slotToConn.set(freeSlot.slotIndex, connId);
@@ -818,9 +815,6 @@ export class LanHostSession {
       }
       if (typeof msg.weapon1 === 'string') {
         slot.weapon1 = normalizeRemoteArmoryWeapon(msg.weapon1, 'starter');
-      }
-      if (typeof msg.weapon2 === 'string') {
-        slot.weapon2 = normalizeRemoteArmoryWeapon(msg.weapon2, 'starter');
       }
       this.syncBeaconAndBroadcast();
       return;
@@ -873,7 +867,6 @@ export class LanHostSession {
     modifiers?: MatchModifierId[];
     hostColorId?: PlayerColorId;
     hostWeapon1?: WeaponId;
-    hostWeapon2?: WeaponId;
   }) {
     if (patch.hostName !== undefined) {
       this.room.hostName = patch.hostName.trim().slice(0, 14) || 'Anfitrião';
@@ -899,9 +892,6 @@ export class LanHostSession {
     }
     if (patch.hostWeapon1 !== undefined) {
       this.room.slots[0].weapon1 = normalizeInitialArmoryWeapon(patch.hostWeapon1, 'starter');
-    }
-    if (patch.hostWeapon2 !== undefined) {
-      this.room.slots[0].weapon2 = normalizeInitialArmoryWeapon(patch.hostWeapon2, 'starter');
     }
     this.syncBeaconAndBroadcast();
   }
@@ -1206,7 +1196,6 @@ export class LanClientSession {
     sessionToken?: string;
     preferredColor?: PlayerColorId;
     weapon1?: WeaponId;
-    weapon2?: WeaponId;
   }): Promise<void> {
     if (this.target.transport === 'online') {
       return this.connectOnline(this.target.roomCode, params);
@@ -1222,7 +1211,6 @@ export class LanClientSession {
       sessionToken?: string;
       preferredColor?: PlayerColorId;
       weapon1?: WeaponId;
-      weapon2?: WeaponId;
     }
   ): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -1249,7 +1237,6 @@ export class LanClientSession {
             sessionToken: params.sessionToken || '',
             preferredColor: params.preferredColor,
             weapon1: params.weapon1,
-            weapon2: params.weapon2,
           })
         );
         this.pingInterval = window.setInterval(() => {
@@ -1307,7 +1294,6 @@ export class LanClientSession {
       sessionToken?: string;
       preferredColor?: PlayerColorId;
       weapon1?: WeaponId;
-      weapon2?: WeaponId;
     }
   ): Promise<void> {
     const normalizedCode = normalizeOnlineRoomCode(rawRoomCode);
@@ -1397,7 +1383,6 @@ export class LanClientSession {
             sessionToken: params.sessionToken || '',
             preferredColor: params.preferredColor,
             weapon1: params.weapon1,
-            weapon2: params.weapon2,
           });
           if (this.pingInterval !== null) {
             window.clearInterval(this.pingInterval);
@@ -1466,7 +1451,6 @@ export class LanClientSession {
     name?: string;
     colorId?: PlayerColorId;
     weapon1?: WeaponId;
-    weapon2?: WeaponId;
     ready?: boolean;
   }) {
     this.sendRaw({ type: 'update_slot', ...patch });
@@ -1510,19 +1494,12 @@ export function buildLanRoomToMatchSetup(room: LanRoomState): ReturnType<typeof 
     normalizeRemoteArmoryWeapon(room.slots[2]?.weapon1, 'starter'),
     normalizeRemoteArmoryWeapon(room.slots[3]?.weapon1, 'starter'),
   ];
-  const coopWeapons2: [WeaponId, WeaponId, WeaponId, WeaponId] = [
-    normalizeInitialArmoryWeapon(room.slots[0]?.weapon2, 'starter'),
-    normalizeRemoteArmoryWeapon(room.slots[1]?.weapon2, 'starter'),
-    normalizeRemoteArmoryWeapon(room.slots[2]?.weapon2, 'starter'),
-    normalizeRemoteArmoryWeapon(room.slots[3]?.weapon2, 'starter'),
-  ];
   return {
     ...base,
     mode: 'coop',
     coopPlayerCount: count,
     coopCharacters,
     coopWeapons,
-    coopWeapons2,
     friendlyFire: room.friendlyFire,
     durationMinutes: room.durationMinutes,
     seedText: room.seedText,

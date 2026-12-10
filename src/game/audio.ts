@@ -20,6 +20,14 @@ class SoundEngine {
   private dlcFinaleMusicWanted = false;
   private dlcFinaleMusicPaused = false;
   private dlcFinaleFadeGain = 1;
+  private dlcFinaleBuffer: AudioBuffer | null = null;
+  private dlcFinaleLoading = false;
+  private dlcFinaleSource: AudioBufferSourceNode | null = null;
+  private dlcFinaleWebGain: GainNode | null = null;
+  private dlcFinaleWebPlaying = false;
+  private dlcFinaleWebStartedAtCtx = 0;
+  private dlcFinaleWebStartOffset = 0;
+  private dlcFinaleAudioPrimed = false;
   private uiClickBuffer: AudioBuffer | null = null;
   private uiClickLoading = false;
   private uiClickFallbackEl: HTMLAudioElement | null = null;
@@ -68,6 +76,7 @@ class SoundEngine {
       this.pauseTrack(this.titleAudio, resetPosition);
       this.pauseTrack(this.fogueira3Audio, resetPosition);
       this.pauseTrack(this.dlcFinaleAudio, resetPosition);
+      this.stopDlcFinaleWebAudio(resetPosition);
       if (this.ctx && this.ctx.state === 'running') {
         this.ctx.suspend().catch(() => {});
       }
@@ -76,11 +85,16 @@ class SoundEngine {
     const resumeNow = () => {
       if (document.visibilityState === 'hidden') return;
       this.appSuspended = false;
-      if (this.ctx && this.ctx.state === 'suspended' && !this.muted && this.sfxVolume > 0.001) {
+      if (
+        this.ctx &&
+        this.ctx.state === 'suspended' &&
+        !this.muted &&
+        (this.sfxVolume > 0.001 || (this.dlcFinaleMusicWanted && this.musicVolume > 0.001))
+      ) {
         this.ctx.resume().catch(() => {});
       }
       if (this.dlcFinaleMusicWanted && !this.dlcFinaleMusicPaused && !this.muted && this.musicVolume > 0.001) {
-        this.tryPlayTrack(this.ensureDlcFinaleAudio());
+        this.playDlcFinaleMusic();
       } else if (this.titleMusicWanted && !this.muted && this.musicVolume > 0.001) {
         this.tryPlayTrack(this.ensureTitleAudio());
       } else if (
@@ -120,11 +134,17 @@ class SoundEngine {
       this.pauseTrack(this.titleAudio, true);
       this.pauseTrack(this.fogueira3Audio, true);
       this.pauseTrack(this.dlcFinaleAudio, true);
+      this.stopDlcFinaleWebAudio(true);
       this.stopDlcTvRadio();
       if (this.ctx && this.ctx.state === 'running') {
         this.ctx.suspend().catch(() => {});
       }
-    } else if (this.ctx && this.ctx.state === 'suspended' && !this.muted && this.sfxVolume > 0.001) {
+    } else if (
+      this.ctx &&
+      this.ctx.state === 'suspended' &&
+      !this.muted &&
+      (this.sfxVolume > 0.001 || (this.dlcFinaleMusicWanted && this.musicVolume > 0.001))
+    ) {
       this.ctx.resume().catch(() => {});
     }
   }
@@ -150,8 +170,9 @@ class SoundEngine {
     }
   }
 
-  private ensureContext(): AudioContext | null {
-    if (this.muted || this.sfxVolume <= 0.001 || this.appSuspended) return null;
+  private ensureContext(forMusic = false): AudioContext | null {
+    const activeVol = forMusic ? this.musicVolume : this.sfxVolume;
+    if (this.muted || activeVol <= 0.001 || this.appSuspended) return null;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return null;
     if (!this.ctx && typeof window !== 'undefined') {
       const AudioCtx =
@@ -265,7 +286,7 @@ class SoundEngine {
     this.syncMusicVolumes();
     if (!this.muted && this.musicVolume > 0.001 && !this.appSuspended) {
       if (this.dlcFinaleMusicWanted && !this.dlcFinaleMusicPaused) {
-        this.tryPlayTrack(this.ensureDlcFinaleAudio());
+        this.playDlcFinaleMusic();
       } else if (this.titleMusicWanted) {
         this.tryPlayTrack(this.ensureTitleAudio());
       } else if (this.stageMusicWanted === 'fogueira_stage_3' && !this.stageMusicPaused) {
@@ -347,15 +368,206 @@ class SoundEngine {
           this.dlcFinaleMusicWanted &&
           !this.dlcFinaleMusicPaused &&
           el.paused &&
+          !this.dlcFinaleWebPlaying &&
           !this.appSuspended
         ) {
-          this.tryPlayTrack(el);
+          this.playDlcFinaleMusic();
         }
       });
       el.load();
       this.dlcFinaleAudio = el;
     }
     return this.dlcFinaleAudio;
+  }
+
+  private preloadDlcFinaleBuffer(ctxOverride?: AudioContext | null) {
+    if (this.dlcFinaleBuffer) return;
+    if (this.tvRadioBuffer) {
+      this.dlcFinaleBuffer = this.tvRadioBuffer;
+      return;
+    }
+    const ctx = ctxOverride ?? this.ensureContext(true);
+    if (!ctx || this.dlcFinaleLoading || typeof fetch === 'undefined') return;
+    this.dlcFinaleLoading = true;
+    fetch(DLC1_FINALE_MUSIC_SRC)
+      .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error('HTTP error'))))
+      .then((arr) => ctx.decodeAudioData(arr))
+      .then((decoded) => {
+        this.dlcFinaleBuffer = decoded;
+        if (!this.tvRadioBuffer) {
+          this.tvRadioBuffer = decoded;
+        }
+        if (
+          this.dlcFinaleMusicWanted &&
+          !this.dlcFinaleMusicPaused &&
+          !this.appSuspended &&
+          (!this.dlcFinaleAudio || this.dlcFinaleAudio.paused) &&
+          !this.dlcFinaleWebPlaying
+        ) {
+          this.startDlcFinaleWebAudio(ctx, decoded);
+        }
+      })
+      .catch(() => {
+        // Ignore fetch/decode errors; HTMLAudioElement remains available
+      })
+      .finally(() => {
+        this.dlcFinaleLoading = false;
+      });
+  }
+
+  private stopDlcFinaleWebAudio(resetPosition: boolean) {
+    if (this.dlcFinaleWebPlaying && this.ctx && !resetPosition) {
+      const elapsed = Math.max(0, this.ctx.currentTime - this.dlcFinaleWebStartedAtCtx);
+      this.dlcFinaleWebStartOffset += elapsed;
+    } else if (resetPosition) {
+      this.dlcFinaleWebStartOffset = 0;
+    }
+    this.dlcFinaleWebPlaying = false;
+    if (this.dlcFinaleSource) {
+      try {
+        this.dlcFinaleSource.onended = null;
+        this.dlcFinaleSource.stop();
+        this.dlcFinaleSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.dlcFinaleSource = null;
+    }
+    if (this.dlcFinaleWebGain) {
+      try {
+        this.dlcFinaleWebGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.dlcFinaleWebGain = null;
+    }
+  }
+
+  private startDlcFinaleWebAudio(ctx: AudioContext, buffer: AudioBuffer) {
+    if (this.appSuspended || !this.dlcFinaleMusicWanted || this.dlcFinaleMusicPaused) return;
+    if (this.dlcFinaleWebPlaying) return;
+    this.pauseTrack(this.dlcFinaleAudio, false);
+
+    const offset = Math.max(0, Math.min(Math.max(0, buffer.duration - 0.05), this.dlcFinaleWebStartOffset));
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = false;
+
+    const gain = ctx.createGain();
+    const vol = this.muted ? 0 : Math.max(0, Math.min(1, this.musicVolume * this.dlcFinaleFadeGain));
+    gain.gain.setValueAtTime(vol, ctx.currentTime);
+
+    src.connect(gain);
+    gain.connect(ctx.destination);
+
+    src.onended = () => {
+      if (this.dlcFinaleSource === src) {
+        this.dlcFinaleWebPlaying = false;
+        this.dlcFinaleSource = null;
+        this.dlcFinaleWebGain = null;
+      }
+    };
+
+    src.start(ctx.currentTime, offset);
+    this.dlcFinaleSource = src;
+    this.dlcFinaleWebGain = gain;
+    this.dlcFinaleWebStartedAtCtx = ctx.currentTime;
+    this.dlcFinaleWebPlaying = true;
+  }
+
+  private primeDlcFinaleAudio() {
+    if (this.dlcFinaleAudioPrimed || this.dlcFinaleMusicWanted) return;
+    const el = this.ensureDlcFinaleAudio();
+    if (!el) return;
+    this.dlcFinaleAudioPrimed = true;
+    try {
+      el.muted = true;
+      el.volume = 0;
+      const p = el.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (!this.dlcFinaleMusicWanted) {
+            el.pause();
+            try {
+              if (el.readyState >= 1) el.currentTime = 0;
+            } catch {}
+          }
+          el.muted = this.muted;
+          this.syncMusicVolumes();
+        }).catch(() => {
+          this.dlcFinaleAudioPrimed = false;
+          el.muted = this.muted;
+          this.syncMusicVolumes();
+        });
+      }
+    } catch {
+      this.dlcFinaleAudioPrimed = false;
+    }
+  }
+
+  private playDlcFinaleMusic() {
+    if (this.appSuspended || !this.dlcFinaleMusicWanted || this.dlcFinaleMusicPaused) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (this.muted || this.musicVolume <= 0.001) return;
+
+    const ctx = this.ensureContext(true);
+    if (this.dlcFinaleWebPlaying) {
+      this.syncMusicVolumes();
+      return;
+    }
+
+    const el = this.ensureDlcFinaleAudio();
+    if (el) {
+      this.syncMusicVolumes();
+      if (el.paused) {
+        const playPromise = el.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise
+            .then(() => {
+              if (
+                !this.dlcFinaleMusicWanted ||
+                this.dlcFinaleMusicPaused ||
+                this.appSuspended ||
+                this.dlcFinaleWebPlaying ||
+                (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+              ) {
+                el.pause();
+                return;
+              }
+              if (!el.paused) {
+                this.dlcFinaleAudioPrimed = true;
+                this.unbindGestureUnlock();
+              }
+            })
+            .catch(() => {
+              // Mobile autoplay block on HTMLAudioElement: play seamlessly via pre-unlocked Web Audio context
+              if (ctx) {
+                const buf = this.dlcFinaleBuffer ?? this.tvRadioBuffer;
+                if (buf) {
+                  this.dlcFinaleBuffer = buf;
+                  this.startDlcFinaleWebAudio(ctx, buf);
+                } else {
+                  this.preloadDlcFinaleBuffer(ctx);
+                }
+              }
+              this.bindGestureUnlock();
+            });
+        }
+        return;
+      }
+      this.unbindGestureUnlock();
+      return;
+    }
+
+    if (ctx) {
+      const buf = this.dlcFinaleBuffer ?? this.tvRadioBuffer;
+      if (buf) {
+        this.dlcFinaleBuffer = buf;
+        this.startDlcFinaleWebAudio(ctx, buf);
+      } else {
+        this.preloadDlcFinaleBuffer(ctx);
+      }
+    }
   }
 
   private syncMusicVolumes() {
@@ -366,11 +578,15 @@ class SoundEngine {
     }
     if (this.fogueira3Audio) {
       this.fogueira3Audio.muted = this.muted;
-      this.fogueira3Audio.volume = vol;
+      this.fogueira3Audio.volume = Math.max(0, Math.min(1, vol * 0.4));
     }
+    const dlcVol = Math.max(0, Math.min(1, vol * this.dlcFinaleFadeGain));
     if (this.dlcFinaleAudio) {
       this.dlcFinaleAudio.muted = this.muted;
-      this.dlcFinaleAudio.volume = Math.max(0, Math.min(1, vol * this.dlcFinaleFadeGain));
+      this.dlcFinaleAudio.volume = dlcVol;
+    }
+    if (this.dlcFinaleWebGain && this.ctx) {
+      this.dlcFinaleWebGain.gain.setValueAtTime(dlcVol, this.ctx.currentTime);
     }
   }
 
@@ -390,11 +606,13 @@ class SoundEngine {
     const tryStart = () => {
       if (this.appSuspended) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (this.ctx && this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
+      const ctx = this.ensureContext(true);
+      if (ctx) {
+        this.preloadDlcFinaleBuffer(ctx);
       }
+      this.primeDlcFinaleAudio();
       if (this.dlcFinaleMusicWanted && !this.dlcFinaleMusicPaused) {
-        this.tryPlayTrack(this.ensureDlcFinaleAudio());
+        this.playDlcFinaleMusic();
       } else if (this.titleMusicWanted) {
         this.tryPlayTrack(this.ensureTitleAudio());
       } else if (this.stageMusicWanted === 'fogueira_stage_3' && !this.stageMusicPaused) {
@@ -497,21 +715,22 @@ class SoundEngine {
     if (!active) {
       this.dlcFinaleFadeGain = 1;
       this.pauseTrack(this.dlcFinaleAudio, true);
+      this.stopDlcFinaleWebAudio(true);
       return;
     }
     this.titleMusicWanted = false;
     this.stageMusicWanted = 'none';
     this.pauseTrack(this.titleAudio, true);
     this.pauseTrack(this.fogueira3Audio, true);
-    const el = this.ensureDlcFinaleAudio();
-    if (!el) return;
+    this.ensureDlcFinaleAudio();
     if (paused) {
-      this.pauseTrack(el, false);
+      this.pauseTrack(this.dlcFinaleAudio, false);
+      this.stopDlcFinaleWebAudio(false);
       return;
     }
     this.dlcFinaleFadeGain = 1;
     if (!this.appSuspended && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
-      this.tryPlayTrack(el);
+      this.playDlcFinaleMusic();
     }
   }
 
@@ -523,16 +742,20 @@ class SoundEngine {
     this.stageMusicWanted = 'none';
     this.pauseTrack(this.titleAudio, true);
     this.pauseTrack(this.fogueira3Audio, true);
+    this.stopDlcFinaleWebAudio(true);
     const el = this.ensureDlcFinaleAudio();
-    if (!el) return;
-    try {
-      el.currentTime = 0;
-    } catch {
-      // ignore
+    if (el) {
+      try {
+        if (el.readyState >= 1) {
+          el.currentTime = 0;
+        }
+      } catch {
+        // ignore
+      }
     }
     this.syncMusicVolumes();
     if (!this.appSuspended && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
-      this.tryPlayTrack(el);
+      this.playDlcFinaleMusic();
     }
   }
 
@@ -542,8 +765,13 @@ class SoundEngine {
   }
 
   public getDlcFinalePlaybackTime(): number | null {
+    if (!this.dlcFinaleMusicWanted || this.dlcFinaleMusicPaused) return null;
+    if (this.dlcFinaleWebPlaying && this.ctx) {
+      const t = this.dlcFinaleWebStartOffset + Math.max(0, this.ctx.currentTime - this.dlcFinaleWebStartedAtCtx);
+      if (Number.isFinite(t) && t > 0.02) return t;
+    }
     const el = this.dlcFinaleAudio;
-    if (!el || !this.dlcFinaleMusicWanted || el.paused || el.ended || el.readyState < 2) {
+    if (!el || el.paused || el.ended || el.readyState < 2) {
       return null;
     }
     const t = el.currentTime;
@@ -554,9 +782,14 @@ class SoundEngine {
   public unlock() {
     if (this.appSuspended) return;
     this.ensureContext();
+    const musicCtx = this.ensureContext(true);
+    if (musicCtx) {
+      this.preloadDlcFinaleBuffer(musicCtx);
+    }
     this.ensureDlcFinaleAudio();
+    this.primeDlcFinaleAudio();
     if (this.dlcFinaleMusicWanted && !this.dlcFinaleMusicPaused) {
-      this.tryPlayTrack(this.ensureDlcFinaleAudio());
+      this.playDlcFinaleMusic();
     } else if (this.titleMusicWanted) {
       this.tryPlayTrack(this.ensureTitleAudio());
     } else if (this.stageMusicWanted === 'fogueira_stage_3' && !this.stageMusicPaused) {

@@ -128,14 +128,9 @@ import {
 } from './types';
 import {
   canWeaponChopTrees,
-  getDlcUnlockWeapons,
   getImplementedBuildWeapons,
-  getStageUnlockWeapons,
   getWeaponDefinition,
-  isArmoryWeaponUnlocked,
   isValidWeaponId,
-  loadUnlockedWeapons,
-  recordUnlockedWeapons,
   WEAPON_AUTO_AIM_RANGE_CANVAS_PX,
   WEAPON_DROP_RECOLLECT_DELAY_SECONDS,
   WEAPON_FRIENDLY_FIRE_EXTRA_DAMAGE,
@@ -500,7 +495,6 @@ export class GameEngine {
   private activeStage = 1;
   private runRecorded = false;
   private usedWeaponsInCurrentRun = new Set<WeaponId>();
-  private newlyUnlockedWeaponsThisRun: WeaponId[] = [];
 
   // Cinematic DLC & zero-dialogue Cutscene Director state
   private activeDlcId: DlcId | null = null;
@@ -686,6 +680,8 @@ export class GameEngine {
   public activeEditorZombieKind: EnemyKind = 'normal';
   public activeEditorSpawnKinds: EnemyKind[] = [];
   public activeEditorWeaponId: WeaponId = 'starter';
+  public activeEditorChestMode: 'empty' | 'random' | 'specific' = 'random';
+  public activeEditorChestWeaponId: WeaponId = 'shotgun';
   public editorOrientation: 'horizontal' | 'vertical' = 'horizontal';
   public editorPointerOver = false;
   private selectedEditorEntity: NonNullable<typeof this.draggedEntity> | null = null;
@@ -706,8 +702,6 @@ export class GameEngine {
   private lanLocalPlayerId = 1;
   private lanRemoteInputs = new Map<number, { frame: LanClientInputFrame; receivedAtMs: number }>();
   private lanLastEmberCount = new Map<number, number>();
-  private lanLastDropCount = new Map<number, number>();
-  private lanLastSwapCount = new Map<number, number>();
   private lanDisconnectedPlayers = new Set<number>();
   private lanPendingSounds: LanSoundEvent[] = [];
   private lanSnapshotSeq = 0;
@@ -715,6 +709,9 @@ export class GameEngine {
   private lanClientLastObstacleRev = 0;
   private lanHostLastWoodpileSig = '';
   private lanHostLastStatueSig = '';
+  private lanHadActiveChestProgress = false;
+  private chestSwapTimers = new Map<number, { playerId: number; elapsed: number }>();
+  private chestRelockKeys = new Set<string>();
   private lanClientTargetPlayers = new Map<
     number,
     { x: number; y: number; vx: number; vy: number; aimAngle: number; recvTime: number }
@@ -729,9 +726,6 @@ export class GameEngine {
   private lanClientDlc1State: LanWorldSnapshot['dlc1State'] | null = null;
   private lanLocalInputSeq = 0;
   private lanLocalEmberSeq = 0;
-  private lanLocalDropSeq = 0;
-  private lanLocalSwapSeq = 0;
-  private lanLocalSelectSlot: number | null = null;
 
   constructor(
     width: number,
@@ -1460,6 +1454,17 @@ export class GameEngine {
       }
     }
 
+    for (const anchor of anchors) {
+      obs.push({
+        x: Math.max(48, Math.min(worldW - 48, Math.round(anchor.x + 42))),
+        y: Math.max(48, Math.min(worldH - 48, Math.round(anchor.y - 6))),
+        radius: 13,
+        kind: 'chest',
+        variant: 0,
+        chestMode: 'random',
+      });
+    }
+
     for (let i = 0; i < 14; i++) {
       for (let attempt = 0; attempt < 30; attempt++) {
         const px = Math.round(96 + rng() * (worldW - 192));
@@ -1844,6 +1849,12 @@ export class GameEngine {
       halfW: typeof o.halfW === 'number' ? o.halfW * scale : undefined,
       halfH: typeof o.halfH === 'number' ? o.halfH * scale : undefined,
       allowedKinds: o.allowedKinds?.filter((k) => isValidEnemyKind(k)),
+      chestMode:
+        o.chestMode === 'empty' || o.chestMode === 'random' || o.chestMode === 'specific'
+          ? o.chestMode
+          : undefined,
+      chestWeaponId:
+        o.chestWeaponId && isValidWeaponId(o.chestWeaponId) ? o.chestWeaponId : undefined,
     }));
     this.editorItems = (l.items || []).map((it) => ({ ...it, x: it.x * scale, y: it.y * scale }));
     this.editorWeaponDrops = (l.weaponDrops || [])
@@ -2184,6 +2195,17 @@ export class GameEngine {
       }
     });
 
+    if (forestStage >= 4 && forestStage <= 6) {
+      obs.push({
+        x: cx - 44,
+        y: cy - 36,
+        radius: 13,
+        kind: 'chest',
+        variant: 0,
+        chestMode: 'random',
+      });
+    }
+
     this.editorCampfire = { x: cx, y: cy };
     this.editorLightSources = [{ x: cx, y: cy, kind: 'campfire' }];
     this.editorWoodpiles = [{ x: cx + 54, y: cy - 48 }];
@@ -2521,6 +2543,18 @@ export class GameEngine {
         variant: Math.floor(Math.random() * 4),
         hp: 2,
         hitFlash: 0,
+      });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
+    } else if (tool === 'chest') {
+      this.editorObstacles.push({
+        x: nx,
+        y: ny,
+        radius: 13,
+        kind: 'chest',
+        variant: 0,
+        chestMode: this.activeEditorChestMode,
+        chestWeaponId:
+          this.activeEditorChestMode === 'specific' ? this.activeEditorChestWeaponId : undefined,
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'barrel_spawn') {
@@ -4498,30 +4532,10 @@ export class GameEngine {
     this.groundFireHazards = [];
     this.thrownDynamites = [];
 
-    // 5. Spawn DLC 1 weapon pickup (Lança) near a parked van (if present)
+    // 5. No stage ground weapon pickups
     this.items = [];
     this.groundWeapons = [];
     this.usedWeaponsInCurrentRun.clear();
-    this.newlyUnlockedWeaponsThisRun = [];
-    const dlcWeapons = getDlcUnlockWeapons('pines_2_dlc_1');
-    const firstVan = obs.find((o) => o.kind === 'camp_van');
-    const chosenW: WeaponId = dlcWeapons[0] ?? 'spear';
-    if (!this.isMeleeOnlyModifierActive() || !getWeaponDefinition(chosenW).removedByMeleeOnly) {
-      const wx = firstVan
-        ? Math.max(56, Math.min(this.width - 56, firstVan.x + 28))
-        : Math.round(this.width * 0.5 + 48);
-      const wy = firstVan
-        ? Math.max(56, Math.min(this.height - 56, firstVan.y + 24))
-        : Math.round(this.height * 0.5 + 32);
-      this.groundWeapons.push({
-        id: this.nextEntityId++,
-        weaponId: chosenW,
-        x: wx,
-        y: wy,
-        bobPhase: this.matchRng() * Math.PI * 2,
-        life: null,
-      });
-    }
 
     this.roundElapsed = 0;
     this.dawnFactor = 0;
@@ -4767,6 +4781,14 @@ export class GameEngine {
 
     this.initCityStatuesAndSnow(this.mapSeed, this.roundDurationSeconds, false, stage);
     const cityObstacles = this.generateCityObstacles(this.matchRng);
+    cityObstacles.push({
+      x: this.width - 54,
+      y: 88,
+      radius: 13,
+      kind: 'chest',
+      variant: 0,
+      chestMode: 'random',
+    });
 
     this.graves = [];
     this.graveyardSpawns = [];
@@ -4779,6 +4801,7 @@ export class GameEngine {
     this.editorWeaponDrops = [];
     this.editorObstacles = cityObstacles;
     this.obstacles = cityObstacles.map((o) => ({ ...o }));
+    this.resolveChestsAtMatchStart();
     this.lanObstacleRev += 1;
     // Anchor helper campfire coordinate at top-right statue
     this.editorCampfire = { x: this.width - 96, y: 88 };
@@ -4819,8 +4842,6 @@ export class GameEngine {
     this.thrownDynamites = [];
     this.groundWeapons = [];
     this.usedWeaponsInCurrentRun.clear();
-    this.newlyUnlockedWeaponsThisRun = [];
-    this.spawnCampaignStageWeaponPickups();
 
     this.items = [
       { id: this.nextEntityId++, x: this.width - 230, y: 165, kind: 'charcoal', bobPhase: 0, life: 55 },
@@ -4987,7 +5008,18 @@ export class GameEngine {
       colIdx++;
     }
     this.graves = graves;
-    this.obstacles = graves;
+    this.obstacles = [
+      ...graves,
+      {
+        x: 522,
+        y: 234,
+        radius: 13,
+        kind: 'chest',
+        variant: 0,
+        chestMode: 'random',
+      },
+    ];
+    this.resolveChestsAtMatchStart();
     this.lanObstacleRev += 1;
     this.editorCampfire = { x: 480, y: 270 };
     this.editorLightSources = [{ x: 480, y: 270, kind: 'lamp_post' }];
@@ -5028,7 +5060,6 @@ export class GameEngine {
     ];
     this.groundWeapons = [];
     this.usedWeaponsInCurrentRun.clear();
-    this.newlyUnlockedWeaponsThisRun = [];
     this.groundFireHazards = [];
     this.thrownDynamites = [];
     this.activeImpalaSpawns = [];
@@ -5196,7 +5227,6 @@ export class GameEngine {
           name: slotIdx === 0 ? 'VOCÊ' : `${charName} (BOT)`,
           colorId,
           weapon1: 'starter',
-          weapon2: 'starter',
           ready: true,
           connected: true,
         };
@@ -5380,6 +5410,7 @@ export class GameEngine {
     }
 
     this.obstacles = obs;
+    this.resolveChestsAtMatchStart();
     this.lanObstacleRev += 1;
     this.editorCampfire = {
       x: this.battleCampfires[0]?.x ?? this.width / 2,
@@ -5644,10 +5675,6 @@ export class GameEngine {
     this.groundFireHazards = [];
     this.thrownDynamites = [];
     this.usedWeaponsInCurrentRun.clear();
-    this.newlyUnlockedWeaponsThisRun = [];
-    if (this.activeMatchMode === 'solo' || this.activeMatchMode === 'coop') {
-      this.spawnCampaignStageWeaponPickups();
-    }
 
     this.roundElapsed = 0;
     this.dawnFactor = 0;
@@ -5771,6 +5798,7 @@ export class GameEngine {
     } else {
       this.activeBarrelSpawns = [];
     }
+    this.resolveChestsAtMatchStart();
     this.pushHud(true);
   }
 
@@ -5789,27 +5817,18 @@ export class GameEngine {
       this.activePlayerCount > 1
         ? this.lastMatchSetup.coopWeapons?.[slotIdx] ?? 'starter'
         : this.lastMatchSetup.soloWeapon ?? 'starter';
-    const chosenWeapon2: WeaponId =
-      this.activePlayerCount > 1
-        ? this.lastMatchSetup.coopWeapons2?.[slotIdx] ?? 'starter'
-        : this.lastMatchSetup.soloWeapon2 ?? 'starter';
     const isDlc1 = this.isDlc1Active();
     const slots: [WeaponId, WeaponId, WeaponId, WeaponId] = [
       'axe',
       isDlc1 ? 'axe' : 'torch',
       chosenWeapon1,
-      chosenWeapon2,
+      chosenWeapon1,
     ];
     const meleeOnly = this.isMeleeOnlyModifierActive();
     let chosenWeapon: WeaponId | null = chosenWeapon1;
-    let initialSlot = 2;
+    const initialSlot = 2;
     if (meleeOnly && getWeaponDefinition(chosenWeapon1).removedByMeleeOnly) {
-      if (!getWeaponDefinition(chosenWeapon2).removedByMeleeOnly) {
-        chosenWeapon = chosenWeapon2;
-        initialSlot = 3;
-      } else {
-        chosenWeapon = null;
-      }
+      chosenWeapon = null;
     }
     const initialReload = chosenWeapon
       ? getWeaponDefinition(chosenWeapon).reloadSeconds
@@ -5878,7 +5897,7 @@ export class GameEngine {
       shootHoldTimer: 0,
       shootSwitchTriggered: false,
       slots,
-      activeSecondaryIndex: initialSlot === 3 ? 1 : 0,
+      activeSecondaryIndex: 0,
       weaponChargeTimer: 0,
       spearThrustTimer: 0,
       panSwingTimer: 0,
@@ -5898,101 +5917,6 @@ export class GameEngine {
     });
   }
 
-  private getSwitchableSecondarySlots(p: Player): Array<{ slotIndex: number; weaponId: WeaponId }> {
-    const meleeOnly = this.isMeleeOnlyModifierActive();
-    const out: Array<{ slotIndex: number; weaponId: WeaponId }> = [];
-    for (let idx = 2; idx <= 3; idx++) {
-      const w = p.slots[idx];
-      if (!w || w === 'axe' || w === 'torch') continue;
-      if (meleeOnly && getWeaponDefinition(w).removedByMeleeOnly) continue;
-      if (!out.some((entry) => entry.weaponId === w)) {
-        out.push({ slotIndex: idx, weaponId: w });
-      }
-    }
-    return out;
-  }
-
-  public cyclePlayerWeapon(p: Player) {
-    if (!p || !p.alive || p.downed || p.eliminated) return;
-    if (this.isPlayerChannelingDlc1(p.id)) return;
-    const switchableSlots = this.getSwitchableSecondarySlots(p);
-    if (switchableSlots.length <= 1) return;
-    const curPos = switchableSlots.findIndex((s) => s.slotIndex === p.activeWeaponSlot);
-    const nextPos = curPos >= 0 ? (curPos + 1) % switchableSlots.length : 0;
-    const nextSlot = switchableSlots[nextPos];
-    if (nextSlot.weaponId === 'chainsaw' && p.chainsawOverheatTimer > 0) {
-      this.spawnFloatingText(
-        p.x,
-        p.y - 34,
-        `RECARREGANDO (${Math.ceil(p.chainsawOverheatTimer)}s)`,
-        '#ffaa33'
-      );
-      soundEngine.playReloadReady();
-      return;
-    }
-    this.selectPlayerWeaponSlot(p.id, nextSlot.slotIndex);
-  }
-
-  public selectPlayerWeaponSlot(playerId: number, slotIndex: number) {
-    if (this.controlsPreviewActive && this.previewPlayer) {
-      if (slotIndex >= 0 && slotIndex <= 3) {
-        const slotWeapon = this.previewPlayer.slots[slotIndex];
-        this.previewPlayer.activeWeaponSlot = slotIndex;
-        if (slotWeapon === 'torch') {
-          this.previewPlayer.torchActive = true;
-        } else if (slotWeapon !== 'axe') {
-          this.previewPlayer.activeSecondaryIndex = slotIndex >= 2 ? slotIndex - 2 : 0;
-          this.previewPlayer.secondaryWeapon = slotWeapon;
-        }
-        soundEngine.playWeaponSwap(slotWeapon);
-        this.pushHud(true);
-      }
-      return;
-    }
-    if (this.lanRole === 'client') {
-      if (slotIndex >= 0 && slotIndex <= 3 && this.status === 'PLAYING') {
-        this.lanLocalSelectSlot = slotIndex;
-      }
-      return;
-    }
-    const p = this.players.find((pl) => pl.id === playerId);
-    if (!p || !p.alive || p.downed || p.eliminated) return;
-    const hasNoTorches = this.lastMatchSetup.modifiers?.includes('no_torches');
-    if (slotIndex >= 0 && slotIndex <= 3) {
-      if (this.isDlc1Active() && (slotIndex === 1 || p.slots[slotIndex] === 'torch')) return;
-      const slotWeapon = p.slots[slotIndex];
-      if (
-        p.secondaryWeapon === 'chainsaw' &&
-        p.chainsawActive &&
-        slotWeapon !== 'chainsaw' &&
-        p.chainsawOverheatTimer <= 0
-      ) {
-        this.spawnFloatingText(p.x, p.y - 34, 'MOTOSSERRA EM USO!', '#ff6b4a');
-        soundEngine.playReloadReady();
-        return;
-      }
-      if (slotWeapon === 'chainsaw' && p.chainsawOverheatTimer > 0) {
-        this.spawnFloatingText(
-          p.x,
-          p.y - 34,
-          `RECARREGANDO (${Math.ceil(p.chainsawOverheatTimer)}s)`,
-          '#ffaa33'
-        );
-        soundEngine.playReloadReady();
-        return;
-      }
-      p.activeWeaponSlot = slotIndex;
-      if (slotWeapon === 'torch') {
-        if (!hasNoTorches && !this.isDlc1Active()) p.torchActive = true;
-      } else if (slotWeapon !== 'axe') {
-        p.activeSecondaryIndex = slotIndex >= 2 ? slotIndex - 2 : 0;
-        p.secondaryWeapon = slotWeapon;
-      }
-      soundEngine.playWeaponSwap(slotWeapon);
-      this.pushHud(true);
-    }
-  }
-
   public getLanRole(): LanRole {
     return this.lanRole;
   }
@@ -6006,8 +5930,6 @@ export class GameEngine {
     this.lanLocalPlayerId = 1;
     this.lanRemoteInputs.clear();
     this.lanLastEmberCount.clear();
-    this.lanLastDropCount.clear();
-    this.lanLastSwapCount.clear();
     this.lanDisconnectedPlayers.clear();
     this.lanPendingSounds = [];
     this.lanSnapshotSeq = 0;
@@ -6020,9 +5942,6 @@ export class GameEngine {
     this.lanClientDlc1State = null;
     this.lanLocalInputSeq = 0;
     this.lanLocalEmberSeq = 0;
-    this.lanLocalDropSeq = 0;
-    this.lanLocalSwapSeq = 0;
-    this.lanLocalSelectSlot = null;
     soundEngine.setEventTap(null);
   }
 
@@ -6132,6 +6051,7 @@ export class GameEngine {
     this.graves = this.battleScenario === 'graveyard' ? obs.filter((o) => o.kind === 'tombstone') : [];
     this.editorObstacles = obs;
     this.obstacles = obs.map((o) => ({ ...o }));
+    this.resolveChestsAtMatchStart();
     this.lanObstacleRev += 1;
 
     // Initial standard fuel drops across quadrants
@@ -6162,7 +6082,6 @@ export class GameEngine {
     this.acidSpits = [];
     this.groundWeapons = [];
     this.usedWeaponsInCurrentRun.clear();
-    this.newlyUnlockedWeaponsThisRun = [];
     this.groundFireHazards = [];
     this.thrownDynamites = [];
     this.descendingStars = [];
@@ -6395,35 +6314,6 @@ export class GameEngine {
         }
       }
     }
-
-    if (typeof frame.dropCount === 'number') {
-      const prevDrop = this.lanLastDropCount.get(playerId) ?? 0;
-      if (frame.dropCount > prevDrop) {
-        this.lanLastDropCount.set(playerId, frame.dropCount);
-        if (p.alive && p.stunTimer <= 0) {
-          this.dropOrPassItem(p);
-        }
-      }
-    }
-
-    if (typeof frame.swapWeaponCount === 'number') {
-      const prevSwap = this.lanLastSwapCount.get(playerId) ?? 0;
-      if (frame.swapWeaponCount > prevSwap) {
-        this.lanLastSwapCount.set(playerId, frame.swapWeaponCount);
-        if (p.alive && p.stunTimer <= 0) {
-          this.cyclePlayerWeapon(p);
-        }
-      }
-    }
-
-    if (
-      typeof frame.selectSlot === 'number' &&
-      frame.selectSlot >= 0 &&
-      frame.selectSlot <= 3 &&
-      p.activeWeaponSlot !== frame.selectSlot
-    ) {
-      this.selectPlayerWeaponSlot(playerId, frame.selectSlot);
-    }
   }
 
   public setLanPlayerDisconnected(playerId: number, disconnected: boolean) {
@@ -6501,10 +6391,18 @@ export class GameEngine {
     const hasFleeingSnowman =
       this.lanSnapshotSeq % 4 === 0 &&
       this.obstacles.some((o) => o.kind === 'snowman' && (o.fleeTimer ?? 0) > 0);
+    const hasChestProgressNow = this.obstacles.some(
+      (o) => o.kind === 'chest' && (o.chestSwapProgress ?? 0) > 0
+    );
+    const hasActiveChestProgress =
+      (hasChestProgressNow && this.lanSnapshotSeq % 2 === 0) ||
+      (!hasChestProgressNow && this.lanHadActiveChestProgress);
+    this.lanHadActiveChestProgress = hasChestProgressNow;
     const shouldIncludeObstacles =
       forceObstacles ||
       this.lanClientLastObstacleRev !== this.lanObstacleRev ||
-      hasFleeingSnowman;
+      hasFleeingSnowman ||
+      hasActiveChestProgress;
     if (shouldIncludeObstacles) {
       this.lanClientLastObstacleRev = this.lanObstacleRev;
     }
@@ -7068,22 +6966,15 @@ export class GameEngine {
     let ix = this.virtualMoveX;
     let iy = this.virtualMoveY;
     if (allowKeyboard && keysCfg) {
-      const useArrowsSolo = this.settings.soloMovementProfile === 'arrows';
-      const upKey = useArrowsSolo ? 'ArrowUp' : keysCfg.up;
-      const downKey = useArrowsSolo ? 'ArrowDown' : keysCfg.down;
-      const leftKey = useArrowsSolo ? 'ArrowLeft' : keysCfg.left;
-      const rightKey = useArrowsSolo ? 'ArrowRight' : keysCfg.right;
-      if (this.keys.has(upKey)) iy -= 1;
-      if (this.keys.has(downKey)) iy += 1;
-      if (this.keys.has(leftKey)) ix -= 1;
-      if (this.keys.has(rightKey)) ix += 1;
-      if (this.settings.soloMovementProfile !== 'arrows') {
-        const boundSet = new Set(Object.values(keysCfg));
-        if (!boundSet.has('ArrowUp') && this.keys.has('ArrowUp')) iy -= 1;
-        if (!boundSet.has('ArrowDown') && this.keys.has('ArrowDown')) iy += 1;
-        if (!boundSet.has('ArrowLeft') && this.keys.has('ArrowLeft')) ix -= 1;
-        if (!boundSet.has('ArrowRight') && this.keys.has('ArrowRight')) ix += 1;
-      }
+      if (this.keys.has(keysCfg.up)) iy -= 1;
+      if (this.keys.has(keysCfg.down)) iy += 1;
+      if (this.keys.has(keysCfg.left)) ix -= 1;
+      if (this.keys.has(keysCfg.right)) ix += 1;
+      const boundSet = new Set(Object.values(keysCfg));
+      if (!boundSet.has('ArrowUp') && this.keys.has('ArrowUp')) iy -= 1;
+      if (!boundSet.has('ArrowDown') && this.keys.has('ArrowDown')) iy += 1;
+      if (!boundSet.has('ArrowLeft') && this.keys.has('ArrowLeft')) ix -= 1;
+      if (!boundSet.has('ArrowRight') && this.keys.has('ArrowRight')) ix += 1;
     }
     if (gpState) {
       ix += gpState.moveX;
@@ -7147,10 +7038,7 @@ export class GameEngine {
       Boolean(allowKeyboard && keysCfg && this.keys.has(keysCfg.shoot)) ||
       Boolean(allowKeyboard && this.mouseDown);
 
-    const selectSlot = this.lanLocalSelectSlot;
-    if (consumeTransient) {
-      this.lanLocalSelectSlot = null;
-    }
+    void consumeTransient;
 
     return {
       seq: this.lanLocalInputSeq,
@@ -7161,9 +7049,6 @@ export class GameEngine {
       shooting,
       actionDown,
       useEmberCount: this.lanLocalEmberSeq,
-      dropCount: this.lanLocalDropSeq,
-      swapWeaponCount: this.lanLocalSwapSeq,
-      selectSlot,
     };
   }
 
@@ -7285,7 +7170,6 @@ export class GameEngine {
     this.items = [];
     this.groundWeapons = [];
     this.usedWeaponsInCurrentRun.clear();
-    this.newlyUnlockedWeaponsThisRun = [];
     this.groundFireHazards = [];
     this.thrownDynamites = [];
     this.floatingTexts = [];
@@ -7418,11 +7302,15 @@ export class GameEngine {
     let ix = this.virtualMoveX;
     let iy = this.virtualMoveY;
     if (keysCfg) {
-      const useArrows = this.settings.soloMovementProfile === 'arrows';
-      if (this.keys.has(useArrows ? 'ArrowUp' : keysCfg.up)) iy -= 1;
-      if (this.keys.has(useArrows ? 'ArrowDown' : keysCfg.down)) iy += 1;
-      if (this.keys.has(useArrows ? 'ArrowLeft' : keysCfg.left)) ix -= 1;
-      if (this.keys.has(useArrows ? 'ArrowRight' : keysCfg.right)) ix += 1;
+      if (this.keys.has(keysCfg.up)) iy -= 1;
+      if (this.keys.has(keysCfg.down)) iy += 1;
+      if (this.keys.has(keysCfg.left)) ix -= 1;
+      if (this.keys.has(keysCfg.right)) ix += 1;
+      const boundSet = new Set(Object.values(keysCfg));
+      if (!boundSet.has('ArrowUp') && this.keys.has('ArrowUp')) iy -= 1;
+      if (!boundSet.has('ArrowDown') && this.keys.has('ArrowDown')) iy += 1;
+      if (!boundSet.has('ArrowLeft') && this.keys.has('ArrowLeft')) ix -= 1;
+      if (!boundSet.has('ArrowRight') && this.keys.has('ArrowRight')) ix += 1;
     }
     const mag = Math.hypot(ix, iy);
     if (mag > 1) {
@@ -7624,64 +7512,6 @@ export class GameEngine {
     }
   }
 
-  public triggerMobileDrop() {
-    if (this.controlsPreviewActive && this.previewPlayer) {
-      soundEngine.playPickup(0);
-      this.spawnFloatingText(this.previewPlayer.x, this.previewPlayer.y - 28, 'SOLTAR!', '#f2d08a');
-      this.pushHud(true);
-      return;
-    }
-    if (this.lanRole === 'client') {
-      const localPlayer =
-        this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
-      if (localPlayer && localPlayer.alive && localPlayer.stunTimer <= 0 && this.status === 'PLAYING') {
-        this.lanLocalDropSeq += 1;
-      }
-      return;
-    }
-    const p1 = this.players[0];
-    if (p1 && p1.alive && p1.stunTimer <= 0 && this.status === 'PLAYING') {
-      this.dropOrPassItem(p1);
-    }
-  }
-
-  public triggerMobileSwap() {
-    if (this.controlsPreviewActive && this.previewPlayer) {
-      const p = this.previewPlayer;
-      const switchable = this.getSwitchableSecondarySlots(p);
-      if (switchable.length > 1) {
-        const curPos = switchable.findIndex((s) => s.slotIndex === p.activeWeaponSlot);
-        const nextPos = curPos >= 0 ? (curPos + 1) % switchable.length : 0;
-        const nextSlot = switchable[nextPos];
-        p.activeWeaponSlot = nextSlot.slotIndex;
-        p.activeSecondaryIndex = nextSlot.slotIndex - 2;
-        p.secondaryWeapon = nextSlot.weaponId;
-        p.reloadTimer = 0;
-        p.reloadDuration = getWeaponDefinition(nextSlot.weaponId).reloadSeconds;
-        soundEngine.playWeaponSwap(nextSlot.weaponId);
-        this.spawnFloatingText(
-          p.x,
-          p.y - 30,
-          getWeaponDefinition(nextSlot.weaponId).name.toUpperCase(),
-          '#ffcf70'
-        );
-        this.pushHud(true);
-      }
-      return;
-    }
-    if (this.status !== 'PLAYING') return;
-    if (this.lanRole === 'client') {
-      const localPlayer =
-        this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
-      if (!localPlayer || !localPlayer.alive || localPlayer.stunTimer > 0) return;
-      this.lanLocalSwapSeq += 1;
-      return;
-    }
-    const p1 = this.players[0];
-    if (!p1 || !p1.alive || p1.stunTimer > 0) return;
-    this.cyclePlayerWeapon(p1);
-  }
-
   public isLocalPlayerUsingMouseAim(): boolean {
     if (this.controlsPreviewActive) return false;
     if (this.status !== 'PLAYING' && this.status !== 'PAUSED') return false;
@@ -7729,13 +7559,6 @@ export class GameEngine {
         return;
       }
 
-      if (!this.keys.has(code) && this.controlsPreviewActive && this.previewPlayer) {
-        const keysCfg = this.settings.playerKeys[0];
-        if (keysCfg && keysCfg.swapWeapon === code) {
-          this.triggerMobileSwap();
-        }
-      }
-
       if (!this.keys.has(code) && this.status === 'PLAYING') {
         if (this.lanRole === 'client') {
           const keysCfg = this.settings.playerKeys[0];
@@ -7745,17 +7568,7 @@ export class GameEngine {
             if (keysCfg.useEmber === code && localPlayer.pocketEmbers > 0) {
               this.lanLocalEmberSeq += 1;
             }
-            if (keysCfg.dropItem === code) {
-              this.lanLocalDropSeq += 1;
-            }
-            if (keysCfg.swapWeapon === code) {
-              this.lanLocalSwapSeq += 1;
-            }
           }
-          if (code === 'Digit1' || code === '1') this.lanLocalSelectSlot = 0;
-          else if (code === 'Digit2' || code === '2') this.lanLocalSelectSlot = 1;
-          else if (code === 'Digit3' || code === '3') this.lanLocalSelectSlot = 2;
-          else if (code === 'Digit4' || code === '4') this.lanLocalSelectSlot = 3;
         } else {
           for (let i = 0; i < this.players.length; i++) {
             const p = this.players[i];
@@ -7765,28 +7578,13 @@ export class GameEngine {
             if (keysCfg.useEmber === code && p.pocketEmbers > 0) {
               this.activatePocketEmber(p);
             }
-
-            if (keysCfg.dropItem === code) {
-              this.dropOrPassItem(p);
-            }
-
-            if (keysCfg.swapWeapon === code) {
-              this.cyclePlayerWeapon(p);
-            }
           }
         }
       }
 
       if (this.status === 'PLAYING' && this.lanRole !== 'client') {
         const p1Keys = this.settings.playerKeys[0];
-        if (
-          (p1Keys && Object.values(p1Keys).includes(code)) ||
-          code.startsWith('Arrow') ||
-          code === 'Digit1' ||
-          code === 'Digit2' ||
-          code === 'Digit3' ||
-          code === 'Digit4'
-        ) {
+        if ((p1Keys && Object.values(p1Keys).includes(code)) || code.startsWith('Arrow')) {
           this.p1KeyboardActiveAt = this.time;
         }
       }
@@ -7880,8 +7678,12 @@ export class GameEngine {
     const resolvedPadBySlot: Array<Gamepad | null> = [null, null, null, null];
     const p1UsingKeyboard =
       this.time - this.p1KeyboardActiveAt < 18 || this.mouseDown || this.rightMouseDown;
+    const hasOtherLocalHuman =
+      this.status === 'PLAYING'
+        ? this.players.some((pl, idx) => idx > 0 && !pl.isBot)
+        : isCoop;
     if (
-      isCoop &&
+      hasOtherLocalHuman &&
       this.lanRole === 'none' &&
       activeSlotCount > 1 &&
       orderedConnectedPads.length === 1 &&
@@ -7921,12 +7723,6 @@ export class GameEngine {
               if (justPressed(gpBind.useEmber) && localPlayer.pocketEmbers > 0) {
                 this.lanLocalEmberSeq += 1;
               }
-              if (justPressed(gpBind.dropItem)) {
-                this.lanLocalDropSeq += 1;
-              }
-              if (justPressed(gpBind.swapWeapon)) {
-                this.lanLocalSwapSeq += 1;
-              }
             }
           }
           this.prevGamepadButtons.set(i, [...state.buttons]);
@@ -7944,14 +7740,6 @@ export class GameEngine {
           if (p && p.alive && p.stunTimer <= 0) {
             if (justPressed(gpBind.useEmber) && p.pocketEmbers > 0) {
               this.activatePocketEmber(p);
-            }
-
-            if (justPressed(gpBind.dropItem)) {
-              this.dropOrPassItem(p);
-            }
-
-            if (justPressed(gpBind.swapWeapon)) {
-              this.cyclePlayerWeapon(p);
             }
           }
         }
@@ -8355,10 +8143,6 @@ export class GameEngine {
             skippable: this.activeCutscene.seq.skippable,
           }
         : null,
-      newlyUnlockedWeapons:
-        this.newlyUnlockedWeaponsThisRun.length > 0
-          ? [...this.newlyUnlockedWeaponsThisRun]
-          : undefined,
     });
   }
 
@@ -9090,6 +8874,7 @@ export class GameEngine {
       return;
     }
     this.updateItems(clampedDt);
+    this.updateChests(clampedDt);
     this.updateLightPulses(clampedDt);
     this.updateParticles(clampedDt);
     this.updateBoneDebris(clampedDt);
@@ -9739,41 +9524,17 @@ export class GameEngine {
     this.showGameOverOverlay = false;
     if (!this.runRecorded) {
       this.runRecorded = true;
-      let stageUnlockPool: WeaponId[] = [];
       if (this.activeDlcId) {
         const dlcDef = getDlcDefinition(this.activeDlcId);
         recordCampaignDlcClear(dlcDef.areaId, dlcDef.slot);
-        stageUnlockPool = getDlcUnlockWeapons(this.activeDlcId);
       } else if (this.activeMatchMode === 'solo' || this.activeMatchMode === 'coop') {
         const st = this.getActiveCampaignStage();
         recordCampaignStageClear('pines_2', st);
-        stageUnlockPool = getStageUnlockWeapons('pines_2', st);
       } else if (this.activeMatchMode === 'city') {
         const st = this.getActiveCampaignStage();
         recordCampaignStageClear('heart_3', st);
-        stageUnlockPool = getStageUnlockWeapons('heart_3', st);
       } else if (this.activeMatchMode === 'graveyard') {
         recordGraveyardStageStars(this.getActiveCampaignStage(), this.graveyardStarsEarned);
-      }
-
-      if (stageUnlockPool.length > 0) {
-        const usedInStage = stageUnlockPool.filter((wId) => this.usedWeaponsInCurrentRun.has(wId));
-        const newlyUnlocked = recordUnlockedWeapons(usedInStage);
-        this.newlyUnlockedWeaponsThisRun = newlyUnlocked;
-        if (newlyUnlocked.length > 0) {
-          const focusPlayer = this.players.find((pl) => pl.alive && !pl.isBot) ?? this.players[0];
-          newlyUnlocked.forEach((wId, idx) => {
-            const wName = getWeaponDefinition(wId).name.toUpperCase();
-            if (focusPlayer) {
-              this.spawnFloatingText(
-                focusPlayer.x,
-                focusPlayer.y - 38 - idx * 14,
-                `LIBERADA: ${wName}!`,
-                '#9ef0b6'
-              );
-            }
-          });
-        }
       }
       this.finalizeMatchResults(true);
     }
@@ -9897,7 +9658,6 @@ export class GameEngine {
     wantShoot: boolean;
     wantAction: boolean;
     useEmber: boolean;
-    selectSlot: number | null;
   } {
     const diff: BotDifficulty = p.botDifficulty ?? this.battleBotDifficulty ?? 'medium';
     const prof =
@@ -10042,26 +9802,9 @@ export class GameEngine {
       }
     }
 
-    let selectSlot: number | null = null;
     let useEmber = false;
 
     const isBattle = this.activeMatchMode === 'battle';
-    const switchable = this.getSwitchableSecondarySlots(p);
-    if (
-      p.secondaryWeapon === 'chainsaw' &&
-      p.chainsawOverheatTimer > 0 &&
-      switchable.length > 1
-    ) {
-      const other = switchable.find((s) => s.weaponId !== 'chainsaw');
-      if (other) selectSlot = other.slotIndex;
-    } else if (
-      state.weaponPickupLockTimer <= 0 &&
-      p.secondaryWeapon === 'starter' &&
-      switchable.some((s) => s.weaponId !== 'starter')
-    ) {
-      const better = switchable.find((s) => s.weaponId !== 'starter');
-      if (better) selectSlot = better.slotIndex;
-    }
 
     const totalCarriedFuel =
       p.carriedBranches + p.carriedTrunks + p.carriedCharcoal + p.carriedMotoParts;
@@ -10828,7 +10571,6 @@ export class GameEngine {
       wantShoot: state.cachedShoot,
       wantAction: state.cachedAction,
       useEmber,
-      selectSlot,
     };
   }
 
@@ -10929,9 +10671,6 @@ export class GameEngine {
       const isBot = Boolean(p.isBot && this.lanRole !== 'client');
       const botCtrl = !cutsceneLocked && isBot ? this.computeBotInput(p, dt) : null;
       if (botCtrl) {
-        if (botCtrl.selectSlot !== null && botCtrl.selectSlot !== p.activeWeaponSlot) {
-          this.selectPlayerWeaponSlot(p.id, botCtrl.selectSlot);
-        }
         if (botCtrl.useEmber && p.pocketEmbers > 0) {
           this.activatePocketEmber(p);
         }
@@ -10966,23 +10705,33 @@ export class GameEngine {
               : 0;
 
       if (allowKeyboard) {
-        const useArrowsSolo = !isCoop && i === 0 && this.settings.soloMovementProfile === 'arrows';
-        const upKey = useArrowsSolo ? 'ArrowUp' : keysCfg.up;
-        const downKey = useArrowsSolo ? 'ArrowDown' : keysCfg.down;
-        const leftKey = useArrowsSolo ? 'ArrowLeft' : keysCfg.left;
-        const rightKey = useArrowsSolo ? 'ArrowRight' : keysCfg.right;
+        if (this.keys.has(keysCfg.up)) iy -= 1;
+        if (this.keys.has(keysCfg.down)) iy += 1;
+        if (this.keys.has(keysCfg.left)) ix -= 1;
+        if (this.keys.has(keysCfg.right)) ix += 1;
 
-        if (this.keys.has(upKey)) iy -= 1;
-        if (this.keys.has(downKey)) iy += 1;
-        if (this.keys.has(leftKey)) ix -= 1;
-        if (this.keys.has(rightKey)) ix += 1;
-
-        if (!isCoop && i === 0 && this.settings.soloMovementProfile !== 'arrows') {
-          const boundSet = new Set(Object.values(keysCfg));
-          if (!boundSet.has('ArrowUp') && this.keys.has('ArrowUp')) iy -= 1;
-          if (!boundSet.has('ArrowDown') && this.keys.has('ArrowDown')) iy += 1;
-          if (!boundSet.has('ArrowLeft') && this.keys.has('ArrowLeft')) ix -= 1;
-          if (!boundSet.has('ArrowRight') && this.keys.has('ArrowRight')) ix += 1;
+        if (i === 0) {
+          const otherLocalHumanUsesArrows =
+            this.lanRole !== 'host' &&
+            this.players.some((pl, idx) => {
+              if (idx === 0 || pl.isBot || this.activeGamepadStates[idx]) return false;
+              const otherKeys = this.settings.playerKeys[idx];
+              if (!otherKeys) return false;
+              return Object.values(otherKeys).some(
+                (code) =>
+                  code === 'ArrowUp' ||
+                  code === 'ArrowDown' ||
+                  code === 'ArrowLeft' ||
+                  code === 'ArrowRight'
+              );
+            });
+          if (!otherLocalHumanUsesArrows) {
+            const boundSet = new Set(Object.values(keysCfg));
+            if (!boundSet.has('ArrowUp') && this.keys.has('ArrowUp')) iy -= 1;
+            if (!boundSet.has('ArrowDown') && this.keys.has('ArrowDown')) iy += 1;
+            if (!boundSet.has('ArrowLeft') && this.keys.has('ArrowLeft')) ix -= 1;
+            if (!boundSet.has('ArrowRight') && this.keys.has('ArrowRight')) ix += 1;
+          }
         }
       }
 
@@ -11410,38 +11159,8 @@ export class GameEngine {
       this.prevShootDown.set(p.id, wantShoot);
 
       const hasNoTorches = this.lastMatchSetup.modifiers?.includes('no_torches');
-      if (allowKeyboard) {
-        if (this.keys.has('Digit1') || this.keys.has('1')) {
-          this.selectPlayerWeaponSlot(p.id, 0);
-        } else if (this.keys.has('Digit2') || this.keys.has('2')) {
-          if (!hasNoTorches && !this.isDlc1Active()) {
-            this.selectPlayerWeaponSlot(p.id, 1);
-          }
-        } else if (this.keys.has('Digit3') || this.keys.has('3')) {
-          this.selectPlayerWeaponSlot(p.id, 2);
-        } else if (this.keys.has('Digit4') || this.keys.has('4')) {
-          this.selectPlayerWeaponSlot(p.id, 3);
-        }
-      }
-
-      const switchableSlots = this.getSwitchableSecondarySlots(p);
-      if (
-        p.secondaryWeapon === 'chainsaw' &&
-        p.chainsawOverheatTimer > 0 &&
-        shootJustPressed &&
-        switchableSlots.length > 1
-      ) {
-        const other = switchableSlots.find((s) => s.weaponId !== 'chainsaw');
-        if (other) {
-          p.activeWeaponSlot = other.slotIndex;
-          p.activeSecondaryIndex = other.slotIndex - 2;
-          p.secondaryWeapon = other.weaponId;
-          p.reloadTimer = 0;
-          p.reloadDuration = getWeaponDefinition(other.weaponId).reloadSeconds;
-          soundEngine.playWeaponSwap(other.weaponId);
-          this.pushHud(true);
-        }
-      }
+      void allowKeyboard;
+      void shootJustPressed;
       p.shootHoldTimer = 0;
       p.shootSwitchTriggered = false;
 
@@ -12653,7 +12372,7 @@ export class GameEngine {
         prevY: my,
         vx: Math.cos(p.aimAngle) * bulletSpeed,
         vy: Math.sin(p.aimAngle) * bulletSpeed,
-        life: (SHOOT_MAX_RANGE * 0.5) / bulletSpeed,
+        life: (SHOOT_MAX_RANGE * 0.9) / bulletSpeed,
         weaponId: 'slingshot',
         damage: def.damage,
         isInterrupt: true,
@@ -13042,8 +12761,7 @@ export class GameEngine {
         const mag = Math.hypot(b.vx, b.vy) || 1;
         const bulletOriginX = hitZombie.x - (b.vx / mag) * 40;
         const bulletOriginY = hitZombie.y - (b.vy / mag) * 40;
-        const isBruteSlingshot = b.weaponId === 'slingshot' && hitZombie.kind === 'brute';
-        const dmg = isBruteSlingshot ? 0 : (b.damage ?? 1);
+        const dmg = b.damage ?? 1;
         let didPin = false;
 
         if (b.isBolt && this.hasObstacleBehindZombieForPin(hitZombie, b.vx, b.vy)) {
@@ -13174,131 +12892,27 @@ export class GameEngine {
     this.usedWeaponsInCurrentRun.add(weaponId);
   }
 
-  private getCurrentStageUnlockPool(): WeaponId[] {
-    if (this.activeDlcId) {
-      return getDlcUnlockWeapons(this.activeDlcId);
-    }
-    if (this.activeMatchMode === 'solo' || this.activeMatchMode === 'coop') {
-      return getStageUnlockWeapons('pines_2', this.getActiveCampaignStage());
-    }
-    if (this.activeMatchMode === 'city') {
-      return getStageUnlockWeapons('heart_3', this.getActiveCampaignStage());
-    }
-    return [];
-  }
-
-  private isPositionClearForGroundWeapon(lx: number, ly: number): boolean {
-    if (lx < 48 || lx > this.width - 48 || ly < 52 || ly > this.height - 48) return false;
-    if (this.activeMatchMode !== 'city' && !this.activeDlcId) {
-      if (Math.hypot(lx - this.editorCampfire.x, ly - this.editorCampfire.y) < 34) return false;
-    }
-    for (const wp of this.matchWoodpiles) {
-      if (Math.hypot(lx - wp.x, ly - wp.y) < 30) return false;
-    }
-    for (const st of this.cityStatues) {
-      if (!st.destroyed && Math.hypot(lx - st.x, ly - st.y) < 36) return false;
-    }
-    for (const o of this.obstacles) {
-      if (o.kind === 'fallen_trunk') {
-        const hw = (o.halfW ?? 72) + 18;
-        const hh = (o.halfH ?? 12) + 18;
-        if (Math.abs(lx - o.x) < hw && Math.abs(ly - o.y) < hh) return false;
-      } else {
-        const r = o.radius + 18;
-        if ((lx - o.x) * (lx - o.x) + (ly - o.y) * (ly - o.y) < r * r) return false;
-      }
-    }
-    for (const gw of this.groundWeapons) {
-      if (Math.hypot(lx - gw.x, ly - gw.y) < 28) return false;
-    }
-    return true;
-  }
-
-  private spawnCampaignStageWeaponPickups() {
-    if (this.activeDlcId) return;
-    const stageWeapons = this.getCurrentStageUnlockPool();
-    if (stageWeapons.length === 0) return;
-
-    const meleeOnly = this.isMeleeOnlyModifierActive();
-    const eligible = stageWeapons.filter(
-      (wId) => !(meleeOnly && getWeaponDefinition(wId).removedByMeleeOnly)
-    );
-    if (eligible.length === 0) return;
-
-    const isCity = this.activeMatchMode === 'city';
-    const anchorX = isCity ? this.width - 172 : this.editorCampfire.x;
-    const anchorY = isCity ? 174 : this.editorCampfire.y;
-    const baseRadius = isCity ? 54 : 74;
-
-    eligible.forEach((weaponId, idx) => {
-      const baseAngle = isCity
-        ? Math.PI * 0.72 + idx * 0.65
-        : (idx / eligible.length) * Math.PI * 2 + Math.PI * 0.25;
-      let placedX = anchorX;
-      let placedY = anchorY;
-      let found = false;
-
-      for (let ring = 0; ring < 4 && !found; ring++) {
-        const rad = baseRadius + ring * 18;
-        for (let step = 0; step < 12; step++) {
-          const ang = baseAngle + step * (Math.PI / 6);
-          const tx = Math.round(anchorX + Math.cos(ang) * rad);
-          const ty = Math.round(anchorY + Math.sin(ang) * rad);
-          if (this.isPositionClearForGroundWeapon(tx, ty)) {
-            placedX = tx;
-            placedY = ty;
-            found = true;
-            break;
-          }
-        }
-      }
-
-      if (!found) {
-        placedX = Math.max(52, Math.min(this.width - 52, Math.round(anchorX + Math.cos(baseAngle) * baseRadius)));
-        placedY = Math.max(56, Math.min(this.height - 52, Math.round(anchorY + Math.sin(baseAngle) * baseRadius)));
-      }
-
-      this.groundWeapons.push({
-        id: this.nextEntityId++,
-        weaponId,
-        x: placedX,
-        y: placedY,
-        bobPhase: this.matchRng() * Math.PI * 2,
-        life: null,
-      });
-    });
-  }
-
   private spawnRandomRandomPoolWeapon(x: number, y: number): boolean {
-    if (this.activeMatchMode === 'graveyard') return false;
-
-    const meleeOnly = this.isMeleeOnlyModifierActive();
-    const isCampaignOrDlc =
+    if (
+      this.activeMatchMode === 'graveyard' ||
       Boolean(this.activeDlcId) ||
       this.activeMatchMode === 'solo' ||
       this.activeMatchMode === 'coop' ||
-      this.activeMatchMode === 'city';
+      this.activeMatchMode === 'city'
+    ) {
+      return false;
+    }
 
-    let pool = getImplementedBuildWeapons().filter(
+    const meleeOnly = this.isMeleeOnlyModifierActive();
+
+    const pool = getImplementedBuildWeapons().filter(
       (w) =>
         w.id !== 'axe' &&
         w.id !== 'torch' &&
         w.id !== 'starter' &&
         !(meleeOnly && w.removedByMeleeOnly)
     );
-
-    if (isCampaignOrDlc) {
-      const stagePool = this.getCurrentStageUnlockPool();
-      const stageNum = this.getActiveCampaignStage();
-      // Stage 01 of Forest and City must stay weapon-free
-      if (!this.activeDlcId && stageNum === 1) {
-        return false;
-      }
-      const unlockedSet = new Set<WeaponId>(loadUnlockedWeapons());
-      const stageSet = new Set<WeaponId>(stagePool);
-      pool = pool.filter((w) => stageSet.has(w.id) || unlockedSet.has(w.id));
-      if (pool.length === 0) return false;
-    }
+    if (pool.length === 0) return false;
 
     const chosen =
       pool.length > 0
@@ -13677,9 +13291,10 @@ export class GameEngine {
         }
       }
 
-      // Smash snowmen & any road obstacles in the Impala's lane
+      // Smash snowmen & any road obstacles in the Impala's lane (keep indestructible chests)
       for (let oi = this.obstacles.length - 1; oi >= 0; oi--) {
         const obs = this.obstacles[oi];
+        if (obs.kind === 'chest') continue;
         const dx = Math.abs(obs.x - car.x);
         const dy = Math.abs(obs.y - car.y);
         if (dx <= 32 + obs.radius * 0.55 && dy <= 16 + obs.radius * 0.55) {
@@ -14086,14 +13701,14 @@ export class GameEngine {
     }
 
     const oldWeapon = player.secondaryWeapon;
-    const slotToReplace = player.activeWeaponSlot >= 2 ? player.activeWeaponSlot : 2;
     player.chainsawActive = false;
     player.chainsawHeatTimer = 0;
     player.chainsawOverheatTimer = 0;
     player.secondaryWeapon = drop.weaponId;
-    player.slots[slotToReplace] = drop.weaponId;
-    player.activeWeaponSlot = slotToReplace;
-    player.activeSecondaryIndex = slotToReplace - 2;
+    player.slots[2] = drop.weaponId;
+    player.slots[3] = drop.weaponId;
+    player.activeWeaponSlot = 2;
+    player.activeSecondaryIndex = 0;
     if (oldWeapon) {
       const oldDef = getWeaponDefinition(oldWeapon);
       this.groundWeapons.push({
@@ -14433,7 +14048,7 @@ export class GameEngine {
   public findPreparedSlingshotRicochetTarget(
     b: Bullet,
     hitZombie: Zombie,
-    maxBounceDesignPx = 45
+    maxBounceDesignPx = 70
   ): Zombie | null {
     const visited = b.ricochetVisitedIds ?? [];
     const maxD2 = Math.pow(maxBounceDesignPx * ARENA_RENDER_SCALE, 2);
@@ -17191,11 +16806,7 @@ export class GameEngine {
           this.activeMatchMode === 'solo' ||
           this.activeMatchMode === 'coop' ||
           this.activeMatchMode === 'city';
-        const shotgunAllowed =
-          !isCampaignOrDlc ||
-          ((Boolean(this.activeDlcId) || this.getActiveCampaignStage() !== 1) &&
-            (isArmoryWeaponUnlocked('shotgun', false) ||
-              this.getCurrentStageUnlockPool().includes('shotgun')));
+        const shotgunAllowed = !isCampaignOrDlc;
         const canDropShotgun =
           shotgunAllowed &&
           !this.isMeleeOnlyModifierActive() &&
@@ -17280,6 +16891,38 @@ export class GameEngine {
     }
     p.hp = Math.max(0, p.hp - amount);
     p.invulnTimer = PLAYER_INVULN_SECONDS;
+    if (amount > 0) {
+      if (p.carryingPlayerId !== null) {
+        const carried = this.players.find((pl) => pl.id === p.carryingPlayerId);
+        if (carried) {
+          carried.carriedByPlayerId = null;
+          carried.x = Math.max(40, Math.min(this.width - 40, p.x));
+          carried.y = Math.max(46, Math.min(this.height - 40, p.y + 16));
+        }
+        p.carryingPlayerId = null;
+      }
+      if (p.carriedTrunks > 0) {
+        const trunkCount = p.carriedTrunks;
+        p.carriedTrunks = 0;
+        const baseDx = p.x - srcX;
+        const baseDy = p.y - srcY;
+        const baseAng =
+          Math.hypot(baseDx, baseDy) > 0.5 ? Math.atan2(baseDy, baseDx) : p.aimAngle + Math.PI;
+        for (let t = 0; t < trunkCount; t++) {
+          const ang = baseAng + (t - (trunkCount - 1) / 2) * 0.55;
+          this.items.push({
+            id: this.nextEntityId++,
+            x: Math.max(44, Math.min(this.width - 44, Math.round(p.x + Math.cos(ang) * 22))),
+            y: Math.max(48, Math.min(this.height - 44, Math.round(p.y + Math.sin(ang) * 20))),
+            kind: 'trunk',
+            bobPhase: Math.random() * Math.PI * 2,
+            life: 55,
+            ignorePlayerId: p.id,
+            ignoreTimer: 0.85,
+          });
+        }
+      }
+    }
     const hurtIdx = this.players.indexOf(p);
     if (hurtIdx >= 0) this.rumblePlayerSlot(hurtIdx, 160, 0.5, 0.7);
     const isLocalHurt =
@@ -17631,83 +17274,125 @@ export class GameEngine {
     });
   }
 
-  private dropOrPassItem(p: Player) {
-    let dropKind: DropKind | null = null;
-    if (p.carriedTrunks > 0) {
-      p.carriedTrunks -= 1;
-      dropKind = 'trunk';
-    } else if (p.carriedMotoParts > 0) {
-      p.carriedMotoParts -= 1;
-      dropKind = 'moto_part';
-    } else if (p.carriedCharcoal > 0) {
-      p.carriedCharcoal -= 1;
-      dropKind = 'charcoal';
-    } else if (p.carriedBranches > 0) {
-      p.carriedBranches -= 1;
-      const isGraveyardScenario =
-        this.activeMatchMode === 'graveyard' ||
-        (this.activeMatchMode === 'custom' && this.activeSandboxRules.scenario === 'graveyard') ||
-        (this.activeMatchMode === 'battle' && this.battleScenario === 'graveyard');
-      dropKind = isGraveyardScenario
-        ? 'match'
-        : this.isCityScenario() || this.isBattleCityScenario()
-          ? 'drop'
-          : 'branch';
-    } else if (p.pocketEmbers > 0) {
-      p.pocketEmbers -= 1;
-      dropKind = 'ember';
-    }
-    if (!dropKind) return;
+  private pickRandomChestWeaponId(exclude?: WeaponId): WeaponId | null {
+    const meleeOnly = this.isMeleeOnlyModifierActive();
+    const pool = getImplementedBuildWeapons().filter(
+      (w) =>
+        w.id !== 'axe' &&
+        w.id !== 'torch' &&
+        w.id !== 'starter' &&
+        !(meleeOnly && w.removedByMeleeOnly)
+    );
+    if (pool.length === 0) return null;
+    const filtered = exclude ? pool.filter((w) => w.id !== exclude) : pool;
+    const candidates = filtered.length > 0 ? filtered : pool;
+    return candidates[Math.floor(this.matchRng() * candidates.length)]?.id ?? null;
+  }
 
-    let receiver: Player | null = null;
-    let bestD2 = 68 * 68;
-    for (const other of this.players) {
-      if (other.id === p.id || !this.canPlayerCarryKind(other, dropKind)) continue;
-      const dx = other.x - p.x;
-      const dy = other.y - p.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 <= bestD2) {
-        bestD2 = d2;
-        receiver = other;
+  private resolveChestsAtMatchStart() {
+    this.chestSwapTimers.clear();
+    this.chestRelockKeys.clear();
+    const meleeOnly = this.isMeleeOnlyModifierActive();
+    let changed = false;
+    for (const obs of this.obstacles) {
+      if (obs.kind !== 'chest') continue;
+      obs.chestSwapProgress = 0;
+      const mode = obs.chestMode ?? (obs.chestWeaponId ? 'specific' : 'random');
+      obs.chestMode = mode;
+      if (mode === 'empty') {
+        obs.chestWeaponId = undefined;
+      } else if (mode === 'random' || !obs.chestWeaponId) {
+        obs.chestWeaponId = this.pickRandomChestWeaponId() ?? undefined;
+        changed = true;
+      } else if (meleeOnly && getWeaponDefinition(obs.chestWeaponId).removedByMeleeOnly) {
+        obs.chestWeaponId = this.pickRandomChestWeaponId() ?? undefined;
+        changed = true;
       }
     }
+    if (changed) {
+      this.lanObstacleRev += 1;
+    }
+  }
 
-    if (receiver) {
-      this.giveKindToPlayer(receiver, dropKind);
-      for (let i = 0; i < 6; i++) {
-        const t = i / 5;
-        this.particles.push({
-          x: p.x + (receiver.x - p.x) * t,
-          y: p.y - 12 + (receiver.y - p.y) * t,
-          z: 8,
-          vx: (Math.random() - 0.5) * 32,
-          vy: (Math.random() - 0.5) * 32,
-          vz: 36,
-          color: '#ffd269',
-          size: 2,
-          life: 0.3,
-          maxLife: 0.3,
-          kind: 'spark',
-        });
+  private updateChests(dt: number) {
+    const CHEST_SWAP_SECONDS = 1.2;
+    for (let oi = 0; oi < this.obstacles.length; oi++) {
+      const obs = this.obstacles[oi];
+      if (obs.kind !== 'chest') continue;
+
+      const swapRange = obs.radius + 24;
+      const releaseRange = obs.radius + 34;
+
+      for (const pl of this.players) {
+        const lockKey = `${oi}:${pl.id}`;
+        if (!this.chestRelockKeys.has(lockKey)) continue;
+        if (!pl.alive || pl.downed || pl.eliminated || Math.hypot(pl.x - obs.x, pl.y - obs.y) > releaseRange) {
+          this.chestRelockKeys.delete(lockKey);
+        }
       }
+
+      if (!obs.chestWeaponId) {
+        this.chestSwapTimers.delete(oi);
+        obs.chestSwapProgress = 0;
+        continue;
+      }
+
+      let candidate: Player | null = null;
+      let bestDist = swapRange;
+      for (const pl of this.players) {
+        if (!pl.alive || pl.downed || pl.eliminated || pl.stunTimer > 0) continue;
+        if (pl.carriedTrunks > 0 || pl.carryingPlayerId !== null) continue;
+        if (this.chestRelockKeys.has(`${oi}:${pl.id}`)) continue;
+        const d = Math.hypot(pl.x - obs.x, pl.y - obs.y);
+        if (d <= bestDist) {
+          bestDist = d;
+          candidate = pl;
+        }
+      }
+
+      if (!candidate) {
+        this.chestSwapTimers.delete(oi);
+        obs.chestSwapProgress = 0;
+        continue;
+      }
+
+      const prevState = this.chestSwapTimers.get(oi);
+      const elapsed =
+        prevState && prevState.playerId === candidate.id ? prevState.elapsed + dt : dt;
+      if (elapsed < CHEST_SWAP_SECONDS) {
+        this.chestSwapTimers.set(oi, { playerId: candidate.id, elapsed });
+        obs.chestSwapProgress = Math.min(1, elapsed / CHEST_SWAP_SECONDS);
+        continue;
+      }
+
+      const incoming = obs.chestWeaponId;
+      const previous = candidate.secondaryWeapon ?? 'starter';
+      candidate.chainsawActive = false;
+      candidate.chainsawHeatTimer = 0;
+      candidate.chainsawOverheatTimer = 0;
+      candidate.weaponChargeTimer = 0;
+      candidate.shootHoldTimer = 0;
+      candidate.secondaryWeapon = incoming;
+      candidate.slots[2] = incoming;
+      candidate.slots[3] = incoming;
+      candidate.activeWeaponSlot = 2;
+      candidate.activeSecondaryIndex = 0;
+      candidate.reloadDuration = getWeaponDefinition(incoming).reloadSeconds;
+      candidate.reloadTimer = 0;
+
+      obs.chestWeaponId = previous;
+      obs.chestMode = 'specific';
+      obs.chestSwapProgress = 0;
+      this.chestSwapTimers.delete(oi);
+      this.chestRelockKeys.add(`${oi}:${candidate.id}`);
+      this.lanObstacleRev += 1;
+
+      this.recordWeaponUsedInRun(candidate, incoming);
+      soundEngine.playPickup(2);
+      const def = getWeaponDefinition(incoming);
+      this.spawnFloatingText(obs.x, obs.y - 30, def.name.toUpperCase(), '#ffcf70');
       this.pushHud(true);
-      return;
     }
-
-    const dx = Math.cos(p.aimAngle) * 24;
-    const dy = Math.sin(p.aimAngle) * 24;
-    this.items.push({
-      id: this.nextEntityId++,
-      x: Math.max(44, Math.min(this.width - 44, p.x + dx)),
-      y: Math.max(48, Math.min(this.height - 44, p.y + dy)),
-      kind: dropKind,
-      bobPhase: Math.random() * Math.PI * 2,
-      life: 45,
-      ignorePlayerId: p.id,
-      ignoreTimer: 0.85,
-    });
-    soundEngine.playPickup(0);
-    this.pushHud(true);
   }
 
   private updateItems(dt: number) {
@@ -20180,6 +19865,7 @@ export class GameEngine {
       tool === 'stump' ||
       tool === 'bush' ||
       tool === 'barrel' ||
+      tool === 'chest' ||
       tool === 'tombstone' ||
       tool === 'car' ||
       tool === 'car_wreck' ||
@@ -20207,7 +19893,7 @@ export class GameEngine {
                     ? 15
                     : obsKind === 'rock' || obsKind === 'snowman'
                       ? 14
-                      : obsKind === 'moto'
+                      : obsKind === 'moto' || obsKind === 'chest'
                         ? 13
                         : obsKind === 'bush' || obsKind === 'barrel'
                           ? 12
@@ -20223,6 +19909,11 @@ export class GameEngine {
         hp: obsKind === 'barrel' ? 2 : 3,
         isWreck: tool === 'car_wreck' || tool === 'moto_wreck',
         angle: 0,
+        chestMode: obsKind === 'chest' ? this.activeEditorChestMode : undefined,
+        chestWeaponId:
+          obsKind === 'chest' && this.activeEditorChestMode === 'specific'
+            ? this.activeEditorChestWeaponId
+            : undefined,
       });
     } else if (tool === 'dlc1_statue') {
       drawDlc1Statue(

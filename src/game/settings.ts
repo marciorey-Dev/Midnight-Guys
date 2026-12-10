@@ -123,10 +123,8 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       left: 'KeyA',
       right: 'KeyD',
       shoot: 'KeyF',
-      swapWeapon: 'KeyQ',
       action: 'KeyG',
       useEmber: 'KeyR',
-      dropItem: 'KeyT',
     },
     {
       up: 'ArrowUp',
@@ -134,10 +132,8 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       left: 'ArrowLeft',
       right: 'ArrowRight',
       shoot: 'Numpad1',
-      swapWeapon: 'Slash',
       action: 'Numpad2',
       useEmber: 'Numpad3',
-      dropItem: 'Numpad0',
     },
     {
       up: 'KeyI',
@@ -145,10 +141,8 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       left: 'KeyJ',
       right: 'KeyL',
       shoot: 'KeyU',
-      swapWeapon: 'KeyH',
       action: 'KeyO',
       useEmber: 'KeyP',
-      dropItem: 'BracketLeft',
     },
     {
       up: 'Numpad8',
@@ -156,10 +150,8 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       left: 'Numpad4',
       right: 'Numpad6',
       shoot: 'Numpad7',
-      swapWeapon: 'NumpadDivide',
       action: 'Numpad9',
       useEmber: 'NumpadAdd',
-      dropItem: 'NumpadEnter',
     },
   ];
 }
@@ -167,10 +159,8 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
 export function getDefaultGamepadBindings(): GamepadBindings[] {
   const base = (): GamepadBindings => ({
     shoot: 7,      // RT / R2
-    swapWeapon: 1, // B / Circle
     action: 0,     // A / Cross
     useEmber: 3,   // Y / Triangle
-    dropItem: 2,   // X / Square
     pause: 9,      // Start / Options
   });
   return [base(), base(), base(), base()];
@@ -183,11 +173,9 @@ export function getDefaultMobileControls(): MobileControlsConfig {
     tapAnywhereShoot: false,
     controls: {
       move: { x: 14, y: 74, scale: 1 },
-      swap: { x: 88, y: 76, scale: 1 },
-      shoot: { x: 75, y: 76, scale: 1 },
-      action: { x: 63, y: 81, scale: 1 },
-      ember: { x: 52, y: 83, scale: 1 },
-      drop: { x: 42, y: 84, scale: 1 },
+      shoot: { x: 86, y: 76, scale: 1 },
+      action: { x: 68, y: 81, scale: 1 },
+      ember: { x: 54, y: 83, scale: 1 },
       pause: { x: 92, y: 11, scale: 1 },
     },
   };
@@ -197,9 +185,8 @@ export function normalizeMobileControls(
   raw?: Partial<MobileControlsConfig> | null
 ): MobileControlsConfig {
   const def = getDefaultMobileControls();
-  const ids: MobileControlId[] = ['move', 'swap', 'shoot', 'action', 'ember', 'drop', 'pause'];
+  const ids: MobileControlId[] = ['move', 'shoot', 'action', 'ember', 'pause'];
   const controls = { ...def.controls };
-  const hasLegacyWithoutSwap = Boolean(raw?.controls && !raw.controls.swap);
   for (const id of ids) {
     const src = raw?.controls?.[id];
     const base = def.controls[id];
@@ -216,16 +203,6 @@ export function normalizeMobileControls(
         ? Math.max(0.65, Math.min(1.5, Math.round(src.scale * 100) / 100))
         : base.scale;
     controls[id] = { x, y, scale } as MobileControlSlotLayout;
-  }
-  if (hasLegacyWithoutSwap) {
-    // Migrate legacy layouts: swap takes the old shoot corner, shoot moves parallel beside it
-    controls.swap = { ...def.controls.swap, scale: controls.shoot.scale };
-    controls.shoot = { ...def.controls.shoot, scale: controls.shoot.scale };
-    if (Math.hypot(controls.action.x - controls.shoot.x, controls.action.y - controls.shoot.y) < 10) {
-      controls.action = { ...def.controls.action, scale: controls.action.scale };
-      controls.ember = { ...def.controls.ember, scale: controls.ember.scale };
-      controls.drop = { ...def.controls.drop, scale: controls.drop.scale };
-    }
   }
   return {
     moveStyle: raw?.moveStyle === 'dpad' ? 'dpad' : 'joystick',
@@ -251,7 +228,6 @@ export function getDefaultSettings(): GameSettings {
     pixelOutline: false,
     vsync: true,
     vibration: true,
-    soloMovementProfile: 'wasd',
     playerKeys: getDefaultPlayerKeybinds(),
     playerInputTypes: ['auto', 'auto', 'auto', 'auto'],
     gamepadIndices: [0, 1, 2, 3],
@@ -310,9 +286,7 @@ export function getDefaultMatchSetup(): MatchSetupConfig {
     spawnTreeDrops: true,
     modifiers: [],
     soloWeapon: 'starter',
-    soloWeapon2: 'starter',
     coopWeapons: ['starter', 'starter', 'starter', 'starter'],
-    coopWeapons2: ['starter', 'starter', 'starter', 'starter'],
     selectedAreaId: 'pines_2',
     selectedStage: 1,
     coopBotCount: 0,
@@ -529,10 +503,8 @@ export function loadSettings(): GameSettings {
           'left',
           'right',
           'shoot',
-          'swapWeapon',
           'action',
           'useEmber',
-          'dropItem',
         ];
         const out = { ...def };
         for (const f of fields) {
@@ -556,19 +528,11 @@ export function loadSettings(): GameSettings {
       const shootBtn = typeof saved.shoot === 'number' ? saved.shoot : def.shoot;
       const actionBtn = typeof saved.action === 'number' ? saved.action : def.action;
       const useEmberBtn = typeof saved.useEmber === 'number' ? saved.useEmber : def.useEmber;
-      const dropItemBtn = typeof saved.dropItem === 'number' ? saved.dropItem : def.dropItem;
       const pauseBtn = typeof saved.pause === 'number' ? saved.pause : def.pause;
-      const usedBtns = new Set([shootBtn, actionBtn, useEmberBtn, dropItemBtn, pauseBtn]);
-      let swapBtn = typeof saved.swapWeapon === 'number' ? saved.swapWeapon : def.swapWeapon;
-      if (usedBtns.has(swapBtn)) {
-        swapBtn = [1, 4, 5, 6, 8, 10, 11].find((c) => !usedBtns.has(c)) ?? def.swapWeapon;
-      }
       return {
         shoot: shootBtn,
-        swapWeapon: swapBtn,
         action: actionBtn,
         useEmber: useEmberBtn,
-        dropItem: dropItemBtn,
         pause: pauseBtn,
       };
     });
@@ -602,10 +566,6 @@ export function loadSettings(): GameSettings {
       pixelOutline: typeof parsed.pixelOutline === 'boolean' ? parsed.pixelOutline : defaults.pixelOutline,
       vsync: typeof parsed.vsync === 'boolean' ? parsed.vsync : defaults.vsync,
       vibration: typeof parsed.vibration === 'boolean' ? parsed.vibration : defaults.vibration,
-      soloMovementProfile:
-        parsed.soloMovementProfile === 'wasd' || parsed.soloMovementProfile === 'arrows'
-          ? parsed.soloMovementProfile
-          : defaults.soloMovementProfile,
       playerKeys,
       playerInputTypes,
       gamepadIndices,
@@ -722,15 +682,9 @@ export function loadMatchSetup(): MatchSetupConfig {
           )
         : [],
       soloWeapon: normalizeInitialArmoryWeapon(parsed.soloWeapon, 'starter'),
-      soloWeapon2: normalizeInitialArmoryWeapon(parsed.soloWeapon2, 'starter'),
       coopWeapons: Array.isArray(parsed.coopWeapons)
         ? ([0, 1, 2, 3].map((idx) =>
             normalizeInitialArmoryWeapon(parsed.coopWeapons?.[idx], 'starter')
-          ) as [WeaponId, WeaponId, WeaponId, WeaponId])
-        : ['starter', 'starter', 'starter', 'starter'],
-      coopWeapons2: Array.isArray(parsed.coopWeapons2)
-        ? ([0, 1, 2, 3].map((idx) =>
-            normalizeInitialArmoryWeapon(parsed.coopWeapons2?.[idx], 'starter')
           ) as [WeaponId, WeaponId, WeaponId, WeaponId])
         : ['starter', 'starter', 'starter', 'starter'],
       selectedAreaId:

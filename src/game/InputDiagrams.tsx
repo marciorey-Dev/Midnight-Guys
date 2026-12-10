@@ -156,10 +156,8 @@ const KEY_LAYOUT: KeyDef[] = (() => {
 
 const ACTION_CALLOUT_META: Array<{ field: keyof PlayerKeybinds; label: string }> = [
   { field: 'shoot', label: 'ATIRAR' },
-  { field: 'swapWeapon', label: 'TROCAR' },
   { field: 'action', label: 'AÇÃO' },
   { field: 'useEmber', label: 'BRASA' },
-  { field: 'dropItem', label: 'SOLTAR' },
 ];
 
 const KEY_OFFSET_Y = 6; // shift keyboard chassis slightly down to give 2 staggered top callout tiers room
@@ -172,14 +170,10 @@ export function KeyboardDiagram({
   playerKeys,
   selectedPlayer,
   playerColors,
-  soloMovementProfile,
-  isSolo,
 }: {
   playerKeys: PlayerKeybinds[];
   selectedPlayer: number;
   playerColors: PlayerColorId[];
-  soloMovementProfile?: 'wasd' | 'arrows';
-  isSolo?: boolean;
 }) {
   const getThemeHex = (idx: number) =>
     (PLAYER_COLORS[playerColors[idx]] ?? Object.values(PLAYER_COLORS)[idx] ?? PLAYER_COLORS.red).uiHex;
@@ -192,10 +186,8 @@ export function KeyboardDiagram({
     'left',
     'right',
     'shoot',
-    'swapWeapon',
     'action',
     'useEmber',
-    'dropItem',
   ];
   playerKeys.forEach((pk, pIdx) => {
     for (const f of allFields) {
@@ -210,10 +202,7 @@ export function KeyboardDiagram({
   const activeActionCodeSet = new Set<string>(
     ACTION_CALLOUT_META.map((m) => activeKeys[m.field]).filter(Boolean)
   );
-  const useArrowsSolo = Boolean(isSolo && selectedPlayer === 0 && soloMovementProfile === 'arrows');
-  const moveCodes = useArrowsSolo
-    ? ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
-    : [activeKeys.up, activeKeys.down, activeKeys.left, activeKeys.right];
+  const moveCodes = [activeKeys.up, activeKeys.down, activeKeys.left, activeKeys.right];
   const activeMoveCodeSet = new Set<string>(moveCodes.filter(Boolean));
 
   // Build callouts strictly keeping row <= 1 on TOP and row >= 2 on BOTTOM
@@ -299,7 +288,7 @@ export function KeyboardDiagram({
               className="inline-block w-2.5 h-2.5 border"
               style={{ backgroundColor: activeHex, borderColor: activeHex }}
             />
-            AÇÕES P{selectedPlayer + 1} (5)
+            AÇÕES P{selectedPlayer + 1} (4)
           </span>
           <span className="inline-flex items-center gap-1 font-pixel-ui text-[8px] text-[#c8f3ff]">
             <span
@@ -473,7 +462,7 @@ export function KeyboardDiagram({
       {/* Movement summary + any off-board keys (like Numpad) */}
       <div className="flex items-center justify-between flex-wrap gap-2 text-[9px] font-pixel-ui">
         <span style={{ color: moveHex }}>
-          P{selectedPlayer + 1} MOVER: {useArrowsSolo ? '▲ / ◀ / ▼ / ▶ (SETAS)' : `${formatKeyCode(activeKeys.up)} / ${formatKeyCode(activeKeys.left)} / ${formatKeyCode(activeKeys.down)} / ${formatKeyCode(activeKeys.right)}`}
+          P{selectedPlayer + 1} MOVER: {`${formatKeyCode(activeKeys.up)} / ${formatKeyCode(activeKeys.left)} / ${formatKeyCode(activeKeys.down)} / ${formatKeyCode(activeKeys.right)}`}
         </span>
         {unmappedOffBoard.length > 0 && (
           <span className="text-[#9fa6b8]">
@@ -513,10 +502,8 @@ const CONTROLLER_BUTTON_POINTS: Record<number, ButtonPoint> = {
 
 const GAMEPAD_CALLOUT_META: Array<{ field: keyof GamepadBindings; label: string }> = [
   { field: 'shoot', label: 'ATIRAR' },
-  { field: 'swapWeapon', label: 'TROCAR' },
   { field: 'action', label: 'AÇÃO' },
   { field: 'useEmber', label: 'BRASA' },
-  { field: 'dropItem', label: 'SOLTAR' },
   { field: 'pause', label: 'PAUSAR' },
 ];
 
@@ -841,11 +828,9 @@ export function ControllerDiagram({
 
 const MOBILE_CONTROL_LABELS: Record<MobileControlId, { short: string; color: string; baseR: number }> = {
   move: { short: 'MOVER', color: '#4fd1ff', baseR: 34 },
-  swap: { short: 'TROCAR', color: '#d8b4fe', baseR: 20 },
   shoot: { short: 'ATIRAR', color: '#ff8c3b', baseR: 21 },
   action: { short: 'AÇÃO', color: '#ffd480', baseR: 16 },
   ember: { short: 'BRASA', color: '#ffae42', baseR: 14 },
-  drop: { short: 'SOLTAR', color: '#9fb6d1', baseR: 13 },
   pause: { short: 'PAUSA', color: '#cfd6e6', baseR: 12 },
 };
 
@@ -867,8 +852,8 @@ export function MobileScreenDiagram({
   const screenH = 264;
 
   const controlIds: MobileControlId[] = config.tapAnywhereShoot
-    ? ['move', 'swap', 'action', 'ember', 'drop', 'pause']
-    : ['move', 'swap', 'shoot', 'action', 'ember', 'drop', 'pause'];
+    ? ['move', 'action', 'ember', 'pause']
+    : ['move', 'shoot', 'action', 'ember', 'pause'];
 
   return (
     <div className="select-none bg-[#0d1017] border border-[#283044] p-2.5 flex flex-col gap-1.5">
@@ -1082,11 +1067,9 @@ export function MobileScreenDiagram({
                     fill={
                       id === 'shoot'
                         ? '#d9531e'
-                        : id === 'swap'
-                          ? '#4e3580'
-                          : id === 'ember'
-                            ? '#c96f16'
-                            : '#1c2230'
+                        : id === 'ember'
+                          ? '#c96f16'
+                          : '#1c2230'
                     }
                     fillOpacity="0.9"
                     stroke={isSelected ? '#ffcf70' : meta.color}
@@ -1144,7 +1127,7 @@ export function MobileScreenDiagram({
             : 'Toque em EDITAR CONTROLES para mover, redimensionar e alternar Analógico/Setas'}
         </span>
         <span className="text-[#ffcf70]">
-          {config.tapAnywhereShoot ? 'TOQUE LIVRE ATIVO · 6 BOTÕES' : '7 BOTÕES CONFIGURÁVEIS'}
+          {config.tapAnywhereShoot ? 'TOQUE LIVRE ATIVO · 4 BOTÕES' : '5 BOTÕES CONFIGURÁVEIS'}
         </span>
       </div>
     </div>

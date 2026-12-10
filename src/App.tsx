@@ -9,7 +9,6 @@ import {
   PixelCopyIcon,
   PixelCrosshairIcon,
   PixelDiceIcon,
-  PixelDropIcon,
   PixelEmberIcon,
   PixelFlame,
   PixelFolderIcon,
@@ -319,29 +318,23 @@ const KEY_ACTION_LABELS: Array<{ field: keyof PlayerKeybinds; label: string }> =
   { field: 'left', label: 'Esq' },
   { field: 'right', label: 'Dir' },
   { field: 'shoot', label: 'Atirar' },
-  { field: 'swapWeapon', label: 'Trocar' },
   { field: 'action', label: 'Ação' },
   { field: 'useEmber', label: 'Brasa' },
-  { field: 'dropItem', label: 'Soltar' },
 ];
 
 const MOBILE_CONTROL_LABELS: Record<MobileControlId, string> = {
   move: 'Movimento',
-  swap: 'Trocar Arma',
   shoot: 'Atirar',
   action: 'Machado / Ação',
   ember: 'Usar Brasa',
-  drop: 'Soltar Item',
   pause: 'Pausar',
 };
 
 const MOBILE_CONTROL_ORDER: MobileControlId[] = [
   'move',
-  'swap',
   'shoot',
   'action',
   'ember',
-  'drop',
   'pause',
 ];
 
@@ -361,6 +354,7 @@ const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string 
   { tool: 'bush', shortLabel: 'Arbusto', label: 'Arbusto' },
   { tool: 'barrel', shortLabel: 'Barril', label: 'Barril (2 HP -> arma aleatória)' },
   { tool: 'barrel_spawn', shortLabel: 'Sp. Barril', label: 'Gerador de Barril (aleatório no mapa)' },
+  { tool: 'chest', shortLabel: 'Baú', label: 'Baú (troca arma em 1.2s)' },
   { tool: 'branch', shortLabel: 'Galho', label: 'Galho (+8 lenha)' },
   { tool: 'trunk', shortLabel: 'Tronco', label: 'Tronco (+30 lenha)' },
   { tool: 'fallen_trunk', shortLabel: 'Tronco L.', label: 'Tronco Caído (Estágio 3)' },
@@ -416,6 +410,7 @@ const EDITOR_AREA_GROUPS: Array<{
       'bush',
       'barrel',
       'barrel_spawn',
+      'chest',
       'branch',
       'trunk',
       'fallen_trunk',
@@ -466,7 +461,7 @@ const EDITOR_DLC_GROUPS: Array<{
 }> = [
   {
     id: 'dlc1_act1',
-    title: 'DLC 1 · Ato 1',
+    title: 'DLC',
     accentBorder: 'border-[#2f6e49]',
     accentText: 'text-[#8ef2b5]',
     tools: ['camp_van', 'camp_tent', 'camp_table', 'camp_cooler', 'dlc1_statue'],
@@ -1955,21 +1950,12 @@ export default function App() {
         setMatchSetup((ms) => ({
           ...ms,
           soloWeapon: normalizeInitialArmoryWeapon(ms.soloWeapon, 'starter'),
-          soloWeapon2: normalizeInitialArmoryWeapon(ms.soloWeapon2, 'starter'),
           coopWeapons: ms.coopWeapons
             ? [
                 normalizeInitialArmoryWeapon(ms.coopWeapons[0], 'starter'),
                 normalizeInitialArmoryWeapon(ms.coopWeapons[1], 'starter'),
                 normalizeInitialArmoryWeapon(ms.coopWeapons[2], 'starter'),
                 normalizeInitialArmoryWeapon(ms.coopWeapons[3], 'starter'),
-              ]
-            : ['starter', 'starter', 'starter', 'starter'],
-          coopWeapons2: ms.coopWeapons2
-            ? [
-                normalizeInitialArmoryWeapon(ms.coopWeapons2[0], 'starter'),
-                normalizeInitialArmoryWeapon(ms.coopWeapons2[1], 'starter'),
-                normalizeInitialArmoryWeapon(ms.coopWeapons2[2], 'starter'),
-                normalizeInitialArmoryWeapon(ms.coopWeapons2[3], 'starter'),
               ]
             : ['starter', 'starter', 'starter', 'starter'],
         }));
@@ -2085,8 +2071,14 @@ export default function App() {
   const [selectedEditorZombieKind, setSelectedEditorZombieKind] = useState<EnemyKind>('normal');
   const [selectedEditorSpawnKinds, setSelectedEditorSpawnKinds] = useState<EnemyKind[]>([]);
   const [selectedEditorWeaponId, setSelectedEditorWeaponId] = useState<WeaponId>('starter');
+  const [editorChestMode, setEditorChestMode] = useState<'empty' | 'random' | 'specific'>('random');
+  const [editorChestWeaponId, setEditorChestWeaponId] = useState<WeaponId>('shotgun');
   const implementedBuildZombies = useMemo(() => getImplementedBuildZombies(), []);
   const implementedBuildWeapons = useMemo(() => getImplementedBuildWeapons(), []);
+  const chestBuildWeapons = useMemo(
+    () => implementedBuildWeapons.filter((w) => w.id !== 'axe' && w.id !== 'torch'),
+    [implementedBuildWeapons]
+  );
   const readyArmoryWeapons = useMemo(() => getReadyArmoryWeapons(), []);
 
   const updateSandboxRules = useCallback(
@@ -2104,7 +2096,7 @@ export default function App() {
     const counts = new Map<string, number>();
     const activeCount = matchSetup.mode === 'solo' ? 1 : matchSetup.coopPlayerCount;
     const fields: Array<keyof PlayerKeybinds> = [
-      'up', 'down', 'left', 'right', 'shoot', 'swapWeapon', 'action', 'useEmber', 'dropItem'
+      'up', 'down', 'left', 'right', 'shoot', 'action', 'useEmber'
     ];
     for (let p = 0; p < activeCount; p++) {
       const pk = settings.playerKeys[p];
@@ -2158,16 +2150,12 @@ export default function App() {
     active: false,
   });
   const [shootHeld, setShootHeld] = useState(false);
-  const [swapHeld, setSwapHeld] = useState(false);
   const [actionHeld, setActionHeld] = useState(false);
   const [emberHeld, setEmberHeld] = useState(false);
-  const [dropHeld, setDropHeld] = useState(false);
   const [pauseHeld, setPauseHeld] = useState(false);
   const [shootPopTick, setShootPopTick] = useState(0);
-  const [swapPopTick, setSwapPopTick] = useState(0);
   const [actionPopTick, setActionPopTick] = useState(0);
   const [emberPopTick, setEmberPopTick] = useState(0);
-  const [dropPopTick, setDropPopTick] = useState(0);
   const [pausePopTick, setPausePopTick] = useState(0);
   const [reloadReadyPopTick, setReloadReadyPopTick] = useState(0);
   const wasReloadingRef = useRef(false);
@@ -2363,6 +2351,13 @@ export default function App() {
   }, [selectedEditorWeaponId]);
 
   useEffect(() => {
+    if (engineRef.current) {
+      engineRef.current.activeEditorChestMode = editorChestMode;
+      engineRef.current.activeEditorChestWeaponId = editorChestWeaponId;
+    }
+  }, [editorChestMode, editorChestWeaponId]);
+
+  useEffect(() => {
     if (settings.fullscreen) {
       applyFullscreenSetting(true);
     }
@@ -2556,10 +2551,8 @@ export default function App() {
         'left',
         'right',
         'shoot',
-        'swapWeapon',
         'action',
         'useEmber',
-        'dropItem',
       ];
 
       const clearedOwners: Array<{ playerIdx: number; label: string }> = [];
@@ -2697,6 +2690,9 @@ export default function App() {
     engine.activeEditorTool = activeEditorTool;
     engine.activeEditorZombieKind = selectedEditorZombieKind;
     engine.activeEditorSpawnKinds = selectedEditorSpawnKinds;
+    engine.activeEditorWeaponId = selectedEditorWeaponId;
+    engine.activeEditorChestMode = editorChestMode;
+    engine.activeEditorChestWeaponId = editorChestWeaponId;
     engine.setInfiniteHealthCheat(infiniteHealthCheat);
     engineRef.current = engine;
 
@@ -2752,7 +2748,6 @@ export default function App() {
       engine.touchAimActive = false;
       setStickState({ x: 0, y: 0, active: false });
       setShootHeld(false);
-      setSwapHeld(false);
       setActionHeld(false);
       engine.releaseEditorEntity();
     };
@@ -2829,7 +2824,7 @@ export default function App() {
         const aimQ = preview.shooting
           ? Math.round(preview.aimAngle * 25) / 25
           : Math.round(preview.aimAngle * 10) / 10;
-        const sig = `${preview.moveX},${preview.moveY},${aimQ},${preview.shooting ? 1 : 0},${preview.actionDown ? 1 : 0},${preview.useEmberCount ?? 0},${preview.dropCount ?? 0},${preview.swapWeaponCount ?? 0},${preview.selectSlot ?? ''}`;
+        const sig = `${preview.moveX},${preview.moveY},${aimQ},${preview.shooting ? 1 : 0},${preview.actionDown ? 1 : 0},${preview.useEmberCount ?? 0}`;
         const now = performance.now();
         const changed = sig !== lastSig;
         const heartbeatDue =
@@ -3291,6 +3286,7 @@ export default function App() {
     lastTapAt: number;
     lastTapX: number;
     lastTapY: number;
+    tap1PlacedEntity: boolean;
   }>({
     active: false,
     pointerId: null,
@@ -3299,6 +3295,7 @@ export default function App() {
     lastTapAt: 0,
     lastTapX: 0,
     lastTapY: 0,
+    tap1PlacedEntity: false,
   });
 
   const getCanvasCoords = (clientX: number, clientY: number): { x: number; y: number } => {
@@ -3362,33 +3359,40 @@ export default function App() {
     }
 
     if (e.button === 0) {
-      if (activeEditorTool === 'select') {
-        const canPanBattleWorld = engine.isEditorExpandedWorld();
-        const now = performance.now();
-        const pan = editorPanRef.current;
-        const isDoubleTap =
-          canPanBattleWorld &&
-          now - pan.lastTapAt <= 450 &&
-          Math.hypot(e.clientX - pan.lastTapX, e.clientY - pan.lastTapY) <= 44;
+      const canPanBattleWorld = engine.isEditorExpandedWorld();
+      const now = performance.now();
+      const pan = editorPanRef.current;
+      const isDoubleTap =
+        canPanBattleWorld &&
+        now - pan.lastTapAt <= 450 &&
+        Math.hypot(e.clientX - pan.lastTapX, e.clientY - pan.lastTapY) <= 44;
 
-        if (isDoubleTap) {
-          engine.releaseEditorEntity();
-          pan.active = true;
-          pan.pointerId = e.pointerId;
-          pan.lastClientX = e.clientX;
-          pan.lastClientY = e.clientY;
-          pan.lastTapAt = 0;
-          try {
-            e.currentTarget.setPointerCapture(e.pointerId);
-          } catch {}
-          return;
+      if (isDoubleTap) {
+        if (pan.tap1PlacedEntity) {
+          engine.undoEditor();
+          pan.tap1PlacedEntity = false;
         }
+        engine.releaseEditorEntity();
+        pan.active = true;
+        pan.pointerId = e.pointerId;
+        pan.lastClientX = e.clientX;
+        pan.lastClientY = e.clientY;
+        pan.lastTapAt = 0;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {}
+        return;
+      }
 
-        pan.lastTapAt = now;
-        pan.lastTapX = e.clientX;
-        pan.lastTapY = e.clientY;
+      pan.lastTapAt = now;
+      pan.lastTapX = e.clientX;
+      pan.lastTapY = e.clientY;
+
+      if (activeEditorTool === 'select') {
+        pan.tap1PlacedEntity = false;
         engine.tryPickEditorEntity(wx, wy);
       } else {
+        pan.tap1PlacedEntity = true;
         engine.addEditorEntity(activeEditorTool, wx, wy);
       }
     }
@@ -3559,7 +3563,6 @@ export default function App() {
       ...prev,
       playerKeys: getDefaultPlayerKeybinds(),
       gamepadBindings: getDefaultGamepadBindings(),
-      soloMovementProfile: 'wasd',
       mobileControls: getDefaultMobileControls(),
     }));
   };
@@ -3630,22 +3633,7 @@ export default function App() {
     setSetupModalMode(mode);
   };
 
-  const handlePlayAgainToSelection = () => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    const prevMode = hud.activeMatchMode;
-    const prevDlcId = hud.activeDlcId ?? undefined;
-    engine.returnToTitle();
-    if (prevMode === 'custom') {
-      openMatchSetup('custom');
-    } else if (prevMode === 'battle') {
-      setSoloBattleModalOpen(true);
-    } else {
-      openMatchSetup(matchSetup.mode, prevDlcId);
-    }
-  };
-
-  const handleCycleSlotWeapon = (slot: 1 | 2, delta: -1 | 1) => {
+  const handleCycleSlotWeapon = (delta: -1 | 1) => {
     const armoryList = readyArmoryWeapons.filter(
       (w) => w.id !== 'axe' && w.id !== 'torch' && isArmoryWeaponUnlocked(w.id)
     );
@@ -3654,8 +3642,8 @@ export default function App() {
     setMatchSetup((prev) => {
       const currentId: WeaponId =
         prev.mode === 'solo'
-          ? (slot === 1 ? prev.soloWeapon : prev.soloWeapon2) ?? 'starter'
-          : (slot === 1 ? prev.coopWeapons?.[activeCoopSlot] : prev.coopWeapons2?.[activeCoopSlot]) ?? 'starter';
+          ? prev.soloWeapon ?? 'starter'
+          : prev.coopWeapons?.[activeCoopSlot] ?? 'starter';
       const curIdx = armoryList.findIndex((w) => w.id === currentId);
       const safeIdx = curIdx >= 0 ? curIdx : 0;
       const nextWeaponId = armoryList[(safeIdx + delta + armoryList.length) % armoryList.length].id;
@@ -3663,21 +3651,14 @@ export default function App() {
       if (prev.mode === 'solo') {
         return {
           ...prev,
-          ...(slot === 1 ? { soloWeapon: nextWeaponId } : { soloWeapon2: nextWeaponId }),
+          soloWeapon: nextWeaponId,
         };
       }
-      if (slot === 1) {
-        const base: [WeaponId, WeaponId, WeaponId, WeaponId] = prev.coopWeapons
-          ? [...prev.coopWeapons]
-          : ['starter', 'starter', 'starter', 'starter'];
-        base[activeCoopSlot] = nextWeaponId;
-        return { ...prev, coopWeapons: base };
-      }
-      const base2: [WeaponId, WeaponId, WeaponId, WeaponId] = prev.coopWeapons2
-        ? [...prev.coopWeapons2]
+      const base: [WeaponId, WeaponId, WeaponId, WeaponId] = prev.coopWeapons
+        ? [...prev.coopWeapons]
         : ['starter', 'starter', 'starter', 'starter'];
-      base2[activeCoopSlot] = nextWeaponId;
-      return { ...prev, coopWeapons2: base2 };
+      base[activeCoopSlot] = nextWeaponId;
+      return { ...prev, coopWeapons: base };
     });
   };
 
@@ -3992,8 +3973,7 @@ export default function App() {
       const slots = createInitialLanSlots(
         cleanNick,
         matchSetup.soloCharacter,
-        matchSetup.soloWeapon ?? 'starter',
-        matchSetup.soloWeapon2 ?? 'axe'
+        matchSetup.soloWeapon ?? 'starter'
       );
 
       const initialRoom: LanRoomState = {
@@ -4073,7 +4053,6 @@ export default function App() {
       matchSetup.seedText,
       matchSetup.soloCharacter,
       matchSetup.soloWeapon,
-      matchSetup.soloWeapon2,
     ]
   );
 
@@ -4170,7 +4149,6 @@ export default function App() {
           sessionToken: reconnectToken,
           preferredColor: matchSetup.soloCharacter,
           weapon1: matchSetup.soloWeapon ?? 'starter',
-          weapon2: matchSetup.soloWeapon2 ?? 'axe',
         });
         lanClientRef.current = client;
       } catch (err) {
@@ -4180,7 +4158,7 @@ export default function App() {
         setLanConnecting(false);
       }
     },
-    [lanNickname, matchSetup.soloCharacter, matchSetup.soloWeapon, matchSetup.soloWeapon2]
+    [lanNickname, matchSetup.soloCharacter, matchSetup.soloWeapon]
   );
 
   const handleJoinLanRoom = useCallback(
@@ -4368,7 +4346,6 @@ export default function App() {
     setShootHeld(false);
     setActionHeld(false);
     setEmberHeld(false);
-    setDropHeld(false);
     setPauseHeld(false);
     if (engineRef.current) {
       engineRef.current.isTouchMode = mobileArenaPreviewOpen ? true : nextMobile;
@@ -4398,7 +4375,6 @@ export default function App() {
       setShootHeld(false);
       setActionHeld(false);
       setEmberHeld(false);
-      setDropHeld(false);
       setPauseHeld(false);
       if (engineRef.current) {
         engineRef.current.setVirtualMove(0, 0);
@@ -4732,8 +4708,13 @@ export default function App() {
                                     t.tool === 'zombie_unit' ? selectedEditorZombieKind : undefined
                                   }
                                   weaponId={
-                                    t.tool === 'weapon_drop' ? selectedEditorWeaponId : undefined
+                                    t.tool === 'weapon_drop'
+                                      ? selectedEditorWeaponId
+                                      : t.tool === 'chest' && editorChestMode === 'specific'
+                                        ? editorChestWeaponId
+                                        : undefined
                                   }
+                                  chestMode={t.tool === 'chest' ? editorChestMode : undefined}
                                 />
                               </div>
                               <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
@@ -4961,6 +4942,66 @@ export default function App() {
                     );
                   })}
                 </div>
+              </div>
+            )}
+
+            {activeEditorTool === 'chest' && (
+              <div className="bg-[#0e1118] border border-[#594126] p-2 flex flex-col gap-1.5">
+                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">CONTEÚDO DO BAÚ</span>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'empty', label: 'VAZIO' },
+                      { id: 'random', label: 'ALEAT.' },
+                      { id: 'specific', label: 'ARMA' },
+                    ] as const
+                  ).map((modeOpt) => {
+                    const active = editorChestMode === modeOpt.id;
+                    return (
+                      <button
+                        key={modeOpt.id}
+                        type="button"
+                        onClick={() => setEditorChestMode(modeOpt.id)}
+                        className={`px-1 py-1 border font-pixel-ui text-[7.5px] cursor-pointer text-center ${
+                          active
+                            ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
+                            : 'bg-[#151923] border-[#262c3d] text-[#858d9e] hover:text-white'
+                        }`}
+                      >
+                        {modeOpt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {editorChestMode === 'specific' && (
+                  <div className="flex flex-col gap-1">
+                    {chestBuildWeapons.map((def) => {
+                      const active = editorChestWeaponId === def.id;
+                      return (
+                        <button
+                          key={def.id}
+                          type="button"
+                          onClick={() => setEditorChestWeaponId(def.id)}
+                          className={`px-1.5 py-1 border flex items-center justify-between gap-1.5 cursor-pointer text-left ${
+                            active
+                              ? 'bg-[#381d14] border-[#ffaa5e] text-white'
+                              : 'bg-[#151923] border-[#262c3d] text-[#b8b2a2] hover:border-[#556182] hover:text-white'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <div className="w-6 h-5 shrink-0 flex items-center justify-center">
+                              <WeaponIconPreview weaponId={def.id} size={24} />
+                            </div>
+                            <span className="font-pixel-ui text-[8px] truncate">{def.name}</span>
+                          </div>
+                          <span className="font-pixel-ui text-[7px] text-[#858d9e] shrink-0">
+                            {def.damage}D
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -5316,7 +5357,14 @@ export default function App() {
                     <EditorSpritePreview
                       tool={activeEditorTool}
                       zombieKind={activeEditorTool === 'zombie_unit' ? selectedEditorZombieKind : undefined}
-                      weaponId={activeEditorTool === 'weapon_drop' ? selectedEditorWeaponId : undefined}
+                      weaponId={
+                        activeEditorTool === 'weapon_drop'
+                          ? selectedEditorWeaponId
+                          : activeEditorTool === 'chest' && editorChestMode === 'specific'
+                            ? editorChestWeaponId
+                            : undefined
+                      }
+                      chestMode={activeEditorTool === 'chest' ? editorChestMode : undefined}
                     />
                   </div>
                 )}
@@ -5506,7 +5554,8 @@ export default function App() {
                                   t.tool === 'zombie_spawn' ||
                                   t.tool === 'grave_spawn' ||
                                   t.tool === 'zombie_unit' ||
-                                  t.tool === 'weapon_drop';
+                                  t.tool === 'weapon_drop' ||
+                                  t.tool === 'chest';
                                 return (
                                   <button
                                     key={t.tool}
@@ -5552,8 +5601,11 @@ export default function App() {
                                         weaponId={
                                           t.tool === 'weapon_drop'
                                             ? selectedEditorWeaponId
-                                            : undefined
+                                            : t.tool === 'chest' && editorChestMode === 'specific'
+                                              ? editorChestWeaponId
+                                              : undefined
                                         }
+                                        chestMode={t.tool === 'chest' ? editorChestMode : undefined}
                                       />
                                     </div>
                                     <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
@@ -5748,6 +5800,62 @@ export default function App() {
                           <WeaponIconPreview weaponId={def.id} size={26} />
                         </button>
                       ))}
+                    </div>
+                  )}
+
+                  {activeEditorTool === 'chest' && (
+                    <div className="bg-[#0e1118] border border-[#594126] p-1.5 flex flex-col gap-1.5">
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { id: 'empty', label: 'VAZIO' },
+                            { id: 'random', label: 'ALEAT.' },
+                            { id: 'specific', label: 'ARMA' },
+                          ] as const
+                        ).map((modeOpt) => {
+                          const active = editorChestMode === modeOpt.id;
+                          return (
+                            <button
+                              key={modeOpt.id}
+                              type="button"
+                              onClick={() => {
+                                setEditorChestMode(modeOpt.id);
+                                if (modeOpt.id !== 'specific') {
+                                  setMobileEditorDrawerOpen(false);
+                                }
+                              }}
+                              className={`min-h-[36px] px-1 border font-pixel-ui text-[8px] cursor-pointer ${
+                                active
+                                  ? 'bg-[#381d14] border-[#ffaa5e] text-[#ffcf70]'
+                                  : 'bg-[#151923] border-[#262c3d] text-[#858d9e]'
+                              }`}
+                            >
+                              {modeOpt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {editorChestMode === 'specific' && (
+                        <div className="grid grid-cols-2 gap-1">
+                          {chestBuildWeapons.map((def) => (
+                            <button
+                              key={def.id}
+                              type="button"
+                              onClick={() => {
+                                setEditorChestWeaponId(def.id);
+                                setMobileEditorDrawerOpen(false);
+                              }}
+                              className={`min-h-[44px] p-1 border flex items-center justify-center cursor-pointer ${
+                                editorChestWeaponId === def.id
+                                  ? 'bg-[#381d14] border-[#ffaa5e]'
+                                  : 'bg-[#151923] border-[#262c3d]'
+                              }`}
+                            >
+                              <WeaponIconPreview weaponId={def.id} size={26} />
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -6322,38 +6430,9 @@ export default function App() {
                 PRÉVIA NA ARENA
               </span>
               <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">
-                Teste mover, atirar, recarregar e trocar de arma
+                Teste mover, atirar e recarregar
               </span>
             </div>
-
-            {localMobilePlayer && (
-              <div className="flex items-center gap-1">
-                {([2, 3] as const).map((slotIdx) => {
-                  const wid = localMobilePlayer.slots[slotIdx] ?? 'starter';
-                  const active = localMobilePlayer.activeWeaponSlot === slotIdx;
-                  return (
-                    <button
-                      key={slotIdx}
-                      type="button"
-                      onClick={() => {
-                        triggerButtonHaptic(8);
-                        engineRef.current?.selectPlayerWeaponSlot(localMobilePlayer.id, slotIdx);
-                      }}
-                      className={`px-2 py-1 border flex items-center gap-1 cursor-pointer ${
-                        active
-                          ? 'bg-[#381d14] border-[#ffaa5e] text-[#fff8e7]'
-                          : 'bg-[#1a1f2d] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                      }`}
-                    >
-                      <WeaponIconPreview weaponId={wid} size={18} />
-                      <span className="font-pixel-ui text-[8px] hidden sm:inline">
-                        {getWeaponDefinition(wid).name}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
 
             <button
               type="button"
@@ -6514,21 +6593,11 @@ export default function App() {
           (() => {
             const slots = mobileControlsCfg.controls;
             const moveSlot = slots.move;
-            const swapSlot = slots.swap;
             const shootSlot = slots.shoot;
             const actionSlot = slots.action;
             const emberSlot = slots.ember;
-            const dropSlot = slots.drop;
             const pauseSlot = slots.pause;
             const tapAnywhereShoot = Boolean(mobileControlsCfg.tapAnywhereShoot);
-            const hasDroppableItem = Boolean(
-              localMobilePlayer &&
-                (localMobilePlayer.carriedTrunks > 0 ||
-                  localMobilePlayer.carriedBranches > 0 ||
-                  localMobilePlayer.carriedCharcoal > 0 ||
-                  localMobilePlayer.carriedMotoParts > 0 ||
-                  localMobilePlayer.pocketEmbers > 0)
-            );
             const hasEmbers = Boolean(localMobilePlayer && localMobilePlayer.pocketEmbers > 0);
             const reloadProg = localMobilePlayer?.reloadProgress ?? 0;
             const isReloading = Boolean(localMobilePlayer?.isReloading);
@@ -6771,54 +6840,6 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* DROP ITEM */}
-                {(hasDroppableItem || mobileArenaPreviewOpen) && (
-                  <div
-                    style={{
-                      left: `${dropSlot.x}%`,
-                      top: `${dropSlot.y}%`,
-                      opacity: mobileControlsCfg.opacity * (hasDroppableItem ? 1 : 0.45),
-                      transform: `translate(-50%, -50%) scale(${dropSlot.scale})`,
-                    }}
-                    className="pointer-events-auto absolute z-20"
-                  >
-                    <button
-                      type="button"
-                      aria-label="Soltar item"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        try {
-                          e.currentTarget.setPointerCapture(e.pointerId);
-                        } catch {}
-                        setDropHeld(true);
-                        triggerButtonHaptic(10);
-                        engineRef.current?.triggerMobileDrop();
-                      }}
-                      onPointerUp={() => {
-                        setDropHeld(false);
-                        setDropPopTick((t) => t + 1);
-                      }}
-                      onPointerCancel={() => {
-                        setDropHeld(false);
-                      }}
-                      className="w-[52px] h-[52px] cursor-pointer touch-none select-none bg-transparent border-0 p-0 flex items-center justify-center"
-                    >
-                      <div
-                        key={dropPopTick}
-                        className={`mobile-btn-tactile w-full h-full rounded-full border-2 flex items-center justify-center shadow-[0_4px_0_#10131a] ${
-                          dropHeld
-                            ? 'mobile-btn-pressed bg-[#333c52] border-[#ffcf70] text-white'
-                            : dropPopTick > 0
-                              ? 'mobile-btn-rebound bg-[#232938]/90 border-[#6c7894] text-[#f2d08a]'
-                              : 'bg-[#232938]/90 border-[#6c7894] text-[#f2d08a]'
-                        }`}
-                      >
-                        <PixelDropIcon size={24} />
-                      </div>
-                    </button>
-                  </div>
-                )}
-
                 {/* USE EMBER */}
                 {(hasEmbers || mobileArenaPreviewOpen) && (
                   <div
@@ -6918,50 +6939,19 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* SWAP WEAPON (Always anchored cleanly at previous shoot spot) */}
-                <div
-                  style={{
-                    left: `${swapSlot.x}%`,
-                    top: `${swapSlot.y}%`,
-                    opacity: mobileControlsCfg.opacity,
-                    transform: `translate(-50%, -50%) scale(${swapSlot.scale})`,
-                  }}
-                  className="pointer-events-auto absolute z-20"
-                >
-                  <button
-                    type="button"
-                    aria-label="Trocar arma"
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      try {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                      } catch {}
-                      setSwapHeld(true);
-                      triggerButtonHaptic(10);
-                      engineRef.current?.triggerMobileSwap();
+                {/* RELOAD INDICATOR WHEN TAP-ANYWHERE IS ENABLED */}
+                {tapAnywhereShoot && (isReloading || bowProg > 0 || reloadReadyPopTick > 0) && (
+                  <div
+                    style={{
+                      left: `${shootSlot.x}%`,
+                      top: `${shootSlot.y}%`,
+                      opacity: mobileControlsCfg.opacity,
+                      transform: `translate(-50%, -50%) scale(${shootSlot.scale})`,
                     }}
-                    onPointerUp={() => {
-                      setSwapHeld(false);
-                      setSwapPopTick((t) => t + 1);
-                    }}
-                    onPointerCancel={() => {
-                      setSwapHeld(false);
-                    }}
-                    className="relative w-[70px] h-[70px] cursor-pointer touch-none select-none bg-transparent border-0 p-0 flex items-center justify-center"
+                    className="pointer-events-none absolute z-20 w-[70px] h-[70px] flex items-center justify-center"
                   >
-                    <div
-                      key={swapPopTick}
-                      className={`mobile-btn-tactile relative w-full h-full rounded-full border-2 flex items-center justify-center overflow-visible ${
-                        swapHeld
-                          ? 'mobile-btn-pressed bg-[#284a70] border-[#7dd3fc] text-white shadow-[0_0_16px_rgba(125,211,252,0.45),0_2px_0_#0b1524]'
-                          : isReloading && tapAnywhereShoot
-                            ? 'bg-[#2a3346]/92 border-[#f59e0b] text-[#fff8e7] shadow-[0_4px_0_#0b1524]'
-                            : swapPopTick > 0
-                              ? 'mobile-btn-rebound bg-[#1b2a3e]/92 border-[#5fa3e6] text-[#fff8e7] shadow-[0_4px_0_#0b1524]'
-                              : 'bg-[#1b2a3e]/92 border-[#5fa3e6] text-[#fff8e7] shadow-[0_4px_0_#0b1524]'
-                      }`}
-                    >
-                      {tapAnywhereShoot && isReloading && (
+                    <div className="relative w-full h-full rounded-full border-2 border-[#f59e0b] bg-[#1b2a3e]/80 flex items-center justify-center">
+                      {isReloading && (
                         <div
                           className="absolute inset-0 rounded-full pointer-events-none"
                           style={{
@@ -6972,15 +6962,13 @@ export default function App() {
                           }}
                         />
                       )}
-
-                      {tapAnywhereShoot && reloadReadyPopTick > 0 && (
+                      {reloadReadyPopTick > 0 && (
                         <div
                           key={reloadReadyPopTick}
                           className="mobile-reload-pop absolute -inset-1 rounded-full border-2 border-[#6ee7b7] pointer-events-none"
                         />
                       )}
-
-                      {tapAnywhereShoot && (isReloading || bowProg > 0) && (
+                      {(isReloading || bowProg > 0) && (
                         <svg
                           viewBox="0 0 84 84"
                           className="absolute -inset-[3px] w-[calc(100%+6px)] h-[calc(100%+6px)] -rotate-90 pointer-events-none"
@@ -7008,30 +6996,22 @@ export default function App() {
                           />
                         </svg>
                       )}
-
                       <div className="relative z-10 flex items-center justify-center">
                         <WeaponIconPreview
                           weaponId={localMobilePlayer?.activeWeaponId ?? 'starter'}
-                          size={38}
+                          size={34}
                         />
                       </div>
-
-                      <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-[#0e1726] border border-[#7dd3fc] flex items-center justify-center font-pixel-display text-[9px] text-[#7dd3fc] shadow-md pointer-events-none">
-                        ⇄
-                      </span>
-
-                      {tapAnywhereShoot &&
-                        isReloading &&
-                        (localMobilePlayer?.reloadRemainingSeconds ?? 0) > 0.05 && (
-                          <span className="absolute -bottom-2 px-1.5 py-0.5 rounded-full bg-[#121622] border border-[#fbbf24] font-pixel-display text-[8px] text-[#fde68a] tabular-nums shadow-md pointer-events-none">
-                            {(localMobilePlayer?.reloadRemainingSeconds ?? 0).toFixed(1)}s
-                          </span>
-                        )}
+                      {isReloading && (localMobilePlayer?.reloadRemainingSeconds ?? 0) > 0.05 && (
+                        <span className="absolute -bottom-2 px-1.5 py-0.5 rounded-full bg-[#121622] border border-[#fbbf24] font-pixel-display text-[8px] text-[#fde68a] tabular-nums shadow-md pointer-events-none">
+                          {(localMobilePlayer?.reloadRemainingSeconds ?? 0).toFixed(1)}s
+                        </span>
+                      )}
                     </div>
-                  </button>
-                </div>
+                  </div>
+                )}
 
-                {/* SHOOT (Parallel independent button when Tap Anywhere is disabled) */}
+                {/* SHOOT (Independent button when Tap Anywhere is disabled) */}
                 {!tapAnywhereShoot && (
                   <div
                     style={{
@@ -8113,122 +8093,68 @@ export default function App() {
                     const selectedW1: WeaponId = effectiveCoop
                       ? matchSetup.coopWeapons?.[activeCoopSlot] ?? 'starter'
                       : matchSetup.soloWeapon ?? 'starter';
-                    const selectedW2: WeaponId = effectiveCoop
-                      ? matchSetup.coopWeapons2?.[activeCoopSlot] ?? 'starter'
-                      : matchSetup.soloWeapon2 ?? 'starter';
                     const activeCharId = effectiveCoop
                       ? matchSetup.coopCharacters[activeCoopSlot] ?? matchSetup.soloCharacter
                       : matchSetup.soloCharacter;
                     const p1ColorHex = PLAYER_COLORS[activeCharId]?.uiHex ?? '#e0533c';
 
-                    const slotCards: Array<{ slot: 1 | 2; weaponId: WeaponId }> = [
-                      { slot: 1, weaponId: selectedW1 },
-                      { slot: 2, weaponId: selectedW2 },
-                    ];
-
                     void weaponUnlockRev;
-                    const selectableTotal = readyArmoryWeapons.filter(
-                      (w) => w.id !== 'axe' && w.id !== 'torch'
-                    ).length;
-                    const unlockedArmoryCount = allWeaponsCheat
-                      ? selectableTotal
-                      : loadUnlockedWeapons().length;
-                    const isLockedArmory = unlockedArmoryCount <= 1;
+                    const safeWeaponId = isArmoryWeaponUnlocked(selectedW1)
+                      ? selectedW1
+                      : 'starter';
+                    const def = getWeaponDefinition(safeWeaponId);
 
                     return (
                       <div className="flex flex-col gap-1">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                            {effectiveCoop ? `ARMAS · P${activeCoopSlot + 1}` : 'ARMAS'}
-                          </span>
-                          <span
-                            className={`font-pixel-ui text-[7.5px] ${
-                              allWeaponsCheat
-                                ? 'text-[#9ef0b6]'
-                                : isLockedArmory
-                                  ? 'text-[#9fa6b8]'
-                                  : 'text-[#86d49c]'
-                            }`}
-                          >
-                            {allWeaponsCheat
-                              ? 'ARSENAL LIBERADO'
-                              : `${unlockedArmoryCount}/${selectableTotal}`}
+                            {effectiveCoop ? `ARMA · P${activeCoopSlot + 1}` : 'ARMA'}
                           </span>
                         </div>
 
-                        <div className="flex flex-col gap-1.5">
-                          {slotCards.map(({ slot, weaponId }) => {
-                            const safeWeaponId = isArmoryWeaponUnlocked(weaponId)
-                              ? weaponId
-                              : 'starter';
-                            const def = getWeaponDefinition(safeWeaponId);
-                            return (
-                              <div
-                                key={slot}
-                                style={{
-                                  borderColor: p1ColorHex,
-                                  outline: `2px solid ${p1ColorHex}`,
-                                  outlineOffset: '-2px',
-                                }}
-                                className="bg-[#12151e] border-2 px-1.5 py-1 flex items-center gap-1.5"
-                              >
-                                <span
-                                  className="w-4 h-4 flex items-center justify-center font-pixel-display text-[8px] text-[#0b0d12] border border-black shrink-0"
-                                  style={{ backgroundColor: p1ColorHex }}
-                                >
-                                  {slot}
-                                </span>
+                        <div
+                          style={{
+                            borderColor: p1ColorHex,
+                            outline: `2px solid ${p1ColorHex}`,
+                            outlineOffset: '-2px',
+                          }}
+                          className="bg-[#12151e] border-2 px-1.5 py-1.5 flex items-center gap-1.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleCycleSlotWeapon(-1)}
+                            aria-label="Arma anterior"
+                            className={`ui-focusable border font-pixel-display text-[11px] leading-none shrink-0 flex items-center justify-center bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer ${
+                              isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
+                            }`}
+                          >
+                            &lt;
+                          </button>
 
-                                <button
-                                  type="button"
-                                  disabled={isLockedArmory}
-                                  onClick={() => handleCycleSlotWeapon(slot, -1)}
-                                  aria-label={`Arma anterior do slot ${slot}`}
-                                  className={`ui-focusable border font-pixel-display text-[11px] leading-none shrink-0 flex items-center justify-center ${
-                                    isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
-                                  } ${
-                                    isLockedArmory
-                                      ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
-                                      : 'bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer'
-                                  }`}
-                                >
-                                  &lt;
-                                </button>
+                          <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                            <div className="w-7 h-7 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
+                              <WeaponIconPreview weaponId={safeWeaponId} size={24} />
+                            </div>
+                            <div className="flex flex-col min-w-0">
+                              <span className="font-pixel-ui text-[9px] text-white truncate">
+                                {def.name}
+                              </span>
+                              <span className="font-pixel-ui text-[7.5px] text-[#8d94a6] truncate tabular-nums">
+                                {`${def.damage}D · ${def.reloadSeconds.toFixed(1)}s`}
+                              </span>
+                            </div>
+                          </div>
 
-                                <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                                  <div className="w-7 h-7 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
-                                    <WeaponIconPreview weaponId={safeWeaponId} size={24} />
-                                  </div>
-                                  <div className="flex flex-col min-w-0">
-                                    <span className="font-pixel-ui text-[9px] text-white truncate">
-                                      {def.name}
-                                    </span>
-                                    <span className="font-pixel-ui text-[7.5px] text-[#8d94a6] truncate tabular-nums">
-                                      {isLockedArmory
-                                        ? 'Use e vença nos níveis para liberar'
-                                        : `${def.damage}D · ${def.reloadSeconds.toFixed(1)}s`}
-                                    </span>
-                                  </div>
-                                </div>
-
-                                <button
-                                  type="button"
-                                  disabled={isLockedArmory}
-                                  onClick={() => handleCycleSlotWeapon(slot, 1)}
-                                  aria-label={`Próxima arma do slot ${slot}`}
-                                  className={`ui-focusable border font-pixel-display text-[11px] leading-none shrink-0 flex items-center justify-center ${
-                                    isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
-                                  } ${
-                                    isLockedArmory
-                                      ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
-                                      : 'bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer'
-                                  }`}
-                                >
-                                  &gt;
-                                </button>
-                              </div>
-                            );
-                          })}
+                          <button
+                            type="button"
+                            onClick={() => handleCycleSlotWeapon(1)}
+                            aria-label="Próxima arma"
+                            className={`ui-focusable border font-pixel-display text-[11px] leading-none shrink-0 flex items-center justify-center bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer ${
+                              isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
+                            }`}
+                          >
+                            &gt;
+                          </button>
                         </div>
                       </div>
                     );
@@ -9063,8 +8989,8 @@ export default function App() {
                             </span>
                             <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">
                               {mobileControlsCfg.tapAnywhereShoot
-                                ? 'Toque em qualquer área aberta para mirar e atirar · Trocar fica no canto'
-                                : 'Botão de Atirar e botão de Trocar Arma paralelos na tela'}
+                                ? 'Toque em qualquer área aberta para mirar e atirar'
+                                : 'Botão dedicado de Atirar visível na tela'}
                             </span>
                           </div>
                           <button
@@ -9261,48 +9187,6 @@ export default function App() {
                           {/* SUB-TAB A (Desktop Only): KEYBOARD REMAPPING + INTACT KEYBOARD DIAGRAM */}
                           {!isMobile && controlsSubTab === 'keyboard' && (
                             <div className="flex flex-col gap-2">
-                              {matchSetup.mode === 'solo' && selectedConfigPlayer === 0 && (
-                                <div className="flex flex-col gap-1 bg-[#12151e] border border-[#2a3040] p-2">
-                                  <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                                    MOVIMENTAÇÃO P1
-                                  </span>
-                                  <div className="grid grid-cols-2 gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setSettings((prev) => ({
-                                          ...prev,
-                                          soloMovementProfile: 'wasd',
-                                        }));
-                                      }}
-                                      className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
-                                        (settings.soloMovementProfile ?? 'wasd') === 'wasd'
-                                          ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                          : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                                      }`}
-                                    >
-                                      WASD (W, A, S, D)
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setSettings((prev) => ({
-                                          ...prev,
-                                          soloMovementProfile: 'arrows',
-                                        }));
-                                      }}
-                                      className={`ui-focusable py-1.5 font-pixel-ui text-[8px] border cursor-pointer ${
-                                        (settings.soloMovementProfile ?? 'wasd') === 'arrows'
-                                          ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                          : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                                      }`}
-                                    >
-                                      SETAS (↑, ←, ↓, →)
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-
                               <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                                 {KEY_ACTION_LABELS.map(({ field, label }) => {
                                   const isListening =
@@ -9361,8 +9245,6 @@ export default function App() {
                                 playerKeys={settings.playerKeys}
                                 selectedPlayer={selectedConfigPlayer}
                                 playerColors={matchSetup.coopCharacters}
-                                soloMovementProfile={settings.soloMovementProfile}
-                                isSolo={matchSetup.mode === 'solo'}
                               />
                             </div>
                           )}
@@ -9602,15 +9484,6 @@ export default function App() {
                       </div>
                     ))}
 
-                  {id === 'swap' && (
-                    <div className="relative w-[70px] h-[70px] rounded-full border-2 bg-[#1b2a3e]/92 border-[#5fa3e6] text-[#fff8e7] flex items-center justify-center shadow-lg">
-                      <WeaponIconPreview weaponId="starter" size={38} />
-                      <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-[#0e1726] border border-[#7dd3fc] flex items-center justify-center font-pixel-display text-[9px] text-[#7dd3fc]">
-                        ⇄
-                      </span>
-                    </div>
-                  )}
-
                   {id === 'shoot' && (
                     <div
                       className={`relative w-[82px] h-[82px] rounded-full border-2 flex items-center justify-center shadow-lg ${
@@ -9637,12 +9510,6 @@ export default function App() {
                   {id === 'ember' && (
                     <div className="w-[56px] h-[56px] rounded-full border-2 bg-[#c96f16]/92 border-[#ffe075] text-[#fff8e7] flex items-center justify-center shadow-lg">
                       <PixelEmberIcon size={26} />
-                    </div>
-                  )}
-
-                  {id === 'drop' && (
-                    <div className="w-[52px] h-[52px] rounded-full border-2 bg-[#232938]/92 border-[#6c7894] text-[#f2d08a] flex items-center justify-center shadow-lg">
-                      <PixelDropIcon size={24} />
                     </div>
                   )}
 
@@ -9731,7 +9598,7 @@ export default function App() {
                   </div>
 
                   {/* Quick Control Selector Chips */}
-                  <div className="grid grid-cols-4 sm:grid-cols-7 gap-1">
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-1">
                     {MOBILE_CONTROL_ORDER.map((cid) => (
                       <button
                         key={cid}
@@ -9996,37 +9863,15 @@ export default function App() {
                     </>
                   );
                 })() : hud.status === 'ROUND_CLEAR' || hud.graveyardRedLineActive ? (
-                  <div className="flex flex-col items-center gap-1.5">
-                    <h2
-                      className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]"
-                    >
-                      {hud.activeDlcId === 'pines_2_dlc_1'
-                        ? 'DLC 1'
-                        : hud.status === 'ROUND_CLEAR'
-                          ? '06:00 · AMANHECEU!'
-                          : 'LINHA VERMELHA · VITÓRIA!'}
+                  hud.activeDlcId === 'pines_2_dlc_1' ? (
+                    <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]">
+                      DLC 1
                     </h2>
-                    {hud.status === 'ROUND_CLEAR' &&
-                      hud.newlyUnlockedWeapons &&
-                      hud.newlyUnlockedWeapons.length > 0 && (
-                        <div className="bg-[#122419] border-2 border-[#5ce085] px-3 py-1.5 flex flex-wrap items-center justify-center gap-2">
-                          <span className="font-pixel-display text-[8.5px] text-[#9ef0b6]">
-                            {hud.newlyUnlockedWeapons.length > 1
-                              ? 'ARMAS LIBERADAS:'
-                              : 'ARMA LIBERADA:'}
-                          </span>
-                          {hud.newlyUnlockedWeapons.map((wId) => (
-                            <span
-                              key={wId}
-                              className="inline-flex items-center gap-1 bg-[#0b130e] border border-[#3b664d] px-2 py-0.5 font-pixel-ui text-[9px] text-white"
-                            >
-                              <WeaponIconPreview weaponId={wId} size={16} />
-                              <span>{getWeaponDefinition(wId).name}</span>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                  </div>
+                  ) : hud.graveyardRedLineActive ? (
+                    <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]">
+                      LINHA VERMELHA · VITÓRIA!
+                    </h2>
+                  ) : null
                 ) : (
                   <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ff5247]">
                     FIM DE JOGO
@@ -10162,35 +10007,15 @@ export default function App() {
                 </div>
               )}
 
-              {/* 4 Visual Stat Tiles Always Horizontal (grid-cols-4) — Standard / Co-op Modes */}
+              {/* 2 Compact Visual Stat Tiles (grid-cols-2) — Standard / Co-op Modes */}
               {hud.activeMatchMode !== 'battle' && (
-              <div className="mt-3 w-full grid grid-cols-4 gap-1.5 sm:gap-2.5">
+              <div className="mt-3 w-full grid grid-cols-2 gap-2">
                 <div className="bg-[#12151e] border-2 border-[#2a3040] px-2 py-2 flex flex-col items-center gap-0.5">
                   <PixelSkullIcon size={18} />
                   <span className="font-pixel-display text-[13px] sm:text-[17px] text-[#f5efe0] tabular-nums">
                     {hud.kills}
                   </span>
                   <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">ZUMBIS</span>
-                </div>
-                <div className="bg-[#12151e] border-2 border-[#2a3040] px-2 py-2 flex flex-col items-center gap-0.5">
-                  {hud.activeScenario === 'graveyard' ? (
-                    <PixelCharcoalIcon size={18} />
-                  ) : hud.activeScenario === 'city' ? (
-                    <PixelBoneFuelIcon size={18} />
-                  ) : (
-                    <PixelLogIcon size={18} />
-                  )}
-                  <span className="font-pixel-display text-[13px] sm:text-[17px] text-[#f2d08a] tabular-nums">
-                    {hud.itemsCollected}
-                  </span>
-                  <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">ITENS</span>
-                </div>
-                <div className="bg-[#12151e] border-2 border-[#2a3040] px-2 py-2 flex flex-col items-center gap-0.5">
-                  <PixelFlame level={5} size={18} />
-                  <span className="font-pixel-display text-[13px] sm:text-[17px] text-[#ffaa33] tabular-nums">
-                    {hud.completedHordes}
-                  </span>
-                  <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">HORDAS</span>
                 </div>
                 <div className="bg-[#12151e] border-2 border-[#2a3040] px-2 py-2 flex flex-col items-center gap-0.5">
                   <PixelTorchIcon size={14} />
@@ -10206,119 +10031,6 @@ export default function App() {
                   </span>
                 </div>
               </div>
-              )}
-
-              {/* Solo Player Visual Card (No archetype subtitle) */}
-              {hud.activeMatchMode !== 'battle' && hud.lastMatchSummary && !isCoop && hud.lastMatchSummary.players[0] && (() => {
-                const soloPl = hud.lastMatchSummary.players[0];
-                const theme = PLAYER_COLORS[soloPl.colorId] ?? PLAYER_COLORS.red;
-                return (
-                  <div className="mt-2.5 w-full bg-[#12151e] border-2 border-[#2e3548] px-3 py-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="bg-[#181c26] border border-[#2a3040] p-0.5 shrink-0">
-                        <CharacterPortrait colorId={soloPl.colorId} />
-                      </div>
-                      <div className="flex flex-col items-start text-left gap-0.5">
-                        <span
-                          className="font-pixel-display text-[11px] sm:text-[13px]"
-                          style={{ color: theme.uiHex }}
-                        >
-                          {theme.name}
-                        </span>
-                        <span className="font-pixel-display text-[13px] sm:text-[15px] text-[#ffd466] tabular-nums">
-                          {soloPl.score} PTS
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-4 font-pixel-ui text-[11px] tabular-nums">
-                      <div className="flex items-center gap-1.5">
-                        {hud.activeScenario === 'graveyard' ? (
-                          <PixelCharcoalIcon size={16} />
-                        ) : hud.activeScenario === 'city' ? (
-                          <PixelBoneFuelIcon size={16} />
-                        ) : (
-                          <PixelLogIcon size={16} />
-                        )}
-                        <span className="text-[#f2d08a]">{soloPl.fuelDelivered}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <PixelEmberIcon size={15} />
-                        <span className="text-[#ffae42]">{soloPl.rekindles}</span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Co-op Individual Scoreboard & Awards */}
-              {hud.activeMatchMode !== 'battle' && hud.lastMatchSummary && isCoop && (
-                <div className="mt-3 w-full flex flex-col gap-2 text-left">
-                  <div className="bg-[#12151e] border-2 border-[#2a3040] p-2.5 flex flex-col gap-1.5">
-                    <span className="font-pixel-display text-[10px] text-[#ffcf70]">PLACAR CO-OP</span>
-                    {[...hud.lastMatchSummary.players]
-                      .sort((a, b) => b.score - a.score || b.kills - a.kills || a.id - b.id)
-                      .map((pl, rankIdx) => {
-                        const theme = PLAYER_COLORS[pl.colorId] ?? PLAYER_COLORS.red;
-                        return (
-                          <div
-                            key={pl.id}
-                            className="bg-[#181c26] border border-[#2a3040] px-2.5 py-1.5 flex items-center justify-between gap-2"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="font-pixel-display text-[10px] text-[#9fa6b8] w-5 tabular-nums">
-                                #{rankIdx + 1}
-                              </span>
-                              <div className="w-8 h-9 overflow-hidden bg-[#12151e] border border-[#2e3548] flex items-center justify-center shrink-0">
-                                <div className="scale-[0.54] origin-center">
-                                  <CharacterPortrait colorId={pl.colorId} />
-                                </div>
-                              </div>
-                              <div className="flex flex-col">
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    style={{ color: theme.uiHex }}
-                                    className="font-pixel-display text-[10px]"
-                                  >
-                                    P{pl.id} · {theme.name}
-                                  </span>
-                                  {pl.isBot && (
-                                    <span className="px-1 py-0.5 bg-[#2a1f36] border border-[#a85ce6] font-pixel-ui text-[7px] text-[#ebd1ff]">
-                                      BOT
-                                    </span>
-                                  )}
-                                </div>
-                                <span className="font-pixel-display text-[11px] text-[#ffd466] tabular-nums">
-                                  {pl.score} PTS
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-3 font-pixel-ui text-[11px] text-[#ded6c3] tabular-nums">
-                              <span className="inline-flex items-center gap-1">
-                                <PixelSkullIcon size={14} />
-                                {pl.kills}
-                              </span>
-                              <span className="inline-flex items-center gap-1">
-                                {hud.activeScenario === 'graveyard' ? (
-                                  <PixelCharcoalIcon size={15} />
-                                ) : hud.activeScenario === 'city' ? (
-                                  <PixelBoneFuelIcon size={15} />
-                                ) : (
-                                  <PixelLogIcon size={15} />
-                                )}
-                                {pl.fuelDelivered}
-                              </span>
-                              <span className="inline-flex items-center gap-1">
-                                <PixelHeart size={14} filled />
-                                {pl.revives}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                  </div>
-                </div>
               )}
 
               {/* Compact Seed Bar + Action Buttons */}
@@ -10345,7 +10057,11 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="flex-1 grid grid-cols-2 gap-2">
+                <div
+                  className={`flex-1 grid gap-2 ${
+                    hud.lanRole === 'none' ? 'grid-cols-3' : 'grid-cols-2'
+                  }`}
+                >
                   {hud.lanRole === 'client' ? (
                     <>
                       <div className="min-h-[44px] px-3 py-2 bg-[#12151e] border-2 border-[#2a3040] font-pixel-ui text-[10px] text-[#7dd3fc] flex items-center justify-center text-center">
@@ -10368,7 +10084,7 @@ export default function App() {
                         onClick={handleStartLanMatch}
                         className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] sm:text-[11px] pixel-btn cursor-pointer whitespace-nowrap"
                       >
-                        JOGAR NOVAMENTE
+                        REINICIAR
                       </button>
                       <button
                         type="button"
@@ -10383,15 +10099,25 @@ export default function App() {
                       <button
                         type="button"
                         data-default-focus="true"
-                        onClick={handlePlayAgainToSelection}
-                        className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] sm:text-[11px] pixel-btn cursor-pointer whitespace-nowrap"
+                        onClick={() => engineRef.current?.restartCurrentMode()}
+                        className="ui-focusable min-h-[44px] px-2 sm:px-3 py-2.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] sm:text-[11px] pixel-btn cursor-pointer whitespace-nowrap"
                       >
-                        JOGAR NOVAMENTE
+                        REINICIAR
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          engineRef.current?.returnToTitle();
+                          openLevelMap(matchSetup.mode);
+                        }}
+                        className="ui-focusable min-h-[44px] px-2 sm:px-3 py-2.5 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
+                      >
+                        MAPA
                       </button>
                       <button
                         type="button"
                         onClick={() => engineRef.current?.returnToTitle()}
-                        className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+                        className="ui-focusable min-h-[44px] px-2 sm:px-3 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
                       >
                         {hud.activeMatchMode === 'custom' ? 'EDITOR' : 'MENU INICIAL'}
                       </button>
@@ -12043,7 +11769,7 @@ export default function App() {
                                 </div>
                                 <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate">
                                   {slot.occupied
-                                    ? `${getWeaponDefinition(slot.weapon1).name} · ${getWeaponDefinition(slot.weapon2).name}`
+                                    ? getWeaponDefinition(slot.weapon1).name
                                     : isOnlineRoom
                                       ? 'Aguardando amigo pelo código...'
                                       : 'Aguardando jogador na mesma rede...'}
@@ -12091,7 +11817,7 @@ export default function App() {
                       <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                            SEU PERSONAGEM E ARMAS (P{localSlot.playerId})
+                            SEU PERSONAGEM E ARMA (P{localSlot.playerId})
                           </span>
                           <div className="flex items-center gap-1.5">
                             {CHARACTER_LIST.map((char) => {
@@ -12135,65 +11861,52 @@ export default function App() {
                           <div className="bg-[#0e1017] border border-[#32384b] px-2.5 py-1.5 font-pixel-ui text-[8.5px] text-[#cbd5e1]">
                             No Modo Batalha todos começam com Arma Inicial + Machado e evoluem quebrando barris pela arena.
                           </div>
-                        ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {([1, 2] as const).map((slotNum) => {
-                            const curWeapon = slotNum === 1 ? localSlot.weapon1 : localSlot.weapon2;
-                            const isLockedArmory = armoryList.length <= 1;
-                            const updateW = (nextId: WeaponId) => {
-                              if (isLockedArmory) return;
-                              if (isHost) {
-                                lanHostRef.current?.updateHostLobbyConfig(
-                                  slotNum === 1
-                                    ? { hostWeapon1: nextId }
-                                    : { hostWeapon2: nextId }
-                                );
-                              } else {
-                                lanClientRef.current?.sendSlotUpdate(
-                                  slotNum === 1 ? { weapon1: nextId } : { weapon2: nextId }
-                                );
-                              }
-                            };
-                            return (
-                              <div
-                                key={slotNum}
-                                className="bg-[#0e1017] border border-[#32384b] px-2 py-1 flex items-center justify-between gap-1.5"
+                        ) : (() => {
+                          const curWeapon = localSlot.weapon1;
+                          const isLockedArmory = armoryList.length <= 1;
+                          const updateW = (nextId: WeaponId) => {
+                            if (isLockedArmory) return;
+                            if (isHost) {
+                              lanHostRef.current?.updateHostLobbyConfig({ hostWeapon1: nextId });
+                            } else {
+                              lanClientRef.current?.sendSlotUpdate({ weapon1: nextId });
+                            }
+                          };
+                          return (
+                            <div className="bg-[#0e1017] border border-[#32384b] px-2 py-1 flex items-center justify-between gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isLockedArmory}
+                                onClick={() => updateW(cycleWeapon(curWeapon, -1))}
+                                className={`ui-focusable min-w-[36px] min-h-[36px] border font-pixel-display text-[10px] ${
+                                  isLockedArmory
+                                    ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
+                                    : 'bg-[#1b202e] border-[#3a435c] text-[#ffcf70] cursor-pointer'
+                                }`}
                               >
-                                <button
-                                  type="button"
-                                  disabled={isLockedArmory}
-                                  onClick={() => updateW(cycleWeapon(curWeapon, -1))}
-                                  className={`ui-focusable min-w-[36px] min-h-[36px] border font-pixel-display text-[10px] ${
-                                    isLockedArmory
-                                      ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
-                                      : 'bg-[#1b202e] border-[#3a435c] text-[#ffcf70] cursor-pointer'
-                                  }`}
-                                >
-                                  &lt;
-                                </button>
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  <WeaponIconPreview weaponId={curWeapon} size={22} />
-                                  <span className="font-pixel-ui text-[9px] text-white truncate">
-                                    {slotNum}: {getWeaponDefinition(curWeapon).name}
-                                  </span>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={isLockedArmory}
-                                  onClick={() => updateW(cycleWeapon(curWeapon, 1))}
-                                  className={`ui-focusable min-w-[36px] min-h-[36px] border font-pixel-display text-[10px] ${
-                                    isLockedArmory
-                                      ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
-                                      : 'bg-[#1b202e] border-[#3a435c] text-[#ffcf70] cursor-pointer'
-                                  }`}
-                                >
-                                  &gt;
-                                </button>
+                                &lt;
+                              </button>
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <WeaponIconPreview weaponId={curWeapon} size={22} />
+                                <span className="font-pixel-ui text-[9px] text-white truncate">
+                                  {getWeaponDefinition(curWeapon).name}
+                                </span>
                               </div>
-                            );
-                          })}
-                        </div>
-                        )}
+                              <button
+                                type="button"
+                                disabled={isLockedArmory}
+                                onClick={() => updateW(cycleWeapon(curWeapon, 1))}
+                                className={`ui-focusable min-w-[36px] min-h-[36px] border font-pixel-display text-[10px] ${
+                                  isLockedArmory
+                                    ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
+                                    : 'bg-[#1b202e] border-[#3a435c] text-[#ffcf70] cursor-pointer'
+                                }`}
+                              >
+                                &gt;
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
 
