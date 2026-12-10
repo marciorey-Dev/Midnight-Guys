@@ -272,7 +272,7 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponDefinition> = {
     recoilTier: 'none',
     recoilDesignPx: 0,
     knockbackDesignPx: 0,
-    knockbackNote: 'Ricocheteia 1–4× (3+ raro) e interrompe por 0,3 s',
+    knockbackNote: 'Alcance reduzido; ricocheteia em alvos próximos 1–4× e interrompe por 0,3 s',
     interruptSeconds: 0.3,
     ricochetMin: 1,
     ricochetMax: 4,
@@ -467,6 +467,21 @@ export function getImplementedBuildWeapons(): WeaponDefinition[] {
 
 export function getAllPreparedWeapons(): WeaponDefinition[] {
   return WEAPON_CATALOG_ORDER.map((id) => WEAPON_CATALOG[id]);
+}
+
+export const ARMORY_WEAPONS_INITIAL_LOCK = true;
+
+export function isArmoryWeaponUnlocked(weaponId: WeaponId): boolean {
+  if (!ARMORY_WEAPONS_INITIAL_LOCK) return true;
+  return weaponId === 'starter';
+}
+
+export function normalizeInitialArmoryWeapon(
+  weaponId: unknown,
+  fallback: WeaponId = 'starter'
+): WeaponId {
+  if (!isValidWeaponId(weaponId)) return fallback;
+  return isArmoryWeaponUnlocked(weaponId) ? weaponId : fallback;
 }
 
 export function canWeaponChopTrees(weaponId: WeaponId | null | undefined): boolean {

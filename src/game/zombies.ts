@@ -61,7 +61,7 @@ export const ZOMBIE_CATALOG: Record<EnemyKind, ZombieDefinition> = {
     name: 'Roedor de Lenha',
     availableFromHour: 2,
     availableFromLabel: '23h',
-    hp: 1,
+    hp: 3,
     speedDesignPx: 61,
     damage: 0,
     damageNote: '0* — rouba lenha; se não houver lenha disponível, passa a atacar jogadores (1 dano).',
@@ -69,7 +69,7 @@ export const ZOMBIE_CATALOG: Record<EnemyKind, ZombieDefinition> = {
     points: 20,
     category: 'standard',
     behaviorNote:
-      'Pequeno (1 HP), quase de quatro, dentes enormes e saco às costas: corre até à Pilha ou lenhas no chão para roubar; se não houver lenha, ataca o jogador mais próximo.',
+      'Pequeno (3 HP), quase de quatro, dentes enormes e saco às costas: corre até à Pilha ou lenhas no chão para roubar; se não houver lenha, ataca o jogador mais próximo.',
     enabledInSpawner: true,
     hasSpriteImplemented: true,
     availableInBuildMode: true,
@@ -98,7 +98,7 @@ export const ZOMBIE_CATALOG: Record<EnemyKind, ZombieDefinition> = {
     name: 'Rastreador',
     availableFromHour: 6,
     availableFromLabel: '03h',
-    hp: 3,
+    hp: 5,
     speedDesignPx: 40,
     damage: 1,
     drops: [
@@ -123,7 +123,7 @@ export const ZOMBIE_CATALOG: Record<EnemyKind, ZombieDefinition> = {
     name: 'Brutamontes',
     availableFromHour: 6,
     availableFromLabel: '03h',
-    hp: 6,
+    hp: 9,
     speedDesignPx: 16,
     damage: 2,
     drops: [
@@ -133,7 +133,7 @@ export const ZOMBIE_CATALOG: Record<EnemyKind, ZombieDefinition> = {
     points: 60,
     category: 'standard',
     behaviorNote:
-      'Enorme, teimoso e lento a virar-se; tem 6 de vida, causa 2 de dano e dropa Tronco (100%) + item raro (20%).',
+      'Enorme, teimoso e lento a virar-se; tem 9 de vida, é imune ao dano do estilingue (só sofre recuo), causa 2 de dano e dropa Tronco (100%) + item raro (20%).',
     enabledInSpawner: true,
     hasSpriteImplemented: true,
     availableInBuildMode: true,
@@ -144,7 +144,7 @@ export const ZOMBIE_CATALOG: Record<EnemyKind, ZombieDefinition> = {
     name: 'Apagador',
     availableFromHour: 8,
     availableFromLabel: '05h',
-    hp: 3,
+    hp: 5,
     speedDesignPx: 44,
     damage: 0,
     damageNote: '0* — focado em apagar a fonte de luz; se estiver apagada, passa a atacar jogadores (1 dano).',

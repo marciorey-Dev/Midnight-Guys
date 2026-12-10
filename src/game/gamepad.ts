@@ -231,6 +231,7 @@ export function triggerGamepadRumble(
 
 export const GAMEPAD_ACTION_FIELDS: Array<{ field: keyof GamepadBindings; label: string }> = [
   { field: 'shoot', label: 'Atirar' },
+  { field: 'swapWeapon', label: 'Trocar' },
   { field: 'action', label: 'Ação' },
   { field: 'useEmber', label: 'Brasa' },
   { field: 'dropItem', label: 'Soltar' },

@@ -156,6 +156,7 @@ const KEY_LAYOUT: KeyDef[] = (() => {
 
 const ACTION_CALLOUT_META: Array<{ field: keyof PlayerKeybinds; label: string }> = [
   { field: 'shoot', label: 'ATIRAR' },
+  { field: 'swapWeapon', label: 'TROCAR' },
   { field: 'action', label: 'AÇÃO' },
   { field: 'useEmber', label: 'BRASA' },
   { field: 'dropItem', label: 'SOLTAR' },
@@ -191,6 +192,7 @@ export function KeyboardDiagram({
     'left',
     'right',
     'shoot',
+    'swapWeapon',
     'action',
     'useEmber',
     'dropItem',
@@ -511,6 +513,7 @@ const CONTROLLER_BUTTON_POINTS: Record<number, ButtonPoint> = {
 
 const GAMEPAD_CALLOUT_META: Array<{ field: keyof GamepadBindings; label: string }> = [
   { field: 'shoot', label: 'ATIRAR' },
+  { field: 'swapWeapon', label: 'TROCAR' },
   { field: 'action', label: 'AÇÃO' },
   { field: 'useEmber', label: 'BRASA' },
   { field: 'dropItem', label: 'SOLTAR' },

@@ -375,6 +375,7 @@ export class GameEngine {
   private battleCampfires: BattleCampfireState[] = [];
   private battleWinnerPlayerId: number | null = null;
   private battleBarrelRespawnTimer = 12.0;
+  private battleHeartTimer = 14.0;
   private customBarrelRespawnTimer = 11.0;
   private activeBarrelSpawns: Array<{ x: number; y: number }> = [];
   private battlePlayerNames = new Map<number, string>();
@@ -530,6 +531,16 @@ export class GameEngine {
     );
   }
 
+  private getCampaignSpawnScale(): { hordeMult: number; rateMult: number } {
+    if (this.isForestStage(1) || this.isCityStage(1)) {
+      return { hordeMult: 0.72, rateMult: 1.25 };
+    }
+    if (this.isForestStage(5) || this.isForestStage(6)) {
+      return { hordeMult: 2, rateMult: 0.5 };
+    }
+    return { hordeMult: 1, rateMult: 1 };
+  }
+
   private is15MinuteMatchMode(): boolean {
     if (this.activeMatchMode === 'battle' || this.activeMatchMode === 'graveyard') {
       return false;
@@ -661,6 +672,7 @@ export class GameEngine {
   private lanRemoteInputs = new Map<number, { frame: LanClientInputFrame; receivedAtMs: number }>();
   private lanLastEmberCount = new Map<number, number>();
   private lanLastDropCount = new Map<number, number>();
+  private lanLastSwapCount = new Map<number, number>();
   private lanDisconnectedPlayers = new Set<number>();
   private lanPendingSounds: LanSoundEvent[] = [];
   private lanSnapshotSeq = 0;
@@ -683,6 +695,7 @@ export class GameEngine {
   private lanLocalInputSeq = 0;
   private lanLocalEmberSeq = 0;
   private lanLocalDropSeq = 0;
+  private lanLocalSwapSeq = 0;
   private lanLocalSelectSlot: number | null = null;
 
   constructor(
@@ -1088,7 +1101,10 @@ export class GameEngine {
   }
 
   public enterEditorMode(preset?: ArenaPreset) {
+    this.resetDlcAndCutsceneState(true);
     this.resetArenaViewportDimensions();
+    this.activeMatchMode = 'solo';
+    this.isCustomBattleActive = false;
     this.status = 'EDITOR';
     this.clearInputs();
     this.blueFlameNoDecayTimer = 0;
@@ -3626,6 +3642,11 @@ export class GameEngine {
     this.showGameOverOverlay = false;
     this.gameOverReason = null;
     this.defeatDelayTimer = 0;
+    this.activeCutscene = null;
+    this.dlc1FinaleDirector = null;
+    this.clearInputs();
+    this.prevActionDown.clear();
+    this.prevShootDown.clear();
     this.floatingTexts = [];
     this.particles = [];
     this.boneDebris = [];
@@ -3705,6 +3726,22 @@ export class GameEngine {
       p.rootedTimer = 0;
       p.rootBreakoutCooldown = 0;
       p.invulnTimer = 1.6;
+      if (fromCheckpoint) {
+        p.reloadTimer = 0;
+        p.weaponChargeTimer = 0;
+        p.chainsawHeatTimer = 0;
+        p.chainsawOverheatTimer = 0;
+        p.chainsawActive = false;
+        p.nailgunBurstRemaining = 0;
+        p.nailgunBurstTick = 0;
+        p.stunTimer = 0;
+        p.meleeHitCooldown = 0;
+        p.axeSwingTimer = 0;
+        p.spearThrustTimer = 0;
+        p.panSwingTimer = 0;
+        p.shootHoldTimer = 0;
+        p.shootSwitchTriggered = false;
+      }
       this.resolveSolidCollisions(p, 10, true);
     });
 
@@ -3798,6 +3835,10 @@ export class GameEngine {
     if ((this.dlcRuntime.phase as Dlc1Phase) === 'epilogue') return;
     this.dlcRuntime.phase = 'epilogue';
     this.dlcRuntime.phaseTimer = 0;
+    this.status = 'PLAYING';
+    this.showGameOverOverlay = false;
+    this.gameOverReason = null;
+    this.defeatDelayTimer = 0;
 
     soundEngine.playDlcBlackout();
     this.cutsceneFadeAlpha = 0;
@@ -3844,6 +3885,7 @@ export class GameEngine {
   }
 
   private finishDlc1FinaleToTitle() {
+    if (this.status === 'TITLE') return;
     soundEngine.setDlcFinaleMusicActive(false);
     if (!this.runRecorded) {
       this.runRecorded = true;
@@ -3858,6 +3900,7 @@ export class GameEngine {
 
   private startDlc1CampgroundMatch(setup: MatchSetupConfig) {
     this.resetArenaViewportDimensions();
+    this.isCustomBattleActive = false;
     this.activeStage = 1;
     this.lastMatchSetup = {
       ...setup,
@@ -4370,6 +4413,7 @@ export class GameEngine {
       ...setup,
       selectedAreaId: 'pines_2',
       selectedStage: stage,
+      selectedDlcId: undefined,
       coopCharacters: [...setup.coopCharacters],
     };
     this.editorScenario = 'forest';
@@ -4415,6 +4459,7 @@ export class GameEngine {
       ...setup,
       selectedAreaId: 'heart_3',
       selectedStage: stage,
+      selectedDlcId: undefined,
       coopCharacters: [...setup.coopCharacters],
     };
     this.activeMatchMode = 'city';
@@ -4573,6 +4618,7 @@ export class GameEngine {
       ...setup,
       selectedAreaId: 'clearing_1',
       selectedStage: stage,
+      selectedDlcId: undefined,
       coopCharacters: [...setup.coopCharacters],
     };
     this.activeMatchMode = 'graveyard';
@@ -4915,6 +4961,7 @@ export class GameEngine {
     this.battleWinnerPlayerId = null;
     this.lanClientBattleLeaderboard = [];
     this.battleBarrelRespawnTimer = 11.0;
+    this.battleHeartTimer = 14.0;
     this.battleZombieSpawnTimer = 2.6;
     this.completedHordes = 0;
     this.waveBreakTimer = 0;
@@ -5126,7 +5173,11 @@ export class GameEngine {
     this.resetDlcAndCutsceneState(true);
     this.lastSoloBattleConfig = null;
     this.isCustomBattleActive = false;
-    this.lastMatchSetup = { ...setup, coopCharacters: [...setup.coopCharacters] };
+    this.lastMatchSetup = {
+      ...setup,
+      selectedDlcId: undefined,
+      coopCharacters: [...setup.coopCharacters],
+    };
     this.activeSandboxRules = normalizeSandboxRules(
       {
         ...this.editorSandboxRules,
@@ -5426,7 +5477,7 @@ export class GameEngine {
       this.activePlayerCount > 1
         ? this.lastMatchSetup.coopWeapons2?.[slotIdx] ?? 'starter'
         : this.lastMatchSetup.soloWeapon2 ?? 'starter';
-    const isDlc1 = this.isDlc1Active() || this.lastMatchSetup.selectedDlcId === 'pines_2_dlc_1';
+    const isDlc1 = this.isDlc1Active();
     const slots: [WeaponId, WeaponId, WeaponId, WeaponId] = [
       'axe',
       isDlc1 ? 'axe' : 'torch',
@@ -5545,6 +5596,27 @@ export class GameEngine {
     return out;
   }
 
+  public cyclePlayerWeapon(p: Player) {
+    if (!p || !p.alive || p.downed || p.eliminated) return;
+    if (this.isPlayerChannelingDlc1(p.id)) return;
+    const switchableSlots = this.getSwitchableSecondarySlots(p);
+    if (switchableSlots.length <= 1) return;
+    const curPos = switchableSlots.findIndex((s) => s.slotIndex === p.activeWeaponSlot);
+    const nextPos = curPos >= 0 ? (curPos + 1) % switchableSlots.length : 0;
+    const nextSlot = switchableSlots[nextPos];
+    if (nextSlot.weaponId === 'chainsaw' && p.chainsawOverheatTimer > 0) {
+      this.spawnFloatingText(
+        p.x,
+        p.y - 34,
+        `RECARREGANDO (${Math.ceil(p.chainsawOverheatTimer)}s)`,
+        '#ffaa33'
+      );
+      soundEngine.playReloadReady();
+      return;
+    }
+    this.selectPlayerWeaponSlot(p.id, nextSlot.slotIndex);
+  }
+
   public selectPlayerWeaponSlot(playerId: number, slotIndex: number) {
     if (this.controlsPreviewActive && this.previewPlayer) {
       if (slotIndex >= 0 && slotIndex <= 3) {
@@ -5573,7 +5645,12 @@ export class GameEngine {
     if (slotIndex >= 0 && slotIndex <= 3) {
       if (this.isDlc1Active() && (slotIndex === 1 || p.slots[slotIndex] === 'torch')) return;
       const slotWeapon = p.slots[slotIndex];
-      if (p.secondaryWeapon === 'chainsaw' && slotWeapon !== 'chainsaw' && p.chainsawOverheatTimer <= 0) {
+      if (
+        p.secondaryWeapon === 'chainsaw' &&
+        p.chainsawActive &&
+        slotWeapon !== 'chainsaw' &&
+        p.chainsawOverheatTimer <= 0
+      ) {
         this.spawnFloatingText(p.x, p.y - 34, 'MOTOSSERRA EM USO!', '#ff6b4a');
         soundEngine.playReloadReady();
         return;
@@ -5614,6 +5691,7 @@ export class GameEngine {
     this.lanRemoteInputs.clear();
     this.lanLastEmberCount.clear();
     this.lanLastDropCount.clear();
+    this.lanLastSwapCount.clear();
     this.lanDisconnectedPlayers.clear();
     this.lanPendingSounds = [];
     this.lanSnapshotSeq = 0;
@@ -5627,6 +5705,7 @@ export class GameEngine {
     this.lanLocalInputSeq = 0;
     this.lanLocalEmberSeq = 0;
     this.lanLocalDropSeq = 0;
+    this.lanLocalSwapSeq = 0;
     this.lanLocalSelectSlot = null;
     soundEngine.setEventTap(null);
   }
@@ -5682,6 +5761,7 @@ export class GameEngine {
     this.battleWinnerPlayerId = null;
     this.lanClientBattleLeaderboard = [];
     this.battleBarrelRespawnTimer = 11.0;
+    this.battleHeartTimer = 14.0;
     this.battleZombieSpawnTimer = 2.5;
     this.completedHordes = 0;
     this.waveBreakTimer = 0;
@@ -6003,6 +6083,16 @@ export class GameEngine {
         this.lanLastDropCount.set(playerId, frame.dropCount);
         if (p.alive && p.stunTimer <= 0) {
           this.dropOrPassItem(p);
+        }
+      }
+    }
+
+    if (typeof frame.swapWeaponCount === 'number') {
+      const prevSwap = this.lanLastSwapCount.get(playerId) ?? 0;
+      if (frame.swapWeaponCount > prevSwap) {
+        this.lanLastSwapCount.set(playerId, frame.swapWeaponCount);
+        if (p.alive && p.stunTimer <= 0) {
+          this.cyclePlayerWeapon(p);
         }
       }
     }
@@ -6753,6 +6843,7 @@ export class GameEngine {
       actionDown,
       useEmberCount: this.lanLocalEmberSeq,
       dropCount: this.lanLocalDropSeq,
+      swapWeaponCount: this.lanLocalSwapSeq,
       selectSlot,
     };
   }
@@ -6760,8 +6851,16 @@ export class GameEngine {
   public returnToTitle() {
     this.resetDlcAndCutsceneState(true);
     this.stopLanSession();
-    if (this.activeMatchMode === 'custom' || this.isCustomBattleActive) {
+    this.lastMatchSetup = {
+      ...this.lastMatchSetup,
+      selectedDlcId: undefined,
+    };
+    if (
+      this.status !== 'EDITOR' &&
+      (this.activeMatchMode === 'custom' || this.isCustomBattleActive)
+    ) {
       this.isCustomBattleActive = false;
+      this.activeMatchMode = 'solo';
       this.battleCampfires = [];
       this.battleWinnerPlayerId = null;
       this.editorSandboxRules = normalizeSandboxRules(this.editorSandboxRules, this.editorScenario);
@@ -6879,6 +6978,7 @@ export class GameEngine {
     this.defeatDelayTimer = 0;
     this.showGameOverOverlay = false;
     this.gameOverReason = null;
+    this.restoreLastTitleArena();
     this.players = this.createInitialPlayers([this.lastMatchSetup.soloCharacter]);
     this.clearInputs();
     this.pushHud(true);
@@ -7059,38 +7159,10 @@ export class GameEngine {
     const wantShoot =
       this.mouseDown || Boolean(keysCfg && this.keys.has(keysCfg.shoot));
     this.previewPrevShootDown = wantShoot;
+    p.shootHoldTimer = 0;
+    p.shootSwitchTriggered = false;
 
-    if (wantShoot && !this.isTouchMode) {
-      p.shootHoldTimer += dt;
-      if (p.shootHoldTimer >= 0.6 && !p.shootSwitchTriggered) {
-        p.shootSwitchTriggered = true;
-        p.shootHoldTimer = 0;
-        const switchable = this.getSwitchableSecondarySlots(p);
-        if (switchable.length > 1) {
-          const curPos = switchable.findIndex((s) => s.slotIndex === p.activeWeaponSlot);
-          const nextPos = curPos >= 0 ? (curPos + 1) % switchable.length : 0;
-          const nextSlot = switchable[nextPos];
-          p.activeWeaponSlot = nextSlot.slotIndex;
-          p.activeSecondaryIndex = nextSlot.slotIndex - 2;
-          p.secondaryWeapon = nextSlot.weaponId;
-          p.reloadTimer = 0;
-          p.reloadDuration = getWeaponDefinition(nextSlot.weaponId).reloadSeconds;
-          soundEngine.playWeaponSwap(nextSlot.weaponId);
-          this.spawnFloatingText(
-            p.x,
-            p.y - 30,
-            getWeaponDefinition(nextSlot.weaponId).name.toUpperCase(),
-            '#ffcf70'
-          );
-          this.pushHud(true);
-        }
-      }
-    } else {
-      p.shootHoldTimer = 0;
-      p.shootSwitchTriggered = false;
-    }
-
-    if (wantShoot && !p.shootSwitchTriggered && p.axeSwingTimer <= 0 && p.reloadTimer <= 0) {
+    if (wantShoot && p.axeSwingTimer <= 0 && p.reloadTimer <= 0) {
       const weaponId: WeaponId = p.secondaryWeapon ?? 'starter';
       const def = getWeaponDefinition(weaponId);
       p.reloadDuration = def.reloadSeconds;
@@ -7276,45 +7348,13 @@ export class GameEngine {
     if (this.lanRole === 'client') {
       const localPlayer =
         this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
-      if (!localPlayer || !localPlayer.alive) return;
-      const switchable = this.getSwitchableSecondarySlots(localPlayer);
-      if (switchable.length > 1) {
-        const curPos = switchable.findIndex((s) => s.slotIndex === localPlayer.activeWeaponSlot);
-        const nextPos = curPos >= 0 ? (curPos + 1) % switchable.length : 0;
-        const nextSlot = switchable[nextPos];
-        if (nextSlot.weaponId === 'chainsaw' && localPlayer.chainsawOverheatTimer > 0) {
-          this.spawnFloatingText(
-            localPlayer.x,
-            localPlayer.y - 34,
-            `RECARREGANDO (${Math.ceil(localPlayer.chainsawOverheatTimer)}s)`,
-            '#ffaa33'
-          );
-          soundEngine.playReloadReady();
-        } else {
-          this.lanLocalSelectSlot = nextSlot.slotIndex;
-        }
-      }
+      if (!localPlayer || !localPlayer.alive || localPlayer.stunTimer > 0) return;
+      this.lanLocalSwapSeq += 1;
       return;
     }
     const p1 = this.players[0];
-    if (!p1 || !p1.alive) return;
-    const switchable = this.getSwitchableSecondarySlots(p1);
-    if (switchable.length > 1) {
-      const curPos = switchable.findIndex((s) => s.slotIndex === p1.activeWeaponSlot);
-      const nextPos = curPos >= 0 ? (curPos + 1) % switchable.length : 0;
-      const nextSlot = switchable[nextPos];
-      if (nextSlot.weaponId === 'chainsaw' && p1.chainsawOverheatTimer > 0) {
-        this.spawnFloatingText(
-          p1.x,
-          p1.y - 34,
-          `RECARREGANDO (${Math.ceil(p1.chainsawOverheatTimer)}s)`,
-          '#ffaa33'
-        );
-        soundEngine.playReloadReady();
-      } else {
-        this.selectPlayerWeaponSlot(p1.id, nextSlot.slotIndex);
-      }
-    }
+    if (!p1 || !p1.alive || p1.stunTimer > 0) return;
+    this.cyclePlayerWeapon(p1);
   }
 
   public isLocalPlayerUsingMouseAim(): boolean {
@@ -7364,6 +7404,13 @@ export class GameEngine {
         return;
       }
 
+      if (!this.keys.has(code) && this.controlsPreviewActive && this.previewPlayer) {
+        const keysCfg = this.settings.playerKeys[0];
+        if (keysCfg && keysCfg.swapWeapon === code) {
+          this.triggerMobileSwap();
+        }
+      }
+
       if (!this.keys.has(code) && this.status === 'PLAYING') {
         if (this.lanRole === 'client') {
           const keysCfg = this.settings.playerKeys[0];
@@ -7375,6 +7422,9 @@ export class GameEngine {
             }
             if (keysCfg.dropItem === code) {
               this.lanLocalDropSeq += 1;
+            }
+            if (keysCfg.swapWeapon === code) {
+              this.lanLocalSwapSeq += 1;
             }
           }
           if (code === 'Digit1' || code === '1') this.lanLocalSelectSlot = 0;
@@ -7393,6 +7443,10 @@ export class GameEngine {
 
             if (keysCfg.dropItem === code) {
               this.dropOrPassItem(p);
+            }
+
+            if (keysCfg.swapWeapon === code) {
+              this.cyclePlayerWeapon(p);
             }
           }
         }
@@ -7545,6 +7599,9 @@ export class GameEngine {
               if (justPressed(gpBind.dropItem)) {
                 this.lanLocalDropSeq += 1;
               }
+              if (justPressed(gpBind.swapWeapon)) {
+                this.lanLocalSwapSeq += 1;
+              }
             }
           }
           this.prevGamepadButtons.set(i, [...state.buttons]);
@@ -7566,6 +7623,10 @@ export class GameEngine {
 
             if (justPressed(gpBind.dropItem)) {
               this.dropOrPassItem(p);
+            }
+
+            if (justPressed(gpBind.swapWeapon)) {
+              this.cyclePlayerWeapon(p);
             }
           }
         }
@@ -7724,7 +7785,7 @@ export class GameEngine {
       ((this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue' ||
         this.lanClientDlc1State?.phase === 'epilogue');
     soundEngine.setTitleMusicActive(
-      (this.status === 'TITLE' && !this.controlsPreviewActive) || isDlcEpilogueAudio
+      this.status === 'TITLE' && !this.controlsPreviewActive && !isDlcEpilogueAudio
     );
     const playFogueiraStage3Ost =
       (this.status === 'PLAYING' || this.status === 'PAUSED') &&
@@ -8308,7 +8369,7 @@ export class GameEngine {
     if (this.activeDlcId && (this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue') {
       if (this.dlc1FinaleDirector) {
         this.dlc1FinaleDirector.update(clampedDt);
-        if (this.activeCutscene && this.activeCutscene.seq.id === 'act3_dawn_epilogue') {
+        if (this.activeCutscene && this.activeCutscene.seq.id === 'dlc1_act3_dawn_epilogue') {
           this.activeCutscene.elapsed = this.dlc1FinaleDirector.elapsed;
         }
         if (this.dlc1FinaleDirector.isFinished()) {
@@ -8885,6 +8946,89 @@ export class GameEngine {
           life: 55,
         });
       }
+    }
+
+    // 5. Spawn healing hearts periodically across the Battle arena
+    this.battleHeartTimer -= dt;
+    if (this.battleHeartTimer <= 0) {
+      this.battleHeartTimer = 16.0 + this.matchRng() * 6.0;
+      if (this.items.filter((i) => i.kind === 'heart').length < 3) {
+        for (let attempt = 0; attempt < 18; attempt++) {
+          const hx = Math.round(68 + this.matchRng() * (this.width - 136));
+          const hy = Math.round(68 + this.matchRng() * (this.height - 136));
+          const blocked =
+            this.battleCampfires.some((bf) => Math.hypot(hx - bf.x, hy - bf.y) < 62) ||
+            this.obstacles.some((o) => Math.hypot(hx - o.x, hy - o.y) < o.radius + 18);
+          if (!blocked) {
+            this.items.push({
+              id: this.nextEntityId++,
+              x: hx,
+              y: hy,
+              kind: 'heart',
+              bobPhase: this.matchRng() * Math.PI * 2,
+              life: 45,
+            });
+            break;
+          }
+        }
+      }
+    }
+
+    // 6. Regenerate chopped trees 15 seconds after felling
+    let regrewAnyTree = false;
+    for (const obs of this.obstacles) {
+      if (obs.kind !== 'stump' || typeof obs.regrowTimer !== 'number') continue;
+      obs.regrowTimer -= dt;
+      if (obs.regrowTimer <= 0) {
+        obs.kind = 'pine';
+        obs.radius = 16;
+        obs.chopProgress = 0;
+        obs.shakeTimer = 0;
+        delete obs.regrowTimer;
+        regrewAnyTree = true;
+        for (const p of this.players) {
+          if (!p.alive) continue;
+          const dx = p.x - obs.x;
+          const dy = p.y - obs.y;
+          const d = Math.hypot(dx, dy);
+          if (d < 26) {
+            const nx = d > 0.01 ? dx / d : 0;
+            const ny = d > 0.01 ? dy / d : 1;
+            p.x = Math.max(24, Math.min(this.width - 24, obs.x + nx * 28));
+            p.y = Math.max(32, Math.min(this.height - 24, obs.y + ny * 28));
+          }
+        }
+        for (const z of this.zombies) {
+          const dx = z.x - obs.x;
+          const dy = z.y - obs.y;
+          const d = Math.hypot(dx, dy);
+          if (d < 26) {
+            const nx = d > 0.01 ? dx / d : 0;
+            const ny = d > 0.01 ? dy / d : 1;
+            z.x = Math.max(22, Math.min(this.width - 22, obs.x + nx * 28));
+            z.y = Math.max(26, Math.min(this.height - 22, obs.y + ny * 28));
+          }
+        }
+        for (let k = 0; k < 6; k++) {
+          this.particles.push({
+            x: obs.x + (Math.random() - 0.5) * 14,
+            y: obs.y - 8,
+            z: 6 + Math.random() * 10,
+            vx: (Math.random() - 0.5) * 70,
+            vy: (Math.random() - 0.5) * 55,
+            vz: 26 + Math.random() * 28,
+            color: k % 2 === 0 ? '#5ea619' : '#855836',
+            size: 3,
+            life: 0.35,
+            maxLife: 0.35,
+            kind: 'wood',
+          });
+        }
+      }
+    }
+    if (regrewAnyTree) {
+      this.lanObstacleRev += 1;
+      this.rebuildActiveGroundCanvas();
     }
   }
 
@@ -10776,11 +10920,13 @@ export class GameEngine {
         }
       }
 
-      // Chainsaw has absolute priority while active and not overheated: holding shoot will never trigger the 0.6s swap
-      const isChainsawPriority = p.secondaryWeapon === 'chainsaw' && p.chainsawOverheatTimer <= 0;
       const switchableSlots = this.getSwitchableSecondarySlots(p);
-
-      if (p.secondaryWeapon === 'chainsaw' && p.chainsawOverheatTimer > 0 && shootJustPressed && switchableSlots.length > 1) {
+      if (
+        p.secondaryWeapon === 'chainsaw' &&
+        p.chainsawOverheatTimer > 0 &&
+        shootJustPressed &&
+        switchableSlots.length > 1
+      ) {
         const other = switchableSlots.find((s) => s.weaponId !== 'chainsaw');
         if (other) {
           p.activeWeaponSlot = other.slotIndex;
@@ -10788,44 +10934,12 @@ export class GameEngine {
           p.secondaryWeapon = other.weaponId;
           p.reloadTimer = 0;
           p.reloadDuration = getWeaponDefinition(other.weaponId).reloadSeconds;
-          p.shootHoldTimer = 0;
-          p.shootSwitchTriggered = false;
           soundEngine.playWeaponSwap(other.weaponId);
           this.pushHud(true);
         }
-      } else if (isChainsawPriority || isChannelingDlc1Cabin) {
-        p.shootHoldTimer = 0;
-        p.shootSwitchTriggered = false;
-      } else if (wantShoot && !(this.isTouchMode && i === 0)) {
-        p.shootHoldTimer += dt;
-        if (p.shootHoldTimer >= 0.6 && !p.shootSwitchTriggered) {
-          p.shootSwitchTriggered = true;
-          p.shootHoldTimer = 0;
-          if (switchableSlots.length > 1) {
-            const curPos = switchableSlots.findIndex((s) => s.slotIndex === p.activeWeaponSlot);
-            const nextPos = curPos >= 0 ? (curPos + 1) % switchableSlots.length : 0;
-            const nextSlot = switchableSlots[nextPos];
-            if (nextSlot.weaponId === 'chainsaw' && p.chainsawOverheatTimer > 0) {
-              this.spawnFloatingText(
-                p.x,
-                p.y - 34,
-                `RECARREGANDO (${Math.ceil(p.chainsawOverheatTimer)}s)`,
-                '#ffaa33'
-              );
-              soundEngine.playReloadReady();
-            } else {
-              p.activeWeaponSlot = nextSlot.slotIndex;
-              p.activeSecondaryIndex = nextSlot.slotIndex - 2;
-              p.secondaryWeapon = nextSlot.weaponId;
-              soundEngine.playWeaponSwap(nextSlot.weaponId);
-              this.pushHud(true);
-            }
-          }
-        }
-      } else {
-        p.shootHoldTimer = 0;
-        p.shootSwitchTriggered = false;
       }
+      p.shootHoldTimer = 0;
+      p.shootSwitchTriggered = false;
 
       p.torchActive = !this.isDlc1Active() && !hasNoTorches && p.slots.includes('torch');
 
@@ -10847,12 +10961,12 @@ export class GameEngine {
         p.weaponChargeTimer = 0;
       } else if (activeSecWeapon === 'spear') {
         p.weaponChargeTimer = 0;
-        if (wantShoot && !p.shootSwitchTriggered && canUsePrimaryWeapon && p.reloadTimer <= 0) {
+        if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
           this.triggerSpearThrust(p);
         }
       } else if (activeSecWeapon === 'pan') {
         p.weaponChargeTimer = 0;
-        if (wantShoot && !p.shootSwitchTriggered && canUsePrimaryWeapon && p.reloadTimer <= 0) {
+        if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
           this.triggerPanSwing(p);
         }
       } else if (activeSecWeapon === 'chainsaw') {
@@ -10863,7 +10977,7 @@ export class GameEngine {
           p.chainsawHeatTimer = Math.max(0, p.chainsawHeatTimer - dt * 2.2);
         }
       } else if (activeSecWeapon === 'bow') {
-        if (wantShoot && !p.shootSwitchTriggered && canUsePrimaryWeapon && p.reloadTimer <= 0) {
+        if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
           const chargeNeeded = getWeaponDefinition('bow').chargeSeconds ?? 0.35;
           p.weaponChargeTimer += dt;
           if (p.weaponChargeTimer >= chargeNeeded) {
@@ -10875,7 +10989,7 @@ export class GameEngine {
         }
       } else {
         p.weaponChargeTimer = 0;
-        if (wantShoot && !p.shootSwitchTriggered && canUsePrimaryWeapon && p.reloadTimer <= 0) {
+        if (wantShoot && canUsePrimaryWeapon && p.reloadTimer <= 0) {
           this.fireWeapon(p);
         }
       }
@@ -10938,6 +11052,9 @@ export class GameEngine {
         pine.radius = 10;
         pine.chopProgress = 0;
         pine.shakeTimer = 0;
+        if (this.activeMatchMode === 'battle') {
+          pine.regrowTimer = 15.0;
+        }
         p.treesChopped += 1;
         this.lanObstacleRev += 1;
         soundEngine.playChop();
@@ -11258,6 +11375,9 @@ export class GameEngine {
       pine.radius = 10;
       pine.chopProgress = 0;
       pine.shakeTimer = 0;
+      if (this.activeMatchMode === 'battle') {
+        pine.regrowTimer = 15.0;
+      }
       chopper.treesChopped += 1;
       this.lanObstacleRev += 1;
       this.groundCanvas =
@@ -11327,7 +11447,7 @@ export class GameEngine {
     st.remainingSeconds = 0;
     st.igniteProgress = 0;
     soundEngine.playStatueShatter();
-    if (this.settings.screenShake) {
+    if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
       this.screenShake = Math.max(this.screenShake, 8.5);
     }
     this.spawnFloatingText(st.x, st.y - 34, 'ESTÁTUA ESTILHAÇOU!', '#cbd5e1');
@@ -11611,7 +11731,7 @@ export class GameEngine {
 
   private triggerEmberExplosion(ox: number, oy: number, multiplier: 1 | 2, actorPlayerId: number | null = null) {
     soundEngine.playEmberPulse();
-    if (this.settings.screenShake) {
+    if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
       this.screenShake = Math.max(this.screenShake, multiplier === 2 ? 18.0 : 10.0);
     }
     if (actorPlayerId !== null) {
@@ -11936,7 +12056,7 @@ export class GameEngine {
       soundEngine.playFlaregunShoot();
       p.recoilOffset = 4.6;
       if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 50, 0.22, 0.14);
-      if (this.settings.screenShake) {
+      if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
         this.screenShake = Math.max(this.screenShake, 2.5);
       }
 
@@ -11990,7 +12110,7 @@ export class GameEngine {
         prevY: my,
         vx: Math.cos(p.aimAngle) * bulletSpeed,
         vy: Math.sin(p.aimAngle) * bulletSpeed,
-        life: SHOOT_MAX_RANGE / bulletSpeed,
+        life: (SHOOT_MAX_RANGE * 0.5) / bulletSpeed,
         weaponId: 'slingshot',
         damage: def.damage,
         isInterrupt: true,
@@ -12061,7 +12181,7 @@ export class GameEngine {
       p.recoilOffset = 6.0;
       this.applyPreparedWeaponRecoil(p, 'crossbow');
       if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 70, 0.28, 0.18);
-      if (this.settings.screenShake) {
+      if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
         this.screenShake = Math.max(this.screenShake, 2.5);
       }
 
@@ -12104,7 +12224,7 @@ export class GameEngine {
       p.recoilOffset = 9.2;
       this.applyPreparedWeaponRecoil(p, 'shotgun');
       if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 120, 0.45, 0.55);
-      if (this.settings.screenShake) {
+      if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
         this.screenShake = Math.max(this.screenShake, 8.0);
       }
 
@@ -12156,7 +12276,7 @@ export class GameEngine {
     soundEngine.playShot();
     p.recoilOffset = 6.4;
     if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 55, 0.22, 0.12);
-    if (this.settings.screenShake) {
+    if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
       this.screenShake = Math.max(this.screenShake, 4.0);
     }
 
@@ -12311,18 +12431,21 @@ export class GameEngine {
           const dy = b.y - (pl.y - 12);
           if (dx * dx + dy * dy <= 15 * 15) {
             hitTeammate = true;
+            const immuneCheat = this.infiniteHealthCheat && !pl.isBot;
             if (isWeaponRuleProjectile) {
-              const attacker = this.players.find((att) => att.id === b.ownerPlayerId);
-              if (attacker) {
-                const pushPx =
-                  b.weaponId === 'shotgun' || b.isPellet
-                    ? 36
-                    : b.weaponId === 'slingshot' || isNail || isFlare
-                      ? 16
-                      : 18;
-                this.applyPreparedWeaponFriendlyHit(attacker, pl, pushPx, isFlare);
-              } else if (isFlare) {
-                this.damagePlayerByAmount(pl, 1, b.prevX, b.prevY, b.ownerPlayerId);
+              if (!immuneCheat) {
+                const attacker = this.players.find((att) => att.id === b.ownerPlayerId);
+                if (attacker) {
+                  const pushPx =
+                    b.weaponId === 'shotgun' || b.isPellet
+                      ? 36
+                      : b.weaponId === 'slingshot' || isNail || isFlare
+                        ? 16
+                        : 18;
+                  this.applyPreparedWeaponFriendlyHit(attacker, pl, pushPx, isFlare);
+                } else if (isFlare) {
+                  this.damagePlayerByAmount(pl, 1, b.prevX, b.prevY, b.ownerPlayerId);
+                }
               }
               if (isFlare) {
                 const landX = Math.max(40, Math.min(this.width - 40, b.x));
@@ -12334,9 +12457,11 @@ export class GameEngine {
                   getWeaponDefinition('flaregun').groundFireSeconds ?? 8.0
                 );
                 soundEngine.playFlareSizzle();
-                this.spawnFloatingText(pl.x, pl.y - 28, 'QUEIMOU!', '#ff7a4d');
+                if (!immuneCheat) {
+                  this.spawnFloatingText(pl.x, pl.y - 28, 'QUEIMOU!', '#ff7a4d');
+                }
               }
-            } else if (ffActive) {
+            } else if (ffActive && !immuneCheat) {
               this.damagePlayerByAmount(pl, 1, b.prevX, b.prevY, b.ownerPlayerId);
             }
             break;
@@ -12362,7 +12487,8 @@ export class GameEngine {
         const mag = Math.hypot(b.vx, b.vy) || 1;
         const bulletOriginX = hitZombie.x - (b.vx / mag) * 40;
         const bulletOriginY = hitZombie.y - (b.vy / mag) * 40;
-        const dmg = b.damage ?? 1;
+        const isBruteSlingshot = b.weaponId === 'slingshot' && hitZombie.kind === 'brute';
+        const dmg = isBruteSlingshot ? 0 : (b.damage ?? 1);
         let didPin = false;
 
         if (b.isBolt && this.hasObstacleBehindZombieForPin(hitZombie, b.vx, b.vy)) {
@@ -12471,7 +12597,7 @@ export class GameEngine {
             this.spawnFloatingText(hitZombie.x, hitZombie.y - 28, 'INTERROMPIDO!', '#e2e8f0');
           }
           if (bounced) {
-            b.life = Math.max(b.life, 0.35);
+            b.life = Math.min(Math.max(b.life, 0.14), 0.22);
             soundEngine.playSlingshotRicochet();
             this.spawnHitSparks(hitZombie.x, hitZombie.y - 12, '#e2e8f0');
             alive.push(b);
@@ -12841,7 +12967,7 @@ export class GameEngine {
             soundEngine.playZombieHit();
             this.spawnHitSparks(z.x, z.y - 12, '#ff5247');
           }
-          if (this.settings.screenShake) {
+          if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
             this.screenShake = Math.max(this.screenShake, 6);
           }
         }
@@ -12893,7 +13019,7 @@ export class GameEngine {
               });
             }
           }
-          if (this.settings.screenShake) {
+          if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
             this.screenShake = Math.max(this.screenShake, 7.5);
           }
         }
@@ -12961,6 +13087,7 @@ export class GameEngine {
         const r2 = h.radius * h.radius;
         for (const p of this.players) {
           if (!p.alive || p.downed || p.eliminated || p.invulnTimer > 0) continue;
+          if (this.infiniteHealthCheat && !p.isBot) continue;
           const dx = p.x - h.x;
           const dy = p.y - h.y;
           if (dx * dx + dy * dy <= r2) {
@@ -13072,7 +13199,7 @@ export class GameEngine {
 
   private explodeDynamite(d: ThrownDynamite) {
     soundEngine.playDynamiteExplode();
-    if (this.settings.screenShake) {
+    if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
       this.screenShake = Math.max(this.screenShake, 12.0);
     }
 
@@ -13315,6 +13442,7 @@ export class GameEngine {
     isFireOrExplosion = false
   ): void {
     if (target.id === attacker.id || !target.alive || target.downed || target.eliminated) return;
+    if (this.infiniteHealthCheat && !target.isBot) return;
     const dx = target.x - attacker.x;
     const dy = target.y - attacker.y;
     const dist = Math.hypot(dx, dy) || 1;
@@ -13392,7 +13520,7 @@ export class GameEngine {
         const dirY = rawDist > 0.5 ? dy / rawDist : Math.sin(pl.aimAngle + Math.PI);
         pl.knockVx += dirX * pushForce;
         pl.knockVy += dirY * pushForce;
-        if (pl.invulnTimer <= 0) {
+        if (pl.invulnTimer <= 0 && !(this.infiniteHealthCheat && !pl.isBot)) {
           this.damagePlayerByAmount(pl, 1, ox, oy, ownerPlayerId);
         }
       }
@@ -13605,7 +13733,7 @@ export class GameEngine {
   public findPreparedSlingshotRicochetTarget(
     b: Bullet,
     hitZombie: Zombie,
-    maxBounceDesignPx = 95
+    maxBounceDesignPx = 45
   ): Zombie | null {
     const visited = b.ricochetVisitedIds ?? [];
     const maxD2 = Math.pow(maxBounceDesignPx * ARENA_RENDER_SCALE, 2);
@@ -13840,14 +13968,14 @@ export class GameEngine {
 
   private getEffectiveMaxConcurrent(milestone: NightMilestone): number {
     const campaignMode = this.isForestOrCityCampaignMode();
+    const spawnScale = this.getCampaignSpawnScale();
     const minStageCap = campaignMode ? Math.max(8, milestone.maxConcurrent) : milestone.maxConcurrent;
-    const baseCap =
-      minStageCap +
-      (this.activePlayerCount - 1) * 2 +
-      (this.isForestStage(5) ? 4 : 0);
+    const baseCap = minStageCap + (this.activePlayerCount - 1) * 2;
     const campaignMultiplier = campaignMode ? 2 : 1;
     const durationCapExtra = this.is15MinuteMatchMode() ? 4 : 0;
-    const totalCap = baseCap * campaignMultiplier + durationCapExtra;
+    const totalCap =
+      Math.max(4, Math.round(baseCap * campaignMultiplier * spawnScale.hordeMult)) +
+      durationCapExtra;
     const isDlc1Act1 =
       this.isDlc1Active() &&
       (this.getActiveDlc1Phase() === 'act1_camp' || this.getActiveDlc1Phase() === 'act1_door_open');
@@ -13856,10 +13984,10 @@ export class GameEngine {
 
   private startHordeForMilestone(milestone: NightMilestone, progress: number, hourIndex: number) {
     const campaignMode = this.isForestOrCityCampaignMode();
+    const spawnScale = this.getCampaignSpawnScale();
     const coopScale = 1 + (this.activePlayerCount - 1) * 0.28;
     const baseSize = (campaignMode ? 4 : 2) + Math.floor(progress * 4);
     const maxCap = this.getEffectiveMaxConcurrent(milestone);
-    const stage5Extra = this.isForestStage(5) ? 4 : 0;
     const campaignMultiplier = campaignMode ? 2 : 1;
     const durationHordeExtra = this.is15MinuteMatchMode() ? 4 : 0;
     const isDlc1Act1 =
@@ -13867,8 +13995,10 @@ export class GameEngine {
       (this.getActiveDlc1Phase() === 'act1_camp' || this.getActiveDlc1Phase() === 'act1_door_open');
     const rawHorde = Math.min(
       maxCap,
-      (Math.max(2, Math.round(baseSize * coopScale)) + stage5Extra) * campaignMultiplier +
-        durationHordeExtra
+      Math.max(
+        2,
+        Math.round(Math.max(2, Math.round(baseSize * coopScale)) * campaignMultiplier * spawnScale.hordeMult)
+      ) + durationHordeExtra
     );
     this.currentHordeRemainingToSpawn = isDlc1Act1
       ? Math.max(2, Math.round(rawHorde * 0.9))
@@ -13882,9 +14012,11 @@ export class GameEngine {
         : hourIndex < 4
           ? 1
           : 2;
-    const specialsScaled =
+    const specialsScaled = Math.round(
       (maxSpecialsBase + (this.activePlayerCount >= 3 && (hourIndex >= 2 || this.isDlc1Active()) ? 1 : 0)) *
-      campaignMultiplier;
+        campaignMultiplier *
+        spawnScale.hordeMult
+    );
     this.currentHordeSpecialsRemaining = Math.min(
       this.currentHordeRemainingToSpawn,
       this.isDlc1Active() ? Math.max(2, Math.round(specialsScaled * 0.88)) : specialsScaled
@@ -14232,7 +14364,7 @@ export class GameEngine {
     const isFinal = newStarCount >= 7;
     soundEngine.playStarMilestone(isFinal);
 
-    if (this.settings.screenShake) {
+    if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
       this.screenShake = Math.max(this.screenShake, isFinal ? 9.0 : 4.5);
     }
 
@@ -14637,7 +14769,7 @@ export class GameEngine {
               : isDlc1Act1
                 ? 0.45
                 : this.isForestOrCityCampaignMode()
-                  ? 0.42
+                  ? 0.42 * this.getCampaignSpawnScale().rateMult
                   : 1;
         this.spawnTimer = (fastRate + this.matchRng() * 0.45) * rateScale;
 
@@ -15579,7 +15711,7 @@ export class GameEngine {
                   }
                   if (nextState === 'broken') {
                     soundEngine.playDlcBarrierBreak();
-                    if (this.settings.screenShake) {
+                    if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
                       this.screenShake = Math.max(this.screenShake, 5.5);
                     }
                     this.pushHud(true);
@@ -15603,6 +15735,8 @@ export class GameEngine {
           z.knockX *= Math.pow(0.01, dt);
           z.knockY *= Math.pow(0.01, dt);
           this.resolveSolidCollisions(z, z.kind === 'brute' ? 14 : 10, false);
+          z.x = Math.max(22, Math.min(this.width - 22, z.x));
+          z.y = Math.max(26, Math.min(this.height - 22, z.y));
           survivors.push(z);
           continue;
         }
@@ -15660,6 +15794,10 @@ export class GameEngine {
 
       // Zombie AI ignores scenic obstacles (trees, rocks, stumps, bushes) to path straight toward target
       this.resolveSolidCollisions(z, z.kind === 'brute' ? 14 : 10, false);
+      if (!(z.kind === 'gnawer' && z.stolenFuel > 0)) {
+        z.x = Math.max(22, Math.min(this.width - 22, z.x));
+        z.y = Math.max(26, Math.min(this.height - 22, z.y));
+      }
 
       const effectiveDamage = attackPlayerFallback
         ? Math.max(1, z.damage ?? 0)
@@ -16331,7 +16469,7 @@ export class GameEngine {
         ? p.id === this.lanLocalPlayerId
         : this.lanRole === 'host'
           ? p.id === 1
-          : !p.isBot && (this.activeMatchMode !== 'battle' || p.id === 1);
+          : !p.isBot;
     if (this.settings.screenShake && isLocalHurt) {
       this.screenShake = 9.0;
     }
@@ -18129,8 +18267,8 @@ export class GameEngine {
                 y: g.y,
                 vx: 1,
                 vy: 0,
-                hp: 1,
-                maxHp: 1,
+                hp: getZombieDefinition('gnawer').hp ?? 3,
+                maxHp: getZombieDefinition('gnawer').hp ?? 3,
                 speed: 122,
                 walkPhase: 0,
                 hitFlash: 0,
@@ -18165,8 +18303,8 @@ export class GameEngine {
                 y: pz.y,
                 vx: 1,
                 vy: 0,
-                hp: pz.kind === 'brute' ? 6 : pz.kind === 'gnawer' ? 1 : 3,
-                maxHp: pz.kind === 'brute' ? 6 : pz.kind === 'gnawer' ? 1 : 3,
+                hp: getZombieDefinition(pz.kind).hp ?? 3,
+                maxHp: getZombieDefinition(pz.kind).hp ?? 3,
                 speed: 60,
                 facingAngle: pz.kind === 'brute' ? 0.4 : 0,
                 walkPhase: 0,

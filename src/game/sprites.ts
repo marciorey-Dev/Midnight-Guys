@@ -376,57 +376,17 @@ export function isPointOnGraveyardTrail(
   if (extraCampfires && extraCampfires.length > 0) {
     const anchors = [{ x: lampX, y: lampY }, ...extraCampfires];
     const plazaR = 54 + pad;
-    const segR = 25 + pad;
-    const segRSq = segR * segR;
+    const roadHalfW = 26 + pad;
+    const roadHalfH = 22 + pad;
 
     for (let i = 0; i < anchors.length; i++) {
       const a = anchors[i];
       const dx = x - a.x;
       const dy = (y - a.y) * 1.1;
       if (dx * dx + dy * dy < plazaR * plazaR) return true;
+      if (Math.abs(x - a.x) < roadHalfW || Math.abs(y - a.y) < roadHalfH) return true;
     }
 
-    // Center crossing plaza where diagonal, cardinal, and inner trails intersect
-    let cx = 0;
-    let cy = 0;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (let i = 0; i < anchors.length; i++) {
-      const ax = anchors[i].x;
-      const ay = anchors[i].y;
-      cx += ax;
-      cy += ay;
-      if (ax < minX) minX = ax;
-      if (ax > maxX) maxX = ax;
-      if (ay < minY) minY = ay;
-      if (ay > maxY) maxY = ay;
-    }
-    cx /= anchors.length;
-    cy /= anchors.length;
-    const hubR = 52 + pad;
-    const hdx = x - cx;
-    const hdy = (y - cy) * 1.1;
-    if (hdx * hdx + hdy * hdy < hubR * hubR) return true;
-
-    // Intersecting segments between every pair of light sources + hub spurs
-    for (let i = 0; i < anchors.length; i++) {
-      for (let j = i + 1; j < anchors.length; j++) {
-        if (distSqToSegment(x, y, anchors[i].x, anchors[i].y, anchors[j].x, anchors[j].y) < segRSq) {
-          return true;
-        }
-      }
-      if (distSqToSegment(x, y, anchors[i].x, anchors[i].y, cx, cy) < segRSq) {
-        return true;
-      }
-    }
-
-    // Cross-axes through the central crossroads so trails visibly mix and intersect across the arena
-    const spanX = Math.max(260, (maxX - minX) * 0.55);
-    const spanY = Math.max(190, (maxY - minY) * 0.65);
-    if (Math.abs(x - cx) < 20 + pad && Math.abs(y - cy) < spanY + pad) return true;
-    if (Math.abs(y - cy) < 20 + pad && Math.abs(x - cx) < spanX + pad) return true;
     return false;
   }
 
@@ -467,43 +427,6 @@ export function buildGraveyardGroundCanvas(
 
   const isMulti = Boolean(extraCampfires && extraCampfires.length > 0);
   const anchors = isMulti ? [{ x: lampX, y: lampY }, ...extraCampfires!] : [];
-  let hubX = lampX;
-  let hubY = lampY;
-  let spanX = 260;
-  let spanY = 190;
-  const edges: Array<{ ax: number; ay: number; vx: number; vy: number; invLenSq: number }> = [];
-  if (isMulti) {
-    let sx = 0;
-    let sy = 0;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const a of anchors) {
-      sx += a.x;
-      sy += a.y;
-      if (a.x < minX) minX = a.x;
-      if (a.x > maxX) maxX = a.x;
-      if (a.y < minY) minY = a.y;
-      if (a.y > maxY) maxY = a.y;
-    }
-    hubX = sx / anchors.length;
-    hubY = sy / anchors.length;
-    spanX = Math.max(260, (maxX - minX) * 0.55);
-    spanY = Math.max(190, (maxY - minY) * 0.65);
-    const pushEdge = (ax: number, ay: number, bx: number, by: number) => {
-      const vx = bx - ax;
-      const vy = by - ay;
-      const lenSq = vx * vx + vy * vy;
-      edges.push({ ax, ay, vx, vy, invLenSq: lenSq > 0.0001 ? 1 / lenSq : 0 });
-    };
-    for (let i = 0; i < anchors.length; i++) {
-      for (let j = i + 1; j < anchors.length; j++) {
-        pushEdge(anchors[i].x, anchors[i].y, anchors[j].x, anchors[j].y);
-      }
-      pushEdge(anchors[i].x, anchors[i].y, hubX, hubY);
-    }
-  }
 
   for (let y = 0; y < height; y += 2) {
     const row0 = y * width;
@@ -521,40 +444,24 @@ export function buildGraveyardGroundCanvas(
         onPath = distSq < 68 * 68 || Math.abs(x - lampX) < 34 || Math.abs(y - lampY) < 28;
       } else {
         for (let i = 0; i < anchors.length; i++) {
-          const dx = x - anchors[i].x;
-          const dy = (y - anchors[i].y) * 1.1;
-          if (dx * dx + dy * dy < 54 * 54) {
+          const a = anchors[i];
+          const dx = x - a.x;
+          const dy = (y - a.y) * 1.1;
+          const inPlaza = dx * dx + dy * dy < 54 * 54;
+          const onVertRoad = Math.abs(x - a.x) < 26;
+          const onHorizRoad = Math.abs(y - a.y) < 22;
+          if (inPlaza) {
             onPath = true;
             pathOverlapCount += 1;
-            break;
           }
-        }
-        const hdx = x - hubX;
-        const hdy = (y - hubY) * 1.1;
-        if (hdx * hdx + hdy * hdy < 52 * 52) {
-          onPath = true;
-          pathOverlapCount += 1;
-        }
-        for (let e = 0; e < edges.length; e++) {
-          const edge = edges[e];
-          const t = Math.max(
-            0,
-            Math.min(1, ((x - edge.ax) * edge.vx + (y - edge.ay) * edge.vy) * edge.invLenSq)
-          );
-          const dx = x - (edge.ax + edge.vx * t);
-          const dy = y - (edge.ay + edge.vy * t);
-          if (dx * dx + dy * dy < 25 * 25) {
+          if (onVertRoad) {
             onPath = true;
             pathOverlapCount += 1;
-            if (pathOverlapCount >= 2) break;
           }
-        }
-        if (
-          (Math.abs(x - hubX) < 20 && Math.abs(y - hubY) < spanY) ||
-          (Math.abs(y - hubY) < 20 && Math.abs(x - hubX) < spanX)
-        ) {
-          onPath = true;
-          pathOverlapCount += 1;
+          if (onHorizRoad) {
+            onPath = true;
+            pathOverlapCount += 1;
+          }
         }
       }
 

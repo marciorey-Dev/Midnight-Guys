@@ -44,7 +44,9 @@ import {
   DURATION_OPTIONS,
   formatKeyCode,
   generateRandomSeed,
+  getDefaultGamepadBindings,
   getDefaultMobileControls,
+  getDefaultPlayerKeybinds,
   getDefaultSandboxRules,
   getDefaultSettings,
   getUiScaleBounds,
@@ -110,9 +112,11 @@ import {
   WeaponId,
 } from './game/types';
 import {
+  ARMORY_WEAPONS_INITIAL_LOCK,
   getImplementedBuildWeapons,
   getReadyArmoryWeapons,
   getWeaponDefinition,
+  isArmoryWeaponUnlocked,
 } from './game/weapons';
 import { getImplementedBuildZombies, ZOMBIE_LIST } from './game/zombies';
 import { ControllerDiagram, KeyboardDiagram, MobileScreenDiagram } from './game/InputDiagrams';
@@ -331,6 +335,7 @@ const KEY_ACTION_LABELS: Array<{ field: keyof PlayerKeybinds; label: string }> =
   { field: 'left', label: 'Esq' },
   { field: 'right', label: 'Dir' },
   { field: 'shoot', label: 'Atirar' },
+  { field: 'swapWeapon', label: 'Trocar' },
   { field: 'action', label: 'Ação' },
   { field: 'useEmber', label: 'Brasa' },
   { field: 'dropItem', label: 'Soltar' },
@@ -1687,7 +1692,7 @@ export default function App() {
     const counts = new Map<string, number>();
     const activeCount = matchSetup.mode === 'solo' ? 1 : matchSetup.coopPlayerCount;
     const fields: Array<keyof PlayerKeybinds> = [
-      'up', 'down', 'left', 'right', 'shoot', 'action', 'useEmber', 'dropItem'
+      'up', 'down', 'left', 'right', 'shoot', 'swapWeapon', 'action', 'useEmber', 'dropItem'
     ];
     for (let p = 0; p < activeCount; p++) {
       const pk = settings.playerKeys[p];
@@ -2111,6 +2116,7 @@ export default function App() {
         'left',
         'right',
         'shoot',
+        'swapWeapon',
         'action',
         'useEmber',
         'dropItem',
@@ -2376,7 +2382,7 @@ export default function App() {
         const aimQ = preview.shooting
           ? Math.round(preview.aimAngle * 25) / 25
           : Math.round(preview.aimAngle * 10) / 10;
-        const sig = `${preview.moveX},${preview.moveY},${aimQ},${preview.shooting ? 1 : 0},${preview.actionDown ? 1 : 0},${preview.useEmberCount ?? 0},${preview.dropCount ?? 0},${preview.selectSlot ?? ''}`;
+        const sig = `${preview.moveX},${preview.moveY},${aimQ},${preview.shooting ? 1 : 0},${preview.actionDown ? 1 : 0},${preview.useEmberCount ?? 0},${preview.dropCount ?? 0},${preview.swapWeaponCount ?? 0},${preview.selectSlot ?? ''}`;
         const now = performance.now();
         const changed = sig !== lastSig;
         const heartbeatDue =
@@ -2442,6 +2448,7 @@ export default function App() {
     if (showSavedArenas) return 'arenas';
     if (showSettings) return 'settings';
     if (lanModalOpen && lanPickingMode === 'none') return `lan_${lanTab}`;
+    if (lanModalOpen && lanPickingMode !== 'none') return 'lan_picker';
     if (setupModalMode) return `setup_${setupModalMode}`;
     if (hud.status === 'PAUSED') return 'paused';
     if (hud.status === 'ROUND_CLEAR' && hud.showGameOverOverlay) return 'victory';
@@ -2714,6 +2721,8 @@ export default function App() {
           setListeningGamepad(null);
           setGamepadConflictMsg(null);
           setShowSettings(false);
+        } else if (lanPickingMode === 'world_map') {
+          setLanPickingMode('none');
         } else if (lanModalOpen && lanTab === 'menu') {
           setLanPendingMap(null);
           setLanModalOpen(false);
@@ -2977,12 +2986,27 @@ export default function App() {
     applyFullscreenSetting(def.fullscreen);
   };
 
+  const handleResetControlsDefaults = () => {
+    setListeningKey(null);
+    setKeyConflictMsg(null);
+    setListeningGamepad(null);
+    setGamepadConflictMsg(null);
+    setSettings((prev) => ({
+      ...prev,
+      playerKeys: getDefaultPlayerKeybinds(),
+      gamepadBindings: getDefaultGamepadBindings(),
+      soloMovementProfile: 'wasd',
+      mobileControls: getDefaultMobileControls(),
+    }));
+  };
+
   const openLevelMap = (mode: 'solo' | 'coop') => {
     setSetupSeedNote(null);
     setMatchSetup((prev) => ({
       ...prev,
       mode,
       coopBotCount: 0,
+      selectedDlcId: undefined,
       seedText: prev.seedText.trim() || generateRandomSeed(),
     }));
     setSetupModalMode('level_map');
@@ -2996,6 +3020,7 @@ export default function App() {
         ...prev,
         mode,
         coopBotCount: 0,
+        selectedDlcId: undefined,
         coopPlayerCount:
           mode === 'coop'
             ? (Math.max(2, prev.coopPlayerCount) as 2 | 3 | 4)
@@ -3009,9 +3034,15 @@ export default function App() {
           ...prev,
           mode: 'coop',
           coopBotCount: editorBots,
+          selectedDlcId: undefined,
           coopPlayerCount: Math.max(prev.coopPlayerCount, Math.min(4, 1 + editorBots)) as 2 | 3 | 4,
           botDifficulty: sandboxRules.botDifficulty ?? prev.botDifficulty ?? 'medium',
           seedText: prev.seedText.trim() || generateRandomSeed(),
+        }));
+      } else {
+        setMatchSetup((prev) => ({
+          ...prev,
+          selectedDlcId: undefined,
         }));
       }
     }
@@ -3033,7 +3064,10 @@ export default function App() {
   };
 
   const handleCycleSlotWeapon = (slot: 1 | 2, delta: -1 | 1) => {
-    const armoryList = readyArmoryWeapons.filter((w) => w.id !== 'axe' && w.id !== 'torch');
+    if (ARMORY_WEAPONS_INITIAL_LOCK) return;
+    const armoryList = readyArmoryWeapons.filter(
+      (w) => w.id !== 'axe' && w.id !== 'torch' && isArmoryWeaponUnlocked(w.id)
+    );
     if (armoryList.length === 0) return;
 
     setMatchSetup((prev) => {
@@ -3146,6 +3180,7 @@ export default function App() {
     if (!engine) return;
     const preparedSetup: MatchSetupConfig = {
       ...matchSetup,
+      selectedDlcId: undefined,
       seedText: matchSetup.seedText.trim() || generateRandomSeed(),
     };
     setMatchSetup(preparedSetup);
@@ -3168,6 +3203,7 @@ export default function App() {
       coopBotCount: 0,
       selectedAreaId: areaId,
       selectedStage: stageNum,
+      selectedDlcId: undefined,
       seedText: matchSetup.seedText.trim() || generateRandomSeed(),
     };
     setMatchSetup(nextSetup);
@@ -3828,7 +3864,14 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => engineRef.current?.returnToTitle()}
+                  onClick={() => {
+                    setMobileEditorDrawerOpen(false);
+                    setShowSandboxModal(false);
+                    setShowSavedArenas(false);
+                    setEditorError(null);
+                    setDesktopEditorSidebarOpen(true);
+                    engineRef.current?.returnToTitle();
+                  }}
                   className="px-2 py-1 bg-[#1b202e] border border-[#32384b] font-pixel-ui text-[9px] text-[#9fa6b8] hover:text-white cursor-pointer"
                 >
                   SAIR
@@ -4585,7 +4628,13 @@ export default function App() {
                   <div className="flex items-center justify-between gap-1 border-b border-[#262c3d] pb-1.5">
                     <button
                       type="button"
-                      onClick={() => engineRef.current?.returnToTitle()}
+                      onClick={() => {
+                        setMobileEditorDrawerOpen(false);
+                        setShowSandboxModal(false);
+                        setShowSavedArenas(false);
+                        setEditorError(null);
+                        engineRef.current?.returnToTitle();
+                      }}
                       className="min-h-[44px] px-3 bg-[#1b202e] border border-[#32384b] font-pixel-ui text-[10px] text-[#ded6c3] cursor-pointer"
                     >
                       SAIR
@@ -5488,7 +5537,7 @@ export default function App() {
                 PRÉVIA NA ARENA
               </span>
               <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">
-                Teste mover, atirar, recarregar e segurar 0.6s para trocar arma
+                Teste mover, atirar, recarregar e trocar de arma
               </span>
             </div>
 
@@ -7171,13 +7220,21 @@ export default function App() {
 
                     return (
                       <div className="flex flex-col gap-1">
-                        <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                          {effectiveCoop ? `ARMAS · P${activeCoopSlot + 1}` : 'ARMAS'}
-                        </span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                            {effectiveCoop ? `ARMAS · P${activeCoopSlot + 1}` : 'ARMAS'}
+                          </span>
+                          {ARMORY_WEAPONS_INITIAL_LOCK && (
+                            <span className="font-pixel-ui text-[7.5px] text-[#ff9b9b]">
+                              DESBLOQUEIO EM BREVE
+                            </span>
+                          )}
+                        </div>
 
                         <div className="flex flex-col gap-1.5">
                           {slotCards.map(({ slot, weaponId }) => {
                             const def = getWeaponDefinition(weaponId);
+                            const isLockedArmory = ARMORY_WEAPONS_INITIAL_LOCK;
                             return (
                               <div
                                 key={slot}
@@ -7197,10 +7254,15 @@ export default function App() {
 
                                 <button
                                   type="button"
+                                  disabled={isLockedArmory}
                                   onClick={() => handleCycleSlotWeapon(slot, -1)}
                                   aria-label={`Arma anterior do slot ${slot}`}
-                                  className={`ui-focusable bg-[#1b202e] hover:bg-[#2a3247] border border-[#3a435c] text-[#ffcf70] font-pixel-display text-[11px] leading-none cursor-pointer shrink-0 flex items-center justify-center ${
+                                  className={`ui-focusable border font-pixel-display text-[11px] leading-none shrink-0 flex items-center justify-center ${
                                     isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
+                                  } ${
+                                    isLockedArmory
+                                      ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
+                                      : 'bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer'
                                   }`}
                                 >
                                   &lt;
@@ -7215,17 +7277,24 @@ export default function App() {
                                       {def.name}
                                     </span>
                                     <span className="font-pixel-ui text-[7.5px] text-[#8d94a6] truncate tabular-nums">
-                                      {def.damage}D · {def.reloadSeconds.toFixed(1)}s
+                                      {isLockedArmory
+                                        ? 'Outras armas bloqueadas no acesso inicial'
+                                        : `${def.damage}D · ${def.reloadSeconds.toFixed(1)}s`}
                                     </span>
                                   </div>
                                 </div>
 
                                 <button
                                   type="button"
+                                  disabled={isLockedArmory}
                                   onClick={() => handleCycleSlotWeapon(slot, 1)}
                                   aria-label={`Próxima arma do slot ${slot}`}
-                                  className={`ui-focusable bg-[#1b202e] hover:bg-[#2a3247] border border-[#3a435c] text-[#ffcf70] font-pixel-display text-[11px] leading-none cursor-pointer shrink-0 flex items-center justify-center ${
+                                  className={`ui-focusable border font-pixel-display text-[11px] leading-none shrink-0 flex items-center justify-center ${
                                     isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
+                                  } ${
+                                    isLockedArmory
+                                      ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
+                                      : 'bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer'
                                   }`}
                                 >
                                   &gt;
@@ -8261,7 +8330,7 @@ export default function App() {
                                 </div>
                               )}
 
-                              <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                                 {KEY_ACTION_LABELS.map(({ field, label }) => {
                                   const isListening =
                                     listeningKey?.playerIndex === selectedConfigPlayer &&
@@ -8402,6 +8471,18 @@ export default function App() {
                               })()}
                             </div>
                           )}
+
+                          <div className="pt-1 border-t border-[#262c3d] flex justify-end">
+                            <button
+                              type="button"
+                              onClick={handleResetControlsDefaults}
+                              className={`ui-focusable ${
+                                isMobile ? 'min-h-[42px]' : 'py-1.5'
+                              } px-3 bg-[#26181c] border-2 border-[#572e35] text-[#f08585] hover:text-white font-pixel-display text-[8.5px] cursor-pointer`}
+                            >
+                              RESTAURAR CONTROLES PADRÃO
+                            </button>
+                          </div>
                         </div>
                       </>
                     )}
@@ -10536,8 +10617,11 @@ export default function App() {
                 const occupiedCount = lanRoom.slots.filter((s) => s.occupied).length;
                 const localSlot =
                   lanRoom.slots.find((s) => s.playerId === lanLocalPlayerId) ?? lanRoom.slots[0];
-                const armoryList = readyArmoryWeapons.filter((w) => w.id !== 'axe' && w.id !== 'torch');
+                const armoryList = readyArmoryWeapons.filter(
+                  (w) => w.id !== 'axe' && w.id !== 'torch' && isArmoryWeaponUnlocked(w.id)
+                );
                 const cycleWeapon = (cur: WeaponId, delta: -1 | 1): WeaponId => {
+                  if (ARMORY_WEAPONS_INITIAL_LOCK || armoryList.length === 0) return cur;
                   const idx = armoryList.findIndex((w) => w.id === cur);
                   const safe = idx >= 0 ? idx : 0;
                   return armoryList[(safe + delta + armoryList.length) % armoryList.length]?.id ?? cur;
@@ -10965,7 +11049,9 @@ export default function App() {
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           {([1, 2] as const).map((slotNum) => {
                             const curWeapon = slotNum === 1 ? localSlot.weapon1 : localSlot.weapon2;
+                            const isLockedArmory = ARMORY_WEAPONS_INITIAL_LOCK;
                             const updateW = (nextId: WeaponId) => {
+                              if (isLockedArmory) return;
                               if (isHost) {
                                 lanHostRef.current?.updateHostLobbyConfig(
                                   slotNum === 1
@@ -10985,8 +11071,13 @@ export default function App() {
                               >
                                 <button
                                   type="button"
+                                  disabled={isLockedArmory}
                                   onClick={() => updateW(cycleWeapon(curWeapon, -1))}
-                                  className="ui-focusable min-w-[36px] min-h-[36px] bg-[#1b202e] border border-[#3a435c] text-[#ffcf70] font-pixel-display text-[10px] cursor-pointer"
+                                  className={`ui-focusable min-w-[36px] min-h-[36px] border font-pixel-display text-[10px] ${
+                                    isLockedArmory
+                                      ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
+                                      : 'bg-[#1b202e] border-[#3a435c] text-[#ffcf70] cursor-pointer'
+                                  }`}
                                 >
                                   &lt;
                                 </button>
@@ -10998,8 +11089,13 @@ export default function App() {
                                 </div>
                                 <button
                                   type="button"
+                                  disabled={isLockedArmory}
                                   onClick={() => updateW(cycleWeapon(curWeapon, 1))}
-                                  className="ui-focusable min-w-[36px] min-h-[36px] bg-[#1b202e] border border-[#3a435c] text-[#ffcf70] font-pixel-display text-[10px] cursor-pointer"
+                                  className={`ui-focusable min-w-[36px] min-h-[36px] border font-pixel-display text-[10px] ${
+                                    isLockedArmory
+                                      ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
+                                      : 'bg-[#1b202e] border-[#3a435c] text-[#ffcf70] cursor-pointer'
+                                  }`}
                                 >
                                   &gt;
                                 </button>

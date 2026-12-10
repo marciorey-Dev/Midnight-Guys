@@ -1,5 +1,6 @@
 import Peer, { DataConnection } from 'peerjs';
 import { getDefaultMatchSetup, PLAYER_COLORS } from './settings';
+import { normalizeInitialArmoryWeapon } from './weapons';
 import {
   DiscoveredLanRoom,
   LanClientInputFrame,
@@ -221,8 +222,8 @@ export function createInitialLanSlots(
       sessionToken: isHost ? `host-${randomToken()}` : '',
       name: isHost ? hostName : `Jogador ${idx + 1}`,
       colorId: isHost ? hostColor : otherColors[idx - 1] ?? ALL_COLORS[idx],
-      weapon1: isHost ? weapon1 : 'starter',
-      weapon2: isHost ? weapon2 : 'axe',
+      weapon1: isHost ? normalizeInitialArmoryWeapon(weapon1, 'starter') : 'starter',
+      weapon2: isHost ? normalizeInitialArmoryWeapon(weapon2, 'starter') : 'starter',
       isHost,
     };
   });
@@ -769,10 +770,8 @@ export class LanHostSession {
       freeSlot.sessionToken = newToken;
       freeSlot.name = playerName;
       freeSlot.colorId = this.pickUnusedColor(preferredColor);
-      freeSlot.weapon1 =
-        typeof msg.weapon1 === 'string' ? (msg.weapon1 as WeaponId) : 'starter';
-      freeSlot.weapon2 =
-        typeof msg.weapon2 === 'string' ? (msg.weapon2 as WeaponId) : 'axe';
+      freeSlot.weapon1 = normalizeInitialArmoryWeapon(msg.weapon1, 'starter');
+      freeSlot.weapon2 = normalizeInitialArmoryWeapon(msg.weapon2, 'starter');
 
       this.connToSlot.set(connId, freeSlot.slotIndex);
       this.slotToConn.set(freeSlot.slotIndex, connId);
@@ -818,10 +817,10 @@ export class LanHostSession {
         }
       }
       if (typeof msg.weapon1 === 'string') {
-        slot.weapon1 = msg.weapon1 as WeaponId;
+        slot.weapon1 = normalizeInitialArmoryWeapon(msg.weapon1, 'starter');
       }
       if (typeof msg.weapon2 === 'string') {
-        slot.weapon2 = msg.weapon2 as WeaponId;
+        slot.weapon2 = normalizeInitialArmoryWeapon(msg.weapon2, 'starter');
       }
       this.syncBeaconAndBroadcast();
       return;
@@ -898,8 +897,12 @@ export class LanHostSession {
       }
       this.room.slots[0].colorId = patch.hostColorId;
     }
-    if (patch.hostWeapon1 !== undefined) this.room.slots[0].weapon1 = patch.hostWeapon1;
-    if (patch.hostWeapon2 !== undefined) this.room.slots[0].weapon2 = patch.hostWeapon2;
+    if (patch.hostWeapon1 !== undefined) {
+      this.room.slots[0].weapon1 = normalizeInitialArmoryWeapon(patch.hostWeapon1, 'starter');
+    }
+    if (patch.hostWeapon2 !== undefined) {
+      this.room.slots[0].weapon2 = normalizeInitialArmoryWeapon(patch.hostWeapon2, 'starter');
+    }
     this.syncBeaconAndBroadcast();
   }
 
@@ -1502,16 +1505,16 @@ export function buildLanRoomToMatchSetup(room: LanRoomState): ReturnType<typeof 
     room.slots[3]?.colorId ?? 'gold',
   ];
   const coopWeapons: [WeaponId, WeaponId, WeaponId, WeaponId] = [
-    room.slots[0]?.weapon1 ?? 'starter',
-    room.slots[1]?.weapon1 ?? 'starter',
-    room.slots[2]?.weapon1 ?? 'starter',
-    room.slots[3]?.weapon1 ?? 'starter',
+    normalizeInitialArmoryWeapon(room.slots[0]?.weapon1, 'starter'),
+    normalizeInitialArmoryWeapon(room.slots[1]?.weapon1, 'starter'),
+    normalizeInitialArmoryWeapon(room.slots[2]?.weapon1, 'starter'),
+    normalizeInitialArmoryWeapon(room.slots[3]?.weapon1, 'starter'),
   ];
   const coopWeapons2: [WeaponId, WeaponId, WeaponId, WeaponId] = [
-    room.slots[0]?.weapon2 ?? 'axe',
-    room.slots[1]?.weapon2 ?? 'axe',
-    room.slots[2]?.weapon2 ?? 'axe',
-    room.slots[3]?.weapon2 ?? 'axe',
+    normalizeInitialArmoryWeapon(room.slots[0]?.weapon2, 'starter'),
+    normalizeInitialArmoryWeapon(room.slots[1]?.weapon2, 'starter'),
+    normalizeInitialArmoryWeapon(room.slots[2]?.weapon2, 'starter'),
+    normalizeInitialArmoryWeapon(room.slots[3]?.weapon2, 'starter'),
   ];
   return {
     ...base,

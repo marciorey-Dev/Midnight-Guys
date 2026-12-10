@@ -213,6 +213,7 @@ export interface PlayerKeybinds {
   left: string;
   right: string;
   shoot: string;
+  swapWeapon: string;
   action: string;
   useEmber: string;
   dropItem: string;
@@ -224,6 +225,7 @@ export type GamepadProfile = 'auto' | GamepadFamily;
 
 export interface GamepadBindings {
   shoot: number;
+  swapWeapon: number;
   action: number;
   useEmber: number;
   dropItem: number;
@@ -802,6 +804,7 @@ export interface Obstacle {
   fleeFromX?: number;
   fleeFromY?: number;
   fleeHitCooldown?: number;
+  regrowTimer?: number;
 }
 
 export interface CitySnowPatch {
@@ -1102,6 +1105,7 @@ export interface LanClientInputFrame {
   useEmberCount?: number;
   dropCount?: number;
   selectSlot?: number | null;
+  swapWeaponCount?: number;
 }
 
 export interface LanSoundEvent {

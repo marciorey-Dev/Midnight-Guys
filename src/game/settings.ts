@@ -16,7 +16,7 @@ import {
   PlayerKeybinds,
   WeaponId,
 } from './types';
-import { isValidWeaponId } from './weapons';
+import { isValidWeaponId, normalizeInitialArmoryWeapon } from './weapons';
 import { ZOMBIE_CATALOG } from './zombies';
 
 export const PLAYER_COLORS: Record<PlayerColorId, PlayerColorTheme> = {
@@ -123,6 +123,7 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       left: 'KeyA',
       right: 'KeyD',
       shoot: 'KeyF',
+      swapWeapon: 'KeyQ',
       action: 'KeyG',
       useEmber: 'KeyR',
       dropItem: 'KeyT',
@@ -133,6 +134,7 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       left: 'ArrowLeft',
       right: 'ArrowRight',
       shoot: 'Numpad1',
+      swapWeapon: 'Slash',
       action: 'Numpad2',
       useEmber: 'Numpad3',
       dropItem: 'Numpad0',
@@ -143,6 +145,7 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       left: 'KeyJ',
       right: 'KeyL',
       shoot: 'KeyU',
+      swapWeapon: 'KeyH',
       action: 'KeyO',
       useEmber: 'KeyP',
       dropItem: 'BracketLeft',
@@ -153,6 +156,7 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
       left: 'Numpad4',
       right: 'Numpad6',
       shoot: 'Numpad7',
+      swapWeapon: 'NumpadDivide',
       action: 'Numpad9',
       useEmber: 'NumpadAdd',
       dropItem: 'NumpadEnter',
@@ -162,11 +166,12 @@ export function getDefaultPlayerKeybinds(): PlayerKeybinds[] {
 
 export function getDefaultGamepadBindings(): GamepadBindings[] {
   const base = (): GamepadBindings => ({
-    shoot: 7,     // RT / R2
-    action: 0,    // A / Cross
-    useEmber: 3,  // Y / Triangle
-    dropItem: 2,  // X / Square
-    pause: 9,     // Start / Options
+    shoot: 7,      // RT / R2
+    swapWeapon: 1, // B / Circle
+    action: 0,     // A / Cross
+    useEmber: 3,   // Y / Triangle
+    dropItem: 2,   // X / Square
+    pause: 9,      // Start / Options
   });
   return [base(), base(), base(), base()];
 }
@@ -524,6 +529,7 @@ export function loadSettings(): GameSettings {
           'left',
           'right',
           'shoot',
+          'swapWeapon',
           'action',
           'useEmber',
           'dropItem',
@@ -547,12 +553,23 @@ export function loadSettings(): GameSettings {
     const gamepadBindings = defaultGpBindings.map((def, idx) => {
       const saved = Array.isArray(parsed.gamepadBindings) ? parsed.gamepadBindings[idx] : undefined;
       if (!saved) return def;
+      const shootBtn = typeof saved.shoot === 'number' ? saved.shoot : def.shoot;
+      const actionBtn = typeof saved.action === 'number' ? saved.action : def.action;
+      const useEmberBtn = typeof saved.useEmber === 'number' ? saved.useEmber : def.useEmber;
+      const dropItemBtn = typeof saved.dropItem === 'number' ? saved.dropItem : def.dropItem;
+      const pauseBtn = typeof saved.pause === 'number' ? saved.pause : def.pause;
+      const usedBtns = new Set([shootBtn, actionBtn, useEmberBtn, dropItemBtn, pauseBtn]);
+      let swapBtn = typeof saved.swapWeapon === 'number' ? saved.swapWeapon : def.swapWeapon;
+      if (usedBtns.has(swapBtn)) {
+        swapBtn = [1, 4, 5, 6, 8, 10, 11].find((c) => !usedBtns.has(c)) ?? def.swapWeapon;
+      }
       return {
-        shoot: typeof saved.shoot === 'number' ? saved.shoot : def.shoot,
-        action: typeof saved.action === 'number' ? saved.action : def.action,
-        useEmber: typeof saved.useEmber === 'number' ? saved.useEmber : def.useEmber,
-        dropItem: typeof saved.dropItem === 'number' ? saved.dropItem : def.dropItem,
-        pause: typeof saved.pause === 'number' ? saved.pause : def.pause,
+        shoot: shootBtn,
+        swapWeapon: swapBtn,
+        action: actionBtn,
+        useEmber: useEmberBtn,
+        dropItem: dropItemBtn,
+        pause: pauseBtn,
       };
     });
 
@@ -703,16 +720,16 @@ export function loadMatchSetup(): MatchSetupConfig {
               m === 'no_torches'
           )
         : [],
-      soloWeapon: isValidWeaponId(parsed.soloWeapon) ? parsed.soloWeapon : 'starter',
-      soloWeapon2: isValidWeaponId(parsed.soloWeapon2) ? parsed.soloWeapon2 : 'starter',
+      soloWeapon: normalizeInitialArmoryWeapon(parsed.soloWeapon, 'starter'),
+      soloWeapon2: normalizeInitialArmoryWeapon(parsed.soloWeapon2, 'starter'),
       coopWeapons: Array.isArray(parsed.coopWeapons)
         ? ([0, 1, 2, 3].map((idx) =>
-            isValidWeaponId(parsed.coopWeapons?.[idx]) ? parsed.coopWeapons![idx] : 'starter'
+            normalizeInitialArmoryWeapon(parsed.coopWeapons?.[idx], 'starter')
           ) as [WeaponId, WeaponId, WeaponId, WeaponId])
         : ['starter', 'starter', 'starter', 'starter'],
       coopWeapons2: Array.isArray(parsed.coopWeapons2)
         ? ([0, 1, 2, 3].map((idx) =>
-            isValidWeaponId(parsed.coopWeapons2?.[idx]) ? parsed.coopWeapons2![idx] : 'starter'
+            normalizeInitialArmoryWeapon(parsed.coopWeapons2?.[idx], 'starter')
           ) as [WeaponId, WeaponId, WeaponId, WeaponId])
         : ['starter', 'starter', 'starter', 'starter'],
       selectedAreaId:
