@@ -148,6 +148,11 @@ function getDefaultStageProgress(): StageProgressData {
       pines_2: [],
       heart_3: [],
     },
+    playedDlcs: {
+      clearing_1: [],
+      pines_2: [],
+      heart_3: [],
+    },
     graveyardBestStars: {},
   };
 }
@@ -199,6 +204,11 @@ export function loadStageProgress(): StageProgressData {
         pines_2: sanitizeDlcArray(parsed.clearedDlcs?.pines_2),
         heart_3: sanitizeDlcArray(parsed.clearedDlcs?.heart_3),
       },
+      playedDlcs: {
+        clearing_1: sanitizeDlcArray(parsed.playedDlcs?.clearing_1),
+        pines_2: sanitizeDlcArray(parsed.playedDlcs?.pines_2),
+        heart_3: sanitizeDlcArray(parsed.playedDlcs?.heart_3),
+      },
       graveyardBestStars,
       allUnlocked: Boolean(parsed.allUnlocked),
     };
@@ -242,6 +252,28 @@ export function recordCampaignDlcClear(
   if (!existing.includes(cleanSlot)) {
     current.clearedDlcs = {
       ...clearedDlcs,
+      [areaId]: [...existing, cleanSlot].sort((a, b) => a - b),
+    };
+    persistStageProgress(current);
+  }
+  return current;
+}
+
+export function recordCampaignDlcPlayed(
+  areaId: CampaignAreaId,
+  slot: DlcSlotNumber
+): StageProgressData {
+  const cleanSlot = Math.max(1, Math.min(3, Math.floor(slot))) as DlcSlotNumber;
+  const current = loadStageProgress();
+  const playedDlcs = current.playedDlcs ?? {
+    clearing_1: [],
+    pines_2: [],
+    heart_3: [],
+  };
+  const existing = playedDlcs[areaId] ?? [];
+  if (!existing.includes(cleanSlot)) {
+    current.playedDlcs = {
+      ...playedDlcs,
       [areaId]: [...existing, cleanSlot].sort((a, b) => a - b),
     };
     persistStageProgress(current);

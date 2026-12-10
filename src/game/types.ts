@@ -359,7 +359,7 @@ export interface DlcCutsceneSequence {
   events?: DlcCutsceneEvent[];
 }
 
-export type DlcBookTheme = 'default' | 'green';
+export type DlcBookTheme = 'default' | 'green' | 'black' | 'cyan';
 
 export type Dlc1Phase =
   | 'act1_camp'
@@ -473,6 +473,7 @@ export interface DlcRuntimeState {
 export interface StageProgressData {
   clearedStages: Record<CampaignAreaId, number[]>;
   clearedDlcs?: Record<CampaignAreaId, number[]>;
+  playedDlcs?: Record<CampaignAreaId, number[]>;
   graveyardBestStars: Record<number, number>;
   allUnlocked?: boolean;
 }
@@ -1029,6 +1030,7 @@ export interface HudSnapshot {
     fadeAlpha: number;
     skippable: boolean;
   } | null;
+  newlyUnlockedWeapons?: WeaponId[];
 }
 
 export type LanRole = 'none' | 'host' | 'client';

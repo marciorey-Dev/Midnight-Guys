@@ -469,11 +469,134 @@ export function getAllPreparedWeapons(): WeaponDefinition[] {
   return WEAPON_CATALOG_ORDER.map((id) => WEAPON_CATALOG[id]);
 }
 
-export const ARMORY_WEAPONS_INITIAL_LOCK = true;
+export const ARMORY_WEAPONS_INITIAL_LOCK = false;
 
-export function isArmoryWeaponUnlocked(weaponId: WeaponId): boolean {
-  if (!ARMORY_WEAPONS_INITIAL_LOCK) return true;
-  return weaponId === 'starter';
+export const UNLOCKED_WEAPONS_STORAGE_KEY = 'midnight_guys_unlocked_weapons_v1';
+export const WEAPON_CHEAT_STORAGE_KEY = 'mg_cheat_arsenal';
+
+export type WeaponUnlockSource =
+  | { kind: 'starter' }
+  | { kind: 'tool' }
+  | { kind: 'stage'; areaId: 'pines_2' | 'heart_3'; stage: number }
+  | { kind: 'dlc'; dlcId: string }
+  | { kind: 'unimplemented' };
+
+/**
+ * Mapeamento de desbloqueio das armas:
+ * - Revólver ('starter'): padrão desde o início
+ * - Fogueira Pinhal: Estágio 1 livre; Estágio 3 = Arco; Estágio 6 (+armas ao concluir o nível) = Besta, Sinalizador, Frigideira
+ * - Cidade Nevada: Estágio 1 livre; Estágio 2 = Pistola de Pregos; Estágio 4 = Espingarda; Estágio 6 (+armas ao concluir o nível) = Estilingue, Motosserra
+ * - Cemitério: nenhuma arma
+ * - DLC 01 = Lança; DLC 02 = Dinamite
+ */
+export const WEAPON_UNLOCK_MAP: Record<WeaponId, WeaponUnlockSource> = {
+  starter: { kind: 'starter' },
+  axe: { kind: 'tool' },
+  torch: { kind: 'tool' },
+  bow: { kind: 'stage', areaId: 'pines_2', stage: 3 },
+  crossbow: { kind: 'stage', areaId: 'pines_2', stage: 6 },
+  flaregun: { kind: 'stage', areaId: 'pines_2', stage: 6 },
+  pan: { kind: 'stage', areaId: 'pines_2', stage: 6 },
+  nailgun: { kind: 'stage', areaId: 'heart_3', stage: 2 },
+  shotgun: { kind: 'stage', areaId: 'heart_3', stage: 4 },
+  slingshot: { kind: 'stage', areaId: 'heart_3', stage: 6 },
+  chainsaw: { kind: 'stage', areaId: 'heart_3', stage: 6 },
+  spear: { kind: 'dlc', dlcId: 'pines_2_dlc_1' },
+  dynamite: { kind: 'dlc', dlcId: 'pines_2_dlc_2' },
+  scythe: { kind: 'unimplemented' },
+};
+
+export function getStageUnlockWeapons(
+  areaId: 'clearing_1' | 'pines_2' | 'heart_3',
+  stage: number
+): WeaponId[] {
+  if (areaId === 'clearing_1') return [];
+  const cleanStage = Math.max(1, Math.min(6, Math.floor(stage)));
+  return WEAPON_CATALOG_ORDER.filter((id) => {
+    const def = WEAPON_CATALOG[id];
+    const src = WEAPON_UNLOCK_MAP[id];
+    return (
+      def.implementedInGameplay &&
+      src.kind === 'stage' &&
+      src.areaId === areaId &&
+      src.stage === cleanStage
+    );
+  });
+}
+
+export function getDlcUnlockWeapons(dlcId: string): WeaponId[] {
+  return WEAPON_CATALOG_ORDER.filter((id) => {
+    const def = WEAPON_CATALOG[id];
+    const src = WEAPON_UNLOCK_MAP[id];
+    return def.implementedInGameplay && src.kind === 'dlc' && src.dlcId === dlcId;
+  });
+}
+
+export function isAllWeaponsCheatActive(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(WEAPON_CHEAT_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function loadUnlockedWeapons(): WeaponId[] {
+  const base: WeaponId[] = ['starter'];
+  if (typeof window === 'undefined') return base;
+  try {
+    const raw = window.localStorage.getItem(UNLOCKED_WEAPONS_STORAGE_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return base;
+    const set = new Set<WeaponId>(base);
+    for (const item of parsed) {
+      if (isValidWeaponId(item)) {
+        const def = WEAPON_CATALOG[item];
+        if (def.hasSpriteImplemented && def.selectableInArmory && item !== 'axe' && item !== 'torch') {
+          set.add(item);
+        }
+      }
+    }
+    return WEAPON_CATALOG_ORDER.filter((id) => set.has(id));
+  } catch {
+    return base;
+  }
+}
+
+export function recordUnlockedWeapons(weaponIds: WeaponId[]): WeaponId[] {
+  const current = loadUnlockedWeapons();
+  const currentSet = new Set<WeaponId>(current);
+  const newlyUnlocked: WeaponId[] = [];
+  for (const id of weaponIds) {
+    if (!isValidWeaponId(id)) continue;
+    const def = WEAPON_CATALOG[id];
+    if (!def.hasSpriteImplemented || !def.selectableInArmory || id === 'axe' || id === 'torch') {
+      continue;
+    }
+    if (!currentSet.has(id)) {
+      currentSet.add(id);
+      newlyUnlocked.push(id);
+    }
+  }
+  if (newlyUnlocked.length > 0 && typeof window !== 'undefined') {
+    const nextList = WEAPON_CATALOG_ORDER.filter((id) => currentSet.has(id));
+    try {
+      window.localStorage.setItem(UNLOCKED_WEAPONS_STORAGE_KEY, JSON.stringify(nextList));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return newlyUnlocked;
+}
+
+export function isArmoryWeaponUnlocked(weaponId: WeaponId, includeCheat = true): boolean {
+  if (weaponId === 'starter') return true;
+  const def = WEAPON_CATALOG[weaponId];
+  if (!def || !def.hasSpriteImplemented || !def.selectableInArmory) return false;
+  if (weaponId === 'axe' || weaponId === 'torch') return false;
+  if (includeCheat && isAllWeaponsCheatActive()) return true;
+  return loadUnlockedWeapons().includes(weaponId);
 }
 
 export function normalizeInitialArmoryWeapon(
@@ -484,7 +607,19 @@ export function normalizeInitialArmoryWeapon(
   return isArmoryWeaponUnlocked(weaponId) ? weaponId : fallback;
 }
 
+export function normalizeRemoteArmoryWeapon(
+  weaponId: unknown,
+  fallback: WeaponId = 'starter'
+): WeaponId {
+  if (!isValidWeaponId(weaponId)) return fallback;
+  const def = WEAPON_CATALOG[weaponId];
+  if (!def || !def.hasSpriteImplemented || !def.selectableInArmory) return fallback;
+  if (weaponId === 'axe' || weaponId === 'torch') return fallback;
+  return weaponId;
+}
+
 export function canWeaponChopTrees(weaponId: WeaponId | null | undefined): boolean {
   if (!weaponId) return false;
   return Boolean(WEAPON_CATALOG[weaponId]?.canChopTrees);
 }
+

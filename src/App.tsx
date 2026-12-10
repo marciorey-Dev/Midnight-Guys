@@ -83,10 +83,11 @@ import {
   markDlcsSeenUnlocked,
   markWorldMapAreaLit,
   saveArenaPreset,
-  unlockAllCampaignStages,
+  setAllCampaignStagesUnlocked,
 } from './game/storage';
 import {
   areAreaDlcsVisible,
+  CUTSCENE_CATALOG,
   getDlcDefinition,
   getDlcId,
   isDlcUnlocked,
@@ -119,11 +120,13 @@ import {
   WeaponId,
 } from './game/types';
 import {
-  ARMORY_WEAPONS_INITIAL_LOCK,
   getImplementedBuildWeapons,
   getReadyArmoryWeapons,
   getWeaponDefinition,
   isArmoryWeaponUnlocked,
+  loadUnlockedWeapons,
+  normalizeInitialArmoryWeapon,
+  WEAPON_CHEAT_STORAGE_KEY,
 } from './game/weapons';
 import { getImplementedBuildZombies, ZOMBIE_LIST } from './game/zombies';
 import { ControllerDiagram, KeyboardDiagram, MobileScreenDiagram } from './game/InputDiagrams';
@@ -377,6 +380,12 @@ const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string 
   { tool: 'impala_spawn', shortLabel: 'Impala', label: 'Faixa do Impala Vermelho (Carro)' },
   { tool: 'heart', shortLabel: 'Coração', label: 'Coração (+1 Vida)' },
   { tool: 'weapon_drop', shortLabel: 'Armas', label: 'Colocar Arma no Chão' },
+  { tool: 'camp_van', shortLabel: 'Van', label: 'Van de Acampamento (Obstáculo)' },
+  { tool: 'camp_tent', shortLabel: 'Barraca', label: 'Barraca de Acampamento (Obstáculo)' },
+  { tool: 'camp_table', shortLabel: 'Mesa', label: 'Mesa de Piquenique (Obstáculo)' },
+  { tool: 'camp_cooler', shortLabel: 'Cooler', label: 'Cooler Portátil (Obstáculo)' },
+  { tool: 'dlc1_statue', shortLabel: 'Estátua D1', label: 'Estátua da DLC 1 (Luz e Raízes)' },
+  { tool: 'dlc1_cabin', shortLabel: 'Cabana D1', label: 'Cabana da DLC 1 (Exclusivo DLC)' },
 ];
 
 const EDITOR_TOOL_META = new Map(EDITOR_TOOLS.map((item) => [item.tool, item]));
@@ -446,9 +455,40 @@ const EDITOR_AREA_GROUPS: Array<{
   },
 ];
 
+type EditorDlcGroupId = 'dlc1_act1' | 'dlc_exclusive';
+
+const EDITOR_DLC_GROUPS: Array<{
+  id: EditorDlcGroupId;
+  title: string;
+  accentBorder: string;
+  accentText: string;
+  tools: EditorTool[];
+}> = [
+  {
+    id: 'dlc1_act1',
+    title: 'DLC 1 · Ato 1',
+    accentBorder: 'border-[#2f6e49]',
+    accentText: 'text-[#8ef2b5]',
+    tools: ['camp_van', 'camp_tent', 'camp_table', 'camp_cooler', 'dlc1_statue'],
+  },
+  {
+    id: 'dlc_exclusive',
+    title: 'Exclusivos DLC',
+    accentBorder: 'border-[#8a5b24]',
+    accentText: 'text-[#ffd07a]',
+    tools: ['dlc1_cabin'],
+  },
+];
+
 const EDITOR_TOOL_TO_AREA = new Map<EditorTool, CampaignAreaId>(
   EDITOR_AREA_GROUPS.flatMap((group) =>
     group.tools.map((tool) => [tool, group.areaId] as [EditorTool, CampaignAreaId])
+  )
+);
+
+const EDITOR_TOOL_TO_DLC_GROUP = new Map<EditorTool, EditorDlcGroupId>(
+  EDITOR_DLC_GROUPS.flatMap((group) =>
+    group.tools.map((tool) => [tool, group.id] as [EditorTool, EditorDlcGroupId])
   )
 );
 
@@ -458,22 +498,32 @@ function getScenarioAreaId(scenario: EditorScenario): CampaignAreaId {
   return 'pines_2';
 }
 
-const CHEAT_CATALOG: Array<{ code: string; title: string; description: string }> = [
-  {
-    code: 'fogueira',
-    title: 'Liberar Tudo',
-    description: 'Desbloqueia todos os níveis, áreas e itens do editor imediatamente.',
-  },
-  {
-    code: 'cárdio',
-    title: 'Vida Infinita',
-    description: 'Ativa ou desativa vida infinita para os jogadores durante a partida.',
-  },
-  {
-    code: 'não sei',
-    title: 'Lista de Cheats',
-    description: 'Abre esta lista completa com todos os cheats disponíveis no jogo.',
-  },
+type CheatId =
+  | 'fogueira'
+  | 'cardio'
+  | 'arquiteto'
+  | 'boneco_de_neve'
+  | 'esquadrao'
+  | 'ampulheta'
+  | 'filme'
+  | 'arsenal'
+  | 'nao_sei';
+
+const CHEAT_CATALOG: Array<{
+  id: CheatId;
+  code: string;
+  title: string;
+  hasToggle: boolean;
+}> = [
+  { id: 'fogueira', code: 'fogueira', title: 'Liberar Tudo', hasToggle: true },
+  { id: 'cardio', code: 'cárdio', title: 'Vida Infinita', hasToggle: true },
+  { id: 'arquiteto', code: 'arquiteto', title: 'Editor Total', hasToggle: true },
+  { id: 'boneco_de_neve', code: 'BB', title: 'Música BB', hasToggle: true },
+  { id: 'esquadrao', code: 'esquadrão', title: 'Bots Níveis', hasToggle: true },
+  { id: 'ampulheta', code: 'ampulheta', title: 'Tempo DLC', hasToggle: true },
+  { id: 'filme', code: 'filme', title: 'Cutscenes', hasToggle: true },
+  { id: 'arsenal', code: 'arsenal', title: 'Todas Armas', hasToggle: true },
+  { id: 'nao_sei', code: 'não sei', title: 'Lista Cheats', hasToggle: false },
 ];
 
 function normalizeCheatInput(raw: string): string {
@@ -791,7 +841,62 @@ function StageNodeButton({
 }
 
 function PixelBookDlcIcon({ bookTheme = 'green' }: { bookTheme?: DlcBookTheme }) {
-  const isGreen = bookTheme === 'green';
+  const palette =
+    bookTheme === 'black'
+      ? {
+          cover: '#111318',
+          stroke: '#040507',
+          spine: '#1c2029',
+          clasp: '#8e97ad',
+          front: '#222733',
+          inner: '#161922',
+          innerStroke: '#767f94',
+          pages: '#c4cad6',
+          pagesShade: '#7d8596',
+          ribbon: '#525a6b',
+          emblem: '#cfd6e6',
+        }
+      : bookTheme === 'cyan'
+        ? {
+            cover: '#0c242b',
+            stroke: '#040d10',
+            spine: '#144452',
+            clasp: '#74e8ff',
+            front: '#1b5e70',
+            inner: '#113f4d',
+            innerStroke: '#74e8ff',
+            pages: '#d2f4fa',
+            pagesShade: '#81bfcc',
+            ribbon: '#25b7d4',
+            emblem: '#9ef3ff',
+          }
+        : bookTheme === 'green'
+          ? {
+              cover: '#0c1c12',
+              stroke: '#040a06',
+              spine: '#1b3d26',
+              clasp: '#78c98e',
+              front: '#235232',
+              inner: '#173822',
+              innerStroke: '#78c98e',
+              pages: '#cfe6d5',
+              pagesShade: '#7fa88b',
+              ribbon: '#388e52',
+              emblem: '#a8e6b9',
+            }
+          : {
+              cover: '#2c1d18',
+              stroke: '#0d0806',
+              spine: '#4f2f21',
+              clasp: '#c79546',
+              front: '#6b3d28',
+              inner: '#522c1c',
+              innerStroke: '#c79546',
+              pages: '#dfd2b5',
+              pagesShade: '#a8997a',
+              ribbon: '#b8382c',
+              emblem: '#e8b85b',
+            };
   return (
     <svg
       viewBox="0 0 64 64"
@@ -804,34 +909,34 @@ function PixelBookDlcIcon({ bookTheme = 'green' }: { bookTheme?: DlcBookTheme })
         y="10"
         width="40"
         height="44"
-        fill={isGreen ? '#0c1c12' : '#2c1d18'}
-        stroke={isGreen ? '#040a06' : '#0d0806'}
+        fill={palette.cover}
+        stroke={palette.stroke}
         strokeWidth="2.5"
       />
       {/* Spine */}
-      <rect x="12" y="10" width="9" height="44" fill={isGreen ? '#1b3d26' : '#4f2f21'} />
-      <rect x="14" y="15" width="5" height="3" fill={isGreen ? '#78c98e' : '#c79546'} />
-      <rect x="14" y="29" width="5" height="3" fill={isGreen ? '#78c98e' : '#c79546'} />
-      <rect x="14" y="44" width="5" height="3" fill={isGreen ? '#78c98e' : '#c79546'} />
+      <rect x="12" y="10" width="9" height="44" fill={palette.spine} />
+      <rect x="14" y="15" width="5" height="3" fill={palette.clasp} />
+      <rect x="14" y="29" width="5" height="3" fill={palette.clasp} />
+      <rect x="14" y="44" width="5" height="3" fill={palette.clasp} />
       {/* Cover front */}
-      <rect x="21" y="12" width="29" height="40" fill={isGreen ? '#235232' : '#6b3d28'} />
+      <rect x="21" y="12" width="29" height="40" fill={palette.front} />
       <rect
         x="25"
         y="17"
         width="20"
         height="24"
-        fill={isGreen ? '#173822' : '#522c1c'}
-        stroke={isGreen ? '#78c98e' : '#c79546'}
+        fill={palette.inner}
+        stroke={palette.innerStroke}
         strokeWidth="1.5"
       />
       {/* Pages bottom edge */}
-      <rect x="21" y="48" width="28" height="4" fill={isGreen ? '#cfe6d5' : '#dfd2b5'} />
-      <rect x="21" y="50" width="28" height="1.5" fill={isGreen ? '#7fa88b' : '#a8997a'} />
+      <rect x="21" y="48" width="28" height="4" fill={palette.pages} />
+      <rect x="21" y="50" width="28" height="1.5" fill={palette.pagesShade} />
       {/* Bookmark ribbon */}
-      <rect x="33" y="51" width="5" height="7" fill={isGreen ? '#388e52' : '#b8382c'} />
+      <rect x="33" y="51" width="5" height="7" fill={palette.ribbon} />
       {/* Emblem */}
-      <rect x="32" y="24" width="6" height="8" fill={isGreen ? '#a8e6b9' : '#e8b85b'} />
-      <rect x="30" y="26" width="10" height="4" fill={isGreen ? '#a8e6b9' : '#e8b85b'} />
+      <rect x="32" y="24" width="6" height="8" fill={palette.emblem} />
+      <rect x="30" y="26" width="10" height="4" fill={palette.emblem} />
     </svg>
   );
 }
@@ -1629,10 +1734,19 @@ export default function App() {
   const [activeCoopSlot, setActiveCoopSlot] = useState<number>(0);
   const [campaignProgressRev, setCampaignProgressRev] = useState(0);
   const [titleUnlockToast, setTitleUnlockToast] = useState<string | null>(null);
+  const cheatToastTimerRef = useRef<number | null>(null);
+  const showCheatToast = useCallback((msg: string) => {
+    setTitleUnlockToast(msg);
+    if (cheatToastTimerRef.current !== null) {
+      window.clearTimeout(cheatToastTimerRef.current);
+    }
+    cheatToastTimerRef.current = window.setTimeout(() => setTitleUnlockToast(null), 2800);
+  }, []);
   const cheatBufferRef = useRef('');
   const [secretCheatOpen, setSecretCheatOpen] = useState(false);
   const [secretCheatInput, setSecretCheatInput] = useState('');
   const [cheatsListOpen, setCheatsListOpen] = useState(false);
+  const [cutsceneGalleryOpen, setCutsceneGalleryOpen] = useState(false);
   const [infiniteHealthCheat, setInfiniteHealthCheat] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('mg_cheat_cardio') === '1';
@@ -1640,6 +1754,67 @@ export default function App() {
       return false;
     }
   });
+  const [editorAllItemsCheat, setEditorAllItemsCheat] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('mg_cheat_editor') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [snowmanMusicCheat, setSnowmanMusicCheat] = useState<boolean>(() => {
+    try {
+      return (
+        window.localStorage.getItem('mg_cheat_bb') === '1' ||
+        window.localStorage.getItem('mg_cheat_boneco_de_neve') === '1'
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [campaignBotsCheat, setCampaignBotsCheat] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('mg_cheat_bots') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [dlcTimeCheat, setDlcTimeCheat] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('mg_cheat_dlc_tempo') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [filmeCheat, setFilmeCheat] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('mg_cheat_filme') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [allWeaponsCheat, setAllWeaponsCheat] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(WEAPON_CHEAT_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [weaponUnlockRev, setWeaponUnlockRev] = useState(0);
+
+  const toggleAllUnlockedCheat = useCallback(() => {
+    const current = Boolean(loadStageProgress().allUnlocked);
+    const next = !current;
+    setAllCampaignStagesUnlocked(next);
+    setCampaignProgressRev((v) => v + 1);
+    if (next) {
+      soundEngine.playFireLevelUp();
+      showCheatToast('Liberar Tudo ativado: áreas e níveis liberados!');
+    } else {
+      soundEngine.playUiClick();
+      showCheatToast('Liberar Tudo desativado.');
+    }
+  }, [showCheatToast]);
+
   const toggleInfiniteHealthCheat = useCallback(() => {
     setInfiniteHealthCheat((prev) => {
       const next = !prev;
@@ -1651,15 +1826,187 @@ export default function App() {
       }
       if (next) {
         soundEngine.playFireLevelUp();
-        setTitleUnlockToast('Cheat Cárdio ativado: Vida infinita!');
+        showCheatToast('Cheat Cárdio ativado: Vida infinita!');
       } else {
         soundEngine.playUiClick();
-        setTitleUnlockToast('Cheat Cárdio desativado.');
+        showCheatToast('Cheat Cárdio desativado.');
       }
-      window.setTimeout(() => setTitleUnlockToast(null), 2800);
       return next;
     });
-  }, []);
+  }, [showCheatToast]);
+
+  const toggleEditorAllItemsCheat = useCallback(() => {
+    setEditorAllItemsCheat((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('mg_cheat_editor', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      if (next) {
+        soundEngine.playFireLevelUp();
+        showCheatToast('Cheat Arquiteto ativado: todos os itens do editor liberados!');
+      } else {
+        soundEngine.playUiClick();
+        showCheatToast('Cheat Arquiteto desativado.');
+      }
+      return next;
+    });
+  }, [showCheatToast]);
+
+  const toggleSnowmanMusicCheat = useCallback(() => {
+    setSnowmanMusicCheat((prev) => {
+      const next = !prev;
+      soundEngine.setTitleMusicUseBbSound(next);
+      try {
+        window.localStorage.setItem('mg_cheat_bb', next ? '1' : '0');
+        window.localStorage.setItem('mg_cheat_boneco_de_neve', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      if (next) {
+        soundEngine.playFireLevelUp();
+        showCheatToast('Cheat BB ativado: música BB Sound!');
+      } else {
+        soundEngine.playUiClick();
+        showCheatToast('Cheat BB desativado.');
+      }
+      return next;
+    });
+  }, [showCheatToast]);
+
+  const toggleCampaignBotsCheat = useCallback(() => {
+    setCampaignBotsCheat((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('mg_cheat_bots', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      if (!next) {
+        setMatchSetup((ms) => ({ ...ms, coopBotCount: 0 }));
+      }
+      if (next) {
+        soundEngine.playFireLevelUp();
+        showCheatToast('Cheat Esquadrão ativado: bots liberados nos níveis!');
+      } else {
+        soundEngine.playUiClick();
+        showCheatToast('Cheat Esquadrão desativado.');
+      }
+      return next;
+    });
+  }, [showCheatToast]);
+
+  const toggleDlcTimeCheat = useCallback(() => {
+    setDlcTimeCheat((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('mg_cheat_dlc_tempo', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      if (next) {
+        soundEngine.playFireLevelUp();
+        showCheatToast('Cheat Ampulheta ativado: duração liberada nas DLCs!');
+      } else {
+        soundEngine.playUiClick();
+        showCheatToast('Cheat Ampulheta desativado.');
+      }
+      return next;
+    });
+  }, [showCheatToast]);
+
+  const toggleFilmeCheat = useCallback(
+    (openPanelOnEnable = false) => {
+      setFilmeCheat((prev) => {
+        const next = !prev;
+        try {
+          window.localStorage.setItem('mg_cheat_filme', next ? '1' : '0');
+        } catch {
+          // ignore storage errors
+        }
+        if (next) {
+          soundEngine.playFireLevelUp();
+          showCheatToast('Cheat Filme ativado: painel de cutscenes liberado!');
+          if (openPanelOnEnable) {
+            setCutsceneGalleryOpen(true);
+          }
+        } else {
+          soundEngine.playUiClick();
+          setCutsceneGalleryOpen(false);
+          showCheatToast('Cheat Filme desativado.');
+        }
+        return next;
+      });
+    },
+    [showCheatToast]
+  );
+
+  const toggleAllWeaponsCheat = useCallback(() => {
+    setAllWeaponsCheat((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(WEAPON_CHEAT_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      setWeaponUnlockRev((v) => v + 1);
+      if (!next) {
+        setMatchSetup((ms) => ({
+          ...ms,
+          soloWeapon: normalizeInitialArmoryWeapon(ms.soloWeapon, 'starter'),
+          soloWeapon2: normalizeInitialArmoryWeapon(ms.soloWeapon2, 'starter'),
+          coopWeapons: ms.coopWeapons
+            ? [
+                normalizeInitialArmoryWeapon(ms.coopWeapons[0], 'starter'),
+                normalizeInitialArmoryWeapon(ms.coopWeapons[1], 'starter'),
+                normalizeInitialArmoryWeapon(ms.coopWeapons[2], 'starter'),
+                normalizeInitialArmoryWeapon(ms.coopWeapons[3], 'starter'),
+              ]
+            : ['starter', 'starter', 'starter', 'starter'],
+          coopWeapons2: ms.coopWeapons2
+            ? [
+                normalizeInitialArmoryWeapon(ms.coopWeapons2[0], 'starter'),
+                normalizeInitialArmoryWeapon(ms.coopWeapons2[1], 'starter'),
+                normalizeInitialArmoryWeapon(ms.coopWeapons2[2], 'starter'),
+                normalizeInitialArmoryWeapon(ms.coopWeapons2[3], 'starter'),
+              ]
+            : ['starter', 'starter', 'starter', 'starter'],
+        }));
+      }
+      if (next) {
+        soundEngine.playFireLevelUp();
+        showCheatToast('Cheat Arsenal ativado: todas as armas liberadas!');
+      } else {
+        soundEngine.playUiClick();
+        showCheatToast('Cheat Arsenal desativado.');
+      }
+      return next;
+    });
+  }, [showCheatToast]);
+
+  const toggleCheatById = useCallback(
+    (id: CheatId, fromMenu = false) => {
+      if (id === 'fogueira') toggleAllUnlockedCheat();
+      else if (id === 'cardio') toggleInfiniteHealthCheat();
+      else if (id === 'arquiteto') toggleEditorAllItemsCheat();
+      else if (id === 'boneco_de_neve') toggleSnowmanMusicCheat();
+      else if (id === 'esquadrao') toggleCampaignBotsCheat();
+      else if (id === 'ampulheta') toggleDlcTimeCheat();
+      else if (id === 'filme') toggleFilmeCheat(!fromMenu);
+      else if (id === 'arsenal') toggleAllWeaponsCheat();
+    },
+    [
+      toggleAllUnlockedCheat,
+      toggleAllWeaponsCheat,
+      toggleCampaignBotsCheat,
+      toggleDlcTimeCheat,
+      toggleEditorAllItemsCheat,
+      toggleFilmeCheat,
+      toggleInfiniteHealthCheat,
+      toggleSnowmanMusicCheat,
+    ]
+  );
   const [soloBattleModalOpen, setSoloBattleModalOpen] = useState(false);
   const [soloBattleConfig, setSoloBattleConfig] = useState<{
     soloCharacter: PlayerColorId;
@@ -1728,6 +2075,12 @@ export default function App() {
     pines_2: false,
     heart_3: false,
     clearing_1: false,
+  });
+  const [editorExpandedDlcGroups, setEditorExpandedDlcGroups] = useState<
+    Record<EditorDlcGroupId, boolean>
+  >({
+    dlc1_act1: false,
+    dlc_exclusive: false,
   });
   const [selectedEditorZombieKind, setSelectedEditorZombieKind] = useState<EnemyKind>('normal');
   const [selectedEditorSpawnKinds, setSelectedEditorSpawnKinds] = useState<EnemyKind[]>([]);
@@ -1957,16 +2310,39 @@ export default function App() {
         heart_3: false,
         clearing_1: false,
       });
+      setEditorExpandedDlcGroups({
+        dlc1_act1: false,
+        dlc_exclusive: false,
+      });
     }
   }, [hud.status]);
 
+  const dlc1Act1EditorUnlocked = useMemo(
+    () =>
+      Boolean(
+        editorAllItemsCheat ||
+          editorStageProgress.allUnlocked ||
+          editorStageProgress.playedDlcs?.pines_2?.includes(1) ||
+          editorStageProgress.clearedDlcs?.pines_2?.includes(1)
+      ),
+    [editorAllItemsCheat, editorStageProgress]
+  );
+
   useEffect(() => {
     if (activeEditorTool === 'select') return;
+    if (editorAllItemsCheat) return;
+    const dlcGroup = EDITOR_TOOL_TO_DLC_GROUP.get(activeEditorTool);
+    if (dlcGroup) {
+      if (dlcGroup === 'dlc_exclusive' || !dlc1Act1EditorUnlocked) {
+        setActiveEditorTool('select');
+      }
+      return;
+    }
     const areaId = EDITOR_TOOL_TO_AREA.get(activeEditorTool);
     if (areaId && !isAreaUnlocked(areaId, editorStageProgress)) {
       setActiveEditorTool('select');
     }
-  }, [activeEditorTool, editorStageProgress]);
+  }, [activeEditorTool, dlc1Act1EditorUnlocked, editorAllItemsCheat, editorStageProgress]);
 
   useEffect(() => {
     if (engineRef.current) {
@@ -2122,13 +2498,17 @@ export default function App() {
   }, [hud.status]);
 
   useEffect(() => {
-    if (hud.dlc1Hud?.epilogueActive) return;
+    if (hud.dlc1Hud?.epilogueActive || (hud.cutscene?.active && hud.cutscene.hideHud)) return;
     soundEngine.setTitleMusicActive(hud.status === 'TITLE' && !mobileArenaPreviewOpen);
-  }, [hud.status, hud.dlc1Hud?.epilogueActive, mobileArenaPreviewOpen]);
+  }, [hud.status, hud.dlc1Hud?.epilogueActive, hud.cutscene?.active, hud.cutscene?.hideHud, mobileArenaPreviewOpen]);
 
   useEffect(() => {
     engineRef.current?.setInfiniteHealthCheat(infiniteHealthCheat);
   }, [infiniteHealthCheat]);
+
+  useEffect(() => {
+    soundEngine.setTitleMusicUseBbSound(snowmanMusicCheat);
+  }, [snowmanMusicCheat]);
 
   // Track connected controllers (Xbox, PlayStation, generic)
   useEffect(() => {
@@ -2350,6 +2730,13 @@ export default function App() {
         if (e.code === 'Escape' && engine.getStatus() !== 'PLAYING') {
           return;
         }
+        if (
+          e.repeat &&
+          engine.isSkippableCutsceneActive() &&
+          (e.code === 'Space' || e.code === 'Enter')
+        ) {
+          return;
+        }
         engine.setKey(e.code, true);
       }
     };
@@ -2498,6 +2885,7 @@ export default function App() {
 
   const activeScopeKey = useMemo(() => {
     if (mobileArenaPreviewOpen || mobileLayoutEditorOpen) return 'none';
+    if (cutsceneGalleryOpen) return 'cutscene_gallery';
     if (cheatsListOpen) return 'cheats_list';
     if (secretCheatOpen) return 'secret_cheat';
     if (soloBattleModalOpen) return 'solo_battle';
@@ -2518,6 +2906,7 @@ export default function App() {
   }, [
     mobileArenaPreviewOpen,
     mobileLayoutEditorOpen,
+    cutsceneGalleryOpen,
     cheatsListOpen,
     secretCheatOpen,
     soloBattleModalOpen,
@@ -2588,7 +2977,11 @@ export default function App() {
           }
 
           if ((backDown && !prevBack) || (startDown && !prevStart && hud.status === 'PAUSED' && !showSettings)) {
-            if (secretCheatOpen) {
+            if (cutsceneGalleryOpen) {
+              setCutsceneGalleryOpen(false);
+            } else if (cheatsListOpen) {
+              setCheatsListOpen(false);
+            } else if (secretCheatOpen) {
               setSecretCheatOpen(false);
               setSecretCheatInput('');
             } else if (soloBattleModalOpen) {
@@ -2622,6 +3015,8 @@ export default function App() {
     return () => cancelAnimationFrame(rafId);
   }, [
     activeScopeKey,
+    cheatsListOpen,
+    cutsceneGalleryOpen,
     hud.status,
     listeningGamepad,
     listeningKey,
@@ -2691,12 +3086,13 @@ export default function App() {
         }
       }
 
-      // Secret "Fogueira" code on Title Screen unlocks all areas & stages
+      // Secret cheat codes on Title Screen (repeating an active cheat disables it)
       if (
         hud.status === 'TITLE' &&
         !showSettings &&
         !secretCheatOpen &&
         !cheatsListOpen &&
+        !cutsceneGalleryOpen &&
         !soloBattleModalOpen &&
         !mobileLayoutEditorOpen &&
         !mobileArenaPreviewOpen &&
@@ -2706,24 +3102,39 @@ export default function App() {
         !lanBrowserNoticeOpen &&
         !showSandboxModal &&
         !isTextInput &&
+        !e.repeat &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
         e.key.length === 1
       ) {
         const cleanChar = keyLower.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        const nextBuf = `${cheatBufferRef.current}${cleanChar}`.slice(-16);
+        const nextBuf = `${cheatBufferRef.current}${cleanChar}`.slice(-24);
         cheatBufferRef.current = nextBuf;
         if (nextBuf.endsWith('fogueira')) {
           cheatBufferRef.current = '';
-          unlockAllCampaignStages();
-          setCampaignProgressRev((v) => v + 1);
-          soundEngine.playFireLevelUp();
-          setTitleUnlockToast('Todos os níveis e áreas liberados!');
-          window.setTimeout(() => setTitleUnlockToast(null), 2800);
+          toggleAllUnlockedCheat();
         } else if (nextBuf.endsWith('cardio')) {
           cheatBufferRef.current = '';
           toggleInfiniteHealthCheat();
+        } else if (nextBuf.endsWith('arquiteto')) {
+          cheatBufferRef.current = '';
+          toggleEditorAllItemsCheat();
+        } else if (nextBuf.endsWith('bb')) {
+          cheatBufferRef.current = '';
+          toggleSnowmanMusicCheat();
+        } else if (nextBuf.endsWith('esquadrao')) {
+          cheatBufferRef.current = '';
+          toggleCampaignBotsCheat();
+        } else if (nextBuf.endsWith('ampulheta')) {
+          cheatBufferRef.current = '';
+          toggleDlcTimeCheat();
+        } else if (nextBuf.endsWith('filme')) {
+          cheatBufferRef.current = '';
+          toggleFilmeCheat(true);
+        } else if (nextBuf.endsWith('arsenal')) {
+          cheatBufferRef.current = '';
+          toggleAllWeaponsCheat();
         } else if (nextBuf.endsWith('nao sei') || nextBuf.endsWith('naosei')) {
           cheatBufferRef.current = '';
           soundEngine.playUiClick();
@@ -2759,7 +3170,9 @@ export default function App() {
 
       if (e.code === 'Escape') {
         e.preventDefault();
-        if (cheatsListOpen) {
+        if (cutsceneGalleryOpen) {
+          setCutsceneGalleryOpen(false);
+        } else if (cheatsListOpen) {
           setCheatsListOpen(false);
         } else if (secretCheatOpen) {
           setSecretCheatOpen(false);
@@ -2840,6 +3253,8 @@ export default function App() {
   }, [
     activeEditorTool,
     activeScopeKey,
+    cheatsListOpen,
+    cutsceneGalleryOpen,
     handleSavePreset,
     hud.lanRole,
     hud.status,
@@ -2853,14 +3268,38 @@ export default function App() {
     matchSetup.mode,
     mobileArenaPreviewOpen,
     mobileLayoutEditorOpen,
-    cheatsListOpen,
     secretCheatOpen,
     setupModalMode,
     showSandboxModal,
     showSavedArenas,
     showSettings,
     soloBattleModalOpen,
+    toggleAllUnlockedCheat,
+    toggleCampaignBotsCheat,
+    toggleDlcTimeCheat,
+    toggleEditorAllItemsCheat,
+    toggleFilmeCheat,
+    toggleInfiniteHealthCheat,
+    toggleSnowmanMusicCheat,
   ]);
+
+  const editorPanRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    lastClientX: number;
+    lastClientY: number;
+    lastTapAt: number;
+    lastTapX: number;
+    lastTapY: number;
+  }>({
+    active: false,
+    pointerId: null,
+    lastClientX: 0,
+    lastClientY: 0,
+    lastTapAt: 0,
+    lastTapX: 0,
+    lastTapY: 0,
+  });
 
   const getCanvasCoords = (clientX: number, clientY: number): { x: number; y: number } => {
     const canvas = canvasRef.current;
@@ -2876,9 +3315,29 @@ export default function App() {
     return { x, y };
   };
 
-  const updatePointerPos = (clientX: number, clientY: number) => {
+  const updatePointerPos = (clientX: number, clientY: number, pointerId?: number) => {
     const engine = engineRef.current;
     if (!engine) return;
+    if (
+      engine.getStatus() === 'EDITOR' &&
+      editorPanRef.current.active &&
+      (pointerId === undefined || editorPanRef.current.pointerId === pointerId)
+    ) {
+      const canvas = canvasRef.current;
+      const dxClient = clientX - editorPanRef.current.lastClientX;
+      const dyClient = clientY - editorPanRef.current.lastClientY;
+      editorPanRef.current.lastClientX = clientX;
+      editorPanRef.current.lastClientY = clientY;
+      if (canvas) {
+        const rect = canvas.getBoundingClientRect();
+        const scale = Math.max(
+          0.01,
+          Math.min(rect.width / canvas.width, rect.height / canvas.height)
+        );
+        engine.panEditorCamera(-dxClient / scale, -dyClient / scale);
+      }
+      return;
+    }
     const { x, y } = getCanvasCoords(clientX, clientY);
     engine.mouseX = x;
     engine.mouseY = y;
@@ -2904,6 +3363,30 @@ export default function App() {
 
     if (e.button === 0) {
       if (activeEditorTool === 'select') {
+        const canPanBattleWorld = engine.isEditorExpandedWorld();
+        const now = performance.now();
+        const pan = editorPanRef.current;
+        const isDoubleTap =
+          canPanBattleWorld &&
+          now - pan.lastTapAt <= 450 &&
+          Math.hypot(e.clientX - pan.lastTapX, e.clientY - pan.lastTapY) <= 44;
+
+        if (isDoubleTap) {
+          engine.releaseEditorEntity();
+          pan.active = true;
+          pan.pointerId = e.pointerId;
+          pan.lastClientX = e.clientX;
+          pan.lastClientY = e.clientY;
+          pan.lastTapAt = 0;
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {}
+          return;
+        }
+
+        pan.lastTapAt = now;
+        pan.lastTapX = e.clientX;
+        pan.lastTapY = e.clientY;
         engine.tryPickEditorEntity(wx, wy);
       } else {
         engine.addEditorEntity(activeEditorTool, wx, wy);
@@ -2911,7 +3394,20 @@ export default function App() {
     }
   };
 
-  const handleCanvasMouseUp = () => {
+  const handleCanvasMouseUp = (e?: React.PointerEvent<HTMLCanvasElement>) => {
+    if (editorPanRef.current.active) {
+      if (!e || editorPanRef.current.pointerId === e.pointerId) {
+        if (e && editorPanRef.current.pointerId !== null) {
+          try {
+            if (e.currentTarget.hasPointerCapture(editorPanRef.current.pointerId)) {
+              e.currentTarget.releasePointerCapture(editorPanRef.current.pointerId);
+            }
+          } catch {}
+        }
+        editorPanRef.current.active = false;
+        editorPanRef.current.pointerId = null;
+      }
+    }
     const engine = engineRef.current;
     if (!engine || engine.getStatus() !== 'EDITOR') return;
     engine.releaseEditorEntity();
@@ -3073,7 +3569,7 @@ export default function App() {
     setMatchSetup((prev) => ({
       ...prev,
       mode,
-      coopBotCount: 0,
+      coopBotCount: campaignBotsCheat ? (prev.coopBotCount ?? 0) : 0,
       selectedDlcId: undefined,
       seedText: prev.seedText.trim() || generateRandomSeed(),
     }));
@@ -3091,10 +3587,17 @@ export default function App() {
         return {
           ...prev,
           mode,
-          coopBotCount: 0,
+          coopBotCount:
+            campaignBotsCheat && !preserveDlcId
+              ? mode === 'coop'
+                ? (Math.min(prev.coopBotCount ?? 0, Math.max(1, prev.coopPlayerCount - 1)) as 0 | 1 | 2 | 3)
+                : (prev.coopBotCount ?? 0)
+              : 0,
           selectedDlcId: preserveDlcId ?? undefined,
           durationMinutes: preserveDlcId
-            ? 7
+            ? dlcTimeCheat
+              ? prev.durationMinutes
+              : 7
             : !durationUnlocked || prev.durationMinutes === 7
               ? areaDefaultDuration
               : prev.durationMinutes,
@@ -3143,11 +3646,10 @@ export default function App() {
   };
 
   const handleCycleSlotWeapon = (slot: 1 | 2, delta: -1 | 1) => {
-    if (ARMORY_WEAPONS_INITIAL_LOCK) return;
     const armoryList = readyArmoryWeapons.filter(
       (w) => w.id !== 'axe' && w.id !== 'torch' && isArmoryWeaponUnlocked(w.id)
     );
-    if (armoryList.length === 0) return;
+    if (armoryList.length <= 1) return;
 
     setMatchSetup((prev) => {
       const currentId: WeaponId =
@@ -3216,14 +3718,14 @@ export default function App() {
   };
 
   const handleCoopBotCountChange = (bots: 0 | 1 | 2 | 3) => {
-    const effectiveBots =
-      isMobile && connectedGamepads.length === 0 ? (Math.max(1, bots) as 0 | 1 | 2 | 3) : bots;
+    const isCustomTouchOnly =
+      setupModalMode === 'custom' && isMobile && connectedGamepads.length === 0;
+    const effectiveBots = isCustomTouchOnly ? (Math.max(1, bots) as 0 | 1 | 2 | 3) : bots;
     const minPlayers = Math.max(2, Math.min(4, 1 + effectiveBots)) as 2 | 3 | 4;
     setMatchSetup((prev) => {
-      const nextCount =
-        isMobile && connectedGamepads.length === 0
-          ? minPlayers
-          : (Math.max(prev.coopPlayerCount, minPlayers) as 2 | 3 | 4);
+      const nextCount = isCustomTouchOnly
+        ? minPlayers
+        : (Math.max(prev.coopPlayerCount, minPlayers) as 2 | 3 | 4);
       return {
         ...prev,
         coopBotCount: effectiveBots,
@@ -3259,11 +3761,13 @@ export default function App() {
     if (!engine) return;
     const progress = loadStageProgress();
     const durationUnlocked = isDurationChangeUnlocked(progress);
-    const hasDlcDurationCheat = Boolean(progress.allUnlocked || infiniteHealthCheat);
+    const hasDlcDurationCheat = dlcTimeCheat;
     const activeDlc = matchSetup.selectedDlcId;
     const areaDefaultDuration = matchSetup.selectedAreaId === 'heart_3' ? 6 : 3;
+    const allowBotsNow = setupModalMode === 'custom' || (campaignBotsCheat && !activeDlc);
     const preparedSetup: MatchSetupConfig = {
       ...matchSetup,
+      coopBotCount: allowBotsNow ? (matchSetup.coopBotCount ?? 0) : 0,
       durationMinutes:
         setupModalMode !== 'custom' && activeDlc
           ? hasDlcDurationCheat
@@ -3300,7 +3804,7 @@ export default function App() {
     setActiveCoopSlot(0);
     setMatchSetup((prev) => ({
       ...prev,
-      coopBotCount: 0,
+      coopBotCount: campaignBotsCheat ? (prev.coopBotCount ?? 0) : 0,
       selectedAreaId: areaId,
       selectedStage: stageNum,
       selectedDlcId: undefined,
@@ -3325,7 +3829,7 @@ export default function App() {
       selectedAreaId: areaId,
       selectedStage: 1,
       selectedDlcId: dlcId,
-      durationMinutes: 7,
+      durationMinutes: dlcTimeCheat ? prev.durationMinutes : 7,
       seedText: prev.seedText.trim() || generateRandomSeed(),
     }));
     setSetupModalMode(matchSetup.mode);
@@ -4097,7 +4601,9 @@ export default function App() {
                   ] as Array<{ id: EditorScenario; label: string }>
                 ).map((sc) => {
                   const active = hud.editorScenario === sc.id;
-                  const unlocked = isAreaUnlocked(getScenarioAreaId(sc.id), editorStageProgress);
+                  const unlocked =
+                    editorAllItemsCheat ||
+                    isAreaUnlocked(getScenarioAreaId(sc.id), editorStageProgress);
                   return (
                     <button
                       key={sc.id}
@@ -4142,7 +4648,8 @@ export default function App() {
             {/* Collapsible Area-Grouped Editor Tool Accordions (start closed) */}
             <div className="flex flex-col gap-1.5">
               {EDITOR_AREA_GROUPS.map((group) => {
-                const areaUnlocked = isAreaUnlocked(group.areaId, editorStageProgress);
+                const areaUnlocked =
+                  editorAllItemsCheat || isAreaUnlocked(group.areaId, editorStageProgress);
                 const isOpen = editorExpandedAreas[group.areaId];
                 return (
                   <div
@@ -4228,6 +4735,101 @@ export default function App() {
                                     t.tool === 'weapon_drop' ? selectedEditorWeaponId : undefined
                                   }
                                 />
+                              </div>
+                              <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
+                                {t.shortLabel}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {EDITOR_DLC_GROUPS.filter(
+                (group) => group.id !== 'dlc_exclusive' || editorAllItemsCheat
+              ).map((group) => {
+                const groupUnlocked =
+                  group.id === 'dlc1_act1' ? dlc1Act1EditorUnlocked : editorAllItemsCheat;
+                const isOpen = editorExpandedDlcGroups[group.id];
+                return (
+                  <div
+                    key={group.id}
+                    className={`bg-[#0e1118] border ${
+                      groupUnlocked ? group.accentBorder : 'border-[#252a38]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditorExpandedDlcGroups((prev) => ({
+                          ...prev,
+                          [group.id]: !prev[group.id],
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 flex items-center justify-between gap-1.5 cursor-pointer hover:bg-[#171c28] text-left"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {!groupUnlocked && (
+                          <span className="text-[#858d9e] shrink-0">
+                            <PixelLockIcon size={11} />
+                          </span>
+                        )}
+                        <span
+                          className={`font-pixel-ui text-[8.5px] truncate ${
+                            groupUnlocked ? group.accentText : 'text-[#737b8e]'
+                          }`}
+                        >
+                          {group.title}
+                        </span>
+                      </div>
+                      <span className="text-[#9fa6b8] shrink-0">
+                        <PixelChevronIcon dir={isOpen ? 'down' : 'right'} size={10} />
+                      </span>
+                    </button>
+
+                    {isOpen && (
+                      <div className="p-1.5 pt-1 border-t border-[#1e2433] grid grid-cols-3 gap-1.5">
+                        {group.tools.map((toolId) => {
+                          const t = EDITOR_TOOL_META.get(toolId);
+                          if (!t) return null;
+                          const selected =
+                            groupUnlocked && !editorEraseMode && activeEditorTool === t.tool;
+                          return (
+                            <button
+                              key={t.tool}
+                              type="button"
+                              aria-disabled={!groupUnlocked}
+                              title={
+                                groupUnlocked
+                                  ? t.label
+                                  : `${t.label} (Jogue a DLC 1 para liberar)`
+                              }
+                              onClick={() => {
+                                if (!groupUnlocked) {
+                                  soundEngine.playLockedRattle();
+                                  return;
+                                }
+                                setEditorEraseMode(false);
+                                setActiveEditorTool(t.tool);
+                              }}
+                              className={`relative aspect-square p-1 border-2 flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                                !groupUnlocked
+                                  ? 'bg-[#12151d] border-[#232836] text-[#5e6678] opacity-55 cursor-not-allowed'
+                                  : selected
+                                    ? 'bg-[#381d14] border-[#ffaa5e] text-white cursor-pointer'
+                                    : 'bg-[#181c26] border-[#2c3345] text-[#b8b2a2] hover:border-[#556182] hover:text-white cursor-pointer'
+                              }`}
+                            >
+                              {!groupUnlocked && (
+                                <span className="absolute top-1 right-1 text-[#9fa6b8]">
+                                  <PixelLockIcon size={9} />
+                                </span>
+                              )}
+                              <div className={!groupUnlocked ? 'grayscale opacity-50' : ''}>
+                                <EditorSpritePreview tool={t.tool} />
                               </div>
                               <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
                                 {t.shortLabel}
@@ -4373,7 +4975,7 @@ export default function App() {
           width={ARENA_WIDTH}
           height={ARENA_HEIGHT}
           onPointerDown={(e) => {
-            updatePointerPos(e.clientX, e.clientY);
+            updatePointerPos(e.clientX, e.clientY, e.pointerId);
             if (isEditor) {
               handleCanvasMouseDown(e);
             } else if (e.pointerType === 'touch' && engineRef.current) {
@@ -4400,16 +5002,16 @@ export default function App() {
           }}
           onPointerEnter={(e) => {
             if (e.pointerType !== 'touch') {
-              updatePointerPos(e.clientX, e.clientY);
+              updatePointerPos(e.clientX, e.clientY, e.pointerId);
             }
           }}
           onPointerMove={(e) => {
             if (e.pointerType === 'touch') {
               if (isEditor || canvasTouchPointerIdRef.current === e.pointerId) {
-                updatePointerPos(e.clientX, e.clientY);
+                updatePointerPos(e.clientX, e.clientY, e.pointerId);
               }
             } else {
-              updatePointerPos(e.clientX, e.clientY);
+              updatePointerPos(e.clientX, e.clientY, e.pointerId);
             }
           }}
           onPointerLeave={() => {
@@ -4418,7 +5020,7 @@ export default function App() {
             }
           }}
           onPointerUp={(e) => {
-            handleCanvasMouseUp();
+            handleCanvasMouseUp(e);
             if (e.pointerType === 'touch' && engineRef.current) {
               if (canvasTouchPointerIdRef.current === e.pointerId) {
                 canvasTouchPointerIdRef.current = null;
@@ -4444,7 +5046,7 @@ export default function App() {
             }
           }}
           onPointerCancel={(e) => {
-            handleCanvasMouseUp();
+            handleCanvasMouseUp(e);
             if (e.pointerType === 'touch' && canvasTouchPointerIdRef.current === e.pointerId) {
               canvasTouchPointerIdRef.current = null;
             }
@@ -4802,7 +5404,9 @@ export default function App() {
                       ] as Array<{ id: EditorScenario; label: string }>
                     ).map((sc) => {
                       const active = hud.editorScenario === sc.id;
-                      const unlocked = isAreaUnlocked(getScenarioAreaId(sc.id), editorStageProgress);
+                      const unlocked =
+                        editorAllItemsCheat ||
+                        isAreaUnlocked(getScenarioAreaId(sc.id), editorStageProgress);
                       return (
                         <button
                           key={sc.id}
@@ -4852,7 +5456,8 @@ export default function App() {
                   {/* Collapsible Area-Grouped Mobile Icon Palette (starts closed) */}
                   <div className="flex flex-col gap-1.5">
                     {EDITOR_AREA_GROUPS.map((group) => {
-                      const areaUnlocked = isAreaUnlocked(group.areaId, editorStageProgress);
+                      const areaUnlocked =
+                        editorAllItemsCheat || isAreaUnlocked(group.areaId, editorStageProgress);
                       const isOpen = editorExpandedAreas[group.areaId];
                       return (
                         <div
@@ -4950,6 +5555,102 @@ export default function App() {
                                             : undefined
                                         }
                                       />
+                                    </div>
+                                    <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
+                                      {t.shortLabel}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {EDITOR_DLC_GROUPS.filter(
+                      (group) => group.id !== 'dlc_exclusive' || editorAllItemsCheat
+                    ).map((group) => {
+                      const groupUnlocked =
+                        group.id === 'dlc1_act1' ? dlc1Act1EditorUnlocked : editorAllItemsCheat;
+                      const isOpen = editorExpandedDlcGroups[group.id];
+                      return (
+                        <div
+                          key={group.id}
+                          className={`bg-[#0e1118] border ${
+                            groupUnlocked ? group.accentBorder : 'border-[#252a38]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditorExpandedDlcGroups((prev) => ({
+                                ...prev,
+                                [group.id]: !prev[group.id],
+                              }))
+                            }
+                            className="w-full min-h-[38px] px-2 py-1.5 flex items-center justify-between gap-1.5 cursor-pointer text-left"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {!groupUnlocked && (
+                                <span className="text-[#858d9e] shrink-0">
+                                  <PixelLockIcon size={11} />
+                                </span>
+                              )}
+                              <span
+                                className={`font-pixel-ui text-[9px] truncate ${
+                                  groupUnlocked ? group.accentText : 'text-[#737b8e]'
+                                }`}
+                              >
+                                {group.title}
+                              </span>
+                            </div>
+                            <span className="text-[#9fa6b8] shrink-0">
+                              <PixelChevronIcon dir={isOpen ? 'down' : 'right'} size={10} />
+                            </span>
+                          </button>
+
+                          {isOpen && (
+                            <div className="p-1.5 pt-1 border-t border-[#1e2433] grid grid-cols-3 gap-1.5">
+                              {group.tools.map((toolId) => {
+                                const t = EDITOR_TOOL_META.get(toolId);
+                                if (!t) return null;
+                                const selected =
+                                  groupUnlocked && !editorEraseMode && activeEditorTool === t.tool;
+                                return (
+                                  <button
+                                    key={t.tool}
+                                    type="button"
+                                    aria-disabled={!groupUnlocked}
+                                    title={
+                                      groupUnlocked
+                                        ? t.label
+                                        : `${t.label} (Jogue a DLC 1 para liberar)`
+                                    }
+                                    onClick={() => {
+                                      if (!groupUnlocked) {
+                                        soundEngine.playLockedRattle();
+                                        return;
+                                      }
+                                      setEditorEraseMode(false);
+                                      setActiveEditorTool(t.tool);
+                                      setMobileEditorDrawerOpen(false);
+                                    }}
+                                    className={`relative min-h-[54px] p-1 border-2 flex flex-col items-center justify-center gap-0.5 ${
+                                      !groupUnlocked
+                                        ? 'bg-[#12151d] border-[#232836] text-[#5e6678] opacity-55 cursor-not-allowed'
+                                        : selected
+                                          ? 'bg-[#381d14] border-[#ffaa5e] text-white cursor-pointer'
+                                          : 'bg-[#181c26] border-[#2c3345] text-[#b8b2a2] cursor-pointer'
+                                    }`}
+                                  >
+                                    {!groupUnlocked && (
+                                      <span className="absolute top-1 right-1 text-[#9fa6b8]">
+                                        <PixelLockIcon size={9} />
+                                      </span>
+                                    )}
+                                    <div className={!groupUnlocked ? 'grayscale opacity-50' : ''}>
+                                      <EditorSpritePreview tool={t.tool} />
                                     </div>
                                     <span className="font-pixel-ui text-[8px] leading-none truncate w-full text-center">
                                       {t.shortLabel}
@@ -5694,6 +6395,7 @@ export default function App() {
         {isPlaying && hud.cutscene?.active && hud.cutscene.skippable && (
           <button
             type="button"
+            tabIndex={-1}
             onClick={() => engineRef.current?.skipActiveCutscene()}
             style={isMobile ? { bottom: mobileBottomSafe, right: mobileRightSafe } : undefined}
             className="pointer-events-auto absolute bottom-5 right-5 z-30 px-3 py-1.5 bg-[#0e1118]/88 border border-[#4a5268] text-[#ded6c3] hover:text-white font-pixel-ui text-[9px] cursor-pointer"
@@ -6513,6 +7215,19 @@ export default function App() {
                   <span>MULTIPLAYER</span>
                 </button>
 
+                {filmeCheat && (
+                  <button
+                    type="button"
+                    onClick={() => setCutsceneGalleryOpen(true)}
+                    className={`ui-focusable w-full px-6 bg-[#28193a] text-[#f3dcff] hover:bg-[#36224e] font-pixel-display tracking-wide border-2 border-[#b873ff] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#140b21] flex items-center justify-center gap-2 ${
+                      isMobile ? 'min-h-[44px] py-2.5 text-[12px]' : 'py-2.5 text-[12px] sm:text-[13px]'
+                    }`}
+                  >
+                    <PixelPlayIcon size={10} />
+                    <span>FILME</span>
+                  </button>
+                )}
+
                 <div
                   className={`mt-1 flex flex-col gap-2 w-full ${
                     isMobile ? 'max-w-[220px]' : 'max-w-[215px]'
@@ -6605,25 +7320,27 @@ export default function App() {
                 e.preventDefault();
                 const normalized = normalizeCheatInput(secretCheatInput);
                 if (normalized === 'fogueira') {
-                  unlockAllCampaignStages();
-                  setCampaignProgressRev((v) => v + 1);
-                  soundEngine.playFireLevelUp();
-                  setTitleUnlockToast('Todos os níveis e áreas liberados!');
-                  window.setTimeout(() => setTitleUnlockToast(null), 2800);
-                  setSecretCheatInput('');
-                  setSecretCheatOpen(false);
+                  toggleAllUnlockedCheat();
                 } else if (normalized === 'cardio') {
                   toggleInfiniteHealthCheat();
-                  setSecretCheatInput('');
-                  setSecretCheatOpen(false);
+                } else if (normalized === 'arquiteto') {
+                  toggleEditorAllItemsCheat();
+                } else if (normalized === 'bb') {
+                  toggleSnowmanMusicCheat();
+                } else if (normalized === 'esquadrao') {
+                  toggleCampaignBotsCheat();
+                } else if (normalized === 'ampulheta') {
+                  toggleDlcTimeCheat();
+                } else if (normalized === 'filme') {
+                  toggleFilmeCheat(true);
+                } else if (normalized === 'arsenal') {
+                  toggleAllWeaponsCheat();
                 } else if (normalized === 'nao sei' || normalized === 'naosei') {
-                  setSecretCheatInput('');
-                  setSecretCheatOpen(false);
+                  soundEngine.playUiClick();
                   setCheatsListOpen(true);
-                } else {
-                  setSecretCheatInput('');
-                  setSecretCheatOpen(false);
                 }
+                setSecretCheatInput('');
+                setSecretCheatOpen(false);
               }}
               className="bg-[#12151e] border-2 border-[#3a435c] px-5 py-4 pixel-box w-full max-w-[360px] flex flex-col gap-3 shadow-2xl"
             >
@@ -6662,11 +7379,11 @@ export default function App() {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="bg-[#12151e] border-2 border-[#ffcf70] px-5 py-4 pixel-box w-full max-w-[440px] flex flex-col gap-3 shadow-2xl animate-slide-up"
+              className="bg-[#12151e] border-2 border-[#ffcf70] px-4 py-4 pixel-box w-full max-w-[440px] flex flex-col gap-3 shadow-2xl animate-slide-up"
             >
               <div className="flex items-center justify-between gap-2 border-b border-[#2a3040] pb-2">
                 <span className="font-pixel-display text-[12px] text-[#ffcf70]">
-                  LISTA DE CHEATS
+                  CHEATS
                 </span>
                 <button
                   type="button"
@@ -6679,41 +7396,56 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="flex flex-col gap-2 max-h-[60vh] overflow-y-auto pr-0.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[64vh] overflow-y-auto pr-0.5">
                 {CHEAT_CATALOG.map((cheat) => {
-                  const isCardio = cheat.code === 'cárdio';
-                  const isActive = isCardio && infiniteHealthCheat;
+                  const isActive =
+                    cheat.id === 'fogueira'
+                      ? Boolean(editorStageProgress.allUnlocked)
+                      : cheat.id === 'cardio'
+                        ? infiniteHealthCheat
+                        : cheat.id === 'arquiteto'
+                          ? editorAllItemsCheat
+                          : cheat.id === 'boneco_de_neve'
+                            ? snowmanMusicCheat
+                            : cheat.id === 'esquadrao'
+                              ? campaignBotsCheat
+                              : cheat.id === 'ampulheta'
+                                ? dlcTimeCheat
+                                : cheat.id === 'filme'
+                                  ? filmeCheat
+                                  : cheat.id === 'arsenal'
+                                    ? allWeaponsCheat
+                                    : false;
                   return (
                     <div
-                      key={cheat.code}
-                      className={`bg-[#0b0e15] border p-2.5 flex flex-col gap-1 ${
+                      key={cheat.id}
+                      className={`aspect-square bg-[#0b0e15] border-2 p-2 flex flex-col items-center justify-between text-center gap-1 ${
                         isActive ? 'border-[#5ce085]' : 'border-[#2a3040]'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="px-2 py-0.5 bg-[#231910] border border-[#ffaa5e] font-pixel-display text-[10px] text-[#ffcf70]">
-                          {cheat.code}
+                      <span className="px-1.5 py-0.5 bg-[#231910] border border-[#ffaa5e] font-pixel-display text-[7.5px] text-[#ffcf70] max-w-full truncate">
+                        {cheat.code}
+                      </span>
+                      <span className="font-pixel-ui text-[9px] text-[#e8e1d0] leading-tight px-0.5">
+                        {cheat.title}
+                      </span>
+                      {cheat.hasToggle ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleCheatById(cheat.id, true)}
+                          className={`ui-focusable w-full py-1.5 border font-pixel-display text-[7.5px] cursor-pointer transition-colors ${
+                            isActive
+                              ? 'bg-[#163822] border-[#5ce085] text-[#9ef0b6]'
+                              : 'bg-[#171b26] border-[#3a435c] text-[#9fa6b8] hover:text-white'
+                          }`}
+                        >
+                          {isActive ? 'LIGADO' : 'DESLIGADO'}
+                        </button>
+                      ) : (
+                        <span className="w-full py-1.5 border border-[#2a3040] bg-[#12151e] font-pixel-display text-[7.5px] text-[#858d9e]">
+                          MENU
                         </span>
-                        <div className="flex items-center gap-1.5">
-                          {isCardio && (
-                            <span
-                              className={`px-1.5 py-0.5 border font-pixel-display text-[8px] ${
-                                isActive
-                                  ? 'bg-[#122b1b] border-[#5ce085] text-[#9ef0b6]'
-                                  : 'bg-[#151821] border-[#3a4056] text-[#9fa6b8]'
-                              }`}
-                            >
-                              {isActive ? 'ATIVO' : 'OFF'}
-                            </span>
-                          )}
-                          <span className="font-pixel-ui text-[9.5px] text-[#9ef0b6]">
-                            {cheat.title}
-                          </span>
-                        </div>
-                      </div>
-                      <p className="font-pixel-ui text-[9px] text-[#c7c0b0] leading-relaxed">
-                        {cheat.description}
-                      </p>
+                      )}
                     </div>
                   );
                 })}
@@ -6730,18 +7462,107 @@ export default function App() {
           </div>
         )}
 
+        {/* Cutscene Gallery Modal (unlocked by "filme" cheat) */}
+        {cutsceneGalleryOpen && hud.status === 'TITLE' && (
+          <div
+            data-nav-scope="active"
+            onClick={() => setCutsceneGalleryOpen(false)}
+            className="pointer-events-auto absolute inset-0 z-[84] flex items-center justify-center bg-[#04060a]/88 px-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[#12151e] border-2 border-[#b873ff] px-5 py-4 pixel-box w-full max-w-[560px] flex flex-col gap-3 shadow-2xl animate-slide-up"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[#2a3040] pb-2">
+                <span className="font-pixel-display text-[12px] text-[#e7c4ff]">
+                  CUTSCENES
+                </span>
+                <button
+                  type="button"
+                  data-default-focus="true"
+                  onClick={() => setCutsceneGalleryOpen(false)}
+                  aria-label="Fechar cutscenes"
+                  className="ui-focusable px-2.5 py-1 bg-[#1b202e] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-display text-[10px] cursor-pointer"
+                >
+                  X
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[60vh] overflow-y-auto pr-0.5">
+                {CUTSCENE_CATALOG.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className={`border-2 p-2.5 flex items-center justify-between gap-2 ${
+                      entry.implemented
+                        ? 'bg-[#171224] border-[#8c52cc]'
+                        : 'bg-[#0b0e15] border-[#252a38] opacity-65'
+                    }`}
+                  >
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span
+                        className={`font-pixel-display text-[9px] truncate ${
+                          entry.implemented ? 'text-[#f3dcff]' : 'text-[#858d9e]'
+                        }`}
+                      >
+                        {entry.title}
+                      </span>
+                      <span className="font-pixel-ui text-[8.5px] text-[#a59ab5] truncate">
+                        {entry.subtitle}
+                      </span>
+                    </div>
+                    {entry.implemented ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCutsceneGalleryOpen(false);
+                          engineRef.current?.playStandaloneCutscene(entry.id);
+                        }}
+                        className="ui-focusable shrink-0 px-2.5 py-1.5 bg-[#361c4f] border border-[#c68cff] text-[#fff8e7] hover:bg-[#49276b] font-pixel-display text-[8px] cursor-pointer flex items-center gap-1"
+                      >
+                        <PixelPlayIcon size={8} />
+                        <span>ASSISTIR</span>
+                      </button>
+                    ) : (
+                      <span className="shrink-0 px-2 py-1 border border-[#2a3040] bg-[#12151e] font-pixel-ui text-[8px] text-[#70788c] flex items-center gap-1">
+                        <PixelLockIcon size={9} />
+                        <span>BLOQ.</span>
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCutsceneGalleryOpen(false)}
+                className="ui-focusable w-full py-2 bg-[#1c2230] border-2 border-[#3a435c] text-[#f5efe0] hover:text-white font-pixel-display text-[10px] cursor-pointer"
+              >
+                FECHAR
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Unified Match Setup Modal (Solo, Co-op & Custom Level — World Map remains separate) */}
         {setupModalMode && setupModalMode !== 'level_map' && !showSettings && !showSavedArenas && (() => {
           const isCustomBattle =
             setupModalMode === 'custom' && sandboxRules.gameMode === 'battle';
           const effectiveCoop = !isCustomBattle && matchSetup.mode === 'coop';
-          const allowCoopBots = setupModalMode === 'custom' && effectiveCoop;
+          const selectedDlcDef = matchSetup.selectedDlcId
+            ? getDlcDefinition(matchSetup.selectedDlcId)
+            : null;
+          const isDlcSetup = Boolean(selectedDlcDef);
+          const allowCoopBots =
+            (setupModalMode === 'custom' || (campaignBotsCheat && !isDlcSetup)) && effectiveCoop;
+          const allowSoloBots =
+            campaignBotsCheat && setupModalMode === 'solo' && !isDlcSetup && !isCustomBattle;
           const touchOnlyCoop = allowCoopBots && isMobile && connectedGamepads.length === 0;
           const coopBots = allowCoopBots
             ? touchOnlyCoop
               ? Math.max(1, matchSetup.coopBotCount ?? 1)
               : (matchSetup.coopBotCount ?? 0)
             : 0;
+          const soloBots = allowSoloBots ? (matchSetup.coopBotCount ?? 0) : 0;
           const effectiveCoopCount = effectiveCoop
             ? Math.max(2, Math.min(4, matchSetup.coopPlayerCount))
             : 1;
@@ -6749,11 +7570,7 @@ export default function App() {
             allowCoopBots && coopBots > 0 && idx >= effectiveCoopCount - coopBots;
           const battleBotCount = Math.max(1, Math.min(3, sandboxRules.battleBotCount ?? 3)) as 1 | 2 | 3;
           const battleBotDiff: BotDifficulty = sandboxRules.botDifficulty ?? 'medium';
-          const selectedDlcDef = matchSetup.selectedDlcId
-            ? getDlcDefinition(matchSetup.selectedDlcId)
-            : null;
-          const isDlcSetup = Boolean(selectedDlcDef);
-          const hasDlcDurationCheat = Boolean(editorStageProgress.allUnlocked || infiniteHealthCheat);
+          const hasDlcDurationCheat = dlcTimeCheat;
           const durationChangeUnlocked = isDlcSetup
             ? hasDlcDurationCheat
             : setupModalMode === 'custom' || isDurationChangeUnlocked(editorStageProgress);
@@ -7044,6 +7861,62 @@ export default function App() {
                     </div>
                   )}
 
+                  {allowSoloBots && (
+                    <div className="grid grid-cols-1 gap-1.5 bg-[#12151e] border border-[#2a3040] p-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-pixel-ui text-[8.5px] text-[#e9c8ff]">
+                          BOTS ALIADOS
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {([0, 1, 2, 3] as const).map((cnt) => (
+                            <button
+                              key={cnt}
+                              type="button"
+                              onClick={() =>
+                                setMatchSetup((prev) => ({ ...prev, coopBotCount: cnt }))
+                              }
+                              className={`ui-focusable px-2 py-1 font-pixel-display text-[8px] border cursor-pointer ${
+                                soloBots === cnt
+                                  ? 'bg-[#361c38] border-[#d478ff] text-white'
+                                  : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                              }`}
+                            >
+                              {cnt === 0 ? 'OFF' : cnt}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {soloBots > 0 && (
+                        <div className="grid grid-cols-4 gap-1">
+                          {(
+                            [
+                              { id: 'easy', label: 'FÁCIL' },
+                              { id: 'medium', label: 'MÉDIO' },
+                              { id: 'hard', label: 'DIFÍCIL' },
+                              { id: 'extreme', label: 'EXTREMO' },
+                            ] as const
+                          ).map((lvl) => (
+                            <button
+                              key={lvl.id}
+                              type="button"
+                              onClick={() =>
+                                setMatchSetup((prev) => ({ ...prev, botDifficulty: lvl.id }))
+                              }
+                              className={`ui-focusable py-1 px-1 font-pixel-ui text-[7.5px] border cursor-pointer ${
+                                (matchSetup.botDifficulty ?? 'medium') === lvl.id
+                                  ? 'bg-[#2a1f36] border-[#a85ce6] text-[#f4dcff]'
+                                  : 'bg-[#181c26] border-[#2a3040] text-[#8d94a6] hover:text-white'
+                              }`}
+                            >
+                              {lvl.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Character Selection */}
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -7253,23 +8126,42 @@ export default function App() {
                       { slot: 2, weaponId: selectedW2 },
                     ];
 
+                    void weaponUnlockRev;
+                    const selectableTotal = readyArmoryWeapons.filter(
+                      (w) => w.id !== 'axe' && w.id !== 'torch'
+                    ).length;
+                    const unlockedArmoryCount = allWeaponsCheat
+                      ? selectableTotal
+                      : loadUnlockedWeapons().length;
+                    const isLockedArmory = unlockedArmoryCount <= 1;
+
                     return (
                       <div className="flex flex-col gap-1">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
                             {effectiveCoop ? `ARMAS · P${activeCoopSlot + 1}` : 'ARMAS'}
                           </span>
-                          {ARMORY_WEAPONS_INITIAL_LOCK && (
-                            <span className="font-pixel-ui text-[7.5px] text-[#ff9b9b]">
-                              DESBLOQUEIO EM BREVE
-                            </span>
-                          )}
+                          <span
+                            className={`font-pixel-ui text-[7.5px] ${
+                              allWeaponsCheat
+                                ? 'text-[#9ef0b6]'
+                                : isLockedArmory
+                                  ? 'text-[#9fa6b8]'
+                                  : 'text-[#86d49c]'
+                            }`}
+                          >
+                            {allWeaponsCheat
+                              ? 'ARSENAL LIBERADO'
+                              : `${unlockedArmoryCount}/${selectableTotal}`}
+                          </span>
                         </div>
 
                         <div className="flex flex-col gap-1.5">
                           {slotCards.map(({ slot, weaponId }) => {
-                            const def = getWeaponDefinition(weaponId);
-                            const isLockedArmory = ARMORY_WEAPONS_INITIAL_LOCK;
+                            const safeWeaponId = isArmoryWeaponUnlocked(weaponId)
+                              ? weaponId
+                              : 'starter';
+                            const def = getWeaponDefinition(safeWeaponId);
                             return (
                               <div
                                 key={slot}
@@ -7305,7 +8197,7 @@ export default function App() {
 
                                 <div className="flex items-center gap-1.5 flex-1 min-w-0">
                                   <div className="w-7 h-7 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
-                                    <WeaponIconPreview weaponId={weaponId} size={24} />
+                                    <WeaponIconPreview weaponId={safeWeaponId} size={24} />
                                   </div>
                                   <div className="flex flex-col min-w-0">
                                     <span className="font-pixel-ui text-[9px] text-white truncate">
@@ -7313,7 +8205,7 @@ export default function App() {
                                     </span>
                                     <span className="font-pixel-ui text-[7.5px] text-[#8d94a6] truncate tabular-nums">
                                       {isLockedArmory
-                                        ? 'Outras armas bloqueadas no acesso inicial'
+                                        ? 'Use e vença nos níveis para liberar'
                                         : `${def.damage}D · ${def.reloadSeconds.toFixed(1)}s`}
                                     </span>
                                   </div>
@@ -9104,7 +9996,7 @@ export default function App() {
                     </>
                   );
                 })() : hud.status === 'ROUND_CLEAR' || hud.graveyardRedLineActive ? (
-                  <div className="flex flex-col items-center gap-1">
+                  <div className="flex flex-col items-center gap-1.5">
                     <h2
                       className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]"
                     >
@@ -9114,6 +10006,26 @@ export default function App() {
                           ? '06:00 · AMANHECEU!'
                           : 'LINHA VERMELHA · VITÓRIA!'}
                     </h2>
+                    {hud.status === 'ROUND_CLEAR' &&
+                      hud.newlyUnlockedWeapons &&
+                      hud.newlyUnlockedWeapons.length > 0 && (
+                        <div className="bg-[#122419] border-2 border-[#5ce085] px-3 py-1.5 flex flex-wrap items-center justify-center gap-2">
+                          <span className="font-pixel-display text-[8.5px] text-[#9ef0b6]">
+                            {hud.newlyUnlockedWeapons.length > 1
+                              ? 'ARMAS LIBERADAS:'
+                              : 'ARMA LIBERADA:'}
+                          </span>
+                          {hud.newlyUnlockedWeapons.map((wId) => (
+                            <span
+                              key={wId}
+                              className="inline-flex items-center gap-1 bg-[#0b130e] border border-[#3b664d] px-2 py-0.5 font-pixel-ui text-[9px] text-white"
+                            >
+                              <WeaponIconPreview weaponId={wId} size={16} />
+                              <span>{getWeaponDefinition(wId).name}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                   </div>
                 ) : (
                   <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ff5247]">
@@ -10775,7 +11687,7 @@ export default function App() {
                   (w) => w.id !== 'axe' && w.id !== 'torch' && isArmoryWeaponUnlocked(w.id)
                 );
                 const cycleWeapon = (cur: WeaponId, delta: -1 | 1): WeaponId => {
-                  if (ARMORY_WEAPONS_INITIAL_LOCK || armoryList.length === 0) return cur;
+                  if (armoryList.length <= 1) return cur;
                   const idx = armoryList.findIndex((w) => w.id === cur);
                   const safe = idx >= 0 ? idx : 0;
                   return armoryList[(safe + delta + armoryList.length) % armoryList.length]?.id ?? cur;
@@ -11227,7 +12139,7 @@ export default function App() {
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           {([1, 2] as const).map((slotNum) => {
                             const curWeapon = slotNum === 1 ? localSlot.weapon1 : localSlot.weapon2;
-                            const isLockedArmory = ARMORY_WEAPONS_INITIAL_LOCK;
+                            const isLockedArmory = armoryList.length <= 1;
                             const updateW = (nextId: WeaponId) => {
                               if (isLockedArmory) return;
                               if (isHost) {

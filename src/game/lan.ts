@@ -1,6 +1,6 @@
 import Peer, { DataConnection } from 'peerjs';
 import { getDefaultMatchSetup, PLAYER_COLORS } from './settings';
-import { normalizeInitialArmoryWeapon } from './weapons';
+import { normalizeInitialArmoryWeapon, normalizeRemoteArmoryWeapon } from './weapons';
 import {
   DiscoveredLanRoom,
   LanClientInputFrame,
@@ -770,8 +770,8 @@ export class LanHostSession {
       freeSlot.sessionToken = newToken;
       freeSlot.name = playerName;
       freeSlot.colorId = this.pickUnusedColor(preferredColor);
-      freeSlot.weapon1 = normalizeInitialArmoryWeapon(msg.weapon1, 'starter');
-      freeSlot.weapon2 = normalizeInitialArmoryWeapon(msg.weapon2, 'starter');
+      freeSlot.weapon1 = normalizeRemoteArmoryWeapon(msg.weapon1, 'starter');
+      freeSlot.weapon2 = normalizeRemoteArmoryWeapon(msg.weapon2, 'starter');
 
       this.connToSlot.set(connId, freeSlot.slotIndex);
       this.slotToConn.set(freeSlot.slotIndex, connId);
@@ -817,10 +817,10 @@ export class LanHostSession {
         }
       }
       if (typeof msg.weapon1 === 'string') {
-        slot.weapon1 = normalizeInitialArmoryWeapon(msg.weapon1, 'starter');
+        slot.weapon1 = normalizeRemoteArmoryWeapon(msg.weapon1, 'starter');
       }
       if (typeof msg.weapon2 === 'string') {
-        slot.weapon2 = normalizeInitialArmoryWeapon(msg.weapon2, 'starter');
+        slot.weapon2 = normalizeRemoteArmoryWeapon(msg.weapon2, 'starter');
       }
       this.syncBeaconAndBroadcast();
       return;
@@ -1506,15 +1506,15 @@ export function buildLanRoomToMatchSetup(room: LanRoomState): ReturnType<typeof 
   ];
   const coopWeapons: [WeaponId, WeaponId, WeaponId, WeaponId] = [
     normalizeInitialArmoryWeapon(room.slots[0]?.weapon1, 'starter'),
-    normalizeInitialArmoryWeapon(room.slots[1]?.weapon1, 'starter'),
-    normalizeInitialArmoryWeapon(room.slots[2]?.weapon1, 'starter'),
-    normalizeInitialArmoryWeapon(room.slots[3]?.weapon1, 'starter'),
+    normalizeRemoteArmoryWeapon(room.slots[1]?.weapon1, 'starter'),
+    normalizeRemoteArmoryWeapon(room.slots[2]?.weapon1, 'starter'),
+    normalizeRemoteArmoryWeapon(room.slots[3]?.weapon1, 'starter'),
   ];
   const coopWeapons2: [WeaponId, WeaponId, WeaponId, WeaponId] = [
     normalizeInitialArmoryWeapon(room.slots[0]?.weapon2, 'starter'),
-    normalizeInitialArmoryWeapon(room.slots[1]?.weapon2, 'starter'),
-    normalizeInitialArmoryWeapon(room.slots[2]?.weapon2, 'starter'),
-    normalizeInitialArmoryWeapon(room.slots[3]?.weapon2, 'starter'),
+    normalizeRemoteArmoryWeapon(room.slots[1]?.weapon2, 'starter'),
+    normalizeRemoteArmoryWeapon(room.slots[2]?.weapon2, 'starter'),
+    normalizeRemoteArmoryWeapon(room.slots[3]?.weapon2, 'starter'),
   ];
   return {
     ...base,

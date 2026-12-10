@@ -38,8 +38,9 @@ class SoundEngine {
 
   constructor() {
     if (typeof window !== 'undefined') {
-      // Begin preloading title music immediately at module startup before React mounts
+      // Begin preloading title and finale music immediately at module startup before React mounts
       this.ensureTitleAudio();
+      this.ensureDlcFinaleAudio();
       this.ensureUiClickFallback();
       this.bindAppLifecycle();
     }
@@ -305,6 +306,7 @@ class SoundEngine {
     el.load();
     if (
       wasWanted &&
+      !this.dlcFinaleMusicWanted &&
       !this.appSuspended &&
       (typeof document === 'undefined' || document.visibilityState !== 'hidden')
     ) {
@@ -445,6 +447,11 @@ class SoundEngine {
   }
 
   public setTitleMusicActive(active: boolean) {
+    if (active && this.dlcFinaleMusicWanted) {
+      this.titleMusicWanted = false;
+      this.pauseTrack(this.titleAudio, true);
+      return;
+    }
     this.titleMusicWanted = active;
     const el = this.ensureTitleAudio();
     if (!el) return;
@@ -464,6 +471,10 @@ class SoundEngine {
     this.stageMusicWanted = track;
     this.stageMusicPaused = paused;
     if (track === 'none') {
+      this.pauseTrack(this.fogueira3Audio, true);
+      return;
+    }
+    if (this.dlcFinaleMusicWanted) {
       this.pauseTrack(this.fogueira3Audio, true);
       return;
     }
@@ -488,6 +499,10 @@ class SoundEngine {
       this.pauseTrack(this.dlcFinaleAudio, true);
       return;
     }
+    this.titleMusicWanted = false;
+    this.stageMusicWanted = 'none';
+    this.pauseTrack(this.titleAudio, true);
+    this.pauseTrack(this.fogueira3Audio, true);
     const el = this.ensureDlcFinaleAudio();
     if (!el) return;
     if (paused) {
@@ -495,15 +510,6 @@ class SoundEngine {
       return;
     }
     this.dlcFinaleFadeGain = 1;
-    try {
-      if (el.paused && el.currentTime > 0.2 && !this.dlcFinaleMusicPaused) {
-        // resume from current time cleanly unless freshly started below
-      }
-    } catch {
-      // ignore
-    }
-    this.pauseTrack(this.titleAudio, true);
-    this.pauseTrack(this.fogueira3Audio, true);
     if (!this.appSuspended && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
       this.tryPlayTrack(el);
     }
@@ -513,6 +519,8 @@ class SoundEngine {
     this.dlcFinaleMusicWanted = true;
     this.dlcFinaleMusicPaused = false;
     this.dlcFinaleFadeGain = 1;
+    this.titleMusicWanted = false;
+    this.stageMusicWanted = 'none';
     this.pauseTrack(this.titleAudio, true);
     this.pauseTrack(this.fogueira3Audio, true);
     const el = this.ensureDlcFinaleAudio();
@@ -535,14 +543,18 @@ class SoundEngine {
 
   public getDlcFinalePlaybackTime(): number | null {
     const el = this.dlcFinaleAudio;
-    if (!el || !this.dlcFinaleMusicWanted || el.paused) return null;
+    if (!el || !this.dlcFinaleMusicWanted || el.paused || el.ended || el.readyState < 2) {
+      return null;
+    }
     const t = el.currentTime;
-    return Number.isFinite(t) ? t : null;
+    if (!Number.isFinite(t) || t <= 0.02) return null;
+    return t;
   }
 
   public unlock() {
     if (this.appSuspended) return;
     this.ensureContext();
+    this.ensureDlcFinaleAudio();
     if (this.dlcFinaleMusicWanted && !this.dlcFinaleMusicPaused) {
       this.tryPlayTrack(this.ensureDlcFinaleAudio());
     } else if (this.titleMusicWanted) {

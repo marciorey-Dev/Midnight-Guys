@@ -6,7 +6,6 @@ import {
   drawBoneDebris,
   drawBullet,
   drawCampfire,
-  drawDlc1CabinExterior,
   drawDlc1FinaleQuote,
   drawLampPost,
   drawObstacle,
@@ -20,7 +19,6 @@ import {
   BoneDebris,
   Bullet,
   CitySnowPatch,
-  Dlc1CabinExteriorState,
   EnemyKind,
   Obstacle,
   Particle,
@@ -142,6 +140,12 @@ function makeActorZombie(
   };
 }
 
+interface CampZombieActor {
+  zombie: Zombie;
+  wanderAngle: number;
+  wanderTimer: number;
+}
+
 interface GraveZombieActor {
   zombie: Zombie;
   wanderAngle: number;
@@ -162,10 +166,10 @@ export class Dlc1FinaleDirector {
   private campW = 1160;
   private campCanvas: HTMLCanvasElement;
   private campObstacles: Obstacle[] = [];
-  private campCabin: Dlc1CabinExteriorState;
+  private campBones: BoneDebris[] = [];
   private campMotes: Array<{ x: number; y: number; vx: number; vy: number; size: number }> = [];
   private campZombieSchedule: Array<{ at: number; x: number; y: number; kind: EnemyKind; spawned: boolean }> = [];
-  private campZombies: Zombie[] = [];
+  private campZombies: CampZombieActor[] = [];
   private campParticles: Particle[] = [];
 
   // Scene 2 (10s - 21s): Sunny Graveyard (wandering zombies + unarmed Tobi chased)
@@ -178,7 +182,9 @@ export class Dlc1FinaleDirector {
   private tobi: Player;
   private tobiSpawned = false;
   private tobiDamageCooldown = 0;
-  private tobiHurtFlashTimer = 0;
+  private tobiBlinkTimer = 0;
+  private tobiSecondBlinkDelay = 0;
+  private tobiHurtPopups: Array<{ x: number; y: number; life: number; maxLife: number }> = [];
 
   // Scene 3 (21s - 34s): Sunny City (Jean & Steve fleeing R->L shooting + huge horde + single Impala)
   private cityW = 1240;
@@ -221,7 +227,7 @@ export class Dlc1FinaleDirector {
     for (let i = 0; i < 12; i++) {
       const px = 110 + this.rand() * (this.campW - 220);
       const py = 130 + this.rand() * (h - 260);
-      if (Math.hypot(px - 560, py - 270) < 115 || Math.hypot(px - 740, py - 210) < 95) {
+      if (Math.hypot(px - 560, py - 270) < 115) {
         continue;
       }
       campObs.push({
@@ -233,19 +239,24 @@ export class Dlc1FinaleDirector {
       });
     }
     this.campObstacles = campObs;
-    this.campCabin = {
-      x: 740,
-      y: 215,
-      wallHalfW: 62,
-      wallHalfH: 28,
-      doorX: 740,
-      doorY: 243,
-      side: 'top',
-      doorState: 'closed',
-      doorOpenProgress: 0,
-      overgrown: true,
-      litWindowIndex: 0,
-    };
+    const boneKinds: BoneDebris['kind'][] = ['skull', 'arm', 'leg', 'thorax', 'splinter'];
+    for (let i = 0; i < 22; i++) {
+      const bx = Math.round(90 + this.rand() * (this.campW - 180));
+      const by = Math.round(96 + this.rand() * (h - 188));
+      this.campBones.push({
+        x: bx,
+        y: by,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rot: this.rand() * Math.PI * 2,
+        vrot: 0,
+        kind: boneKinds[i % boneKinds.length],
+        life: 99,
+        maxLife: 99,
+      });
+    }
     this.campCanvas = buildGroundCanvas(this.campW, h, campObs, seed + 17, 560, 270);
     for (let i = 0; i < 24; i++) {
       this.campMotes.push({
@@ -258,22 +269,27 @@ export class Dlc1FinaleDirector {
     }
 
     const campSpotList: Array<{ at: number; x: number; y: number; kind: EnemyKind }> = [
-      { at: 1.5, x: 420, y: 210, kind: 'normal' },
-      { at: 1.9, x: 640, y: 335, kind: 'normal' },
-      { at: 2.3, x: 520, y: 185, kind: 'runner' },
-      { at: 2.8, x: 690, y: 310, kind: 'normal' },
-      { at: 3.2, x: 465, y: 380, kind: 'tracker' },
-      { at: 3.6, x: 825, y: 270, kind: 'normal' },
-      { at: 4.1, x: 605, y: 160, kind: 'gnawer' },
-      { at: 4.5, x: 875, y: 350, kind: 'normal' },
-      { at: 4.9, x: 750, y: 375, kind: 'runner' },
-      { at: 5.4, x: 920, y: 205, kind: 'normal' },
-      { at: 5.8, x: 660, y: 410, kind: 'brute' },
-      { at: 6.2, x: 970, y: 315, kind: 'normal' },
-      { at: 6.7, x: 595, y: 305, kind: 'tracker' },
-      { at: 7.1, x: 860, y: 185, kind: 'normal' },
-      { at: 7.6, x: 790, y: 345, kind: 'runner' },
-      { at: 8.1, x: 945, y: 265, kind: 'normal' },
+      { at: 0.9, x: 380, y: 245, kind: 'normal' },
+      { at: 1.25, x: 520, y: 185, kind: 'runner' },
+      { at: 1.55, x: 640, y: 335, kind: 'normal' },
+      { at: 1.9, x: 420, y: 315, kind: 'normal' },
+      { at: 2.25, x: 705, y: 295, kind: 'normal' },
+      { at: 2.6, x: 590, y: 355, kind: 'tracker' },
+      { at: 2.95, x: 815, y: 268, kind: 'normal' },
+      { at: 3.3, x: 665, y: 165, kind: 'gnawer' },
+      { at: 3.7, x: 465, y: 385, kind: 'tracker' },
+      { at: 4.05, x: 860, y: 345, kind: 'normal' },
+      { at: 4.45, x: 755, y: 375, kind: 'runner' },
+      { at: 4.85, x: 635, y: 290, kind: 'normal' },
+      { at: 5.25, x: 915, y: 215, kind: 'normal' },
+      { at: 5.65, x: 680, y: 408, kind: 'brute' },
+      { at: 6.05, x: 890, y: 310, kind: 'normal' },
+      { at: 6.45, x: 790, y: 335, kind: 'runner' },
+      { at: 6.85, x: 615, y: 235, kind: 'tracker' },
+      { at: 7.25, x: 845, y: 190, kind: 'normal' },
+      { at: 7.65, x: 965, y: 270, kind: 'normal' },
+      { at: 8.05, x: 735, y: 310, kind: 'runner' },
+      { at: 8.45, x: 825, y: 390, kind: 'normal' },
     ];
     this.campZombieSchedule = campSpotList.map((spot) => ({
       ...spot,
@@ -360,18 +376,20 @@ export class Dlc1FinaleDirector {
       []
     );
 
-    this.jean = makeActorPlayer(902, 'red', 1050, 250, 'shotgun');
-    this.steve = makeActorPlayer(903, 'green', 1020, 304, 'crossbow');
+    this.jean = makeActorPlayer(902, 'red', 920, 248, 'shotgun');
+    this.steve = makeActorPlayer(903, 'green', 895, 296, 'crossbow');
 
     const cityKinds: EnemyKind[] = ['normal', 'runner', 'normal', 'tracker', 'brute', 'normal', 'runner'];
-    for (let i = 0; i < 44; i++) {
-      const col = i % 6;
-      const row = Math.floor(i / 6);
-      const zx = 1120 + col * 36 + (this.rand() - 0.5) * 26;
-      const zy = 148 + row * 38 + (this.rand() - 0.5) * 22;
+    for (let i = 0; i < 40; i++) {
+      const col = i % 10;
+      const row = Math.floor(i / 10);
+      const zx = 985 + col * 24 + (this.rand() - 0.5) * 14;
+      const zy = 246 + row * 15 + (this.rand() - 0.5) * 8;
       const kind = cityKinds[i % cityKinds.length];
-      const baseSpeed = kind === 'runner' ? 98 : kind === 'brute' ? 70 : 80 + this.rand() * 14;
+      const baseSpeed = kind === 'runner' ? 96 : kind === 'brute' ? 70 : 80 + this.rand() * 12;
       const z = makeActorZombie(this.nextActorId++, kind, zx, zy, baseSpeed, this.rand());
+      z.hp = kind === 'brute' ? 16 : 8;
+      z.maxHp = z.hp;
       z.facingAngle = Math.PI;
       this.cityZombies.push(z);
     }
@@ -408,11 +426,11 @@ export class Dlc1FinaleDirector {
   public update(dt: number) {
     this.animTime += dt;
 
-    // Synchronize timeline closely with BB_Sound playback timestamp
+    // Synchronize timeline closely with BB_Sound once audio playback advances beyond initial buffer
     const audioSec = soundEngine.getDlcFinalePlaybackTime();
-    if (audioSec !== null) {
+    if (audioSec !== null && audioSec > 0.08) {
       const drift = audioSec - this.elapsed;
-      if (Math.abs(drift) > 0.08) {
+      if (drift > 0.12 || (drift < -0.18 && audioSec > 0.25)) {
         this.elapsed = audioSec;
       } else {
         this.elapsed += dt;
@@ -502,33 +520,43 @@ export class Dlc1FinaleDirector {
         const speed = spot.kind === 'runner' ? 54 : spot.kind === 'brute' ? 30 : 38;
         const z = makeActorZombie(this.nextActorId++, spot.kind, spot.x, spot.y, speed, this.rand());
         z.emergeTimer = 0.55;
-        z.facingAngle = Math.atan2(this.campCabin.doorY - spot.y, this.campCabin.doorX - spot.x);
-        this.campZombies.push(z);
-        this.spawnCutsceneParticles(this.campParticles, spot.x, spot.y + 4, '#5a4638', 7, 3);
-        this.spawnCutsceneParticles(this.campParticles, spot.x, spot.y + 2, '#3d5932', 4, 2);
+        const wanderAngle = this.rand() * Math.PI * 2;
+        z.facingAngle = wanderAngle;
+        this.campZombies.push({
+          zombie: z,
+          wanderAngle,
+          wanderTimer: 0.7 + this.rand() * 1.6,
+        });
+        this.spawnCutsceneParticles(this.campParticles, spot.x, spot.y + 4, '#4d3e35', 8, 3);
+        this.spawnCutsceneParticles(this.campParticles, spot.x, spot.y + 2, '#5a4638', 5, 2);
       }
     }
 
-    for (const z of this.campZombies) {
+    for (const cz of this.campZombies) {
+      const z = cz.zombie;
       if (z.emergeTimer > 0) {
-        z.emergeTimer = Math.max(0, z.emergeTimer - dt);
+        z.emergeTimer = Math.max(0, z.emergeTimer - dt * 0.72);
         continue;
       }
-      const tx = this.campCabin.doorX;
-      const ty = this.campCabin.doorY + 34;
-      const dx = tx - z.x;
-      const dy = ty - z.y;
-      const dist = Math.hypot(dx, dy) || 1;
-      if (dist > 28) {
-        z.vx = (dx / dist) * z.speed;
-        z.vy = (dy / dist) * z.speed;
-        z.x += z.vx * dt;
-        z.y += z.vy * dt;
-        z.facingAngle = Math.atan2(dy, dx);
-        z.walkPhase += dt * 7;
-      } else {
-        z.vx = 0;
-        z.vy = 0;
+      cz.wanderTimer -= dt;
+      if (cz.wanderTimer <= 0) {
+        cz.wanderTimer = 0.8 + this.rand() * 1.7;
+        cz.wanderAngle += (this.rand() - 0.5) * 2.4;
+      }
+      const wanderSpd = Math.min(26, z.speed * 0.65);
+      z.vx = Math.cos(cz.wanderAngle) * wanderSpd;
+      z.vy = Math.sin(cz.wanderAngle) * wanderSpd;
+      z.facingAngle = cz.wanderAngle;
+      z.walkPhase += dt * 4.5;
+      z.x += z.vx * dt;
+      z.y += z.vy * dt;
+      if (z.x < 64 || z.x > this.campW - 64) {
+        cz.wanderAngle = Math.PI - cz.wanderAngle;
+        z.x = Math.max(64, Math.min(this.campW - 64, z.x));
+      }
+      if (z.y < 82 || z.y > 468) {
+        cz.wanderAngle = -cz.wanderAngle;
+        z.y = Math.max(82, Math.min(468, z.y));
       }
     }
 
@@ -540,23 +568,29 @@ export class Dlc1FinaleDirector {
     if (this.tobiDamageCooldown > 0) {
       this.tobiDamageCooldown = Math.max(0, this.tobiDamageCooldown - dt);
     }
-    if (this.tobiHurtFlashTimer > 0) {
-      this.tobiHurtFlashTimer = Math.max(0, this.tobiHurtFlashTimer - dt);
+    if (this.tobiBlinkTimer > 0) {
+      this.tobiBlinkTimer = Math.max(0, this.tobiBlinkTimer - dt);
+    }
+    if (this.tobiSecondBlinkDelay > 0) {
+      this.tobiSecondBlinkDelay = Math.max(0, this.tobiSecondBlinkDelay - dt);
+      if (this.tobiSecondBlinkDelay === 0) {
+        this.tobiBlinkTimer = 0.44;
+      }
     }
     if (this.tobi.invulnTimer > 0) {
       this.tobi.invulnTimer = Math.max(0, this.tobi.invulnTimer - dt);
     }
 
-    // Tobi enters unarmed around second 12.6 (~2.6s into graveyard scene) and weaves past zombies
-    if (segT >= 2.6) {
+    // Tobi enters unarmed around second 12.0 (~2.0s into graveyard scene) and weaves past zombies
+    if (segT >= 2.0) {
       if (!this.tobiSpawned) {
         this.tobiSpawned = true;
-        this.tobi.x = -24;
+        this.tobi.x = 12;
         this.tobi.y = 286;
       }
 
       let steerX = 1.0;
-      let steerY = Math.sin((segT - 2.6) * 1.9) * 0.22;
+      let steerY = Math.sin((segT - 2.0) * 1.9) * 0.22;
 
       // Actively steer around nearby zombies to avoid contact
       for (const gz of this.graveZombies) {
@@ -564,16 +598,16 @@ export class Dlc1FinaleDirector {
         const dx = this.tobi.x - z.x;
         const dy = this.tobi.y - z.y;
         const dist = Math.hypot(dx, dy);
-        if (dist > 1 && dist < 105) {
-          const weight = (105 - dist) / 105;
+        if (dist > 1 && dist < 115) {
+          const weight = (115 - dist) / 115;
           // Push mostly vertically around oncoming zombies while keeping forward progress
           const dodgeDirY = Math.abs(dy) > 6 ? Math.sign(dy) : z.y > 270 ? -1 : 1;
-          steerY += dodgeDirY * weight * 2.1;
+          steerY += dodgeDirY * weight * 2.25;
           if (dx < 0) {
             // Zombie is ahead of Tobi: sidestep decisively rather than running straight into it
-            steerY += dodgeDirY * weight * 1.1;
+            steerY += dodgeDirY * weight * 1.15;
           } else {
-            steerX += 0.35 * weight;
+            steerX += 0.38 * weight;
           }
         }
       }
@@ -594,7 +628,7 @@ export class Dlc1FinaleDirector {
       if (this.tobi.y > 412) steerY -= (this.tobi.y - 412) * 0.04;
 
       const mag = Math.hypot(steerX, steerY) || 1;
-      const runSpeed = 152;
+      const runSpeed = 148;
       this.tobi.vx = (steerX / mag) * runSpeed;
       this.tobi.vy = (steerY / mag) * runSpeed;
       this.tobi.x += this.tobi.vx * dt;
@@ -606,10 +640,10 @@ export class Dlc1FinaleDirector {
 
     for (const gz of this.graveZombies) {
       const z = gz.zombie;
-      if (!gz.chasingTobi && this.tobiSpawned && segT >= 3.0) {
+      if (!gz.chasingTobi && this.tobiSpawned && segT >= 2.3) {
         const dx = this.tobi.x - z.x;
         const dy = this.tobi.y - z.y;
-        if (Math.hypot(dx, dy) < 420 || segT >= 4.2) {
+        if (Math.hypot(dx, dy) < 440 || segT >= 3.5) {
           gz.chasingTobi = true;
         }
       }
@@ -648,24 +682,39 @@ export class Dlc1FinaleDirector {
         }
       }
 
-      // Non-lethal contact signal when a zombie catches/touches Tobi
+      // Non-lethal contact signal when a zombie catches/touches Tobi (never kills him)
       if (this.tobiSpawned && this.tobiDamageCooldown <= 0) {
         const dxT = this.tobi.x - z.x;
         const dyT = this.tobi.y - z.y;
         const distT = Math.hypot(dxT, dyT);
         if (distT < 22) {
           this.tobiDamageCooldown = 0.78;
-          this.tobiHurtFlashTimer = 0.36;
-          this.tobi.invulnTimer = 0.68;
+          this.tobiBlinkTimer = 0.44;
+          if (this.tobiSecondBlinkDelay <= 0) {
+            this.tobiSecondBlinkDelay = 1.9;
+          }
+          this.tobi.invulnTimer = 0.72;
           this.tobi.hp = Math.max(2, this.tobi.hp - 1);
           const pushAng = Math.atan2(dyT, dxT || 1);
-          this.tobi.x += Math.cos(pushAng) * 8;
-          this.tobi.y = Math.max(96, Math.min(444, this.tobi.y + Math.sin(pushAng) * 8));
-          this.spawnCutsceneParticles(this.graveParticles, this.tobi.x, this.tobi.y - 10, '#e63b3b', 9, 3);
+          this.tobi.x += Math.cos(pushAng) * 9;
+          this.tobi.y = Math.max(96, Math.min(444, this.tobi.y + Math.sin(pushAng) * 9));
+          this.tobiHurtPopups.push({
+            x: this.tobi.x,
+            y: this.tobi.y - 32,
+            life: 0.75,
+            maxLife: 0.75,
+          });
+          this.spawnCutsceneParticles(this.graveParticles, this.tobi.x, this.tobi.y - 10, '#ff3b3b', 11, 3);
           soundEngine.playPlayerHurt();
         }
       }
     }
+
+    this.tobiHurtPopups = this.tobiHurtPopups.filter((pop) => {
+      pop.life -= dt;
+      pop.y -= 26 * dt;
+      return pop.life > 0;
+    });
 
     this.graveParticles = this.updateParticleList(this.graveParticles, dt);
   }
@@ -674,75 +723,125 @@ export class Dlc1FinaleDirector {
     const segT = Math.max(0, this.elapsed - 21.0);
 
     // Jean & Steve sprint RIGHT -> LEFT along the avenue while aiming & firing BACKWARD (rightward)
-    // Whenever the single Red Impala approaches/passes, both actively dodge out of its lane
-    const computeImpalaDodgeVy = (actorY: number, laneHalfAvoid = 48): number => {
+    // When the single Red Impala approaches and runs over zombies, both dodge out of its lane
+    const computeImpalaDodgeVy = (actorX: number, actorY: number, laneHalfAvoid = 56): number => {
       let dodge = 0;
       for (const car of this.impalas) {
+        // Dodge actively right as the Impala warning ends / car barrels through their X range
+        if (car.warningTimer > 0.42) continue;
+        if (car.x > actorX + 95) continue;
         const dy = actorY - car.y;
         if (Math.abs(dy) < laneHalfAvoid) {
-          const dir = Math.abs(dy) > 2 ? Math.sign(dy) : actorY < 260 ? -1 : 1;
-          dodge += dir * 135;
+          const dir = Math.abs(dy) > 2 ? Math.sign(dy) : actorY < 268 ? -1 : 1;
+          dodge += dir * 165;
         }
       }
       return dodge;
     };
 
-    const fleeSpeed = 58;
-    const jeanDodgeVy = computeImpalaDodgeVy(this.jean.y);
-    this.jean.vx = -fleeSpeed;
-    this.jean.vy = Math.abs(jeanDodgeVy) > 5 ? jeanDodgeVy : Math.sin(segT * 2.4) * 14;
-    this.jean.x = Math.max(220, this.jean.x + this.jean.vx * dt);
-    this.jean.y = Math.max(150, Math.min(380, this.jean.y + this.jean.vy * dt));
-    this.jean.aimAngle = 0 + Math.sin(segT * 5) * 0.14;
-    this.jean.walkPhase += dt * 11;
-
-    const steveDodgeVy = computeImpalaDodgeVy(this.steve.y);
-    this.steve.vx = -fleeSpeed * 0.96;
-    this.steve.vy = Math.abs(steveDodgeVy) > 5 ? steveDodgeVy : Math.cos(segT * 2.1) * 14;
-    this.steve.x = Math.max(200, this.steve.x + this.steve.vx * dt);
-    this.steve.y = Math.max(150, Math.min(390, this.steve.y + this.steve.vy * dt));
-    this.steve.aimAngle = 0 + Math.cos(segT * 4.5) * 0.16;
-    this.steve.walkPhase += dt * 11;
-
-    // Continuous backpedaling gunfire into the chasing horde
-    this.jeanFireCooldown -= dt;
-    if (this.jeanFireCooldown <= 0) {
-      this.jeanFireCooldown = 0.52;
-      for (let p = -1; p <= 1; p++) {
-        const ang = this.jean.aimAngle + p * 0.11;
-        this.cityBullets.push({
-          ownerPlayerId: this.jean.id,
-          x: this.jean.x + 14,
-          y: this.jean.y - 10,
-          prevX: this.jean.x + 14,
-          prevY: this.jean.y - 10,
-          vx: Math.cos(ang) * 560,
-          vy: Math.sin(ang) * 560,
-          life: 0.9,
-          weaponId: 'shotgun',
-          damage: 2,
-        });
+    const findShotTargetAngle = (shooter: Player): number => {
+      let best: Zombie | null = null;
+      let bestScore = Infinity;
+      const sx = shooter.x + 14;
+      const sy = shooter.y - 10;
+      for (const z of this.cityZombies) {
+        if (z.hp <= 0) continue;
+        const d = Math.hypot(z.x - sx, (z.y - 8) - sy);
+        const penalty = z.x < shooter.x - 16 ? 260 : 0;
+        if (d + penalty < bestScore) {
+          bestScore = d + penalty;
+          best = z;
+        }
       }
-      this.spawnCitySparks(this.jean.x + 18, this.jean.y - 10, '#ffd466', 4);
+      if (!best) return 0;
+      return Math.atan2((best.y - 8) - sy, best.x - sx);
+    };
+
+    const hasLivingZombies = this.cityZombies.some((z) => z.hp > 0);
+    const fleeSpeed = 56;
+
+    const jeanDodgeVy = computeImpalaDodgeVy(this.jean.x, this.jean.y);
+    if (hasLivingZombies) {
+      this.jean.vx = -fleeSpeed;
+      this.jean.vy = Math.abs(jeanDodgeVy) > 5 ? jeanDodgeVy : Math.sin(segT * 2.4) * 14;
+      this.jean.x = Math.max(220, this.jean.x + this.jean.vx * dt);
+      this.jean.y = Math.max(150, Math.min(380, this.jean.y + this.jean.vy * dt));
+      this.jean.aimAngle = findShotTargetAngle(this.jean);
+      this.jean.walkPhase += dt * 11;
+    } else if (Math.abs(jeanDodgeVy) > 5) {
+      this.jean.vx = 0;
+      this.jean.vy = jeanDodgeVy;
+      this.jean.y = Math.max(150, Math.min(380, this.jean.y + this.jean.vy * dt));
+      this.jean.walkPhase += dt * 8;
+    } else {
+      this.jean.vx = 0;
+      this.jean.vy = 0;
+      this.jean.aimAngle = 0;
     }
 
-    this.steveFireCooldown -= dt;
-    if (this.steveFireCooldown <= 0) {
-      this.steveFireCooldown = 0.24;
-      const ang = this.steve.aimAngle + (this.rand() - 0.5) * 0.08;
-      this.cityBullets.push({
-        ownerPlayerId: this.steve.id,
-        x: this.steve.x + 14,
-        y: this.steve.y - 10,
-        prevX: this.steve.x + 14,
-        prevY: this.steve.y - 10,
-        vx: Math.cos(ang) * 620,
-        vy: Math.sin(ang) * 620,
-        life: 0.9,
-        weaponId: 'crossbow',
-        damage: 2,
-      });
-      this.spawnCitySparks(this.steve.x + 18, this.steve.y - 10, '#fff099', 3);
+    const steveDodgeVy = computeImpalaDodgeVy(this.steve.x, this.steve.y);
+    if (hasLivingZombies) {
+      this.steve.vx = -fleeSpeed * 0.96;
+      this.steve.vy = Math.abs(steveDodgeVy) > 5 ? steveDodgeVy : Math.cos(segT * 2.1) * 14;
+      this.steve.x = Math.max(200, this.steve.x + this.steve.vx * dt);
+      this.steve.y = Math.max(150, Math.min(390, this.steve.y + this.steve.vy * dt));
+      this.steve.aimAngle = findShotTargetAngle(this.steve);
+      this.steve.walkPhase += dt * 11;
+    } else if (Math.abs(steveDodgeVy) > 5) {
+      this.steve.vx = 0;
+      this.steve.vy = steveDodgeVy;
+      this.steve.y = Math.max(150, Math.min(390, this.steve.y + this.steve.vy * dt));
+      this.steve.walkPhase += dt * 8;
+    } else {
+      this.steve.vx = 0;
+      this.steve.vy = 0;
+      this.steve.aimAngle = 0;
+    }
+
+    // Continuous aimed gunfire focused on pursuing zombies (stops when all zombies are down)
+    if (hasLivingZombies) {
+      this.jeanFireCooldown -= dt;
+      if (this.jeanFireCooldown <= 0) {
+        this.jeanFireCooldown = 0.52;
+        const aimBase = findShotTargetAngle(this.jean);
+        this.jean.aimAngle = aimBase;
+        for (let p = -1; p <= 1; p++) {
+          const ang = aimBase + p * 0.08;
+          this.cityBullets.push({
+            ownerPlayerId: this.jean.id,
+            x: this.jean.x + 14,
+            y: this.jean.y - 10,
+            prevX: this.jean.x + 14,
+            prevY: this.jean.y - 10,
+            vx: Math.cos(ang) * 560,
+            vy: Math.sin(ang) * 560,
+            life: 0.9,
+            weaponId: 'shotgun',
+            damage: 2,
+          });
+        }
+        this.spawnCitySparks(this.jean.x + 18, this.jean.y - 10, '#ffd466', 4);
+      }
+
+      this.steveFireCooldown -= dt;
+      if (this.steveFireCooldown <= 0) {
+        this.steveFireCooldown = 0.24;
+        const ang = findShotTargetAngle(this.steve);
+        this.steve.aimAngle = ang;
+        this.cityBullets.push({
+          ownerPlayerId: this.steve.id,
+          x: this.steve.x + 14,
+          y: this.steve.y - 10,
+          prevX: this.steve.x + 14,
+          prevY: this.steve.y - 10,
+          vx: Math.cos(ang) * 620,
+          vy: Math.sin(ang) * 620,
+          life: 0.9,
+          weaponId: 'crossbow',
+          damage: 2,
+        });
+        this.spawnCitySparks(this.steve.x + 18, this.steve.y - 10, '#fff099', 3);
+      }
     }
 
     // Single Red Impala pass mowing through zombies (appears once in the scene)
@@ -770,25 +869,30 @@ export class Dlc1FinaleDirector {
         continue;
       }
       car.x += car.dir * car.speed * dt;
+      const crushBoneKinds: BoneDebris['kind'][] = ['skull', 'thorax', 'arm', 'leg', 'splinter'];
       for (const z of this.cityZombies) {
         if (z.hp <= 0) continue;
-        if (Math.abs(z.x - car.x) < 42 && Math.abs(z.y - car.y) < 22) {
+        if (Math.abs(z.x - car.x) < 52 && Math.abs(z.y - car.y) < 42) {
           z.hp = 0;
           z.hitFlash = 0.2;
           this.spawnCitySparks(z.x, z.y - 8, '#ff4d4d', 8);
-          this.cityBones.push({
-            x: z.x,
-            y: z.y,
-            z: 6,
-            vx: car.dir * (110 + this.rand() * 90),
-            vy: (z.y >= car.y ? 1 : -1) * (80 + this.rand() * 80),
-            vz: 85 + this.rand() * 40,
-            rot: this.rand() * Math.PI * 2,
-            vrot: (this.rand() - 0.5) * 14,
-            kind: 'skull',
-            life: 10,
-            maxLife: 10,
-          });
+          for (let bi = 0; bi < 3; bi++) {
+            const scatterAng = this.rand() * Math.PI * 2;
+            const scatterSpd = 22 + this.rand() * 38;
+            this.cityBones.push({
+              x: z.x + (this.rand() - 0.5) * 14,
+              y: z.y + (this.rand() - 0.5) * 12,
+              z: 3 + this.rand() * 4,
+              vx: Math.cos(scatterAng) * scatterSpd,
+              vy: Math.sin(scatterAng) * scatterSpd,
+              vz: 36 + this.rand() * 34,
+              rot: this.rand() * Math.PI * 2,
+              vrot: (this.rand() - 0.5) * 8,
+              kind: crushBoneKinds[(z.id + bi) % crushBoneKinds.length],
+              life: 30,
+              maxLife: 30,
+            });
+          }
         }
       }
       if (car.x > -140 && car.x < this.cityW + 140) {
@@ -822,7 +926,7 @@ export class Dlc1FinaleDirector {
     }
     this.cityBullets = activeBullets;
 
-    // Update horde pursuing Jean & Steve
+    // Update horde pursuing Jean & Steve along the road lane (never dodging the Impala)
     for (const z of this.cityZombies) {
       if (z.hp <= 0) continue;
       if (z.hitFlash > 0) z.hitFlash = Math.max(0, z.hitFlash - dt);
@@ -833,15 +937,16 @@ export class Dlc1FinaleDirector {
         Math.hypot(this.steve.x - z.x, this.steve.y - z.y)
           ? this.jean
           : this.steve;
+      const targetLaneY = Math.max(242, Math.min(294, (target.y + 268) * 0.5));
       const dx = target.x + 54 - z.x;
-      const dy = target.y - z.y;
+      const dy = targetLaneY - z.y;
       const d = Math.hypot(dx, dy) || 1;
       z.vx = (dx / d) * z.speed;
       z.vy = (dy / d) * z.speed;
       z.facingAngle = Math.atan2(dy, dx);
       z.walkPhase += dt * 8.5;
       z.x += (z.vx + z.knockX) * dt;
-      z.y += (z.vy + z.knockY) * dt;
+      z.y = Math.max(236, Math.min(300, z.y + (z.vy + z.knockY) * dt));
     }
 
     // Update particles & flung bone debris
@@ -859,17 +964,31 @@ export class Dlc1FinaleDirector {
 
     for (const bone of this.cityBones) {
       bone.life -= dt;
-      bone.x += bone.vx * dt;
-      bone.y += bone.vy * dt;
+      const age = bone.maxLife - bone.life;
+      if (age >= 1.0) {
+        bone.vx = 0;
+        bone.vy = 0;
+        bone.vz = 0;
+        bone.z = 0;
+        bone.vrot = 0;
+        continue;
+      }
+      bone.x = Math.max(36, Math.min(this.cityW - 36, bone.x + bone.vx * dt));
+      bone.y = Math.max(96, Math.min(444, bone.y + bone.vy * dt));
       bone.rot += bone.vrot * dt;
+      const drag = Math.pow(0.06, dt);
+      bone.vx *= drag;
+      bone.vy *= drag;
+      bone.vrot *= drag;
       if (bone.z > 0 || bone.vz > 0) {
         bone.z += bone.vz * dt;
-        bone.vz -= 250 * dt;
+        bone.vz -= 220 * dt;
         if (bone.z <= 0) {
           bone.z = 0;
           bone.vz = 0;
-          bone.vx *= 0.35;
-          bone.vy *= 0.35;
+          bone.vx *= 0.45;
+          bone.vy *= 0.45;
+          bone.vrot *= 0.45;
         }
       }
     }
@@ -904,18 +1023,18 @@ export class Dlc1FinaleDirector {
 
       ctx.save();
       ctx.translate(-camX, 0);
+      for (const bone of this.campBones) {
+        drawBoneDebris(ctx, bone);
+      }
+
       const drawList: Array<{ y: number; draw: () => void }> = [];
       for (const obs of this.campObstacles) {
         drawList.push({ y: obs.y, draw: () => drawObstacle(ctx, obs) });
       }
       drawList.push({ y: 270, draw: () => drawCampfire(ctx, 560, 270, 0, this.animTime, false, 0, false) });
       drawList.push({ y: 318, draw: () => drawWoodpile(ctx, 470, 318, 22) });
-      drawList.push({
-        y: this.campCabin.y,
-        draw: () => drawDlc1CabinExterior(ctx, this.campCabin, this.animTime),
-      });
-      for (const z of this.campZombies) {
-        drawList.push({ y: z.y, draw: () => drawZombie(ctx, z, this.animTime) });
+      for (const cz of this.campZombies) {
+        drawList.push({ y: cz.zombie.y, draw: () => drawZombie(ctx, cz.zombie, this.animTime) });
       }
       drawList.sort((a, b) => a.y - b.y);
       for (const item of drawList) item.draw();
@@ -955,16 +1074,12 @@ export class Dlc1FinaleDirector {
       if (this.tobiSpawned) {
         drawList.push({
           y: this.tobi.y,
-          // showHeldEquipment = false -> Tobi is visibly unarmed
+          // showHeldEquipment = false -> Tobi is visibly unarmed; pure sprite blink on/after damage
           draw: () => {
-            drawPlayer(ctx, this.tobi, this.animTime, false, undefined, false);
-            if (this.tobiHurtFlashTimer > 0) {
-              const rx = Math.round(this.tobi.x);
-              const ry = Math.round(this.tobi.y);
-              ctx.save();
-              ctx.fillStyle = `rgba(255, 48, 48, ${Math.min(0.75, this.tobiHurtFlashTimer * 2.1).toFixed(2)})`;
-              ctx.fillRect(rx - 9, ry - 27, 18, 28);
-              ctx.restore();
+            const blinkHidden =
+              this.tobiBlinkTimer > 0 && Math.floor(this.tobiBlinkTimer * 18) % 2 === 0;
+            if (!blinkHidden) {
+              drawPlayer(ctx, this.tobi, this.animTime, false, undefined, false);
             }
           },
         });
@@ -973,6 +1088,18 @@ export class Dlc1FinaleDirector {
       for (const item of drawList) item.draw();
       for (const p of this.graveParticles) {
         drawParticle(ctx, p);
+      }
+      for (const pop of this.tobiHurtPopups) {
+        const alpha = Math.max(0, Math.min(1, pop.life / pop.maxLife));
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = 'bold 11px "Press Start 2P", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#220608';
+        ctx.fillText('-1', Math.round(pop.x) + 1, Math.round(pop.y) + 1);
+        ctx.fillStyle = '#ff5252';
+        ctx.fillText('-1', Math.round(pop.x), Math.round(pop.y));
+        ctx.restore();
       }
       ctx.restore();
 
