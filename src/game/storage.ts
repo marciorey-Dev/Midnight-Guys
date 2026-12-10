@@ -289,6 +289,14 @@ export function isCampaignStageNaturallyUnlocked(
   return (progress.clearedStages[areaId] ?? []).includes(prevStage);
 }
 
+export function isAreaCompleted(
+  areaId: CampaignAreaId,
+  progress: StageProgressData
+): boolean {
+  const cleared = progress.clearedStages[areaId] ?? [];
+  return [1, 2, 3, 4, 5, 6].every((s) => cleared.includes(s));
+}
+
 export function isAreaUnlocked(
   areaId: CampaignAreaId,
   progress: StageProgressData
@@ -296,11 +304,9 @@ export function isAreaUnlocked(
   if (UNLOCK_ALL_STAGES_FOR_NOW || progress.allUnlocked) return true;
   if (areaId === 'pines_2') return true;
   if (areaId === 'heart_3') {
-    const pinesCleared = progress.clearedStages.pines_2 ?? [];
-    return [1, 2, 3, 4, 5, 6].every((s) => pinesCleared.includes(s));
+    return isAreaCompleted('pines_2', progress);
   }
-  const heartCleared = progress.clearedStages.heart_3 ?? [];
-  return [1, 2, 3, 4, 5, 6].every((s) => heartCleared.includes(s));
+  return isAreaCompleted('heart_3', progress);
 }
 
 export function isCampaignStageUnlocked(

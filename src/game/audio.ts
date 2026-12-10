@@ -23,6 +23,11 @@ class SoundEngine {
   private uiClickLoading = false;
   private uiClickFallbackEl: HTMLAudioElement | null = null;
   private lastUiClickAtMs = 0;
+  private tvRadioBuffer: AudioBuffer | null = null;
+  private tvRadioLoading = false;
+  private tvRadioSource: AudioBufferSourceNode | null = null;
+  private tvRadioGain: GainNode | null = null;
+  private tvRadioPlaying = false;
 
   private appSuspended = false;
   private interactionBound = false;
@@ -113,6 +118,7 @@ class SoundEngine {
       this.pauseTrack(this.titleAudio, true);
       this.pauseTrack(this.fogueira3Audio, true);
       this.pauseTrack(this.dlcFinaleAudio, true);
+      this.stopDlcTvRadio();
       if (this.ctx && this.ctx.state === 'running') {
         this.ctx.suspend().catch(() => {});
       }
@@ -246,6 +252,13 @@ class SoundEngine {
 
     if (this.sfxMasterGain && this.ctx) {
       this.sfxMasterGain.gain.setValueAtTime(this.muted ? 0 : this.sfxVolume, this.ctx.currentTime);
+    }
+    if (this.tvRadioGain && this.ctx) {
+      const tvVol =
+        this.muted || (this.sfxVolume <= 0.001 && this.musicVolume <= 0.001)
+          ? 0
+          : 0.6 * Math.min(1, Math.max(this.sfxVolume, this.musicVolume) / 0.8);
+      this.tvRadioGain.gain.setValueAtTime(tvVol, this.ctx.currentTime);
     }
     this.syncMusicVolumes();
     if (!this.muted && this.musicVolume > 0.001 && !this.appSuspended) {
@@ -415,6 +428,7 @@ class SoundEngine {
     if (active) {
       this.pauseTrack(this.fogueira3Audio, true);
       this.pauseTrack(this.dlcFinaleAudio, true);
+      this.stopDlcTvRadio();
       if (!this.appSuspended && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
         this.tryPlayTrack(el);
       }
@@ -1805,6 +1819,161 @@ class SoundEngine {
     gain.connect(out);
     osc.start(now);
     osc.stop(now + 0.5);
+  }
+
+  public playDlcHammerNail() {
+    this.emitTap('playDlcHammerNail');
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    // Metallic nail ping
+    const ping = ctx.createOscillator();
+    const pingGain = ctx.createGain();
+    ping.type = 'triangle';
+    ping.frequency.setValueAtTime(1480, now);
+    ping.frequency.exponentialRampToValueAtTime(760, now + 0.055);
+    pingGain.gain.setValueAtTime(0.16, now);
+    pingGain.gain.exponentialRampToValueAtTime(0.003, now + 0.065);
+    ping.connect(pingGain);
+    pingGain.connect(out);
+    ping.start(now);
+    ping.stop(now + 0.07);
+
+    // Wood board knock
+    const knock = ctx.createOscillator();
+    const knockGain = ctx.createGain();
+    knock.type = 'sine';
+    knock.frequency.setValueAtTime(195, now);
+    knock.frequency.exponentialRampToValueAtTime(68, now + 0.075);
+    knockGain.gain.setValueAtTime(0.24, now);
+    knockGain.gain.exponentialRampToValueAtTime(0.003, now + 0.085);
+    knock.connect(knockGain);
+    knockGain.connect(out);
+    knock.start(now);
+    knock.stop(now + 0.09);
+  }
+
+  public stopDlcTvRadio() {
+    this.tvRadioPlaying = false;
+    if (this.tvRadioSource) {
+      try {
+        this.tvRadioSource.stop();
+        this.tvRadioSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.tvRadioSource = null;
+    }
+    if (this.tvRadioGain) {
+      try {
+        this.tvRadioGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.tvRadioGain = null;
+    }
+  }
+
+  public isDlcTvRadioPlaying(): boolean {
+    return this.tvRadioPlaying;
+  }
+
+  private startDecodedTvRadio(ctx: AudioContext, buffer: AudioBuffer) {
+    this.stopDlcTvRadio();
+    if (this.appSuspended || this.muted) return;
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    // Vintage CRT/radio acoustic EQ chain (band-limited midrange + slight cabinet resonance)
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(520, ctx.currentTime);
+    hp.Q.setValueAtTime(0.85, ctx.currentTime);
+
+    const peak = ctx.createBiquadFilter();
+    peak.type = 'peaking';
+    peak.frequency.setValueAtTime(1180, ctx.currentTime);
+    peak.Q.setValueAtTime(1.4, ctx.currentTime);
+    peak.gain.setValueAtTime(4.2, ctx.currentTime);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2250, ctx.currentTime);
+    lp.Q.setValueAtTime(0.9, ctx.currentTime);
+
+    const gain = ctx.createGain();
+    const tvVol =
+      this.muted || (this.sfxVolume <= 0.001 && this.musicVolume <= 0.001)
+        ? 0
+        : 0.6 * Math.min(1, Math.max(this.sfxVolume, this.musicVolume) / 0.8);
+    gain.gain.setValueAtTime(tvVol, ctx.currentTime);
+
+    src.connect(hp);
+    hp.connect(peak);
+    peak.connect(lp);
+    lp.connect(gain);
+    gain.connect(ctx.destination);
+
+    src.onended = () => {
+      if (this.tvRadioSource === src) {
+        this.tvRadioPlaying = false;
+        this.tvRadioSource = null;
+        this.tvRadioGain = null;
+      }
+    };
+
+    src.start(ctx.currentTime);
+    this.tvRadioSource = src;
+    this.tvRadioGain = gain;
+    this.tvRadioPlaying = true;
+  }
+
+  public playDlcTvRadio() {
+    this.emitTap('playDlcTvRadio');
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (this.tvRadioPlaying) return;
+
+    // Small mechanical TV switch / static click
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const click = ctx.createOscillator();
+    const clickGain = ctx.createGain();
+    click.type = 'square';
+    click.frequency.setValueAtTime(620, now);
+    click.frequency.exponentialRampToValueAtTime(190, now + 0.04);
+    clickGain.gain.setValueAtTime(0.14, now);
+    clickGain.gain.exponentialRampToValueAtTime(0.003, now + 0.045);
+    click.connect(clickGain);
+    clickGain.connect(out);
+    click.start(now);
+    click.stop(now + 0.05);
+
+    if (this.tvRadioBuffer) {
+      this.startDecodedTvRadio(ctx, this.tvRadioBuffer);
+      return;
+    }
+    if (this.tvRadioLoading || typeof fetch === 'undefined') return;
+    this.tvRadioLoading = true;
+    fetch(DLC1_FINALE_MUSIC_SRC)
+      .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error('HTTP error'))))
+      .then((arr) => ctx.decodeAudioData(arr))
+      .then((decoded) => {
+        this.tvRadioBuffer = decoded;
+        if (!this.appSuspended && !this.tvRadioPlaying) {
+          this.startDecodedTvRadio(ctx, decoded);
+        }
+      })
+      .catch(() => {
+        // ignore audio fetch error
+      })
+      .finally(() => {
+        this.tvRadioLoading = false;
+      });
   }
 }
 

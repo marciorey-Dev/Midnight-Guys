@@ -351,7 +351,7 @@ export interface DlcCutsceneSequence {
   events?: DlcCutsceneEvent[];
 }
 
-export type DlcBookTheme = 'default' | 'black';
+export type DlcBookTheme = 'default' | 'green';
 
 export type Dlc1Phase =
   | 'act1_camp'
@@ -423,7 +423,7 @@ export interface DlcChannelActionState {
   targetKind: 'light' | 'barrier';
   targetId: string;
   progress: number;
-  durationSeconds: 3;
+  durationSeconds: number;
 }
 
 export type DlcDecorPropKind =

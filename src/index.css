@@ -263,3 +263,22 @@ label:has(> input[type="checkbox"]:not(:disabled)),
   animation: mobileReloadPop 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes dlcUnlockReveal {
+  0% {
+    opacity: 0.5;
+    transform: scale(1);
+  }
+  45% {
+    opacity: 0.88;
+    transform: scale(1.16);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-dlc-unlock {
+  animation: dlcUnlockReveal 400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+

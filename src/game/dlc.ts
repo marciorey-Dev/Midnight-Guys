@@ -1,4 +1,4 @@
-import { isAreaUnlocked } from './storage';
+import { isAreaCompleted, UNLOCK_ALL_STAGES_FOR_NOW } from './storage';
 import {
   CampaignAreaId,
   Dlc1Ato23ScaffoldState,
@@ -40,7 +40,7 @@ export const DLC_CATALOG: Record<DlcId, DlcDefinition> = {
     scenario: 'forest',
     implemented: true,
     title: 'DLC 1',
-    bookTheme: 'black',
+    bookTheme: 'green',
     mechanicTags: [
       'no_campfire',
       'statue_light_islands',
@@ -126,11 +126,11 @@ export function createDefaultDlc1Ato23Scaffold(): Dlc1Ato23ScaffoldState {
       { id: 'fixture', kind: 'fixture', x: 480, y: 392, intensity: 1, decayRate: 0.024, lit: true },
     ],
     cabinBarriers: [
-      { id: 'win_nw', kind: 'window', side: 'top', x: 260, y: 68, integrity: 300, maxIntegrity: 300, state: 'closed' },
-      { id: 'win_ne', kind: 'window', side: 'top', x: 700, y: 68, integrity: 300, maxIntegrity: 300, state: 'closed' },
-      { id: 'win_w', kind: 'window', side: 'left', x: 84, y: 270, integrity: 300, maxIntegrity: 300, state: 'closed' },
-      { id: 'win_e', kind: 'window', side: 'right', x: 876, y: 270, integrity: 300, maxIntegrity: 300, state: 'closed' },
-      { id: 'door_s', kind: 'door', side: 'bottom', x: 480, y: 472, integrity: 300, maxIntegrity: 300, state: 'closed' },
+      { id: 'win_nw', kind: 'window', side: 'top', x: 260, y: 68, integrity: 600, maxIntegrity: 600, state: 'closed' },
+      { id: 'win_ne', kind: 'window', side: 'top', x: 700, y: 68, integrity: 600, maxIntegrity: 600, state: 'closed' },
+      { id: 'win_w', kind: 'window', side: 'left', x: 84, y: 270, integrity: 600, maxIntegrity: 600, state: 'closed' },
+      { id: 'win_e', kind: 'window', side: 'right', x: 876, y: 270, integrity: 600, maxIntegrity: 600, state: 'closed' },
+      { id: 'door_s', kind: 'door', side: 'bottom', x: 480, y: 472, integrity: 600, maxIntegrity: 600, state: 'closed' },
     ],
     channelByPlayerId: {},
     decorProps: [
@@ -155,9 +155,17 @@ export function getAreaDlcs(areaId: CampaignAreaId): DlcDefinition[] {
   return ([1, 2, 3] as DlcSlotNumber[]).map((slot) => DLC_CATALOG[getDlcId(areaId, slot)]);
 }
 
+export function areAreaDlcsVisible(areaId: CampaignAreaId, progress: StageProgressData): boolean {
+  return Boolean(progress.allUnlocked || UNLOCK_ALL_STAGES_FOR_NOW || isAreaCompleted(areaId, progress));
+}
+
 export function isDlcUnlocked(dlcId: DlcId, progress: StageProgressData): boolean {
+  if (UNLOCK_ALL_STAGES_FOR_NOW || progress.allUnlocked) return true;
   const def = DLC_CATALOG[dlcId];
-  return isAreaUnlocked(def.areaId, progress);
+  if (!areAreaDlcsVisible(def.areaId, progress)) return false;
+  if (def.slot === 1) return true;
+  const clearedDlcs = progress.clearedDlcs?.[def.areaId] ?? [];
+  return clearedDlcs.includes(def.slot - 1);
 }
 
 export interface CutsceneSample {

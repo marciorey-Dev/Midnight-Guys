@@ -1565,13 +1565,14 @@ export function drawDlc1Statue(
   ctx.setLineDash([]);
 
   // Soft pale sanctuary glow at pedestal
+  const sanctuaryGlowR = Math.max(24, Math.min(44, Math.round(statue.lightRadius * 0.56))) + pulse * 0.5;
   ctx.beginPath();
-  ctx.arc(rx, ry - 4, 44 + pulse, 0, Math.PI * 2);
+  ctx.arc(rx, ry - 4, sanctuaryGlowR, 0, Math.PI * 2);
   ctx.fillStyle =
     statue.pose === 'lantern_man'
       ? 'rgba(255, 218, 138, 0.22)'
       : statue.pose === 'pointing'
-        ? 'rgba(175, 215, 255, 0.20)'
+        ? 'rgba(255, 224, 150, 0.22)'
         : 'rgba(220, 232, 210, 0.18)';
   ctx.fill();
 
@@ -1627,11 +1628,19 @@ export function drawDlc1Statue(
     // Tin can held forward
     drawVoxel(ctx, rx - 2, ry - 18, 4, 4, 4, '#b8c4d6', '#727c8f', '#e0eaf7');
   } else {
-    // 'pointing' — Tall sentinel statue with arm outstretched directly along pointingAngle
+    // 'pointing' — Sentinel statue holding a glowing lantern in one hand while pointing directly toward the cabin
     drawVoxel(ctx, rx - 5, ry - 15, 4, 4, 8, '#7c8799', '#4a5261');
     drawVoxel(ctx, rx + 1, ry - 15, 4, 4, 8, '#7c8799', '#4a5261');
     drawVoxel(ctx, rx - 6, ry - 27, 12, 7, 13, '#8f99ad', '#545d6e', '#b9c5db');
     drawVoxel(ctx, rx - 4, ry - 35, 8, 5, 8, '#a0abc2', '#616b7d', '#d0dcf2');
+
+    // Raised left hand holding glowing stone lantern
+    drawVoxel(ctx, rx - 10, ry - 31, 4, 4, 9, '#8d97ab', '#525b6b');
+    drawVoxel(ctx, rx - 12, ry - 38, 6, 4, 5, '#464d59', '#2b3038');
+    ctx.fillStyle = '#ffe58f';
+    ctx.fillRect(rx - 10, ry - 40, 3, 3);
+    ctx.fillStyle = 'rgba(255, 224, 130, 0.35)';
+    ctx.fillRect(rx - 13, ry - 43, 9, 9);
 
     // Outstretched directional pointing arm & hand in top-down space
     const ang = statue.pointingAngle;
@@ -1684,25 +1693,84 @@ export function drawDlc1CabinExterior(
   const porchY = cabin.side === 'bottom' ? cy - hh - 8 : cy + hh - 2;
   drawVoxel(ctx, dx - 18, porchY, 36, 10, 3, '#6e492c', '#3d2614', '#8c5e3a');
 
-  // Cabin wooden walls & shingle roof
-  ctx.fillStyle = 'rgba(0,0,0,0.52)';
+  // Ground shadow & clean cabin facade walls (without bulky protruding log block)
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
   ctx.fillRect(cx - hw - 4, cy - hh + 4, hw * 2 + 8, hh * 2 + 6);
-  drawVoxel(ctx, cx - hw, cy - hh, hw * 2, hh * 2, 22, '#4a3222', '#2b1b11', '#664631', '#1a0f08');
+  drawVoxel(ctx, cx - hw, cy - hh + 4, hw * 2, hh * 2 - 4, 20, '#78563c', '#4d3524', '#946c4e', '#24160c');
 
-  // Timber log slats on front wall
-  ctx.fillStyle = '#3b2517';
-  for (let row = -16; row <= -4; row += 4) {
-    ctx.fillRect(cx - hw + 3, cy + hh + row, hw * 2 - 6, 1);
+  // Subtle vertical plank seams on lower front facade
+  ctx.fillStyle = '#3b2618';
+  for (let px = -hw + 8; px <= hw - 8; px += 10) {
+    ctx.fillRect(cx + px, cy + hh - 18, 1, 16);
   }
 
-  // Shingle pitched roof overhang
-  drawVoxel(ctx, cx - hw - 4, cy - hh - 4, hw * 2 + 8, hh * 2 + 2, 10, '#362724', '#211614', '#4d3935');
-  ctx.fillStyle = '#261a18';
-  ctx.fillRect(cx - hw - 2, cy - hh - 11, hw * 2 + 4, 2);
-  ctx.fillRect(cx - hw - 2, cy - hh - 5, hw * 2 + 4, 2);
+  // Stone chimney rising beside the gable peak
+  const chimneyX = cx + hw - 22;
+  const chimneyBaseY = cy - hh - 10;
+  drawVoxel(ctx, chimneyX, chimneyBaseY, 12, 10, 22, '#626978', '#3c414d', '#828b9e');
 
-  // Stone chimney
-  drawVoxel(ctx, cx + hw - 24, cy - hh - 2, 14, 12, 16, '#626978', '#3c414d', '#828b9e');
+  // Triangular pitched gable roof (front peak + eaves + ridge)
+  const wallTopY = cy - hh - 16;
+  const roofPeakH = 26;
+  const eaveHalfW = hw + 6;
+  // Dark roof backing outline & triangular front gable fill
+  ctx.fillStyle = '#211514';
+  ctx.beginPath();
+  ctx.moveTo(cx - eaveHalfW - 2, wallTopY + 2);
+  ctx.lineTo(cx, wallTopY - roofPeakH - 2);
+  ctx.lineTo(cx + eaveHalfW + 2, wallTopY + 2);
+  ctx.closePath();
+  ctx.fill();
+
+  // Left and right triangular roof slopes
+  ctx.fillStyle = '#733128';
+  ctx.beginPath();
+  ctx.moveTo(cx - eaveHalfW, wallTopY + 1);
+  ctx.lineTo(cx, wallTopY - roofPeakH);
+  ctx.lineTo(cx, wallTopY + 1);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#57221c';
+  ctx.beginPath();
+  ctx.moveTo(cx, wallTopY - roofPeakH);
+  ctx.lineTo(cx + eaveHalfW, wallTopY + 1);
+  ctx.lineTo(cx, wallTopY + 1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Warm wooden triangular gable inset under eaves
+  ctx.fillStyle = '#63432d';
+  ctx.beginPath();
+  ctx.moveTo(cx - hw + 8, wallTopY + 1);
+  ctx.lineTo(cx, wallTopY - roofPeakH + 8);
+  ctx.lineTo(cx + hw - 8, wallTopY + 1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Eave fascia trim & circular gable attic vent
+  ctx.fillStyle = '#3b1e16';
+  ctx.fillRect(cx - eaveHalfW, wallTopY, eaveHalfW * 2, 3);
+  ctx.fillStyle = '#99473b';
+  ctx.fillRect(cx - eaveHalfW + 2, wallTopY - 1, eaveHalfW - 2, 2);
+  ctx.fillStyle = '#261a14';
+  ctx.fillRect(cx - 4, wallTopY - 11, 8, 6);
+  ctx.fillStyle = '#473429';
+  ctx.fillRect(cx - 2, wallTopY - 9, 4, 2);
+
+  // Pennant flag on slender pole at the roof ridge
+  const flagWave = Math.round(Math.sin(time * 5.2) * 1.5);
+  const poleX = cx - 2;
+  const poleTopY = wallTopY - roofPeakH - 18;
+  ctx.fillStyle = '#241911';
+  ctx.fillRect(poleX - 1, poleTopY, 3, 20);
+  ctx.fillStyle = '#cfc2a5';
+  ctx.fillRect(poleX, poleTopY, 2, 19);
+  ctx.fillStyle = '#d94b38';
+  ctx.fillRect(poleX + 2, poleTopY + 1, 9, 6);
+  ctx.fillRect(poleX + 11, poleTopY + 2 + flagWave, 6, 4);
+  ctx.fillStyle = '#ffe082';
+  ctx.fillRect(poleX + 4, poleTopY + 3, 3, 2);
 
   // Front windows (dim / boarded, or 1 lit interior window in overgrown dawn epilogue)
   const winOffsets = [-hw + 14, hw - 28];
@@ -1754,30 +1822,30 @@ export function drawDlc1CabinExterior(
 
   // Thick creeping vines, moss patches & roots when overgrown at dawn (Act 3 Epilogue)
   if (cabin.overgrown) {
-    // Roof moss cushions
+    // Triangular roof moss cushions
     ctx.fillStyle = '#2d5731';
-    ctx.fillRect(cx - hw - 2, cy - hh - 12, 28, 7);
-    ctx.fillRect(cx + 6, cy - hh - 13, 34, 6);
-    ctx.fillRect(cx - 18, cy - hh - 5, 24, 5);
+    ctx.fillRect(cx - hw + 4, wallTopY - 6, 26, 6);
+    ctx.fillRect(cx + 4, wallTopY - 10, 28, 6);
+    ctx.fillRect(cx - 14, wallTopY - roofPeakH + 8, 24, 5);
     ctx.fillStyle = '#477d48';
-    ctx.fillRect(cx - hw + 2, cy - hh - 11, 18, 3);
-    ctx.fillRect(cx + 12, cy - hh - 12, 20, 3);
+    ctx.fillRect(cx - hw + 8, wallTopY - 5, 16, 3);
+    ctx.fillRect(cx + 10, wallTopY - 9, 18, 3);
     ctx.fillRect(cx - hw + 10, cy + hh - 10, 14, 4);
 
     // Chimney ivy
     ctx.fillStyle = '#366638';
-    ctx.fillRect(cx + hw - 23, cy - hh - 14, 6, 12);
+    ctx.fillRect(chimneyX + 2, chimneyBaseY - 12, 6, 12);
     ctx.fillStyle = '#528f50';
-    ctx.fillRect(cx + hw - 21, cy - hh - 11, 4, 6);
+    ctx.fillRect(chimneyX + 4, chimneyBaseY - 9, 4, 6);
 
     // Hanging wall & porch vines
     ctx.fillStyle = '#274d2a';
-    ctx.fillRect(cx - hw + 3, cy - hh + 2, 4, 24);
+    ctx.fillRect(cx - hw + 3, cy - hh + 4, 4, 22);
     ctx.fillRect(cx + hw - 10, cy - hh + 4, 5, 22);
     ctx.fillRect(cx - 16, cy + hh - 6, 5, 16);
     ctx.fillRect(cx + 18, cy + hh - 8, 4, 15);
     ctx.fillStyle = '#488246';
-    ctx.fillRect(cx - hw + 4, cy - hh + 5, 2, 18);
+    ctx.fillRect(cx - hw + 4, cy - hh + 7, 2, 16);
     ctx.fillRect(cx + hw - 9, cy - hh + 7, 3, 14);
     ctx.fillRect(cx - 15, cy + hh - 4, 3, 10);
     // Creeping roots near porch
@@ -2133,13 +2201,21 @@ export function drawDlc1CabinDecorProp(
   kind: 'table_cake' | 'snow_tv',
   x: number,
   y: number,
-  time: number
+  time: number,
+  tvNearPlayer = false
 ) {
   const rx = Math.round(x);
   const ry = Math.round(y);
   ctx.save();
 
   if (kind === 'table_cake') {
+    // Warm cake candlelight halo matching hearth ambiance
+    const cakePulse = 0.9 + Math.sin(time * 9) * 0.08;
+    ctx.beginPath();
+    ctx.arc(rx, ry - 14, 42 * cakePulse, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 198, 96, 0.24)';
+    ctx.fill();
+
     // Central cabin dining table with birthday cake & 3 candles
     ctx.fillStyle = 'rgba(0,0,0,0.42)';
     ctx.fillRect(rx - 28, ry - 4, 56, 20);
@@ -2164,6 +2240,15 @@ export function drawDlc1CabinDecorProp(
     ctx.fillRect(rx - 1, ry - 26, 2, 2);
     ctx.fillRect(rx + 2, ry - 25, 2, 2);
   } else {
+    // Subtle illumination aura when player approaches the CRT TV
+    if (tvNearPlayer) {
+      const pulse = 0.88 + Math.sin(time * 8) * 0.12;
+      ctx.beginPath();
+      ctx.arc(rx - 2, ry - 10, 32 * pulse, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(175, 222, 255, 0.28)';
+      ctx.fill();
+    }
+
     // Retro wooden CRT TV displaying snowy winter static screen
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(rx - 17, ry - 2, 34, 16);
@@ -2173,9 +2258,9 @@ export function drawDlc1CabinDecorProp(
     ctx.fillRect(rx - 7, ry - 25, 2, 7);
     ctx.fillRect(rx + 5, ry - 25, 2, 7);
     // Snowy TV screen with subtle flicker & snow pixels
-    ctx.fillStyle = '#182436';
+    ctx.fillStyle = tvNearPlayer ? '#2a3d59' : '#182436';
     ctx.fillRect(rx - 12, ry - 18, 20, 12);
-    ctx.fillStyle = '#cce6ff';
+    ctx.fillStyle = tvNearPlayer ? '#e6f4ff' : '#cce6ff';
     ctx.fillRect(rx - 11, ry - 17, 18, 10);
     // Distant cabin silhouette in snowy static + moving snow grains
     ctx.fillStyle = '#5c7c9e';
@@ -2277,32 +2362,6 @@ export function drawDlc1CabinLightNode(
     ctx.fillRect(lx - 1, ly - 20, 2, 14);
     ctx.fillStyle = active ? '#fff1b8' : '#4f5563';
     ctx.fillRect(lx - 5, ly - 25, 10, 6);
-  }
-
-  // Always show light energy bar below each interior light
-  const barW = 28;
-  const barX = lx - barW / 2;
-  const barY = ly + 8;
-  ctx.fillStyle = '#090b10';
-  ctx.fillRect(barX - 1, barY - 1, barW + 2, 6);
-  ctx.fillStyle = '#181c26';
-  ctx.fillRect(barX, barY, barW, 4);
-  if (active) {
-    ctx.fillStyle = light.intensity < 0.35 ? '#ff6b6b' : '#ffcf70';
-    ctx.fillRect(barX, barY, Math.max(1, Math.round(barW * light.intensity)), 4);
-  }
-
-  // Visual clue sign above light during intro cue, low energy, or when player is nearby
-  if (showIntroClues || !active || light.intensity < 0.78 || isPlayerNear) {
-    drawDlc1PixelClueBadge(
-      ctx,
-      lx,
-      ly - 34,
-      'light',
-      time,
-      !active || light.intensity < 0.35,
-      isPlayerNear && (!active || light.intensity < 0.92)
-    );
   }
 
   ctx.restore();
@@ -3230,6 +3289,24 @@ const CHARACTER_SPRITE_PALETTES: Record<Player['colorId'], CharacterSpritePalett
   },
 };
 
+function tintHexTowardRootGreen(hex: string, amount: number): string {
+  if (amount <= 0.01 || !hex.startsWith('#') || (hex.length !== 7 && hex.length !== 4)) {
+    return hex;
+  }
+  const full =
+    hex.length === 4
+      ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`
+      : hex;
+  const r = parseInt(full.slice(1, 3), 16);
+  const g = parseInt(full.slice(3, 5), 16);
+  const b = parseInt(full.slice(5, 7), 16);
+  const t = Math.max(0, Math.min(0.84, amount * 0.84));
+  const nr = Math.round(r + (64 - r) * t);
+  const ng = Math.round(g + (168 - g) * t);
+  const nb = Math.round(b + (58 - b) * t);
+  return `rgb(${nr}, ${ng}, ${nb})`;
+}
+
 function drawDetailedCharacterBody(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -3238,11 +3315,15 @@ function drawDetailedCharacterBody(
   facingUp: boolean,
   lookX: number,
   step: number,
-  bodyBob: number
+  bodyBob: number,
+  rootGreen = 0
 ) {
   const pal = CHARACTER_SPRITE_PALETTES[colorId] ?? CHARACTER_SPRITE_PALETTES.red;
   const px = (dx: number, dy: number, w: number, h: number, col: string) => {
-    ctx.fillStyle = col;
+    ctx.fillStyle =
+      rootGreen > 0.01
+        ? tintHexTowardRootGreen(col, col === '#ffffff' ? rootGreen * 0.35 : rootGreen)
+        : col;
     ctx.fillRect(cx + dx, by + dy, w, h);
   };
 
@@ -3521,8 +3602,12 @@ export function drawPlayer(
   const bodyBob = isMoving ? Math.round(Math.abs(Math.sin(player.walkPhase)) * 1.5) : 0;
   const facingUp = Math.sin(player.aimAngle) < -0.25;
   const lookX = Math.round(Math.cos(player.aimAngle) * 1.2);
+  const rootGreen =
+    (player.rootedTimer ?? 0) > 0
+      ? 1
+      : Math.max(0, Math.min(1, (player.rootMeter ?? 0) / 100));
 
-  drawDetailedCharacterBody(ctx, x, y, player.colorId, facingUp, lookX, step, bodyBob);
+  drawDetailedCharacterBody(ctx, x, y, player.colorId, facingUp, lookX, step, bodyBob, rootGreen);
 
   if (showHeldEquipment) {
     // Carried downed teammate, heavy trunk(s), swinging torch/axe, or weapon
