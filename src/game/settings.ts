@@ -299,7 +299,7 @@ export function getDefaultMatchSetup(): MatchSetupConfig {
     coopPlayerCount: 2,
     coopCharacters: ['red', 'blue', 'green', 'gold'],
     friendlyFire: false,
-    durationMinutes: 9,
+    durationMinutes: 3,
     seedText: generateRandomSeed(),
     zombieDrops: true,
     itemGeneration: true,
@@ -694,7 +694,8 @@ export function loadMatchSetup(): MatchSetupConfig {
       coopCharacters: coopChars,
       friendlyFire: typeof parsed.friendlyFire === 'boolean' ? parsed.friendlyFire : defaults.friendlyFire,
       durationMinutes:
-        typeof parsed.durationMinutes === 'number' && DURATION_OPTIONS.includes(parsed.durationMinutes)
+        typeof parsed.durationMinutes === 'number' &&
+        (DURATION_OPTIONS.includes(parsed.durationMinutes) || parsed.durationMinutes === 7)
           ? parsed.durationMinutes
           : defaults.durationMinutes,
       seedText:

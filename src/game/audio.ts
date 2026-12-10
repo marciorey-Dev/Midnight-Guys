@@ -12,6 +12,7 @@ class SoundEngine {
 
   private titleAudio: HTMLAudioElement | null = null;
   private titleMusicWanted = false;
+  private titleMusicUseBbSound = false;
   private fogueira3Audio: HTMLAudioElement | null = null;
   private stageMusicWanted: 'none' | 'fogueira_stage_3' = 'none';
   private stageMusicPaused = false;
@@ -274,8 +275,9 @@ class SoundEngine {
 
   private ensureTitleAudio(): HTMLAudioElement | null {
     if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+    const desiredSrc = this.titleMusicUseBbSound ? DLC1_FINALE_MUSIC_SRC : TITLE_MUSIC_SRC;
     if (!this.titleAudio) {
-      const el = new Audio(TITLE_MUSIC_SRC);
+      const el = new Audio(desiredSrc);
       el.loop = true;
       el.preload = 'auto';
       el.addEventListener('canplay', () => {
@@ -287,6 +289,27 @@ class SoundEngine {
       this.titleAudio = el;
     }
     return this.titleAudio;
+  }
+
+  public setTitleMusicUseBbSound(useBbSound: boolean) {
+    const next = Boolean(useBbSound);
+    if (this.titleMusicUseBbSound === next) return;
+    this.titleMusicUseBbSound = next;
+    const desiredSrc = next ? DLC1_FINALE_MUSIC_SRC : TITLE_MUSIC_SRC;
+    const el = this.ensureTitleAudio();
+    if (!el) return;
+    const wasWanted = this.titleMusicWanted;
+    this.pauseTrack(el, true);
+    el.src = desiredSrc;
+    el.loop = true;
+    el.load();
+    if (
+      wasWanted &&
+      !this.appSuspended &&
+      (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+    ) {
+      this.tryPlayTrack(el);
+    }
   }
 
   private ensureFogueira3Audio(): HTMLAudioElement | null {

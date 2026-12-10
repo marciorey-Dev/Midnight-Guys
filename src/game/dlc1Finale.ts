@@ -164,6 +164,9 @@ export class Dlc1FinaleDirector {
   private campObstacles: Obstacle[] = [];
   private campCabin: Dlc1CabinExteriorState;
   private campMotes: Array<{ x: number; y: number; vx: number; vy: number; size: number }> = [];
+  private campZombieSchedule: Array<{ at: number; x: number; y: number; kind: EnemyKind; spawned: boolean }> = [];
+  private campZombies: Zombie[] = [];
+  private campParticles: Particle[] = [];
 
   // Scene 2 (10s - 21s): Sunny Graveyard (wandering zombies + unarmed Tobi chased)
   private graveW = 1200;
@@ -171,10 +174,13 @@ export class Dlc1FinaleDirector {
   private graveObstacles: Obstacle[] = [];
   private graveLamps: Array<{ x: number; y: number }> = [];
   private graveZombies: GraveZombieActor[] = [];
+  private graveParticles: Particle[] = [];
   private tobi: Player;
   private tobiSpawned = false;
+  private tobiDamageCooldown = 0;
+  private tobiHurtFlashTimer = 0;
 
-  // Scene 3 (21s - 34s): Sunny City (Jean & Steve fleeing R->L shooting + huge horde + Impala)
+  // Scene 3 (21s - 34s): Sunny City (Jean & Steve fleeing R->L shooting + huge horde + single Impala)
   private cityW = 1240;
   private cityCanvas: HTMLCanvasElement;
   private cityObstacles: Obstacle[] = [];
@@ -188,7 +194,6 @@ export class Dlc1FinaleDirector {
   private jeanFireCooldown = 0.2;
   private steveFireCooldown = 0.14;
   private impalaPass1Triggered = false;
-  private impalaPass2Triggered = false;
   private nextActorId = 90000;
 
   constructor(seed: number, viewW: number, viewH: number) {
@@ -251,6 +256,29 @@ export class Dlc1FinaleDirector {
         size: i % 3 === 0 ? 3 : 2,
       });
     }
+
+    const campSpotList: Array<{ at: number; x: number; y: number; kind: EnemyKind }> = [
+      { at: 1.5, x: 420, y: 210, kind: 'normal' },
+      { at: 1.9, x: 640, y: 335, kind: 'normal' },
+      { at: 2.3, x: 520, y: 185, kind: 'runner' },
+      { at: 2.8, x: 690, y: 310, kind: 'normal' },
+      { at: 3.2, x: 465, y: 380, kind: 'tracker' },
+      { at: 3.6, x: 825, y: 270, kind: 'normal' },
+      { at: 4.1, x: 605, y: 160, kind: 'gnawer' },
+      { at: 4.5, x: 875, y: 350, kind: 'normal' },
+      { at: 4.9, x: 750, y: 375, kind: 'runner' },
+      { at: 5.4, x: 920, y: 205, kind: 'normal' },
+      { at: 5.8, x: 660, y: 410, kind: 'brute' },
+      { at: 6.2, x: 970, y: 315, kind: 'normal' },
+      { at: 6.7, x: 595, y: 305, kind: 'tracker' },
+      { at: 7.1, x: 860, y: 185, kind: 'normal' },
+      { at: 7.6, x: 790, y: 345, kind: 'runner' },
+      { at: 8.1, x: 945, y: 265, kind: 'normal' },
+    ];
+    this.campZombieSchedule = campSpotList.map((spot) => ({
+      ...spot,
+      spawned: false,
+    }));
 
     // 2. Setup Graveyard Scene (1200 x 540)
     const graveObs: Obstacle[] = [];
@@ -420,6 +448,45 @@ export class Dlc1FinaleDirector {
     }
   }
 
+  private spawnCutsceneParticles(
+    targetList: Particle[],
+    x: number,
+    y: number,
+    color: string,
+    count: number,
+    size = 3
+  ) {
+    for (let i = 0; i < count; i++) {
+      targetList.push({
+        x,
+        y,
+        z: 4,
+        vx: (this.rand() - 0.5) * 130,
+        vy: (this.rand() - 0.5) * 105,
+        vz: 34 + this.rand() * 48,
+        color,
+        size,
+        life: 0.28 + this.rand() * 0.24,
+        maxLife: 0.52,
+        kind: 'spark',
+      });
+    }
+  }
+
+  private updateParticleList(list: Particle[], dt: number): Particle[] {
+    const alive: Particle[] = [];
+    for (const p of list) {
+      p.life -= dt;
+      if (p.life <= 0) continue;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z = Math.max(0, p.z + p.vz * dt);
+      p.vz -= 140 * dt;
+      alive.push(p);
+    }
+    return alive;
+  }
+
   private updateCampScene(dt: number) {
     for (const m of this.campMotes) {
       m.x += m.vx * dt;
@@ -428,33 +495,118 @@ export class Dlc1FinaleDirector {
       if (m.y < 20) m.y = 510;
       if (m.y > 520) m.y = 25;
     }
+
+    for (const spot of this.campZombieSchedule) {
+      if (!spot.spawned && this.elapsed >= spot.at) {
+        spot.spawned = true;
+        const speed = spot.kind === 'runner' ? 54 : spot.kind === 'brute' ? 30 : 38;
+        const z = makeActorZombie(this.nextActorId++, spot.kind, spot.x, spot.y, speed, this.rand());
+        z.emergeTimer = 0.55;
+        z.facingAngle = Math.atan2(this.campCabin.doorY - spot.y, this.campCabin.doorX - spot.x);
+        this.campZombies.push(z);
+        this.spawnCutsceneParticles(this.campParticles, spot.x, spot.y + 4, '#5a4638', 7, 3);
+        this.spawnCutsceneParticles(this.campParticles, spot.x, spot.y + 2, '#3d5932', 4, 2);
+      }
+    }
+
+    for (const z of this.campZombies) {
+      if (z.emergeTimer > 0) {
+        z.emergeTimer = Math.max(0, z.emergeTimer - dt);
+        continue;
+      }
+      const tx = this.campCabin.doorX;
+      const ty = this.campCabin.doorY + 34;
+      const dx = tx - z.x;
+      const dy = ty - z.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      if (dist > 28) {
+        z.vx = (dx / dist) * z.speed;
+        z.vy = (dy / dist) * z.speed;
+        z.x += z.vx * dt;
+        z.y += z.vy * dt;
+        z.facingAngle = Math.atan2(dy, dx);
+        z.walkPhase += dt * 7;
+      } else {
+        z.vx = 0;
+        z.vy = 0;
+      }
+    }
+
+    this.campParticles = this.updateParticleList(this.campParticles, dt);
   }
 
   private updateGraveyardScene(dt: number) {
     const segT = Math.max(0, this.elapsed - 10.0);
+    if (this.tobiDamageCooldown > 0) {
+      this.tobiDamageCooldown = Math.max(0, this.tobiDamageCooldown - dt);
+    }
+    if (this.tobiHurtFlashTimer > 0) {
+      this.tobiHurtFlashTimer = Math.max(0, this.tobiHurtFlashTimer - dt);
+    }
+    if (this.tobi.invulnTimer > 0) {
+      this.tobi.invulnTimer = Math.max(0, this.tobi.invulnTimer - dt);
+    }
 
-    // Tobi enters unarmed around second 12.6 (~2.6s into graveyard scene) and sprints across
+    // Tobi enters unarmed around second 12.6 (~2.6s into graveyard scene) and weaves past zombies
     if (segT >= 2.6) {
       if (!this.tobiSpawned) {
         this.tobiSpawned = true;
         this.tobi.x = -24;
         this.tobi.y = 286;
       }
-      const speedX = 148;
-      const waveY = Math.sin((segT - 2.6) * 2.2) * 24;
-      this.tobi.vx = speedX;
-      this.tobi.vy = waveY;
+
+      let steerX = 1.0;
+      let steerY = Math.sin((segT - 2.6) * 1.9) * 0.22;
+
+      // Actively steer around nearby zombies to avoid contact
+      for (const gz of this.graveZombies) {
+        const z = gz.zombie;
+        const dx = this.tobi.x - z.x;
+        const dy = this.tobi.y - z.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1 && dist < 105) {
+          const weight = (105 - dist) / 105;
+          // Push mostly vertically around oncoming zombies while keeping forward progress
+          const dodgeDirY = Math.abs(dy) > 6 ? Math.sign(dy) : z.y > 270 ? -1 : 1;
+          steerY += dodgeDirY * weight * 2.1;
+          if (dx < 0) {
+            // Zombie is ahead of Tobi: sidestep decisively rather than running straight into it
+            steerY += dodgeDirY * weight * 1.1;
+          } else {
+            steerX += 0.35 * weight;
+          }
+        }
+      }
+
+      // Soft obstacle avoidance so Tobi weaves cleanly between tombstones
+      for (const obs of this.graveObstacles) {
+        const dx = this.tobi.x - obs.x;
+        const dy = this.tobi.y - obs.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1 && dist < 44) {
+          const w = (44 - dist) / 44;
+          steerY += (dy >= 0 ? 1 : -1) * w * 1.5;
+        }
+      }
+
+      // Keep Tobi inside playable graveyard path bounds
+      if (this.tobi.y < 128) steerY += (128 - this.tobi.y) * 0.04;
+      if (this.tobi.y > 412) steerY -= (this.tobi.y - 412) * 0.04;
+
+      const mag = Math.hypot(steerX, steerY) || 1;
+      const runSpeed = 152;
+      this.tobi.vx = (steerX / mag) * runSpeed;
+      this.tobi.vy = (steerY / mag) * runSpeed;
       this.tobi.x += this.tobi.vx * dt;
-      this.tobi.y = Math.max(120, Math.min(420, 286 + Math.sin((segT - 2.6) * 1.8) * 32));
+      this.tobi.y = Math.max(96, Math.min(444, this.tobi.y + this.tobi.vy * dt));
       this.tobi.walkPhase += dt * 15;
       // Glances anxiously backward while running rightward
-      this.tobi.aimAngle = Math.sin(segT * 3) > 0.35 ? Math.PI : 0;
+      this.tobi.aimAngle = Math.sin(segT * 3) > 0.35 ? Math.PI : Math.atan2(this.tobi.vy, this.tobi.vx);
     }
 
     for (const gz of this.graveZombies) {
       const z = gz.zombie;
       if (!gz.chasingTobi && this.tobiSpawned && segT >= 3.0) {
-        // Trigger zombies across the cemetery to spot and rush after Tobi
         const dx = this.tobi.x - z.x;
         const dy = this.tobi.y - z.y;
         if (Math.hypot(dx, dy) < 420 || segT >= 4.2) {
@@ -495,25 +647,60 @@ export class Dlc1FinaleDirector {
           z.y = Math.max(80, Math.min(460, z.y));
         }
       }
+
+      // Non-lethal contact signal when a zombie catches/touches Tobi
+      if (this.tobiSpawned && this.tobiDamageCooldown <= 0) {
+        const dxT = this.tobi.x - z.x;
+        const dyT = this.tobi.y - z.y;
+        const distT = Math.hypot(dxT, dyT);
+        if (distT < 22) {
+          this.tobiDamageCooldown = 0.78;
+          this.tobiHurtFlashTimer = 0.36;
+          this.tobi.invulnTimer = 0.68;
+          this.tobi.hp = Math.max(2, this.tobi.hp - 1);
+          const pushAng = Math.atan2(dyT, dxT || 1);
+          this.tobi.x += Math.cos(pushAng) * 8;
+          this.tobi.y = Math.max(96, Math.min(444, this.tobi.y + Math.sin(pushAng) * 8));
+          this.spawnCutsceneParticles(this.graveParticles, this.tobi.x, this.tobi.y - 10, '#e63b3b', 9, 3);
+          soundEngine.playPlayerHurt();
+        }
+      }
     }
+
+    this.graveParticles = this.updateParticleList(this.graveParticles, dt);
   }
 
   private updateCityScene(dt: number) {
     const segT = Math.max(0, this.elapsed - 21.0);
 
     // Jean & Steve sprint RIGHT -> LEFT along the avenue while aiming & firing BACKWARD (rightward)
+    // Whenever the single Red Impala approaches/passes, both actively dodge out of its lane
+    const computeImpalaDodgeVy = (actorY: number, laneHalfAvoid = 48): number => {
+      let dodge = 0;
+      for (const car of this.impalas) {
+        const dy = actorY - car.y;
+        if (Math.abs(dy) < laneHalfAvoid) {
+          const dir = Math.abs(dy) > 2 ? Math.sign(dy) : actorY < 260 ? -1 : 1;
+          dodge += dir * 135;
+        }
+      }
+      return dodge;
+    };
+
     const fleeSpeed = 58;
+    const jeanDodgeVy = computeImpalaDodgeVy(this.jean.y);
     this.jean.vx = -fleeSpeed;
-    this.jean.vy = Math.sin(segT * 2.4) * 14;
+    this.jean.vy = Math.abs(jeanDodgeVy) > 5 ? jeanDodgeVy : Math.sin(segT * 2.4) * 14;
     this.jean.x = Math.max(220, this.jean.x + this.jean.vx * dt);
-    this.jean.y = Math.max(175, Math.min(350, this.jean.y + this.jean.vy * dt));
+    this.jean.y = Math.max(150, Math.min(380, this.jean.y + this.jean.vy * dt));
     this.jean.aimAngle = 0 + Math.sin(segT * 5) * 0.14;
     this.jean.walkPhase += dt * 11;
 
+    const steveDodgeVy = computeImpalaDodgeVy(this.steve.y);
     this.steve.vx = -fleeSpeed * 0.96;
-    this.steve.vy = Math.cos(segT * 2.1) * 14;
+    this.steve.vy = Math.abs(steveDodgeVy) > 5 ? steveDodgeVy : Math.cos(segT * 2.1) * 14;
     this.steve.x = Math.max(200, this.steve.x + this.steve.vx * dt);
-    this.steve.y = Math.max(195, Math.min(370, this.steve.y + this.steve.vy * dt));
+    this.steve.y = Math.max(150, Math.min(390, this.steve.y + this.steve.vy * dt));
     this.steve.aimAngle = 0 + Math.cos(segT * 4.5) * 0.16;
     this.steve.walkPhase += dt * 11;
 
@@ -558,31 +745,17 @@ export class Dlc1FinaleDirector {
       this.spawnCitySparks(this.steve.x + 18, this.steve.y - 10, '#fff099', 3);
     }
 
-    // Two Red Impala high-speed passes mowing through zombies
-    if (!this.impalaPass1Triggered && segT >= 2.3) {
+    // Single Red Impala pass mowing through zombies (appears once in the scene)
+    if (!this.impalaPass1Triggered && segT >= 2.8) {
       this.impalaPass1Triggered = true;
       this.impalas.push({
         id: 1,
         x: -70,
-        y: 236,
+        y: 268,
         dir: 1,
-        speed: 480,
-        targetSpeed: 480,
-        warningTimer: 0.9,
-        hitZombieIds: [],
-        hitPlayerIds: [],
-      });
-    }
-    if (!this.impalaPass2Triggered && segT >= 7.0) {
-      this.impalaPass2Triggered = true;
-      this.impalas.push({
-        id: 2,
-        x: this.cityW + 70,
-        y: 318,
-        dir: -1,
-        speed: 510,
-        targetSpeed: 510,
-        warningTimer: 0.9,
+        speed: 490,
+        targetSpeed: 490,
+        warningTimer: 1.0,
         hitZombieIds: [],
         hitPlayerIds: [],
       });
@@ -741,8 +914,15 @@ export class Dlc1FinaleDirector {
         y: this.campCabin.y,
         draw: () => drawDlc1CabinExterior(ctx, this.campCabin, this.animTime),
       });
+      for (const z of this.campZombies) {
+        drawList.push({ y: z.y, draw: () => drawZombie(ctx, z, this.animTime) });
+      }
       drawList.sort((a, b) => a.y - b.y);
       for (const item of drawList) item.draw();
+
+      for (const p of this.campParticles) {
+        drawParticle(ctx, p);
+      }
 
       // Warm daylight sun-kissed dust motes
       ctx.fillStyle = 'rgba(255, 240, 175, 0.55)';
@@ -776,11 +956,24 @@ export class Dlc1FinaleDirector {
         drawList.push({
           y: this.tobi.y,
           // showHeldEquipment = false -> Tobi is visibly unarmed
-          draw: () => drawPlayer(ctx, this.tobi, this.animTime, false, undefined, false),
+          draw: () => {
+            drawPlayer(ctx, this.tobi, this.animTime, false, undefined, false);
+            if (this.tobiHurtFlashTimer > 0) {
+              const rx = Math.round(this.tobi.x);
+              const ry = Math.round(this.tobi.y);
+              ctx.save();
+              ctx.fillStyle = `rgba(255, 48, 48, ${Math.min(0.75, this.tobiHurtFlashTimer * 2.1).toFixed(2)})`;
+              ctx.fillRect(rx - 9, ry - 27, 18, 28);
+              ctx.restore();
+            }
+          },
         });
       }
       drawList.sort((a, b) => a.y - b.y);
       for (const item of drawList) item.draw();
+      for (const p of this.graveParticles) {
+        drawParticle(ctx, p);
+      }
       ctx.restore();
 
       // Daylight crisp visibility wash

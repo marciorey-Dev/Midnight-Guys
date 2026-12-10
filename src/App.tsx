@@ -75,12 +75,18 @@ import {
   deleteArenaPreset,
   isAreaUnlocked,
   isCampaignStageUnlocked,
+  isDurationChangeUnlocked,
   loadArenaPresets,
+  loadSeenUnlockedDlcs,
   loadStageProgress,
+  loadWorldMapLitAreas,
+  markDlcsSeenUnlocked,
+  markWorldMapAreaLit,
   saveArenaPreset,
   unlockAllCampaignStages,
 } from './game/storage';
 import {
+  areAreaDlcsVisible,
   getDlcDefinition,
   getDlcId,
   isDlcUnlocked,
@@ -94,6 +100,7 @@ import {
   BotDifficulty,
   CampaignAreaId,
   CustomSandboxRules,
+  DlcBookTheme,
   DlcId,
   DlcSlotNumber,
   EditorScenario,
@@ -141,32 +148,6 @@ import type {
   LanRoomState,
   MultiplayerTransport,
 } from './game/types';
-
-function PixelGlobeIcon({ size = 14 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 16 16"
-      shapeRendering="crispEdges"
-      aria-hidden="true"
-      className="shrink-0"
-    >
-      <rect x="5" y="1" width="6" height="2" fill="currentColor" />
-      <rect x="3" y="3" width="2" height="2" fill="currentColor" />
-      <rect x="11" y="3" width="2" height="2" fill="currentColor" />
-      <rect x="1" y="5" width="2" height="6" fill="currentColor" />
-      <rect x="13" y="5" width="2" height="6" fill="currentColor" />
-      <rect x="3" y="11" width="2" height="2" fill="currentColor" />
-      <rect x="11" y="11" width="2" height="2" fill="currentColor" />
-      <rect x="5" y="13" width="6" height="2" fill="currentColor" />
-      <rect x="7" y="2" width="2" height="12" fill="currentColor" opacity="0.85" />
-      <rect x="2" y="7" width="12" height="2" fill="currentColor" opacity="0.85" />
-      <rect x="4" y="4" width="2" height="8" fill="currentColor" opacity="0.45" />
-      <rect x="10" y="4" width="2" height="8" fill="currentColor" opacity="0.45" />
-    </svg>
-  );
-}
 
 function PixelWifiIcon({ size = 14 }: { size?: number }) {
   return (
@@ -809,8 +790,8 @@ function StageNodeButton({
   );
 }
 
-function PixelBookDlcIcon({ bookTheme = 'default' }: { bookTheme?: 'default' | 'black' }) {
-  const isBlack = bookTheme === 'black';
+function PixelBookDlcIcon({ bookTheme = 'green' }: { bookTheme?: DlcBookTheme }) {
+  const isGreen = bookTheme === 'green';
   return (
     <svg
       viewBox="0 0 64 64"
@@ -823,34 +804,34 @@ function PixelBookDlcIcon({ bookTheme = 'default' }: { bookTheme?: 'default' | '
         y="10"
         width="40"
         height="44"
-        fill={isBlack ? '#090a0e' : '#2c1d18'}
-        stroke={isBlack ? '#030406' : '#0d0806'}
+        fill={isGreen ? '#0c1c12' : '#2c1d18'}
+        stroke={isGreen ? '#040a06' : '#0d0806'}
         strokeWidth="2.5"
       />
       {/* Spine */}
-      <rect x="12" y="10" width="9" height="44" fill={isBlack ? '#1d212b' : '#4f2f21'} />
-      <rect x="14" y="15" width="5" height="3" fill={isBlack ? '#788296' : '#c79546'} />
-      <rect x="14" y="29" width="5" height="3" fill={isBlack ? '#788296' : '#c79546'} />
-      <rect x="14" y="44" width="5" height="3" fill={isBlack ? '#788296' : '#c79546'} />
+      <rect x="12" y="10" width="9" height="44" fill={isGreen ? '#1b3d26' : '#4f2f21'} />
+      <rect x="14" y="15" width="5" height="3" fill={isGreen ? '#78c98e' : '#c79546'} />
+      <rect x="14" y="29" width="5" height="3" fill={isGreen ? '#78c98e' : '#c79546'} />
+      <rect x="14" y="44" width="5" height="3" fill={isGreen ? '#78c98e' : '#c79546'} />
       {/* Cover front */}
-      <rect x="21" y="12" width="29" height="40" fill={isBlack ? '#12151c' : '#6b3d28'} />
+      <rect x="21" y="12" width="29" height="40" fill={isGreen ? '#235232' : '#6b3d28'} />
       <rect
         x="25"
         y="17"
         width="20"
         height="24"
-        fill={isBlack ? '#0b0d12' : '#522c1c'}
-        stroke={isBlack ? '#5f687a' : '#c79546'}
+        fill={isGreen ? '#173822' : '#522c1c'}
+        stroke={isGreen ? '#78c98e' : '#c79546'}
         strokeWidth="1.5"
       />
       {/* Pages bottom edge */}
-      <rect x="21" y="48" width="28" height="4" fill={isBlack ? '#9fa6b5' : '#dfd2b5'} />
-      <rect x="21" y="50" width="28" height="1.5" fill={isBlack ? '#5e6573' : '#a8997a'} />
+      <rect x="21" y="48" width="28" height="4" fill={isGreen ? '#cfe6d5' : '#dfd2b5'} />
+      <rect x="21" y="50" width="28" height="1.5" fill={isGreen ? '#7fa88b' : '#a8997a'} />
       {/* Bookmark ribbon */}
-      <rect x="33" y="51" width="5" height="7" fill={isBlack ? '#2b303d' : '#b8382c'} />
+      <rect x="33" y="51" width="5" height="7" fill={isGreen ? '#388e52' : '#b8382c'} />
       {/* Emblem */}
-      <rect x="32" y="24" width="6" height="8" fill={isBlack ? '#98a1b3' : '#e8b85b'} />
-      <rect x="30" y="26" width="10" height="4" fill={isBlack ? '#98a1b3' : '#e8b85b'} />
+      <rect x="32" y="24" width="6" height="8" fill={isGreen ? '#a8e6b9' : '#e8b85b'} />
+      <rect x="30" y="26" width="10" height="4" fill={isGreen ? '#a8e6b9' : '#e8b85b'} />
     </svg>
   );
 }
@@ -891,21 +872,19 @@ function PixelSkullDlcIcon() {
 
 function DlcStageNodeButton({
   kind,
-  bookTheme = 'default',
-  slotIndex,
+  bookTheme = 'green',
   title,
   unlocked,
   implemented,
-  cleared,
+  animateUnlock = false,
   onClick,
 }: {
   kind: 'book' | 'skull';
-  bookTheme?: 'default' | 'black';
-  slotIndex: number;
+  bookTheme?: DlcBookTheme;
   title: string;
   unlocked: boolean;
   implemented: boolean;
-  cleared: boolean;
+  animateUnlock?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -914,29 +893,15 @@ function DlcStageNodeButton({
       onClick={onClick}
       aria-label={implemented ? title : `${title} (em breve)`}
       className={`ui-focusable group relative flex flex-col items-center justify-center cursor-pointer transition-transform duration-150 ${
-        unlocked ? 'hover:scale-105' : 'opacity-55 grayscale-[0.55]'
-      } ${!implemented ? 'opacity-85' : ''}`}
+        unlocked ? 'hover:scale-105' : 'opacity-50 grayscale-[0.5]'
+      }`}
     >
-      <div className="relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center brightness-90 group-hover:brightness-105">
+      <div
+        className={`relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center brightness-90 group-hover:brightness-105 ${
+          animateUnlock ? 'animate-dlc-unlock' : ''
+        }`}
+      >
         {kind === 'skull' ? <PixelSkullDlcIcon /> : <PixelBookDlcIcon bookTheme={bookTheme} />}
-        {cleared && (
-          <div className="absolute top-1 right-1 px-1 py-0.5 bg-[#193524] border border-[#86d49c] font-pixel-ui text-[7px] text-[#86d49c] shadow">
-            OK
-          </div>
-        )}
-        <div
-          className={`absolute -bottom-1 px-1.5 py-0.5 border font-pixel-display text-[7px] tracking-wider shadow-[0_2px_0_#000] ${
-            bookTheme === 'black'
-              ? unlocked
-                ? 'bg-[#08090d] border-[#4b5263] text-[#e5e9f0]'
-                : 'bg-[#08090d] border-[#2c313d] text-[#8b94a8]'
-              : unlocked
-                ? 'bg-[#0e1118] border-[#5a4a35] text-[#ffcf70]'
-                : 'bg-[#0e1118] border-[#343b4d] text-[#8b94a8]'
-          }`}
-        >
-          DLC {slotIndex}
-        </div>
       </div>
     </button>
   );
@@ -996,6 +961,23 @@ function DirectArenaLevelSelector({
   });
   const introStartMsRef = useRef<number | null>(null);
   const timeRef = useRef<number>(0);
+  const litAreasRef = useRef<Set<CampaignAreaId>>(new Set(loadWorldMapLitAreas()));
+  const areaLightAnimRef = useRef<Map<CampaignAreaId, { startMs: number; done: boolean }>>(
+    new Map()
+  );
+
+  useEffect(() => {
+    if (!introDone) return;
+    const now = performance.now();
+    for (const node of levelNodes) {
+      if (node.id === 'pines_2') continue;
+      if (node.enabled && !litAreasRef.current.has(node.id)) {
+        if (!areaLightAnimRef.current.has(node.id)) {
+          areaLightAnimRef.current.set(node.id, { startMs: now, done: false });
+        }
+      }
+    }
+  }, [introDone, levelNodes]);
 
   const [selectedNodeForStages, setSelectedNodeForStages] = useState<{
     id: 'clearing_1' | 'pines_2' | 'heart_3';
@@ -1003,6 +985,50 @@ function DirectArenaLevelSelector({
     name: string;
     enabled: boolean;
   } | null>(null);
+  const [seenUnlockedDlcs, setSeenUnlockedDlcs] = useState<Set<DlcId>>(
+    () => new Set(loadSeenUnlockedDlcs())
+  );
+  const [animatingDlcIds, setAnimatingDlcIds] = useState<Set<DlcId>>(() => new Set());
+  const dlcUnlockAnimTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (dlcUnlockAnimTimerRef.current !== null) {
+      window.clearTimeout(dlcUnlockAnimTimerRef.current);
+      dlcUnlockAnimTimerRef.current = null;
+    }
+    if (!selectedNodeForStages || !areAreaDlcsVisible(selectedNodeForStages.id, stageProgress)) {
+      setAnimatingDlcIds(new Set());
+      return;
+    }
+    const newlyUnlocked: DlcId[] = [];
+    for (const dlcSlot of [1, 2, 3] as DlcSlotNumber[]) {
+      const dlcId = getDlcId(selectedNodeForStages.id, dlcSlot);
+      if (
+        selectedNodeForStages.enabled &&
+        isDlcUnlocked(dlcId, stageProgress) &&
+        !seenUnlockedDlcs.has(dlcId)
+      ) {
+        newlyUnlocked.push(dlcId);
+      }
+    }
+    if (newlyUnlocked.length > 0) {
+      setAnimatingDlcIds(new Set(newlyUnlocked));
+      dlcUnlockAnimTimerRef.current = window.setTimeout(() => {
+        markDlcsSeenUnlocked(newlyUnlocked);
+        setSeenUnlockedDlcs((prev) => new Set([...prev, ...newlyUnlocked]));
+        setAnimatingDlcIds(new Set());
+        dlcUnlockAnimTimerRef.current = null;
+      }, 450);
+    } else {
+      setAnimatingDlcIds(new Set());
+    }
+    return () => {
+      if (dlcUnlockAnimTimerRef.current !== null) {
+        window.clearTimeout(dlcUnlockAnimTimerRef.current);
+        dlcUnlockAnimTimerRef.current = null;
+      }
+    };
+  }, [selectedNodeForStages, stageProgress, seenUnlockedDlcs]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1128,9 +1154,36 @@ function DirectArenaLevelSelector({
         };
       };
 
+      const getAreaRevealT = (node: (typeof levelNodes)[number]): number => {
+        if (node.id === 'pines_2') return 1;
+        if (!node.enabled) return 0;
+        if (litAreasRef.current.has(node.id)) return 1;
+        if (!introDone) return 0;
+        let anim = areaLightAnimRef.current.get(node.id);
+        if (!anim) {
+          anim = { startMs: nowMs, done: false };
+          areaLightAnimRef.current.set(node.id, anim);
+        }
+        const elapsed = Math.max(0, nowMs - anim.startMs);
+        const t = smooth01(elapsed / 300);
+        if (elapsed >= 300 && !anim.done) {
+          anim.done = true;
+          litAreasRef.current.add(node.id);
+          markWorldMapAreaLit(node.id);
+        }
+        return t;
+      };
+
+      const lerpVal = (a: number, b: number, t: number) => a + (b - a) * t;
+      const areaRevealByNodeId = new Map<string, number>();
+      for (const node of levelNodes) {
+        areaRevealByNodeId.set(node.id, getAreaRevealT(node));
+      }
+
       for (const node of levelNodes) {
         const isHover = introDone && !isMobile && hoveredNode === node.id;
         const { ox, oy } = getAreaShake(node.id);
+        const areaReveal = areaRevealByNodeId.get(node.id) ?? 0;
         if (node.type === 'graveyard') {
           drawables.push({
             sortY: node.y,
@@ -1141,7 +1194,7 @@ function DirectArenaLevelSelector({
                 node.y + oy,
                 time,
                 isHover,
-                (introDone || revealRestT > 0.35) && node.enabled
+                (introDone || revealRestT > 0.35) && node.enabled && areaReveal > 0.25
               ),
           });
         } else if (node.type === 'city') {
@@ -1154,7 +1207,7 @@ function DirectArenaLevelSelector({
                 node.y + oy,
                 time,
                 isHover,
-                (introDone || revealRestT > 0.35) && node.enabled
+                (introDone || revealRestT > 0.35) && node.enabled && areaReveal > 0.25
               ),
           });
         } else {
@@ -1198,52 +1251,61 @@ function DirectArenaLevelSelector({
         const sx = (node.x - 480) * 2.0 + 480;
         const sy = (node.y - 270) * 2.0 + 270;
         const isHover = introDone && !isMobile && hoveredNode === node.id;
+        const areaReveal = areaRevealByNodeId.get(node.id) ?? 0;
         if (node.type === 'graveyard') {
           if (revealRestT <= 0.01) continue;
-          if (!node.enabled) {
-            lights.push({
-              x: sx,
-              y: sy - 16,
-              radius: (isHover ? 168 : 112) * (0.35 + 0.65 * revealRestT),
-              tint: isHover ? 'rgba(110, 170, 155, 0.05)' : 'rgba(90, 125, 115, 0.01)',
-              glowAlpha: (isHover ? 0.08 : 0) * revealRestT,
-              glowRadius: (isHover ? 86 : 56) * (0.4 + 0.6 * revealRestT),
-              maxIntensity: (isHover ? 0.68 : 0.34) * revealRestT,
-            });
-          } else {
-            lights.push({
-              x: sx,
-              y: sy - 16,
-              radius: (isHover ? 214 : 158) * (0.35 + 0.65 * revealRestT),
-              tint: isHover ? 'rgba(145, 248, 205, 0.14)' : 'rgba(130, 235, 195, 0.09)',
-              glowAlpha: (isHover ? 0.2 : 0.09) * revealRestT,
-              glowRadius: (isHover ? 116 : 78) * (0.4 + 0.6 * revealRestT),
-              maxIntensity: revealRestT,
-            });
-          }
+          const tLit = node.enabled ? areaReveal : 0;
+          const bloom = tLit > 0 && tLit < 1 ? Math.sin(tLit * Math.PI) * 18 : 0;
+          const lockedRadius = isHover ? 168 : 112;
+          const unlockedRadius = isHover ? 214 : 158;
+          const lockedGlowA = isHover ? 0.08 : 0;
+          const unlockedGlowA = isHover ? 0.2 : 0.09;
+          const lockedGlowR = isHover ? 86 : 56;
+          const unlockedGlowR = isHover ? 116 : 78;
+          const lockedMax = isHover ? 0.68 : 0.34;
+          const unlockedMax = 1.0;
+          const tintAlpha = tLit > 0.15 ? lerpVal(0.02, isHover ? 0.14 : 0.09, tLit) : isHover ? 0.05 : 0.01;
+          lights.push({
+            x: sx,
+            y: sy - 16,
+            radius: (lerpVal(lockedRadius, unlockedRadius, tLit) + bloom) * (0.35 + 0.65 * revealRestT),
+            tint:
+              tLit > 0.15
+                ? `rgba(135, 240, 200, ${tintAlpha.toFixed(3)})`
+                : isHover
+                  ? 'rgba(110, 170, 155, 0.05)'
+                  : 'rgba(90, 125, 115, 0.01)',
+            glowAlpha: lerpVal(lockedGlowA, unlockedGlowA, tLit) * revealRestT,
+            glowRadius: (lerpVal(lockedGlowR, unlockedGlowR, tLit) + bloom * 0.5) * (0.4 + 0.6 * revealRestT),
+            maxIntensity: lerpVal(lockedMax, unlockedMax, tLit) * revealRestT,
+          });
         } else if (node.type === 'city') {
           if (revealRestT <= 0.01) continue;
-          if (!node.enabled) {
-            lights.push({
-              x: sx - 10,
-              y: sy - 10,
-              radius: (isHover ? 196 : 144) * (0.35 + 0.65 * revealRestT),
-              tint: isHover ? 'rgba(135, 190, 245, 0.07)' : 'rgba(130, 175, 230, 0.02)',
-              glowAlpha: (isHover ? 0.09 : 0.015) * revealRestT,
-              glowRadius: (isHover ? 96 : 68) * (0.4 + 0.6 * revealRestT),
-              maxIntensity: (isHover ? 0.88 : 0.62) * revealRestT,
-            });
-          } else {
-            lights.push({
-              x: sx - 10,
-              y: sy - 10,
-              radius: (isHover ? 222 : 166) * (0.35 + 0.65 * revealRestT),
-              tint: isHover ? 'rgba(145, 210, 255, 0.16)' : 'rgba(130, 195, 255, 0.11)',
-              glowAlpha: (isHover ? 0.21 : 0.11) * revealRestT,
-              glowRadius: (isHover ? 118 : 82) * (0.4 + 0.6 * revealRestT),
-              maxIntensity: revealRestT,
-            });
-          }
+          const tLit = node.enabled ? areaReveal : 0;
+          const bloom = tLit > 0 && tLit < 1 ? Math.sin(tLit * Math.PI) * 18 : 0;
+          const lockedRadius = isHover ? 196 : 144;
+          const unlockedRadius = isHover ? 222 : 166;
+          const lockedGlowA = isHover ? 0.09 : 0.015;
+          const unlockedGlowA = isHover ? 0.21 : 0.11;
+          const lockedGlowR = isHover ? 96 : 68;
+          const unlockedGlowR = isHover ? 118 : 82;
+          const lockedMax = isHover ? 0.88 : 0.62;
+          const unlockedMax = 1.0;
+          const tintAlpha = tLit > 0.15 ? lerpVal(0.03, isHover ? 0.16 : 0.11, tLit) : isHover ? 0.07 : 0.02;
+          lights.push({
+            x: sx - 10,
+            y: sy - 10,
+            radius: (lerpVal(lockedRadius, unlockedRadius, tLit) + bloom) * (0.35 + 0.65 * revealRestT),
+            tint:
+              tLit > 0.15
+                ? `rgba(135, 200, 255, ${tintAlpha.toFixed(3)})`
+                : isHover
+                  ? 'rgba(135, 190, 245, 0.07)'
+                  : 'rgba(130, 175, 230, 0.02)',
+            glowAlpha: lerpVal(lockedGlowA, unlockedGlowA, tLit) * revealRestT,
+            glowRadius: (lerpVal(lockedGlowR, unlockedGlowR, tLit) + bloom * 0.5) * (0.4 + 0.6 * revealRestT),
+            maxIntensity: lerpVal(lockedMax, unlockedMax, tLit) * revealRestT,
+          });
         } else {
           if (campfireT <= 0.01) continue;
           lights.push({
@@ -1444,51 +1506,48 @@ function DirectArenaLevelSelector({
                 );
               })}
 
-              {([1, 2, 3] as DlcSlotNumber[]).map((dlcSlot) => {
-                const dlcId = getDlcId(selectedNodeForStages.id, dlcSlot);
-                const dlcDef = getDlcDefinition(dlcId);
-                const dlcUnlocked =
-                  selectedNodeForStages.enabled && isDlcUnlocked(dlcId, stageProgress);
-                const dlcCleared = (
-                  stageProgress.clearedDlcs?.[selectedNodeForStages.id] ?? []
-                ).includes(dlcSlot);
-                return (
-                  <DlcStageNodeButton
-                    key={`dlc-${dlcSlot}`}
-                    slotIndex={dlcSlot}
-                    title={dlcDef.title}
-                    bookTheme={dlcDef.bookTheme}
-                    unlocked={dlcUnlocked}
-                    implemented={dlcDef.implemented}
-                    cleared={dlcCleared}
-                    kind={selectedNodeForStages.type === 'graveyard' ? 'skull' : 'book'}
-                    onClick={() => {
-                      if (!dlcUnlocked) {
-                        soundEngine.playLockedRattle();
-                        setAlertMsg('Libere esta área na campanha para acessar esta DLC!');
-                        if (alertTimerRef.current !== null) {
-                          window.clearTimeout(alertTimerRef.current);
+              {areAreaDlcsVisible(selectedNodeForStages.id, stageProgress) &&
+                ([1, 2, 3] as DlcSlotNumber[]).map((dlcSlot) => {
+                  const dlcId = getDlcId(selectedNodeForStages.id, dlcSlot);
+                  const dlcDef = getDlcDefinition(dlcId);
+                  const dlcUnlocked =
+                    selectedNodeForStages.enabled && isDlcUnlocked(dlcId, stageProgress);
+                  return (
+                    <DlcStageNodeButton
+                      key={`dlc-${dlcSlot}`}
+                      title={dlcDef.title}
+                      bookTheme={dlcDef.bookTheme}
+                      unlocked={dlcUnlocked}
+                      implemented={dlcDef.implemented}
+                      animateUnlock={animatingDlcIds.has(dlcId)}
+                      kind={selectedNodeForStages.type === 'graveyard' ? 'skull' : 'book'}
+                      onClick={() => {
+                        if (!dlcUnlocked) {
+                          soundEngine.playLockedRattle();
+                          setAlertMsg('Libere esta área na campanha para acessar esta DLC!');
+                          if (alertTimerRef.current !== null) {
+                            window.clearTimeout(alertTimerRef.current);
+                          }
+                          alertTimerRef.current = window.setTimeout(() => setAlertMsg(null), 2600);
+                          return;
                         }
-                        alertTimerRef.current = window.setTimeout(() => setAlertMsg(null), 2600);
-                        return;
-                      }
-                      if (!dlcDef.implemented || !onSelectDlc) {
-                        setAlertMsg(
-                          'DLC ainda não está pronta! Este conteúdo extra chegará em breve.'
-                        );
-                        if (alertTimerRef.current !== null) {
-                          window.clearTimeout(alertTimerRef.current);
+                        if (!dlcDef.implemented || !onSelectDlc) {
+                          setAlertMsg(
+                            'DLC ainda não está pronta! Este conteúdo extra chegará em breve.'
+                          );
+                          if (alertTimerRef.current !== null) {
+                            window.clearTimeout(alertTimerRef.current);
+                          }
+                          alertTimerRef.current = window.setTimeout(() => setAlertMsg(null), 2800);
+                          return;
                         }
-                        alertTimerRef.current = window.setTimeout(() => setAlertMsg(null), 2800);
-                        return;
-                      }
-                      const chosenArea = selectedNodeForStages.id;
-                      setSelectedNodeForStages(null);
-                      onSelectDlc(chosenArea, dlcId);
-                    }}
-                  />
-                );
-              })}
+                        const chosenArea = selectedNodeForStages.id;
+                        setSelectedNodeForStages(null);
+                        onSelectDlc(chosenArea, dlcId);
+                      }}
+                    />
+                  );
+                })}
             </div>
           </div>
         </div>
@@ -1843,6 +1902,7 @@ export default function App() {
   const [lanBrowserNoticeOpen, setLanBrowserNoticeOpen] = useState(false);
   const [lanPickingMode, setLanPickingMode] = useState<'none' | 'world_map' | 'saved_arenas'>('none');
   const [lanTab, setLanTab] = useState<'menu' | 'host' | 'guest'>('menu');
+  const [lanMenuSection, setLanMenuSection] = useState<'choose' | 'lan' | 'online_bots'>('choose');
   const [lanRoom, setLanRoom] = useState<LanRoomState | null>(null);
   const [lanLocalPlayerId, setLanLocalPlayerId] = useState<number>(1);
   const lanLocalPlayerIdRef = useRef<number>(1);
@@ -2724,12 +2784,20 @@ export default function App() {
         } else if (lanPickingMode === 'world_map') {
           setLanPickingMode('none');
         } else if (lanModalOpen && lanTab === 'menu') {
-          setLanPendingMap(null);
-          setLanModalOpen(false);
+          if (lanMenuSection !== 'choose') {
+            setLanMenuSection('choose');
+          } else {
+            setLanPendingMap(null);
+            setLanModalOpen(false);
+          }
         } else if (setupModalMode === 'level_map') {
-          setSetupModalMode(matchSetup.mode);
-        } else if (setupModalMode) {
           setSetupModalMode(null);
+        } else if (setupModalMode) {
+          if (setupModalMode === 'solo' || setupModalMode === 'coop') {
+            setSetupModalMode('level_map');
+          } else {
+            setSetupModalMode(null);
+          }
         } else if (hud.status === 'PAUSED') {
           engineRef.current?.togglePause();
         }
@@ -3012,21 +3080,31 @@ export default function App() {
     setSetupModalMode('level_map');
   };
 
-  const openMatchSetup = (mode: 'solo' | 'coop' | 'custom') => {
+  const openMatchSetup = (mode: 'solo' | 'coop' | 'custom', preserveDlcId?: DlcId | null) => {
     setSetupSeedNote(null);
     setActiveCoopSlot(0);
     if (mode === 'solo' || mode === 'coop') {
-      setMatchSetup((prev) => ({
-        ...prev,
-        mode,
-        coopBotCount: 0,
-        selectedDlcId: undefined,
-        coopPlayerCount:
-          mode === 'coop'
-            ? (Math.max(2, prev.coopPlayerCount) as 2 | 3 | 4)
-            : prev.coopPlayerCount,
-        seedText: prev.seedText.trim() || generateRandomSeed(),
-      }));
+      const progress = loadStageProgress();
+      const durationUnlocked = isDurationChangeUnlocked(progress);
+      setMatchSetup((prev) => {
+        const areaDefaultDuration = prev.selectedAreaId === 'heart_3' ? 6 : 3;
+        return {
+          ...prev,
+          mode,
+          coopBotCount: 0,
+          selectedDlcId: preserveDlcId ?? undefined,
+          durationMinutes: preserveDlcId
+            ? 7
+            : !durationUnlocked || prev.durationMinutes === 7
+              ? areaDefaultDuration
+              : prev.durationMinutes,
+          coopPlayerCount:
+            mode === 'coop'
+              ? (Math.max(2, prev.coopPlayerCount) as 2 | 3 | 4)
+              : prev.coopPlayerCount,
+          seedText: prev.seedText.trim() || generateRandomSeed(),
+        };
+      });
     } else if (mode === 'custom') {
       const editorBots = sandboxRules.coopBotCount ?? 0;
       if (editorBots > 0 && sandboxRules.gameMode !== 'battle') {
@@ -3053,13 +3131,14 @@ export default function App() {
     const engine = engineRef.current;
     if (!engine) return;
     const prevMode = hud.activeMatchMode;
+    const prevDlcId = hud.activeDlcId ?? undefined;
     engine.returnToTitle();
     if (prevMode === 'custom') {
       openMatchSetup('custom');
     } else if (prevMode === 'battle') {
       setSoloBattleModalOpen(true);
     } else {
-      openLevelMap(matchSetup.mode);
+      openMatchSetup(matchSetup.mode, prevDlcId);
     }
   };
 
@@ -3178,18 +3257,35 @@ export default function App() {
   const handleStartFromSetupModal = () => {
     const engine = engineRef.current;
     if (!engine) return;
+    const progress = loadStageProgress();
+    const durationUnlocked = isDurationChangeUnlocked(progress);
+    const hasDlcDurationCheat = Boolean(progress.allUnlocked || infiniteHealthCheat);
+    const activeDlc = matchSetup.selectedDlcId;
+    const areaDefaultDuration = matchSetup.selectedAreaId === 'heart_3' ? 6 : 3;
     const preparedSetup: MatchSetupConfig = {
       ...matchSetup,
-      selectedDlcId: undefined,
+      durationMinutes:
+        setupModalMode !== 'custom' && activeDlc
+          ? hasDlcDurationCheat
+            ? matchSetup.durationMinutes
+            : 7
+          : setupModalMode !== 'custom' && !activeDlc && !durationUnlocked
+            ? areaDefaultDuration
+            : matchSetup.durationMinutes,
+      selectedDlcId: setupModalMode === 'custom' ? undefined : activeDlc,
       seedText: matchSetup.seedText.trim() || generateRandomSeed(),
     };
     setMatchSetup(preparedSetup);
+    setSetupModalMode(null);
+    triggerMatchLoadingTransition();
     if (setupModalMode === 'custom') {
-      setSetupModalMode(null);
-      triggerMatchLoadingTransition();
       engine.startCustomMatch(preparedSetup);
+    } else if (activeDlc) {
+      engine.startDlcMatch(preparedSetup, activeDlc);
+    } else if (preparedSetup.selectedAreaId === 'clearing_1') {
+      engine.startGraveyardMatch(preparedSetup);
     } else {
-      setSetupModalMode('level_map');
+      engine.startMatchFromSetup(preparedSetup);
     }
   };
 
@@ -3197,44 +3293,42 @@ export default function App() {
     areaId: 'clearing_1' | 'pines_2' | 'heart_3',
     stageNum: number
   ) => {
-    const engine = engineRef.current;
-    const nextSetup: MatchSetupConfig = {
-      ...matchSetup,
+    const progress = loadStageProgress();
+    const durationUnlocked = isDurationChangeUnlocked(progress);
+    const areaDefaultDuration = areaId === 'heart_3' ? 6 : 3;
+    setSetupSeedNote(null);
+    setActiveCoopSlot(0);
+    setMatchSetup((prev) => ({
+      ...prev,
       coopBotCount: 0,
       selectedAreaId: areaId,
       selectedStage: stageNum,
       selectedDlcId: undefined,
-      seedText: matchSetup.seedText.trim() || generateRandomSeed(),
-    };
-    setMatchSetup(nextSetup);
-    setSetupModalMode(null);
-    if (!engine) return;
-    triggerMatchLoadingTransition();
-    if (areaId === 'clearing_1') {
-      engine.startGraveyardMatch(nextSetup);
-    } else {
-      engine.startMatchFromSetup(nextSetup);
-    }
+      durationMinutes:
+        !durationUnlocked || prev.selectedAreaId !== areaId || prev.durationMinutes === 7
+          ? areaDefaultDuration
+          : prev.durationMinutes,
+      seedText: prev.seedText.trim() || generateRandomSeed(),
+    }));
+    setSetupModalMode(matchSetup.mode);
   };
 
   const handleSelectDlcForSetup = (
     areaId: 'clearing_1' | 'pines_2' | 'heart_3',
     dlcId: DlcId
   ) => {
-    const engine = engineRef.current;
-    const nextSetup: MatchSetupConfig = {
-      ...matchSetup,
+    setSetupSeedNote(null);
+    setActiveCoopSlot(0);
+    setMatchSetup((prev) => ({
+      ...prev,
       coopBotCount: 0,
       selectedAreaId: areaId,
       selectedStage: 1,
       selectedDlcId: dlcId,
-      seedText: matchSetup.seedText.trim() || generateRandomSeed(),
-    };
-    setMatchSetup(nextSetup);
-    setSetupModalMode(null);
-    if (!engine) return;
-    triggerMatchLoadingTransition();
-    engine.startDlcMatch(nextSetup, dlcId);
+      durationMinutes: 7,
+      seedText: prev.seedText.trim() || generateRandomSeed(),
+    }));
+    setSetupModalMode(matchSetup.mode);
   };
 
   const handleLoadPresetInEditor = (preset: ArenaPreset) => {
@@ -3372,6 +3466,17 @@ export default function App() {
       const cleanNick = savePlayerNickname(lanNickname);
       setLanNickname(cleanNick);
       const mapSelection = initialMap ?? buildDefaultCampaignMapSelection();
+      const stageProgress = loadStageProgress();
+      const defaultLanDuration =
+        mapSelection.source === 'campaign'
+          ? !isDurationChangeUnlocked(stageProgress)
+            ? mapSelection.areaId === 'heart_3'
+              ? 6
+              : 3
+            : mapSelection.areaId === 'heart_3'
+              ? 6
+              : matchSetup.durationMinutes
+          : matchSetup.durationMinutes;
       const seedText =
         mapSelection.source === 'campaign'
           ? matchSetup.seedText.trim() || generateRandomSeed()
@@ -3399,7 +3504,7 @@ export default function App() {
         battleWinRule: 'timed',
         battleScenario: 'forest',
         map: mapSelection,
-        durationMinutes: matchSetup.durationMinutes,
+        durationMinutes: defaultLanDuration,
         seedText,
         friendlyFire: matchSetup.friendlyFire,
         modifiers: [...(matchSetup.modifiers ?? [])],
@@ -3620,12 +3725,10 @@ export default function App() {
       setLanTab('guest');
     } else {
       setLanTab('menu');
-      if (isNativeLanSupported()) {
-        void handleScanLanHosts();
-      }
+      setLanMenuSection('choose');
     }
     setLanModalOpen(true);
-  }, [handleScanLanHosts]);
+  }, []);
 
   const handleStartLanMatch = useCallback(() => {
     const host = lanHostRef.current;
@@ -3678,11 +3781,11 @@ export default function App() {
         setLanPendingMap(nextMap);
         setLanError(null);
         setLanTab('menu');
-        void handleScanLanHosts();
+        setLanMenuSection('choose');
         setLanModalOpen(true);
       }
     },
-    [handleCreateLanRoom, handleScanLanHosts]
+    [handleCreateLanRoom]
   );
 
   const handleOpenEditorMultiplayer = useCallback(() => {
@@ -3709,10 +3812,10 @@ export default function App() {
       setLanPendingMap(nextMap);
       setLanError(null);
       setLanTab('menu');
-      void handleScanLanHosts();
+      setLanMenuSection('choose');
       setLanModalOpen(true);
     }
-  }, [handleCreateLanRoom, handleScanLanHosts, presetNameInput]);
+  }, [handleCreateLanRoom, presetNameInput]);
 
   const handleCopyDeathSeed = async () => {
     if (!hud.activeSeed) return;
@@ -4541,7 +4644,10 @@ export default function App() {
               onSelectStage={(areaId, stageNum) => {
                 if (lanPickingMode === 'world_map') {
                   const nextMap = buildDefaultCampaignMapSelection(areaId, stageNum);
-                  lanHostRef.current?.updateHostLobbyConfig({ map: nextMap });
+                  lanHostRef.current?.updateHostLobbyConfig({
+                    map: nextMap,
+                    durationMinutes: areaId === 'heart_3' ? 6 : 3,
+                  });
                   setLanPickingMode('none');
                   setLanModalOpen(true);
                   setLanTab('host');
@@ -4558,7 +4664,7 @@ export default function App() {
                 if (lanPickingMode === 'world_map') {
                   setLanPickingMode('none');
                 } else {
-                  setSetupModalMode(matchSetup.mode);
+                  setSetupModalMode(null);
                 }
               }}
             />
@@ -5129,8 +5235,7 @@ export default function App() {
                     isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-3 py-1.5'
                   } bg-[#1b3556] border-2 border-[#6ea8f0] text-[#fff8e7] hover:bg-[#244670] font-pixel-display text-[9px] cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5`}
                 >
-                  <PixelGlobeIcon size={12} />
-                  {!isMobile && <span>MULTIPLAYER</span>}
+                  <span>{isMobile ? 'MP' : 'MULTIPLAYER'}</span>
                 </button>
 
                 <button
@@ -5191,57 +5296,36 @@ export default function App() {
                 hud.dlc1Hud.phase === 'act3_breach' ? (
                 <div
                   className={`flex flex-col gap-1 bg-[#0e1118]/90 px-2.5 py-1.5 border w-max ${
-                    hud.dlc1Hud.phase === 'act3_breach'
+                    hud.dlc1Hud.phase === 'act3_breach' || hud.dlc1Hud.brokenBarriersCount > 0
                       ? 'border-[#ff5247]'
-                      : hud.dlc1Hud.litLightsCount <= 1 || hud.dlc1Hud.brokenBarriersCount > 0
+                      : hud.dlc1Hud.damagedBarriersCount > 0
                         ? 'border-[#e6b84d]'
                         : 'border-[#4b5670]'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex items-center gap-1.5">
-                      <PixelFlame
-                        level={Math.max(0, Math.min(6, hud.dlc1Hud.litLightsCount + 1))}
-                        size={16}
-                      />
-                      <span
-                        className={`font-pixel-ui text-[9px] tabular-nums drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
-                          hud.dlc1Hud.phase === 'act3_breach'
-                            ? 'text-[#ff6b6b]'
-                            : hud.dlc1Hud.litLightsCount <= 1
-                              ? 'text-[#ffd466]'
-                              : 'text-[#ffcf70]'
-                        }`}
-                      >
-                        {hud.dlc1Hud.litLightsCount}/{hud.dlc1Hud.totalLightsCount}
-                      </span>
-                    </div>
-                    {(hud.dlc1Hud.brokenBarriersCount > 0 || hud.dlc1Hud.damagedBarriersCount > 0) && (
-                      <div className="flex items-center gap-1">
-                        <svg width="14" height="14" viewBox="0 0 14 14" shapeRendering="crispEdges" aria-hidden="true">
-                          <rect x="2" y="3" width="10" height="3" fill="#9c663b" />
-                          <rect x="2" y="8" width="10" height="3" fill="#855836" />
-                          <rect x="3" y="4" width="1" height="1" fill="#d8e0eb" />
-                          <rect x="10" y="9" width="1" height="1" fill="#d8e0eb" />
-                        </svg>
-                        <span
-                          className={`font-pixel-ui text-[9px] tabular-nums ${
-                            hud.dlc1Hud.brokenBarriersCount > 0 ? 'text-[#ff6b6b]' : 'text-[#ffd466]'
-                          }`}
-                        >
-                          {hud.dlc1Hud.brokenBarriersCount > 0
-                            ? hud.dlc1Hud.brokenBarriersCount
-                            : hud.dlc1Hud.damagedBarriersCount}
-                        </span>
-                      </div>
-                    )}
+                  <div className="flex items-center gap-1.5">
+                    <svg width="14" height="14" viewBox="0 0 14 14" shapeRendering="crispEdges" aria-hidden="true">
+                      <rect x="2" y="3" width="10" height="3" fill={hud.dlc1Hud.brokenBarriersCount > 0 ? '#ff6b6b' : '#9c663b'} />
+                      <rect x="2" y="8" width="10" height="3" fill={hud.dlc1Hud.brokenBarriersCount > 0 ? '#c93b3b' : '#855836'} />
+                      <rect x="3" y="4" width="1" height="1" fill="#d8e0eb" />
+                      <rect x="10" y="9" width="1" height="1" fill="#d8e0eb" />
+                    </svg>
+                    <span
+                      className={`font-pixel-ui text-[9px] tabular-nums drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
+                        hud.dlc1Hud.brokenBarriersCount > 0
+                          ? 'text-[#ff6b6b]'
+                          : hud.dlc1Hud.damagedBarriersCount > 0
+                            ? 'text-[#ffd466]'
+                            : 'text-[#86d49c]'
+                      }`}
+                    >
+                      {Math.max(0, 5 - hud.dlc1Hud.brokenBarriersCount)}/5
+                    </span>
                   </div>
                   {hud.dlc1Hud.channelProgress > 0 && (
                     <div className="w-28 h-1.5 bg-[#151821] border border-[#2a3040] overflow-hidden">
                       <div
-                        className={`h-full transition-[width] duration-75 ${
-                          hud.dlc1Hud.channelTargetKind === 'light' ? 'bg-[#ffd466]' : 'bg-[#6fe388]'
-                        }`}
+                        className="h-full transition-[width] duration-75 bg-[#6fe388]"
                         style={{
                           width: `${Math.max(0, Math.min(100, hud.dlc1Hud.channelProgress * 100))}%`,
                         }}
@@ -6122,18 +6206,12 @@ export default function App() {
                       className={`mobile-btn-tactile w-full h-full rounded-full border-2 flex items-center justify-center shadow-[0_4px_0_#10131a] ${
                         actionHeld
                           ? 'mobile-btn-pressed bg-[#9e7440] border-[#ffcf70] text-white shadow-[0_0_12px_rgba(255,207,112,0.35),0_2px_0_#10131a]'
-                          : hud.dlc1Hud?.canChannelNearby
-                            ? 'bg-[#2a3142]/95 border-[#ffcf70] text-[#ffcf70]'
-                            : actionPopTick > 0
-                              ? 'mobile-btn-rebound bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
-                              : 'bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
+                          : actionPopTick > 0
+                            ? 'mobile-btn-rebound bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
+                            : 'bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
                       }`}
                     >
-                      {hud.dlc1Hud?.phase === 'act2_cabin' ? (
-                        <PixelTorchIcon size={30} />
-                      ) : (
-                        <WeaponIconPreview weaponId="axe" size={36} />
-                      )}
+                      <WeaponIconPreview weaponId="axe" size={36} />
                     </div>
                   </button>
                 </div>
@@ -6408,7 +6486,7 @@ export default function App() {
                 <button
                   type="button"
                   data-default-focus="true"
-                  onClick={() => openMatchSetup('solo')}
+                  onClick={() => openLevelMap('solo')}
                   className={`ui-focusable w-full px-8 bg-[#d9531e] text-[#fff8e7] font-pixel-display tracking-wide pixel-btn cursor-pointer whitespace-nowrap ${
                     isMobile ? 'min-h-[48px] py-3 text-[14px]' : 'py-4 text-[14px] sm:text-[15px]'
                   }`}
@@ -6417,7 +6495,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => openMatchSetup('coop')}
+                  onClick={() => openLevelMap('coop')}
                   className={`ui-focusable w-full px-8 bg-[#244c7a] text-[#fff8e7] hover:bg-[#2d5f99] font-pixel-display tracking-wide border-2 border-[#6ea8f0] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#10233b] ${
                     isMobile ? 'min-h-[46px] py-3 text-[13px]' : 'py-3.5 text-[13px] sm:text-[14px]'
                   }`}
@@ -6428,11 +6506,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleOpenLanCentral}
-                  className={`ui-focusable w-full px-6 bg-[#18293d] text-[#dbeeff] hover:bg-[#213854] font-pixel-display tracking-wide border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#0d1926] flex items-center justify-center gap-2 ${
+                  className={`ui-focusable w-full px-6 bg-[#18293d] text-[#dbeeff] hover:bg-[#213854] font-pixel-display tracking-wide border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#0d1926] flex items-center justify-center ${
                     isMobile ? 'min-h-[46px] py-3 text-[12px]' : 'py-3 text-[12px] sm:text-[13px]'
                   }`}
                 >
-                  <PixelGlobeIcon size={15} />
                   <span>MULTIPLAYER</span>
                 </button>
 
@@ -6672,6 +6749,32 @@ export default function App() {
             allowCoopBots && coopBots > 0 && idx >= effectiveCoopCount - coopBots;
           const battleBotCount = Math.max(1, Math.min(3, sandboxRules.battleBotCount ?? 3)) as 1 | 2 | 3;
           const battleBotDiff: BotDifficulty = sandboxRules.botDifficulty ?? 'medium';
+          const selectedDlcDef = matchSetup.selectedDlcId
+            ? getDlcDefinition(matchSetup.selectedDlcId)
+            : null;
+          const isDlcSetup = Boolean(selectedDlcDef);
+          const hasDlcDurationCheat = Boolean(editorStageProgress.allUnlocked || infiniteHealthCheat);
+          const durationChangeUnlocked = isDlcSetup
+            ? hasDlcDurationCheat
+            : setupModalMode === 'custom' || isDurationChangeUnlocked(editorStageProgress);
+          const showDurationButtons = !isDlcSetup || hasDlcDurationCheat;
+          const modalDurationOptions = isDlcSetup ? [3, 6, 7, 9, 12, 15] : DURATION_OPTIONS;
+          const selectedAreaLabel = selectedDlcDef
+            ? selectedDlcDef.title
+            : matchSetup.selectedAreaId === 'clearing_1'
+              ? `Cemitério · Nível ${matchSetup.selectedStage ?? 1}`
+              : matchSetup.selectedAreaId === 'heart_3'
+                ? `Cidade · Nível ${matchSetup.selectedStage ?? 1}`
+                : `Fogueira · Nível ${matchSetup.selectedStage ?? 1}`;
+          const displayedDurationMinutes = isDlcSetup
+            ? hasDlcDurationCheat
+              ? matchSetup.durationMinutes
+              : 7
+            : !durationChangeUnlocked
+              ? matchSetup.selectedAreaId === 'heart_3'
+                ? 6
+                : 3
+              : matchSetup.durationMinutes;
 
           return (
           <div
@@ -6685,23 +6788,30 @@ export default function App() {
             >
               {/* Clean Header */}
               <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2 shrink-0">
-                <h2
-                  className={`font-pixel-display text-[12px] sm:text-[14px] ${
-                    isCustomBattle
-                      ? 'text-[#ff7878]'
-                      : effectiveCoop
-                        ? 'text-[#6ea8f0]'
-                        : 'text-[#ffcf70]'
-                  }`}
-                >
-                  {isCustomBattle
-                    ? 'BATALHA PERSONALIZADA'
-                    : setupModalMode === 'custom'
-                      ? 'NÍVEL PERSONALIZADO'
-                      : effectiveCoop
-                        ? 'NOVA PARTIDA · CO-OP'
-                        : 'NOVA PARTIDA'}
-                </h2>
+                <div className="flex flex-col min-w-0">
+                  <h2
+                    className={`font-pixel-display text-[12px] sm:text-[14px] ${
+                      isCustomBattle
+                        ? 'text-[#ff7878]'
+                        : effectiveCoop
+                          ? 'text-[#6ea8f0]'
+                          : 'text-[#ffcf70]'
+                    }`}
+                  >
+                    {isCustomBattle
+                      ? 'BATALHA PERSONALIZADA'
+                      : setupModalMode === 'custom'
+                        ? 'NÍVEL PERSONALIZADO'
+                        : effectiveCoop
+                          ? 'SELEÇÃO DE PARTIDA · CO-OP'
+                          : 'SELEÇÃO DE PARTIDA'}
+                  </h2>
+                  {setupModalMode !== 'custom' && (
+                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2] truncate">
+                      {selectedAreaLabel}
+                    </span>
+                  )}
+                </div>
                 {setupModalMode === 'custom' && (
                   <button
                     type="button"
@@ -6717,8 +6827,9 @@ export default function App() {
                 )}
               </div>
 
-              {/* Scrollable Compact 2-Column Body */}
-              <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Scrollable Body: Top 2-Column Grid + Bottom Same-Line Duration & Seed */}
+              <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {/* Left Column: Team & Characters */}
                 <div className="flex flex-col gap-2">
                   {/* Custom Mode Sub-toggle */}
@@ -7049,58 +7160,6 @@ export default function App() {
                       })}
                     </div>
                   </div>
-
-                  {/* Seed below Character selector in Solo Match Setup */}
-                  {setupModalMode !== 'custom' && !effectiveCoop && (
-                    <div className="flex flex-col gap-1">
-                      <div className="flex items-center justify-between">
-                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">SEED</span>
-                        {setupSeedNote && (
-                          <span className="font-pixel-ui text-[8px] text-[#86d49c]">
-                            {setupSeedNote}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          value={matchSetup.seedText}
-                          onChange={(e) =>
-                            setMatchSetup((prev) => ({ ...prev, seedText: e.target.value }))
-                          }
-                          placeholder="Seed..."
-                          maxLength={24}
-                          className={`ui-focusable flex-1 min-w-0 px-2.5 bg-[#0e1017] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#ffcf70] ${
-                            isMobile ? 'min-h-[44px]' : 'py-1.5'
-                          }`}
-                        />
-                        <button
-                          type="button"
-                          onClick={handlePasteSetupSeed}
-                          title="Colar seed"
-                          aria-label="Colar seed"
-                          className={`ui-focusable bg-[#1c2230] border-2 border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1 ${
-                            isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
-                          }`}
-                        >
-                          <PixelCopyIcon size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setMatchSetup((prev) => ({ ...prev, seedText: generateRandomSeed() }))
-                          }
-                          title="Gerar seed"
-                          aria-label="Gerar seed"
-                          className={`ui-focusable bg-[#18261e] border-2 border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1 ${
-                            isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
-                          }`}
-                        >
-                          <PixelDiceIcon size={12} />
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 {/* Right Column: Weapons or Battle Rules + Duration & Seed */}
@@ -7170,30 +7229,6 @@ export default function App() {
                           </button>
                         </div>
                       </div>
-
-                      {(sandboxRules.battleWinRule ?? 'timed') !== 'hardcore' && (
-                        <div className="flex flex-col gap-1">
-                          <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">DURAÇÃO</span>
-                          <div className="grid grid-cols-5 gap-1">
-                            {DURATION_OPTIONS.map((mins) => (
-                              <button
-                                key={mins}
-                                type="button"
-                                onClick={() =>
-                                  setMatchSetup((prev) => ({ ...prev, durationMinutes: mins }))
-                                }
-                                className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[9px] border-2 cursor-pointer tabular-nums ${
-                                  matchSetup.durationMinutes === mins
-                                    ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                    : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                                }`}
-                              >
-                                {mins}m
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
 
                       <div className="bg-[#12151e] border border-[#2a3040] px-2.5 py-2 font-pixel-ui text-[8.5px] text-[#9fa6b8] leading-relaxed">
                         Todos começam com Pistola Inicial + Machado e evoluem quebrando os barris da sua arena.
@@ -7306,55 +7341,96 @@ export default function App() {
                       </div>
                     );
                   })()}
+                    </>
+                  )}
+                </div>
+              </div>
 
+              {/* Same-Line Duration & Seed Row */}
+              {!isCustomBattle && (
+                <div
+                  className={`grid grid-cols-1 ${
+                    setupModalMode !== 'custom' && showDurationButtons ? 'sm:grid-cols-2' : ''
+                  } gap-3 items-end border-t border-[#262c3d] pt-2.5`}
+                >
                   {/* Duration Selector */}
-                  <div className="flex flex-col gap-1">
-                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">DURAÇÃO</span>
-                    {setupModalMode === 'custom' && sandboxRules.endlessSurvival ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateSandboxRules((prev) => ({ ...prev, endlessSurvival: false }))
-                        }
-                        className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} px-2.5 bg-[#38181b] border-2 border-[#ff5959] text-[#ffcf70] font-pixel-ui text-[9px] flex items-center justify-between cursor-pointer`}
-                      >
-                        <span>MODO INFINITO</span>
-                        <span className="text-[8px] text-[#ded6c3]">TROCAR</span>
-                      </button>
-                    ) : (
-                      <div className={`grid ${setupModalMode === 'custom' ? 'grid-cols-6' : 'grid-cols-5'} gap-1`}>
-                        {DURATION_OPTIONS.map((mins) => (
-                          <button
-                            key={mins}
-                            type="button"
-                            onClick={() => setMatchSetup((prev) => ({ ...prev, durationMinutes: mins }))}
-                            className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[9px] border-2 cursor-pointer tabular-nums ${
-                              matchSetup.durationMinutes === mins
-                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                            }`}
-                          >
-                            {mins}m
-                          </button>
-                        ))}
-                        {setupModalMode === 'custom' && (
-                          <button
-                            type="button"
-                            title="Modo Infinito"
-                            onClick={() =>
-                              updateSandboxRules((prev) => ({ ...prev, endlessSurvival: true }))
-                            }
-                            className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[10px] border-2 cursor-pointer bg-[#12151e] border-[#32384b] text-[#ff8585] hover:border-[#ff5959] hover:text-white`}
-                          >
-                            &infin;
-                          </button>
+                  {showDurationButtons && (
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">DURAÇÃO</span>
+                        {!durationChangeUnlocked && (
+                          <span className="font-pixel-ui text-[7.5px] text-[#ffcf70]">
+                            Termine a Cidade para alterar
+                          </span>
                         )}
                       </div>
-                    )}
-                  </div>
+                      {setupModalMode === 'custom' && sandboxRules.endlessSurvival ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSandboxRules((prev) => ({ ...prev, endlessSurvival: false }))
+                          }
+                          className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} px-2.5 bg-[#38181b] border-2 border-[#ff5959] text-[#ffcf70] font-pixel-ui text-[9px] flex items-center justify-between cursor-pointer`}
+                        >
+                          <span>MODO INFINITO</span>
+                          <span className="text-[8px] text-[#ded6c3]">TROCAR</span>
+                        </button>
+                      ) : (
+                        <div
+                          className={`grid ${
+                            setupModalMode === 'custom' || modalDurationOptions.length === 6
+                              ? 'grid-cols-6'
+                              : 'grid-cols-5'
+                          } gap-1`}
+                        >
+                          {modalDurationOptions.map((mins) => {
+                            const isActiveDuration = displayedDurationMinutes === mins;
+                            const isLockedDuration = !durationChangeUnlocked;
+                            return (
+                              <button
+                                key={mins}
+                                type="button"
+                                disabled={isLockedDuration}
+                                title={
+                                  isLockedDuration
+                                    ? 'Termine a Cidade para liberar a alteração de duração'
+                                    : `Duração de ${mins} minutos`
+                                }
+                                onClick={() => {
+                                  if (isLockedDuration) return;
+                                  setMatchSetup((prev) => ({ ...prev, durationMinutes: mins }));
+                                }}
+                                className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[9px] border-2 tabular-nums ${
+                                  isActiveDuration
+                                    ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
+                                    : isLockedDuration
+                                      ? 'bg-[#0f1219] border-[#252a38] text-[#5c6375] opacity-65 cursor-not-allowed'
+                                      : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white cursor-pointer'
+                                }`}
+                              >
+                                {mins}m
+                              </button>
+                            );
+                          })}
+                          {setupModalMode === 'custom' && (
+                            <button
+                              type="button"
+                              title="Modo Infinito"
+                              onClick={() =>
+                                updateSandboxRules((prev) => ({ ...prev, endlessSurvival: true }))
+                              }
+                              className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[10px] border-2 cursor-pointer bg-[#12151e] border-[#32384b] text-[#ff8585] hover:border-[#ff5959] hover:text-white`}
+                            >
+                              &infin;
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                  {/* Seed Input + Paste + Generate (Co-op remains in right column; Solo sits under Character selector) */}
-                  {setupModalMode !== 'custom' && effectiveCoop && (
+                  {/* Seed Input + Paste + Generate (Same Horizontal Row as Duration) */}
+                  {setupModalMode !== 'custom' && (
                     <div className="flex flex-col gap-1">
                       <div className="flex items-center justify-between">
                         <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">SEED</span>
@@ -7404,16 +7480,21 @@ export default function App() {
                       </div>
                     </div>
                   )}
-                    </>
-                  )}
                 </div>
+              )}
               </div>
 
               {/* Fixed Bottom Footer for Thumb Access */}
               <div className="shrink-0 pt-2 border-t-2 border-[#2a3040] grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setSetupModalMode(null)}
+                  onClick={() => {
+                    if (setupModalMode === 'solo' || setupModalMode === 'coop') {
+                      setSetupModalMode('level_map');
+                    } else {
+                      setSetupModalMode(null);
+                    }
+                  }}
                   className={`ui-focusable w-full bg-[#282e3d] border-2 border-[#3c4459] font-pixel-display text-[10px] text-[#ded6c3] hover:text-white cursor-pointer ${
                     isMobile ? 'min-h-[44px]' : 'py-2.5'
                   }`}
@@ -10251,13 +10332,11 @@ export default function App() {
               {/* Header */}
               <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2.5 shrink-0">
                 <div className="flex items-center gap-2">
-                  <span className={lanRoom?.transport === 'online' || lanTab === 'menu' ? 'text-[#86d49c]' : 'text-[#6ea8f0]'}>
-                    {lanRoom?.transport === 'online' || lanTab === 'menu' ? (
-                      <PixelGlobeIcon size={16} />
-                    ) : (
+                  {(lanTab !== 'menu' || lanMenuSection === 'lan') && (
+                    <span className={lanRoom?.transport === 'online' ? 'text-[#86d49c]' : 'text-[#6ea8f0]'}>
                       <PixelWifiIcon size={16} />
-                    )}
-                  </span>
+                    </span>
+                  )}
                   <h2 className="font-pixel-display text-[12px] sm:text-[14px] text-[#dbeeff]">
                     {lanTab === 'host'
                       ? lanRoom?.transport === 'online'
@@ -10267,15 +10346,23 @@ export default function App() {
                         ? lanRoom?.transport === 'online'
                           ? 'SALA ONLINE · CONVIDADO'
                           : 'SALA LAN · CONVIDADO'
-                        : 'MULTIPLAYER ONLINE & LAN'}
+                        : lanMenuSection === 'lan'
+                          ? 'MULTIPLAYER LAN'
+                          : lanMenuSection === 'online_bots'
+                            ? 'MULTIPLAYER ONLINE / BOTS'
+                            : 'MULTIPLAYER'}
                   </h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
                     if (lanTab === 'menu') {
-                      setLanPendingMap(null);
-                      setLanModalOpen(false);
+                      if (lanMenuSection !== 'choose') {
+                        setLanMenuSection('choose');
+                      } else {
+                        setLanPendingMap(null);
+                        setLanModalOpen(false);
+                      }
                     } else {
                       void cleanupLanSession(false);
                       setLanModalOpen(false);
@@ -10300,7 +10387,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* TAB 1: MENU (ONLINE CODE WebRTC OR LAN WI-FI) */}
+              {/* TAB 1: MENU (Split into 2 extreme sections: LAN vs Online/Bots) */}
               {lanTab === 'menu' && (
                 <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 pr-0.5">
                   {lanPendingMap && (
@@ -10388,224 +10475,291 @@ export default function App() {
                     />
                   </div>
 
-                  {/* Online Private Rooms (WebRTC P2P by Code — works on PC, Android & Web) */}
-                  <div className="bg-[#11191d] border-2 border-[#357a62] p-3 flex flex-col gap-2.5">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[#86d49c]">
-                          <PixelGlobeIcon size={13} />
-                        </span>
-                        <span className="font-pixel-display text-[9.5px] text-[#9ef0bc]">
-                          SALA PRIVADA ONLINE (CÓDIGO)
-                        </span>
-                      </div>
-                      <span className="font-pixel-ui text-[8px] text-[#86d49c]/90">
-                        PC · ANDROID · NAVEGADOR
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {/* Choice View: 2 Separated Buttons at Opposite Extremes */}
+                  {lanMenuSection === 'choose' && (
+                    <div className="flex flex-col sm:flex-row items-stretch justify-between gap-4 pt-1">
                       <button
                         type="button"
                         data-default-focus="true"
-                        disabled={lanConnecting}
-                        onClick={() =>
-                          void handleCreateLanRoom(lanPendingMap ?? undefined, 'online')
-                        }
-                        className={`ui-focusable w-full bg-[#1e6b4a] hover:bg-[#25855c] border-2 border-[#52b878] text-[#fff8e7] font-pixel-display text-[10px] cursor-pointer flex items-center justify-center gap-2 shadow-[0_3px_0_#0d3323] ${
-                          isMobile ? 'min-h-[46px]' : 'py-2.5'
-                        }`}
+                        onClick={() => {
+                          setLanMenuSection('lan');
+                          if (isNativeLanSupported()) {
+                            void handleScanLanHosts();
+                          }
+                        }}
+                        className="ui-focusable flex-1 bg-[#141d2b] hover:bg-[#1b293d] border-2 border-[#5fa3e6] p-4 flex flex-col items-start justify-between gap-2 text-left cursor-pointer shadow-[0_4px_0_#0b1420] min-h-[126px]"
                       >
-                        <PixelGlobeIcon size={13} />
-                        <span>{lanConnecting ? 'ABRINDO...' : 'CRIAR SALA ONLINE'}</span>
+                        <span className="font-pixel-display text-[12px] text-[#7dd3fc]">
+                          MULTIPLAYER LAN
+                        </span>
+                        <span className="font-pixel-ui text-[9px] text-[#c7d4e6] leading-relaxed">
+                          Criar salas no LAN (Wi-Fi / Hotspot), busca automática e conexão manual por IP.
+                        </span>
                       </button>
 
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          value={lanOnlineCodeInput}
-                          maxLength={12}
-                          onChange={(e) => setLanOnlineCodeInput(e.target.value.toUpperCase())}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !lanConnecting) {
-                              e.preventDefault();
-                              void handleJoinOnlineRoom(lanOnlineCodeInput);
+                      <button
+                        type="button"
+                        onClick={() => setLanMenuSection('online_bots')}
+                        className="ui-focusable flex-1 bg-[#12241d] hover:bg-[#173228] border-2 border-[#52b878] p-4 flex flex-col items-end sm:items-end justify-between gap-2 text-right cursor-pointer shadow-[0_4px_0_#0a1a13] min-h-[126px]"
+                      >
+                        <span className="font-pixel-display text-[12px] text-[#9ef0bc]">
+                          MULTIPLAYER ONLINE / BOTS
+                        </span>
+                        <span className="font-pixel-ui text-[9px] text-[#cbe6d6] leading-relaxed">
+                          Criar ou entrar em sala online por código privado e jogar Batalha Solo com bots.
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Section Switcher when inside LAN or Online/Bots */}
+                  {lanMenuSection !== 'choose' && (
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setLanMenuSection('choose')}
+                        className="ui-focusable px-3 py-1.5 bg-[#1b202e] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer"
+                      >
+                        &larr; ESCOLHER MODO
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (lanMenuSection === 'lan') {
+                            setLanMenuSection('online_bots');
+                          } else {
+                            setLanMenuSection('lan');
+                            if (isNativeLanSupported()) {
+                              void handleScanLanHosts();
                             }
-                          }}
-                          placeholder="CÓDIGO (EX: MG-4829A)"
-                          className={`flex-1 min-w-0 px-2.5 bg-[#0a0c12] border-2 border-[#2f5246] text-[#f5efe0] font-pixel-display text-[10px] tracking-wider uppercase outline-none focus:border-[#86d49c] tabular-nums ${
-                            isMobile ? 'min-h-[46px]' : 'py-2'
-                          }`}
-                        />
-                        <button
-                          type="button"
-                          disabled={lanConnecting}
-                          onClick={() => void handleJoinOnlineRoom(lanOnlineCodeInput)}
-                          className={`ui-focusable px-3 bg-[#1b3556] border-2 border-[#6ea8f0] text-white hover:bg-[#244670] font-pixel-display text-[9.5px] cursor-pointer shrink-0 ${
-                            isMobile ? 'min-h-[46px]' : 'py-2.5'
-                          }`}
-                        >
-                          {lanConnecting ? '...' : 'ENTRAR'}
-                        </button>
-                      </div>
-                    </div>
-
-                    <span className="font-pixel-ui text-[8.5px] text-[#9eb5b0] leading-relaxed">
-                      Crie uma sala para gerar um código privado e jogar à distância com amigos via WebRTC P2P. Sem precisar de conta.
-                    </span>
-                  </div>
-
-                  {/* Solo Battle vs Bots (Offline) */}
-                  <div className="bg-[#1b1218] border-2 border-[#6b2d3c] p-3 flex items-center justify-between gap-3 flex-wrap">
-                    <div className="flex flex-col gap-0.5 min-w-0">
-                      <span className="font-pixel-display text-[9.5px] text-[#ff9b9b]">
-                        MODO BATALHA SOLO VS BOTS (OFFLINE)
-                      </span>
-                      <span className="font-pixel-ui text-[8.5px] text-[#cbd5e1]">
-                        Enfrente 1 a 3 bots em arena 4x com nível de dificuldade e regras próprias.
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setSoloBattleModalOpen(true)}
-                      className={`ui-focusable px-4 bg-[#6b1d1d] hover:bg-[#822626] border-2 border-[#ff6b6b] text-white font-pixel-display text-[9.5px] cursor-pointer shrink-0 ${
-                        isMobile ? 'min-h-[44px]' : 'py-2.5'
-                      }`}
-                    >
-                      BATALHA SOLO
-                    </button>
-                  </div>
-
-                  {/* Rede Local (LAN Wi-Fi / Hotspot) */}
-                  {isNativeLanSupported() ? (
-                    <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2.5">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[#6ea8f0]">
-                            <PixelWifiIcon size={13} />
-                          </span>
-                          <span className="font-pixel-display text-[9.5px] text-[#7dd3fc]">
-                            REDE LOCAL (WI-FI / HOTSPOT)
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={lanConnecting}
-                          onClick={() =>
-                            void handleCreateLanRoom(lanPendingMap ?? undefined, 'lan')
                           }
-                          className={`ui-focusable px-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[9px] pixel-btn cursor-pointer flex items-center gap-1.5 ${
-                            isMobile ? 'min-h-[40px]' : 'py-1.5'
-                          }`}
-                        >
-                          <PixelWifiIcon size={11} />
-                          <span>CRIAR SALA LAN</span>
-                        </button>
-                      </div>
+                        }}
+                        className="ui-focusable px-3 py-1.5 bg-[#172133] border border-[#4e6b99] text-[#bae6fd] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer"
+                      >
+                        {lanMenuSection === 'lan' ? 'IR PARA ONLINE / BOTS' : 'IR PARA LAN'}
+                      </button>
+                    </div>
+                  )}
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="bg-[#0e1118] border border-[#232938] p-2.5 flex flex-col gap-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-pixel-display text-[8.5px] text-[#ffcf70]">
-                              SALAS NO WI-FI / HOTSPOT
-                            </span>
-                            <button
-                              type="button"
-                              disabled={lanScanning}
-                              onClick={() => void handleScanLanHosts()}
-                              className={`ui-focusable px-2 bg-[#1b3556] border border-[#6ea8f0] text-[#dbeeff] font-pixel-ui text-[8.5px] cursor-pointer ${
-                                isMobile ? 'min-h-[36px]' : 'py-1'
-                              }`}
-                            >
-                              {lanScanning ? 'BUSCANDO...' : 'ATUALIZAR'}
-                            </button>
-                          </div>
-
-                          <div className="flex flex-col gap-1.5 max-h-[150px] overflow-y-auto">
-                            {lanDiscoveredRooms.length === 0 ? (
-                              <div className="py-4 text-center font-pixel-ui text-[8.5px] text-[#7a8299]">
-                                {lanScanning
-                                  ? 'Procurando anfitrião na rede local...'
-                                  : 'Nenhuma sala encontrada automaticamente. Use o IP ao lado ou clique em Atualizar.'}
-                              </div>
-                            ) : (
-                              lanDiscoveredRooms.map((r) => (
-                                <button
-                                  key={`${r.roomId}-${r.hostIp}:${r.wsPort}`}
-                                  type="button"
-                                  disabled={lanConnecting}
-                                  onClick={() => void handleJoinLanRoom(r.hostIp, r.wsPort)}
-                                  className="ui-focusable bg-[#181c26] hover:bg-[#222938] border-2 border-[#3c4a6b] hover:border-[#6ea8f0] px-2.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer min-h-[44px]"
-                                >
-                                  <div className="flex flex-col min-w-0">
-                                    <span className="font-pixel-display text-[9.5px] text-[#fff8e7] truncate">
-                                      {r.hostName}
-                                    </span>
-                                    <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8] truncate">
-                                      {r.mapTitle} · {r.hostIp}
-                                    </span>
-                                  </div>
-                                  <span className="px-2 py-0.5 bg-[#1b3556] border border-[#6ea8f0] font-pixel-display text-[8.5px] text-[#dbeeff] shrink-0 tabular-nums">
-                                    {r.playerCount}/{r.maxPlayers}
-                                  </span>
-                                </button>
-                              ))
-                            )}
-                          </div>
+                  {/* Online Private Rooms + Solo Battle vs Bots */}
+                  {lanMenuSection === 'online_bots' && (
+                    <>
+                      <div className="bg-[#11191d] border-2 border-[#357a62] p-3 flex flex-col gap-2.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="font-pixel-display text-[9.5px] text-[#9ef0bc]">
+                            SALA PRIVADA ONLINE (CÓDIGO)
+                          </span>
+                          <span className="font-pixel-ui text-[8px] text-[#86d49c]/90">
+                            PC · ANDROID · NAVEGADOR
+                          </span>
                         </div>
 
-                        <div className="bg-[#0e1118] border border-[#232938] p-2.5 flex flex-col gap-2 justify-between">
-                          <div className="flex flex-col gap-2">
-                            <span className="font-pixel-display text-[8.5px] text-[#86d49c]">
-                              CONEXÃO MANUAL POR IP
-                            </span>
-                            <div className="grid grid-cols-3 gap-1.5">
-                              <input
-                                type="text"
-                                value={lanManualIp}
-                                onChange={(e) => setLanManualIp(e.target.value)}
-                                placeholder="192.168.43.1"
-                                className={`col-span-2 px-2 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#86d49c] tabular-nums ${
-                                  isMobile ? 'min-h-[42px]' : 'py-1.5'
-                                }`}
-                              />
-                              <input
-                                type="text"
-                                value={lanManualPort}
-                                onChange={(e) => setLanManualPort(e.target.value)}
-                                placeholder="7777"
-                                className={`px-2 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#86d49c] tabular-nums ${
-                                  isMobile ? 'min-h-[42px]' : 'py-1.5'
-                                }`}
-                              />
-                            </div>
-                            <span className="font-pixel-ui text-[8px] text-[#7a8299] leading-relaxed">
-                              Hotspot Android: geralmente 192.168.43.1.
-                            </span>
-                          </div>
-
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           <button
                             type="button"
+                            data-default-focus="true"
                             disabled={lanConnecting}
-                            onClick={() => void handleJoinLanRoom(lanManualIp, Number(lanManualPort))}
-                            className={`ui-focusable w-full bg-[#1b3556] border-2 border-[#6ea8f0] text-white hover:bg-[#244670] font-pixel-display text-[9.5px] cursor-pointer ${
-                              isMobile ? 'min-h-[42px]' : 'py-2'
+                            onClick={() =>
+                              void handleCreateLanRoom(lanPendingMap ?? undefined, 'online')
+                            }
+                            className={`ui-focusable w-full bg-[#1e6b4a] hover:bg-[#25855c] border-2 border-[#52b878] text-[#fff8e7] font-pixel-display text-[10px] cursor-pointer flex items-center justify-center shadow-[0_3px_0_#0d3323] ${
+                              isMobile ? 'min-h-[46px]' : 'py-2.5'
                             }`}
                           >
-                            {lanConnecting ? 'CONECTANDO...' : 'ENTRAR POR IP'}
+                            <span>{lanConnecting ? 'ABRINDO...' : 'CRIAR SALA ONLINE'}</span>
+                          </button>
+
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={lanOnlineCodeInput}
+                              maxLength={12}
+                              onChange={(e) => setLanOnlineCodeInput(e.target.value.toUpperCase())}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !lanConnecting) {
+                                  e.preventDefault();
+                                  void handleJoinOnlineRoom(lanOnlineCodeInput);
+                                }
+                              }}
+                              placeholder="CÓDIGO (EX: MG-4829A)"
+                              className={`flex-1 min-w-0 px-2.5 bg-[#0a0c12] border-2 border-[#2f5246] text-[#f5efe0] font-pixel-display text-[10px] tracking-wider uppercase outline-none focus:border-[#86d49c] tabular-nums ${
+                                isMobile ? 'min-h-[46px]' : 'py-2'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              disabled={lanConnecting}
+                              onClick={() => void handleJoinOnlineRoom(lanOnlineCodeInput)}
+                              className={`ui-focusable px-3 bg-[#1b3556] border-2 border-[#6ea8f0] text-white hover:bg-[#244670] font-pixel-display text-[9.5px] cursor-pointer shrink-0 ${
+                                isMobile ? 'min-h-[46px]' : 'py-2.5'
+                              }`}
+                            >
+                              {lanConnecting ? '...' : 'ENTRAR'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <span className="font-pixel-ui text-[8.5px] text-[#9eb5b0] leading-relaxed">
+                          Crie uma sala para gerar um código privado e jogar à distância com amigos via WebRTC P2P. Sem precisar de conta.
+                        </span>
+                      </div>
+
+                      {/* Solo Battle vs Bots (Offline) */}
+                      <div className="bg-[#1b1218] border-2 border-[#6b2d3c] p-3 flex items-center justify-between gap-3 flex-wrap">
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="font-pixel-display text-[9.5px] text-[#ff9b9b]">
+                            MODO BATALHA SOLO VS BOTS (OFFLINE)
+                          </span>
+                          <span className="font-pixel-ui text-[8.5px] text-[#cbd5e1]">
+                            Enfrente 1 a 3 bots em arena 4x com nível de dificuldade e regras próprias.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSoloBattleModalOpen(true)}
+                          className={`ui-focusable px-4 bg-[#6b1d1d] hover:bg-[#822626] border-2 border-[#ff6b6b] text-white font-pixel-display text-[9.5px] cursor-pointer shrink-0 ${
+                            isMobile ? 'min-h-[44px]' : 'py-2.5'
+                          }`}
+                        >
+                          BATALHA SOLO
+                        </button>
+                      </div>
+                    </>
+                  )}
+
+                  {/* Rede Local (LAN Wi-Fi / Hotspot) */}
+                  {lanMenuSection === 'lan' && (
+                    isNativeLanSupported() ? (
+                      <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[#6ea8f0]">
+                              <PixelWifiIcon size={13} />
+                            </span>
+                            <span className="font-pixel-display text-[9.5px] text-[#7dd3fc]">
+                              REDE LOCAL (WI-FI / HOTSPOT)
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            data-default-focus="true"
+                            disabled={lanConnecting}
+                            onClick={() =>
+                              void handleCreateLanRoom(lanPendingMap ?? undefined, 'lan')
+                            }
+                            className={`ui-focusable px-3 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[9px] pixel-btn cursor-pointer flex items-center gap-1.5 ${
+                              isMobile ? 'min-h-[40px]' : 'py-1.5'
+                            }`}
+                          >
+                            <PixelWifiIcon size={11} />
+                            <span>CRIAR SALA LAN</span>
                           </button>
                         </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="bg-[#0e1118] border border-[#232938] p-2.5 flex flex-col gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-pixel-display text-[8.5px] text-[#ffcf70]">
+                                SALAS NO WI-FI / HOTSPOT
+                              </span>
+                              <button
+                                type="button"
+                                disabled={lanScanning}
+                                onClick={() => void handleScanLanHosts()}
+                                className={`ui-focusable px-2 bg-[#1b3556] border border-[#6ea8f0] text-[#dbeeff] font-pixel-ui text-[8.5px] cursor-pointer ${
+                                  isMobile ? 'min-h-[36px]' : 'py-1'
+                                }`}
+                              >
+                                {lanScanning ? 'BUSCANDO...' : 'ATUALIZAR'}
+                              </button>
+                            </div>
+
+                            <div className="flex flex-col gap-1.5 max-h-[150px] overflow-y-auto">
+                              {lanDiscoveredRooms.length === 0 ? (
+                                <div className="py-4 text-center font-pixel-ui text-[8.5px] text-[#7a8299]">
+                                  {lanScanning
+                                    ? 'Procurando anfitrião na rede local...'
+                                    : 'Nenhuma sala encontrada automaticamente. Use o IP ao lado ou clique em Atualizar.'}
+                                </div>
+                              ) : (
+                                lanDiscoveredRooms.map((r) => (
+                                  <button
+                                    key={`${r.roomId}-${r.hostIp}:${r.wsPort}`}
+                                    type="button"
+                                    disabled={lanConnecting}
+                                    onClick={() => void handleJoinLanRoom(r.hostIp, r.wsPort)}
+                                    className="ui-focusable bg-[#181c26] hover:bg-[#222938] border-2 border-[#3c4a6b] hover:border-[#6ea8f0] px-2.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer min-h-[44px]"
+                                  >
+                                    <div className="flex flex-col min-w-0">
+                                      <span className="font-pixel-display text-[9.5px] text-[#fff8e7] truncate">
+                                        {r.hostName}
+                                      </span>
+                                      <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8] truncate">
+                                        {r.mapTitle} · {r.hostIp}
+                                      </span>
+                                    </div>
+                                    <span className="px-2 py-0.5 bg-[#1b3556] border border-[#6ea8f0] font-pixel-display text-[8.5px] text-[#dbeeff] shrink-0 tabular-nums">
+                                      {r.playerCount}/{r.maxPlayers}
+                                    </span>
+                                  </button>
+                                ))
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="bg-[#0e1118] border border-[#232938] p-2.5 flex flex-col gap-2 justify-between">
+                            <div className="flex flex-col gap-2">
+                              <span className="font-pixel-display text-[8.5px] text-[#86d49c]">
+                                CONEXÃO MANUAL POR IP
+                              </span>
+                              <div className="grid grid-cols-3 gap-1.5">
+                                <input
+                                  type="text"
+                                  value={lanManualIp}
+                                  onChange={(e) => setLanManualIp(e.target.value)}
+                                  placeholder="192.168.43.1"
+                                  className={`col-span-2 px-2 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#86d49c] tabular-nums ${
+                                    isMobile ? 'min-h-[42px]' : 'py-1.5'
+                                  }`}
+                                />
+                                <input
+                                  type="text"
+                                  value={lanManualPort}
+                                  onChange={(e) => setLanManualPort(e.target.value)}
+                                  placeholder="7777"
+                                  className={`px-2 bg-[#0a0c12] border border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#86d49c] tabular-nums ${
+                                    isMobile ? 'min-h-[42px]' : 'py-1.5'
+                                  }`}
+                                />
+                              </div>
+                              <span className="font-pixel-ui text-[8px] text-[#7a8299] leading-relaxed">
+                                Hotspot Android: geralmente 192.168.43.1.
+                              </span>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={lanConnecting}
+                              onClick={() => void handleJoinLanRoom(lanManualIp, Number(lanManualPort))}
+                              className={`ui-focusable w-full bg-[#1b3556] border-2 border-[#6ea8f0] text-white hover:bg-[#244670] font-pixel-display text-[9.5px] cursor-pointer ${
+                                isMobile ? 'min-h-[42px]' : 'py-2'
+                              }`}
+                            >
+                              {lanConnecting ? 'CONECTANDO...' : 'ENTRAR POR IP'}
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  ) : (
-                    <div className="bg-[#12151e] border border-[#2a3040] px-3 py-2 flex items-center gap-2">
-                      <span className="text-[#6ea8f0]">
-                        <PixelWifiIcon size={13} />
-                      </span>
-                      <span className="font-pixel-ui text-[8.5px] text-[#8d94a6]">
-                        Modo Rede Local (Wi-Fi direto por IP) disponível nos aplicativos PC (.exe) e Android (.apk). No navegador, use a Sala Privada Online acima.
-                      </span>
-                    </div>
+                    ) : (
+                      <div className="bg-[#12151e] border border-[#2a3040] px-3 py-3 flex items-center gap-2">
+                        <span className="text-[#6ea8f0]">
+                          <PixelWifiIcon size={13} />
+                        </span>
+                        <span className="font-pixel-ui text-[8.5px] text-[#8d94a6]">
+                          Modo Rede Local (Wi-Fi direto por IP) disponível nos aplicativos PC (.exe) e Android (.apk). No navegador, use a opção Multiplayer Online / Bots.
+                        </span>
+                      </div>
+                    )
                   )}
                 </div>
               )}
@@ -10887,22 +11041,46 @@ export default function App() {
                                     >
                                       FOGO AMIGO
                                     </button>
-                                    {DURATION_OPTIONS.map((mins) => (
-                                      <button
-                                        key={mins}
-                                        type="button"
-                                        onClick={() =>
-                                          lanHostRef.current?.updateHostLobbyConfig({ durationMinutes: mins })
-                                        }
-                                        className={`ui-focusable min-h-[34px] px-1.5 border font-pixel-ui text-[8px] cursor-pointer tabular-nums ${
-                                          lanRoom.durationMinutes === mins
-                                            ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                            : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
-                                        }`}
-                                      >
-                                        {mins}m
-                                      </button>
-                                    ))}
+                                    {DURATION_OPTIONS.map((mins) => {
+                                      const isCampaignDurLocked =
+                                        lanRoom.map.source === 'campaign' &&
+                                        !isDurationChangeUnlocked(editorStageProgress);
+                                      const effectiveLanDur =
+                                        lanRoom.map.source === 'campaign' &&
+                                        !isDurationChangeUnlocked(editorStageProgress)
+                                          ? lanRoom.map.areaId === 'heart_3'
+                                            ? 6
+                                            : 3
+                                          : lanRoom.durationMinutes;
+                                      const isSel = effectiveLanDur === mins;
+                                      return (
+                                        <button
+                                          key={mins}
+                                          type="button"
+                                          disabled={isCampaignDurLocked && !isSel}
+                                          onClick={() => {
+                                            if (isCampaignDurLocked) {
+                                              soundEngine.playLockedRattle();
+                                              return;
+                                            }
+                                            lanHostRef.current?.updateHostLobbyConfig({
+                                              durationMinutes: mins,
+                                            });
+                                          }}
+                                          className={`ui-focusable min-h-[34px] px-1.5 border font-pixel-ui text-[8px] tabular-nums ${
+                                            isCampaignDurLocked
+                                              ? isSel
+                                                ? 'bg-[#6b341b] border-[#a87544] text-[#f5efe0] cursor-not-allowed'
+                                                : 'bg-[#10131b] border-[#222736] text-[#555c6e] opacity-60 cursor-not-allowed'
+                                              : isSel
+                                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white cursor-pointer'
+                                                : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] cursor-pointer'
+                                          }`}
+                                        >
+                                          {mins}m
+                                        </button>
+                                      );
+                                    })}
                                   </div>
                                 )}
                               </div>

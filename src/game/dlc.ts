@@ -16,7 +16,7 @@ function createDlcStub(
   slot: DlcSlotNumber,
   scenario: 'forest' | 'graveyard' | 'city',
   title: string,
-  bookTheme: DlcBookTheme = 'default'
+  bookTheme: DlcBookTheme = 'green'
 ): DlcDefinition {
   const id = `${areaId}_dlc_${slot}` as DlcId;
   return {
@@ -126,11 +126,11 @@ export function createDefaultDlc1Ato23Scaffold(): Dlc1Ato23ScaffoldState {
       { id: 'fixture', kind: 'fixture', x: 480, y: 392, intensity: 1, decayRate: 0.024, lit: true },
     ],
     cabinBarriers: [
-      { id: 'win_nw', kind: 'window', side: 'top', x: 260, y: 68, integrity: 600, maxIntegrity: 600, state: 'closed' },
-      { id: 'win_ne', kind: 'window', side: 'top', x: 700, y: 68, integrity: 600, maxIntegrity: 600, state: 'closed' },
-      { id: 'win_w', kind: 'window', side: 'left', x: 84, y: 270, integrity: 600, maxIntegrity: 600, state: 'closed' },
-      { id: 'win_e', kind: 'window', side: 'right', x: 876, y: 270, integrity: 600, maxIntegrity: 600, state: 'closed' },
-      { id: 'door_s', kind: 'door', side: 'bottom', x: 480, y: 472, integrity: 600, maxIntegrity: 600, state: 'closed' },
+      { id: 'win_nw', kind: 'window', side: 'top', x: 260, y: 68, integrity: 1200, maxIntegrity: 1200, state: 'closed' },
+      { id: 'win_ne', kind: 'window', side: 'top', x: 700, y: 68, integrity: 1200, maxIntegrity: 1200, state: 'closed' },
+      { id: 'win_w', kind: 'window', side: 'left', x: 84, y: 270, integrity: 1200, maxIntegrity: 1200, state: 'closed' },
+      { id: 'win_e', kind: 'window', side: 'right', x: 876, y: 270, integrity: 1200, maxIntegrity: 1200, state: 'closed' },
+      { id: 'door_s', kind: 'door', side: 'bottom', x: 480, y: 472, integrity: 1200, maxIntegrity: 1200, state: 'closed' },
     ],
     channelByPlayerId: {},
     decorProps: [
@@ -167,6 +167,58 @@ export function isDlcUnlocked(dlcId: DlcId, progress: StageProgressData): boolea
   const clearedDlcs = progress.clearedDlcs?.[def.areaId] ?? [];
   return clearedDlcs.includes(def.slot - 1);
 }
+
+export interface CutsceneGalleryEntry {
+  id: string;
+  dlcId: DlcId;
+  areaId: CampaignAreaId;
+  title: string;
+  subtitle: string;
+  implemented: boolean;
+}
+
+export const CUTSCENE_CATALOG: CutsceneGalleryEntry[] = [
+  {
+    id: 'dlc1_finale',
+    dlcId: 'pines_2_dlc_1',
+    areaId: 'pines_2',
+    title: 'DLC 01 · Fogueira',
+    subtitle: 'Epílogo · O Amanhecer',
+    implemented: true,
+  },
+  {
+    id: 'dlc2_fogueira',
+    dlcId: 'pines_2_dlc_2',
+    areaId: 'pines_2',
+    title: 'DLC 02 · Fogueira',
+    subtitle: 'Em breve',
+    implemented: false,
+  },
+  {
+    id: 'dlc3_fogueira',
+    dlcId: 'pines_2_dlc_3',
+    areaId: 'pines_2',
+    title: 'DLC 03 · Fogueira',
+    subtitle: 'Em breve',
+    implemented: false,
+  },
+  {
+    id: 'dlc1_cemiterio',
+    dlcId: 'clearing_1_dlc_1',
+    areaId: 'clearing_1',
+    title: 'DLC 01 · Cemitério',
+    subtitle: 'Em breve',
+    implemented: false,
+  },
+  {
+    id: 'dlc1_cidade',
+    dlcId: 'heart_3_dlc_1',
+    areaId: 'heart_3',
+    title: 'DLC 01 · Cidade',
+    subtitle: 'Em breve',
+    implemented: false,
+  },
+];
 
 export interface CutsceneSample {
   cameraX?: number;

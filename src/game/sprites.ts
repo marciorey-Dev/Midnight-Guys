@@ -3605,7 +3605,7 @@ export function drawPlayer(
   const rootGreen =
     (player.rootedTimer ?? 0) > 0
       ? 1
-      : Math.max(0, Math.min(1, (player.rootMeter ?? 0) / 100));
+      : Math.max(0, Math.min(1, ((player.rootMeter ?? 0) - 5) / 95));
 
   drawDetailedCharacterBody(ctx, x, y, player.colorId, facingUp, lookX, step, bodyBob, rootGreen);
 
@@ -6726,6 +6726,97 @@ export function drawEditorToolIcon(
     ctx.restore();
     return;
   }
+  if (tool === 'camp_van') {
+    ctx.save();
+    ctx.translate(cx, cy + 4);
+    ctx.scale(0.46, 0.46);
+    drawObstacle(ctx, {
+      x: 0,
+      y: 0,
+      radius: 30,
+      halfW: 30,
+      halfH: 15,
+      kind: 'camp_van',
+      variant: 0,
+    });
+    ctx.restore();
+    return;
+  }
+  if (tool === 'camp_tent') {
+    ctx.save();
+    ctx.translate(cx, cy + 4);
+    ctx.scale(0.76, 0.76);
+    drawObstacle(ctx, { x: 0, y: 0, radius: 16, kind: 'camp_tent', variant: 0 });
+    ctx.restore();
+    return;
+  }
+  if (tool === 'camp_table') {
+    ctx.save();
+    ctx.translate(cx, cy + 4);
+    ctx.scale(0.74, 0.74);
+    drawObstacle(ctx, {
+      x: 0,
+      y: 0,
+      radius: 19,
+      halfW: 19,
+      halfH: 10,
+      kind: 'camp_table',
+      variant: 0,
+    });
+    ctx.restore();
+    return;
+  }
+  if (tool === 'camp_cooler') {
+    ctx.save();
+    ctx.translate(cx, cy + 5);
+    ctx.scale(1.15, 1.15);
+    drawObstacle(ctx, { x: 0, y: 0, radius: 10, kind: 'camp_cooler', variant: 0 });
+    ctx.restore();
+    return;
+  }
+  if (tool === 'dlc1_statue') {
+    ctx.save();
+    ctx.translate(cx, cy + 12);
+    ctx.scale(0.62, 0.62);
+    drawDlc1Statue(
+      ctx,
+      {
+        id: 1,
+        x: 0,
+        y: 0,
+        pose: 'pointing',
+        lightRadius: 34,
+        pointingAngle: -Math.PI / 2,
+        lootHintKind: 'branch',
+        lootRespawnTimer: 0,
+      },
+      0.3
+    );
+    ctx.restore();
+    return;
+  }
+  if (tool === 'dlc1_cabin') {
+    ctx.save();
+    ctx.translate(cx, cy + 10);
+    ctx.scale(0.28, 0.28);
+    drawDlc1CabinExterior(
+      ctx,
+      {
+        x: 0,
+        y: 0,
+        wallHalfW: 62,
+        wallHalfH: 28,
+        doorX: 0,
+        doorY: 34,
+        side: 'top',
+        doorState: 'closed',
+        doorOpenProgress: 0,
+      },
+      0.3
+    );
+    ctx.restore();
+    return;
+  }
   if (tool === 'weapon_drop') {
     drawWeaponIcon(ctx, weaponId, size, size);
   }
@@ -6842,6 +6933,22 @@ export function renderArenaThumbnail(
   type Entry = { y: number; draw: () => void };
   const list: Entry[] = [
     ...cityStatues.map((st) => ({ y: st.y, draw: () => drawCityStatue(fctx, st, 0.2) })),
+    ...(layout.dlcStatues || []).map((st) => {
+      const scaled: Dlc1StatueState = { ...st, x: st.x * scale, y: st.y * scale, lightRadius: st.lightRadius * scale };
+      return { y: scaled.y, draw: () => drawDlc1Statue(fctx, scaled, 0.2) };
+    }),
+    ...(layout.dlcCabins || []).map((cab) => {
+      const scaled: Dlc1CabinExteriorState = {
+        ...cab,
+        x: cab.x * scale,
+        y: cab.y * scale,
+        wallHalfW: cab.wallHalfW * scale,
+        wallHalfH: cab.wallHalfH * scale,
+        doorX: cab.doorX * scale,
+        doorY: cab.doorY * scale,
+      };
+      return { y: scaled.y, draw: () => drawDlc1CabinExterior(fctx, scaled, 0.2) };
+    }),
     ...obstacles.map((obs) => ({ y: obs.y, draw: () => drawObstacle(fctx, obs) })),
     ...thumbLightSources.map((ls) => ({
       y: ls.y,

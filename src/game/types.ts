@@ -82,7 +82,13 @@ export type EditorTool =
   | 'moto_wreck'
   | 'snowman'
   | 'impala_spawn'
-  | 'weapon_drop';
+  | 'weapon_drop'
+  | 'camp_van'
+  | 'camp_tent'
+  | 'camp_table'
+  | 'camp_cooler'
+  | 'dlc1_statue'
+  | 'dlc1_cabin';
 
 export type EditorScenario = 'forest' | 'graveyard' | 'city';
 export type LightSourceKind = 'campfire' | 'lamp_post';
@@ -178,6 +184,8 @@ export interface ArenaPresetLayout {
   snowPatches?: CitySnowPatch[];
   cityBones?: CityBoneDecal[];
   impalaSpawns?: Array<{ y: number }>;
+  dlcStatues?: Dlc1StatueState[];
+  dlcCabins?: Dlc1CabinExteriorState[];
 }
 
 export interface ArenaPreset {

@@ -2,6 +2,7 @@ import {
   ArenaPreset,
   ArenaPresetLayout,
   CampaignAreaId,
+  DlcId,
   DlcSlotNumber,
   PersistedGameData,
   StageProgressData,
@@ -319,10 +320,54 @@ export function isCampaignStageUnlocked(
   return isCampaignStageNaturallyUnlocked(areaId, stage, progress);
 }
 
-export function unlockAllCampaignStages(): StageProgressData {
+export function isDurationChangeUnlocked(progress: StageProgressData): boolean {
+  if (UNLOCK_ALL_STAGES_FOR_NOW || progress.allUnlocked) return true;
+  return isAreaCompleted('heart_3', progress);
+}
+
+export function setAllCampaignStagesUnlocked(enabled: boolean): StageProgressData {
   const current = loadStageProgress();
-  current.allUnlocked = true;
+  current.allUnlocked = Boolean(enabled);
   persistStageProgress(current);
+  return current;
+}
+
+export function unlockAllCampaignStages(): StageProgressData {
+  return setAllCampaignStagesUnlocked(true);
+}
+
+const WORLD_MAP_LIT_AREAS_KEY = 'midnight_guys_world_map_lit_areas_v1';
+
+export function loadWorldMapLitAreas(): CampaignAreaId[] {
+  if (typeof window === 'undefined') return ['pines_2'];
+  try {
+    const raw = window.localStorage.getItem(WORLD_MAP_LIT_AREAS_KEY);
+    if (!raw) return ['pines_2'];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return ['pines_2'];
+    const valid = parsed.filter(
+      (id): id is CampaignAreaId => id === 'pines_2' || id === 'heart_3' || id === 'clearing_1'
+    );
+    if (!valid.includes('pines_2')) valid.unshift('pines_2');
+    return Array.from(new Set(valid));
+  } catch {
+    return ['pines_2'];
+  }
+}
+
+export function markWorldMapAreaLit(areaId: CampaignAreaId): CampaignAreaId[] {
+  const current = loadWorldMapLitAreas();
+  if (!current.includes(areaId)) {
+    const next = [...current, areaId];
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(WORLD_MAP_LIT_AREAS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return next;
+  }
   return current;
 }
 
@@ -367,3 +412,32 @@ export function saveLastTitleArena(arena: LastTitleArena): void {
   }
 }
 
+const SEEN_UNLOCKED_DLCS_KEY = 'midnight_guys_seen_unlocked_dlcs_v1';
+
+export function loadSeenUnlockedDlcs(): DlcId[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(SEEN_UNLOCKED_DLCS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(parsed.filter((id): id is DlcId => typeof id === 'string' && id.includes('_dlc_')))
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function markDlcsSeenUnlocked(dlcIds: DlcId[]): DlcId[] {
+  const current = loadSeenUnlockedDlcs();
+  const next = Array.from(new Set([...current, ...dlcIds]));
+  if (next.length !== current.length && typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(SEEN_UNLOCKED_DLCS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return next;
+}
