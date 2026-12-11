@@ -93,7 +93,7 @@ export const ZOMBIE_SCORE_VALUES: Record<EnemyKind, number> = {
 
 export const DURATION_OPTIONS = [3, 6, 9, 12, 15];
 
-const SETTINGS_STORAGE_KEY = 'midnight_guys_settings_v9';
+const SETTINGS_STORAGE_KEY = 'midnight_guys_settings_v10';
 const MATCH_SETUP_STORAGE_KEY = 'midnight_guys_match_setup_v1';
 
 export function generateRandomSeed(): string {
@@ -217,7 +217,7 @@ export function normalizeMobileControls(
 
 export function getDefaultSettings(): GameSettings {
   return {
-    aimMode: 'mouse',
+    aimMode: 'nearest',
     fullscreen: false,
     sfxVolume: 0.8,
     musicVolume: 0.55,
@@ -331,7 +331,7 @@ export function getDefaultSandboxRules(
     allowSnowstorm: isCity,
     allowRedImpala: isCity,
     gameMode: 'survival',
-    battleAimPolicy: 'manual',
+    battleAimPolicy: 'nearest',
     battleWinRule: 'timed',
     battleBotCount: 3,
     coopBotCount: 0,
@@ -479,12 +479,14 @@ export function loadSettings(): GameSettings {
   const defaults = getDefaultSettings();
   if (typeof window === 'undefined') return defaults;
   try {
-    const rawV8 = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    const rawLegacy = !rawV8
-      ? window.localStorage.getItem('midnight_guys_settings_v7') ||
-        window.localStorage.getItem('midnight_guys_settings_v6')
-      : null;
-    const raw = rawV8 || rawLegacy;
+    const rawCurrent = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    const rawV9 = !rawCurrent ? window.localStorage.getItem('midnight_guys_settings_v9') : null;
+    const rawLegacy =
+      !rawCurrent && !rawV9
+        ? window.localStorage.getItem('midnight_guys_settings_v7') ||
+          window.localStorage.getItem('midnight_guys_settings_v6')
+        : null;
+    const raw = rawCurrent || rawV9 || rawLegacy;
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<GameSettings> & {
       players?: Array<{ keys?: Partial<PlayerKeybinds> }>;
@@ -492,7 +494,7 @@ export function loadSettings(): GameSettings {
 
     const defaultKeys = getDefaultPlayerKeybinds();
     let playerKeys = defaultKeys;
-    if (rawV8 && Array.isArray(parsed.playerKeys)) {
+    if ((rawCurrent || rawV9) && Array.isArray(parsed.playerKeys)) {
       const usedCodes = new Set<string>();
       playerKeys = defaultKeys.map((def, idx) => {
         const saved = parsed.playerKeys?.[idx];
@@ -548,7 +550,10 @@ export function loadSettings(): GameSettings {
     });
 
     return {
-      aimMode: parsed.aimMode === 'mouse' || parsed.aimMode === 'nearest' ? parsed.aimMode : defaults.aimMode,
+      aimMode:
+        rawCurrent && (parsed.aimMode === 'mouse' || parsed.aimMode === 'nearest')
+          ? parsed.aimMode
+          : defaults.aimMode,
       fullscreen: typeof parsed.fullscreen === 'boolean' ? parsed.fullscreen : defaults.fullscreen,
       sfxVolume:
         typeof parsed.sfxVolume === 'number' && parsed.sfxVolume >= 0 && parsed.sfxVolume <= 1

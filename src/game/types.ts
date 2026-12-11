@@ -469,6 +469,7 @@ export interface StageProgressData {
   clearedDlcs?: Record<CampaignAreaId, number[]>;
   playedDlcs?: Record<CampaignAreaId, number[]>;
   graveyardBestStars: Record<number, number>;
+  graveyardBestTimeSeconds?: Record<number, number>;
   allUnlocked?: boolean;
 }
 
@@ -1020,6 +1021,7 @@ export interface HudSnapshot {
     canChannelNearby: boolean;
     breachSecondsLeft: number | null;
     epilogueActive: boolean;
+    epilogueBlackoutActive?: boolean;
   } | null;
   cutscene?: {
     active: boolean;
@@ -1066,6 +1068,7 @@ export interface LanLobbySlot {
   colorId: PlayerColorId;
   weapon1: WeaponId;
   isHost: boolean;
+  isMobile?: boolean;
 }
 
 export interface LanRoomState {
@@ -1238,5 +1241,6 @@ export interface LanWorldSnapshot {
     ato23Scaffold?: Dlc1Ato23ScaffoldState | null;
     breachSecondsLeft?: number | null;
     finaleElapsed?: number;
+    epilogueBlackoutTimer?: number;
   } | null;
 }

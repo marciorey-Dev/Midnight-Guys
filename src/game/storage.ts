@@ -154,6 +154,7 @@ function getDefaultStageProgress(): StageProgressData {
       heart_3: [],
     },
     graveyardBestStars: {},
+    graveyardBestTimeSeconds: {},
   };
 }
 
@@ -193,6 +194,15 @@ export function loadStageProgress(): StageProgressData {
         }
       }
     }
+    const graveyardBestTimeSeconds: Record<number, number> = {};
+    if (parsed.graveyardBestTimeSeconds && typeof parsed.graveyardBestTimeSeconds === 'object') {
+      for (let s = 1; s <= 6; s++) {
+        const val = (parsed.graveyardBestTimeSeconds as Record<string, unknown>)[String(s)];
+        if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+          graveyardBestTimeSeconds[s] = Math.max(0, Math.floor(val));
+        }
+      }
+    }
     return {
       clearedStages: {
         clearing_1: sanitizeStageArray(parsed.clearedStages?.clearing_1),
@@ -210,6 +220,7 @@ export function loadStageProgress(): StageProgressData {
         heart_3: sanitizeDlcArray(parsed.playedDlcs?.heart_3),
       },
       graveyardBestStars,
+      graveyardBestTimeSeconds,
       allUnlocked: Boolean(parsed.allUnlocked),
     };
   } catch {
@@ -301,6 +312,23 @@ export function recordGraveyardStageStars(stage: number, starsEarned: number): S
     changed = true;
   }
   if (changed) {
+    persistStageProgress(current);
+  }
+  return current;
+}
+
+export function recordGraveyardStageTime(stage: number, elapsedSeconds: number): StageProgressData {
+  const cleanStage = Math.max(1, Math.min(6, Math.floor(stage)));
+  const cleanSeconds = Math.max(0, Math.floor(elapsedSeconds));
+  const current = loadStageProgress();
+  if (cleanSeconds <= 0) return current;
+  const bestMap = current.graveyardBestTimeSeconds ?? {};
+  const prevSeconds = bestMap[cleanStage] ?? 0;
+  if (cleanSeconds > prevSeconds) {
+    current.graveyardBestTimeSeconds = {
+      ...bestMap,
+      [cleanStage]: cleanSeconds,
+    };
     persistStageProgress(current);
   }
   return current;

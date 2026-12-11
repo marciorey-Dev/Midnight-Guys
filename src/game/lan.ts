@@ -206,7 +206,8 @@ function randomToken(): string {
 export function createInitialLanSlots(
   hostName: string,
   hostColor: PlayerColorId,
-  weapon1: WeaponId
+  weapon1: WeaponId,
+  isMobile = false
 ): LanLobbySlot[] {
   const otherColors = ALL_COLORS.filter((c) => c !== hostColor);
   return [0, 1, 2, 3].map((idx) => {
@@ -223,6 +224,7 @@ export function createInitialLanSlots(
       colorId: isHost ? hostColor : otherColors[idx - 1] ?? ALL_COLORS[idx],
       weapon1: isHost ? normalizeInitialArmoryWeapon(weapon1, 'starter') : 'starter',
       isHost,
+      isMobile: isHost ? Boolean(isMobile) : false,
     };
   });
 }
@@ -664,7 +666,18 @@ export class LanHostSession {
     );
   }
 
+  private hasMobilePlayerInRoom(): boolean {
+    return this.room.slots.some((s) => s.occupied && Boolean(s.isMobile));
+  }
+
+  private enforceMobileRoomAimPolicy() {
+    if (this.hasMobilePlayerInRoom()) {
+      this.room.battleAimPolicy = 'nearest';
+    }
+  }
+
   private syncBeaconAndBroadcast() {
+    this.enforceMobileRoomAimPolicy();
     if (this.transport === 'lan') {
       const occupiedCount = this.room.slots.filter((s) => s.occupied).length;
       void updateLanHostMetaNative({
@@ -723,6 +736,10 @@ export class LanHostSession {
           }
           existingSlot.connected = true;
           if (playerName) existingSlot.name = playerName;
+          if (typeof msg.isMobile === 'boolean') {
+            existingSlot.isMobile = msg.isMobile;
+          }
+          this.enforceMobileRoomAimPolicy();
           this.connToSlot.set(connId, existingSlot.slotIndex);
           this.slotToConn.set(existingSlot.slotIndex, connId);
 
@@ -769,6 +786,8 @@ export class LanHostSession {
       freeSlot.name = playerName;
       freeSlot.colorId = this.pickUnusedColor(preferredColor);
       freeSlot.weapon1 = normalizeRemoteArmoryWeapon(msg.weapon1, 'starter');
+      freeSlot.isMobile = Boolean(msg.isMobile);
+      this.enforceMobileRoomAimPolicy();
 
       this.connToSlot.set(connId, freeSlot.slotIndex);
       this.slotToConn.set(freeSlot.slotIndex, connId);
@@ -816,6 +835,9 @@ export class LanHostSession {
       if (typeof msg.weapon1 === 'string') {
         slot.weapon1 = normalizeRemoteArmoryWeapon(msg.weapon1, 'starter');
       }
+      if (typeof msg.isMobile === 'boolean') {
+        slot.isMobile = msg.isMobile;
+      }
       this.syncBeaconAndBroadcast();
       return;
     }
@@ -844,6 +866,7 @@ export class LanHostSession {
       slot.occupied = false;
       slot.connected = false;
       slot.ready = false;
+      slot.isMobile = false;
       slot.sessionToken = '';
       slot.name = `Jogador ${slot.playerId}`;
     } else {
@@ -856,6 +879,7 @@ export class LanHostSession {
 
   public updateHostLobbyConfig(patch: {
     hostName?: string;
+    hostIsMobile?: boolean;
     gameMode?: 'coop' | 'battle';
     battleAimPolicy?: 'manual' | 'nearest';
     battleWinRule?: 'timed' | 'hardcore';
@@ -872,8 +896,14 @@ export class LanHostSession {
       this.room.hostName = patch.hostName.trim().slice(0, 14) || 'Anfitrião';
       this.room.slots[0].name = this.room.hostName;
     }
+    if (patch.hostIsMobile !== undefined) {
+      this.room.slots[0].isMobile = Boolean(patch.hostIsMobile);
+    }
     if (patch.gameMode !== undefined) this.room.gameMode = patch.gameMode;
-    if (patch.battleAimPolicy !== undefined) this.room.battleAimPolicy = patch.battleAimPolicy;
+    if (patch.battleAimPolicy !== undefined) {
+      this.room.battleAimPolicy =
+        this.hasMobilePlayerInRoom() ? 'nearest' : patch.battleAimPolicy;
+    }
     if (patch.battleWinRule !== undefined) this.room.battleWinRule = patch.battleWinRule;
     if (patch.battleScenario !== undefined) this.room.battleScenario = patch.battleScenario;
     if (patch.map !== undefined) this.room.map = patch.map;
@@ -909,6 +939,7 @@ export class LanHostSession {
     slot.occupied = false;
     slot.connected = false;
     slot.ready = false;
+    slot.isMobile = false;
     slot.sessionToken = '';
     slot.name = `Jogador ${slot.playerId}`;
     this.syncBeaconAndBroadcast();
@@ -1196,6 +1227,7 @@ export class LanClientSession {
     sessionToken?: string;
     preferredColor?: PlayerColorId;
     weapon1?: WeaponId;
+    isMobile?: boolean;
   }): Promise<void> {
     if (this.target.transport === 'online') {
       return this.connectOnline(this.target.roomCode, params);
@@ -1211,6 +1243,7 @@ export class LanClientSession {
       sessionToken?: string;
       preferredColor?: PlayerColorId;
       weapon1?: WeaponId;
+      isMobile?: boolean;
     }
   ): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -1237,6 +1270,7 @@ export class LanClientSession {
             sessionToken: params.sessionToken || '',
             preferredColor: params.preferredColor,
             weapon1: params.weapon1,
+            isMobile: Boolean(params.isMobile),
           })
         );
         this.pingInterval = window.setInterval(() => {
@@ -1294,6 +1328,7 @@ export class LanClientSession {
       sessionToken?: string;
       preferredColor?: PlayerColorId;
       weapon1?: WeaponId;
+      isMobile?: boolean;
     }
   ): Promise<void> {
     const normalizedCode = normalizeOnlineRoomCode(rawRoomCode);
@@ -1383,6 +1418,7 @@ export class LanClientSession {
             sessionToken: params.sessionToken || '',
             preferredColor: params.preferredColor,
             weapon1: params.weapon1,
+            isMobile: Boolean(params.isMobile),
           });
           if (this.pingInterval !== null) {
             window.clearInterval(this.pingInterval);
@@ -1452,6 +1488,7 @@ export class LanClientSession {
     colorId?: PlayerColorId;
     weapon1?: WeaponId;
     ready?: boolean;
+    isMobile?: boolean;
   }) {
     this.sendRaw({ type: 'update_slot', ...patch });
   }

@@ -649,6 +649,7 @@ function StageNodeButton({
   shaking,
   shakeTick,
   starProgress,
+  bestTimeText,
   onClick,
 }: {
   stageNum: number;
@@ -662,6 +663,7 @@ function StageNodeButton({
     total: number;
     unlockThreshold?: number;
   };
+  bestTimeText?: string | null;
   onClick: () => void;
 }) {
   const lockedVisualClass = !unlocked ? 'grayscale brightness-75' : '';
@@ -828,6 +830,13 @@ function StageNodeButton({
               </span>
             );
           })}
+        </div>
+      )}
+      {bestTimeText && (
+        <div
+          className={`mt-1 px-1.5 py-0.5 bg-[#0a0d14]/90 border border-[#2c3448] font-pixel-ui text-[7.5px] leading-none text-[#7dd3fc] tabular-nums shadow-[0_2px_0_rgba(0,0,0,0.8)] ${lockedVisualClass}`}
+        >
+          {bestTimeText}
         </div>
       )}
       </div>
@@ -1573,6 +1582,11 @@ function DirectArenaLevelSelector({
                         unlockThreshold: CEMETERY_UNLOCK_STARS_REQUIRED,
                       }
                     : undefined;
+                const bestSec = stageProgress.graveyardBestTimeSeconds?.[stageNum] ?? 0;
+                const graveyardBestTimeText =
+                  selectedNodeForStages.id === 'clearing_1' && bestSec > 0
+                    ? `REC ${String(Math.floor(bestSec / 60)).padStart(2, '0')}:${String(Math.floor(bestSec % 60)).padStart(2, '0')}`
+                    : null;
                 return (
                   <StageNodeButton
                     key={stageNum}
@@ -1583,6 +1597,7 @@ function DirectArenaLevelSelector({
                     shaking={shakingStage?.num === stageNum}
                     shakeTick={shakingStage?.num === stageNum ? shakingStage.tick : 0}
                     starProgress={graveyardStars}
+                    bestTimeText={graveyardBestTimeText}
                     onClick={() => {
                       if (!selectedNodeForStages.enabled || !isStageUnlocked) {
                         soundEngine.playLockedRattle();
@@ -2006,7 +2021,7 @@ export default function App() {
   }>(() => ({
     soloCharacter: matchSetup.soloCharacter,
     scenario: 'forest',
-    aimPolicy: 'manual',
+    aimPolicy: 'nearest',
     winRule: 'timed',
     durationMinutes: 5,
     botCount: 3,
@@ -2292,6 +2307,14 @@ export default function App() {
   }, [activeEditorTool]);
 
   useEffect(() => {
+    if (
+      hud.status === 'TITLE' ||
+      hud.status === 'GAME_OVER' ||
+      hud.status === 'ROUND_CLEAR' ||
+      setupModalMode === 'level_map'
+    ) {
+      setCampaignProgressRev((v) => v + 1);
+    }
     if (hud.status === 'EDITOR') {
       setEditorExpandedAreas({
         pines_2: false,
@@ -2303,7 +2326,15 @@ export default function App() {
         dlc_exclusive: false,
       });
     }
-  }, [hud.status]);
+  }, [hud.status, setupModalMode]);
+
+  useEffect(() => {
+    if (lanHostRef.current) {
+      lanHostRef.current.updateHostLobbyConfig({ hostIsMobile: isMobile });
+    } else if (lanClientRef.current) {
+      lanClientRef.current.sendSlotUpdate({ isMobile });
+    }
+  }, [isMobile]);
 
   const dlc1Act1EditorUnlocked = useMemo(
     () =>
@@ -3973,7 +4004,8 @@ export default function App() {
       const slots = createInitialLanSlots(
         cleanNick,
         matchSetup.soloCharacter,
-        matchSetup.soloWeapon ?? 'starter'
+        matchSetup.soloWeapon ?? 'starter',
+        isMobile
       );
 
       const initialRoom: LanRoomState = {
@@ -3984,7 +4016,7 @@ export default function App() {
         hostIps: [],
         wsPort: transport === 'lan' ? 7777 : 0,
         gameMode: 'coop',
-        battleAimPolicy: 'manual',
+        battleAimPolicy: 'nearest',
         battleWinRule: 'timed',
         battleScenario: 'forest',
         map: mapSelection,
@@ -4046,6 +4078,7 @@ export default function App() {
     [
       buildDefaultCampaignMapSelection,
       cleanupLanSession,
+      isMobile,
       lanNickname,
       matchSetup.durationMinutes,
       matchSetup.friendlyFire,
@@ -4149,6 +4182,7 @@ export default function App() {
           sessionToken: reconnectToken,
           preferredColor: matchSetup.soloCharacter,
           weapon1: matchSetup.soloWeapon ?? 'starter',
+          isMobile,
         });
         lanClientRef.current = client;
       } catch (err) {
@@ -4158,7 +4192,7 @@ export default function App() {
         setLanConnecting(false);
       }
     },
-    [lanNickname, matchSetup.soloCharacter, matchSetup.soloWeapon]
+    [isMobile, lanNickname, matchSetup.soloCharacter, matchSetup.soloWeapon]
   );
 
   const handleJoinLanRoom = useCallback(
@@ -5028,7 +5062,7 @@ export default function App() {
                   } catch {}
                 }
                 engineRef.current.isTouchMode = true;
-                engineRef.current.touchAimActive = true;
+                engineRef.current.touchAimActive = false;
                 if (mobileControlsCfg.tapAnywhereShoot) {
                   engineRef.current.mouseDown = true;
                 }
@@ -6471,7 +6505,10 @@ export default function App() {
         )}
 
         {/* Optional Cutscene Skip Button (zero-dialogue cinematic mode) */}
-        {isPlaying && hud.cutscene?.active && hud.cutscene.skippable && (
+        {isPlaying &&
+          hud.cutscene?.active &&
+          hud.cutscene.skippable &&
+          !hud.dlc1Hud?.epilogueBlackoutActive && (
           <button
             type="button"
             tabIndex={-1}
@@ -8051,37 +8088,39 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="flex flex-col gap-1">
-                        <span className="font-pixel-ui text-[9px] text-[#ffcf70]">PONTARIA</span>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateSandboxRules((prev) => ({ ...prev, battleAimPolicy: 'manual' }))
-                            }
-                            className={`ui-focusable ${isMobile ? 'min-h-[42px]' : 'py-2'} px-2 font-pixel-ui text-[8.5px] border-2 cursor-pointer ${
-                              (sandboxRules.battleAimPolicy ?? 'manual') === 'manual'
-                                ? 'bg-[#202638] border-[#7dd3fc] text-white'
-                                : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                            }`}
-                          >
-                            PONTARIA MANUAL
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateSandboxRules((prev) => ({ ...prev, battleAimPolicy: 'nearest' }))
-                            }
-                            className={`ui-focusable ${isMobile ? 'min-h-[42px]' : 'py-2'} px-2 font-pixel-ui text-[8.5px] border-2 cursor-pointer ${
-                              sandboxRules.battleAimPolicy === 'nearest'
-                                ? 'bg-[#202638] border-[#7dd3fc] text-white'
-                                : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                            }`}
-                          >
-                            ALVO MAIS PRÓXIMO
-                          </button>
+                      {!isMobile && (
+                        <div className="flex flex-col gap-1">
+                          <span className="font-pixel-ui text-[9px] text-[#ffcf70]">PONTARIA</span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSandboxRules((prev) => ({ ...prev, battleAimPolicy: 'manual' }))
+                              }
+                              className={`ui-focusable py-2 px-2 font-pixel-ui text-[8.5px] border-2 cursor-pointer ${
+                                (sandboxRules.battleAimPolicy ?? 'nearest') === 'manual'
+                                  ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                                  : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                              }`}
+                            >
+                              PONTARIA MANUAL
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSandboxRules((prev) => ({ ...prev, battleAimPolicy: 'nearest' }))
+                              }
+                              className={`ui-focusable py-2 px-2 font-pixel-ui text-[8.5px] border-2 cursor-pointer ${
+                                (sandboxRules.battleAimPolicy ?? 'nearest') === 'nearest'
+                                  ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                                  : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                              }`}
+                            >
+                              ALVO MAIS PRÓXIMO
+                            </button>
+                          </div>
                         </div>
-                      </div>
+                      )}
 
                       <div className="bg-[#12151e] border border-[#2a3040] px-2.5 py-2 font-pixel-ui text-[8.5px] text-[#9fa6b8] leading-relaxed">
                         Todos começam com Pistola Inicial + Machado e evoluem quebrando os barris da sua arena.
@@ -8989,7 +9028,7 @@ export default function App() {
                             </span>
                             <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">
                               {mobileControlsCfg.tapAnywhereShoot
-                                ? 'Toque em qualquer área aberta para mirar e atirar'
+                                ? 'Toque em qualquer área aberta para atirar'
                                 : 'Botão dedicado de Atirar visível na tela'}
                             </span>
                           </div>
@@ -10728,37 +10767,39 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="flex flex-col gap-1">
-                          <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">PONTARIA</span>
-                          <div className="grid grid-cols-2 gap-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateSandboxRules((prev) => ({ ...prev, battleAimPolicy: 'manual' }))
-                              }
-                              className={`py-1.5 px-1 font-pixel-ui text-[8px] border cursor-pointer ${
-                                (sandboxRules.battleAimPolicy ?? 'manual') === 'manual'
-                                  ? 'bg-[#202638] border-[#7dd3fc] text-white'
-                                  : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
-                              }`}
-                            >
-                              MANUAL
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateSandboxRules((prev) => ({ ...prev, battleAimPolicy: 'nearest' }))
-                              }
-                              className={`py-1.5 px-1 font-pixel-ui text-[8px] border cursor-pointer ${
-                                sandboxRules.battleAimPolicy === 'nearest'
-                                  ? 'bg-[#202638] border-[#7dd3fc] text-white'
-                                  : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
-                              }`}
-                            >
-                              MAIS PRÓXIMO
-                            </button>
+                        {!isMobile && (
+                          <div className="flex flex-col gap-1">
+                            <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">PONTARIA</span>
+                            <div className="grid grid-cols-2 gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateSandboxRules((prev) => ({ ...prev, battleAimPolicy: 'manual' }))
+                                }
+                                className={`py-1.5 px-1 font-pixel-ui text-[8px] border cursor-pointer ${
+                                  (sandboxRules.battleAimPolicy ?? 'nearest') === 'manual'
+                                    ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                                    : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                                }`}
+                              >
+                                MANUAL
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateSandboxRules((prev) => ({ ...prev, battleAimPolicy: 'nearest' }))
+                                }
+                                className={`py-1.5 px-1 font-pixel-ui text-[8px] border cursor-pointer ${
+                                  (sandboxRules.battleAimPolicy ?? 'nearest') === 'nearest'
+                                    ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                                    : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
+                                }`}
+                              >
+                                MAIS PRÓXIMO
+                              </button>
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -11480,7 +11521,12 @@ export default function App() {
                       {(() => {
                         const isBattleRoom = (lanRoom.gameMode ?? 'coop') === 'battle';
                         const battleScenario = lanRoom.battleScenario ?? 'forest';
-                        const battleAim = lanRoom.battleAimPolicy ?? 'manual';
+                        const roomHasMobilePlayer = lanRoom.slots.some(
+                          (s) => s.occupied && Boolean(s.isMobile)
+                        );
+                        const battleAim = roomHasMobilePlayer
+                          ? 'nearest'
+                          : (lanRoom.battleAimPolicy ?? 'nearest');
                         const battleWin = lanRoom.battleWinRule ?? 'timed';
                         const scenarioTitle =
                           battleScenario === 'graveyard'
@@ -11563,26 +11609,36 @@ export default function App() {
                                     <div className="grid grid-cols-2 gap-1">
                                       <button
                                         type="button"
-                                        onClick={() =>
+                                        data-no-ui-click={roomHasMobilePlayer ? 'true' : undefined}
+                                        onClick={() => {
+                                          if (roomHasMobilePlayer) {
+                                            soundEngine.playLockedRattle();
+                                            setLanError('Jogadores mobile não possuem mira livre.');
+                                            return;
+                                          }
+                                          setLanError(null);
                                           lanHostRef.current?.updateHostLobbyConfig({
                                             battleAimPolicy: 'manual',
-                                          })
-                                        }
-                                        className={`ui-focusable min-h-[30px] px-1.5 border font-pixel-ui text-[7.5px] cursor-pointer ${
-                                          battleAim === 'manual'
-                                            ? 'bg-[#202638] border-[#7dd3fc] text-white'
-                                            : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
+                                          });
+                                        }}
+                                        className={`ui-focusable min-h-[30px] px-1.5 border font-pixel-ui text-[7.5px] ${
+                                          roomHasMobilePlayer
+                                            ? 'bg-[#10131b] border-[#252b3b] text-[#5c657a] opacity-60 cursor-not-allowed'
+                                            : battleAim === 'manual'
+                                              ? 'bg-[#202638] border-[#7dd3fc] text-white cursor-pointer'
+                                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] cursor-pointer'
                                         }`}
                                       >
                                         PONTARIA MANUAL
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() =>
+                                        onClick={() => {
+                                          setLanError(null);
                                           lanHostRef.current?.updateHostLobbyConfig({
                                             battleAimPolicy: 'nearest',
-                                          })
-                                        }
+                                          });
+                                        }}
                                         className={`ui-focusable min-h-[30px] px-1.5 border font-pixel-ui text-[7.5px] cursor-pointer ${
                                           battleAim === 'nearest'
                                             ? 'bg-[#202638] border-[#7dd3fc] text-white'
@@ -12152,34 +12208,36 @@ export default function App() {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSoloBattleConfig((prev) => ({ ...prev, aimPolicy: 'manual' }))
-                      }
-                      className={`ui-focusable ${isMobile ? 'min-h-[38px]' : 'py-1.5'} px-2 font-pixel-ui text-[8px] border-2 cursor-pointer ${
-                        soloBattleConfig.aimPolicy === 'manual'
-                          ? 'bg-[#202638] border-[#7dd3fc] text-white'
-                          : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                      }`}
-                    >
-                      PONTARIA MANUAL
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSoloBattleConfig((prev) => ({ ...prev, aimPolicy: 'nearest' }))
-                      }
-                      className={`ui-focusable ${isMobile ? 'min-h-[38px]' : 'py-1.5'} px-2 font-pixel-ui text-[8px] border-2 cursor-pointer ${
-                        soloBattleConfig.aimPolicy === 'nearest'
-                          ? 'bg-[#202638] border-[#7dd3fc] text-white'
-                          : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                      }`}
-                    >
-                      ALVO MAIS PRÓXIMO
-                    </button>
-                  </div>
+                  {!isMobile && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSoloBattleConfig((prev) => ({ ...prev, aimPolicy: 'manual' }))
+                        }
+                        className={`ui-focusable py-1.5 px-2 font-pixel-ui text-[8px] border-2 cursor-pointer ${
+                          soloBattleConfig.aimPolicy === 'manual'
+                            ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                            : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                        }`}
+                      >
+                        PONTARIA MANUAL
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSoloBattleConfig((prev) => ({ ...prev, aimPolicy: 'nearest' }))
+                        }
+                        className={`ui-focusable py-1.5 px-2 font-pixel-ui text-[8px] border-2 cursor-pointer ${
+                          soloBattleConfig.aimPolicy === 'nearest'
+                            ? 'bg-[#202638] border-[#7dd3fc] text-white'
+                            : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                        }`}
+                      >
+                        ALVO MAIS PRÓXIMO
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -12204,6 +12262,7 @@ export default function App() {
                     triggerMatchLoadingTransition();
                     engineRef.current?.startSoloBattleMatch({
                       ...soloBattleConfig,
+                      aimPolicy: isMobile ? 'nearest' : soloBattleConfig.aimPolicy,
                       seedText: seed,
                     });
                   }}

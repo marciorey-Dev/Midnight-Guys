@@ -59,6 +59,7 @@ import {
   recordCampaignDlcPlayed,
   recordCampaignStageClear,
   recordGraveyardStageStars,
+  recordGraveyardStageTime,
   recordMatchData,
   saveLastTitleArena,
 } from './storage';
@@ -509,6 +510,7 @@ export class GameEngine {
   private dlc1ChannelSoundCooldown = 0;
   private infiniteHealthCheat = false;
   private dlc1FinaleDirector: Dlc1FinaleDirector | null = null;
+  private dlc1EpilogueBlackoutTimer = 0;
   private isStandaloneCutscenePlayback = false;
   private activeCutscene: {
     seq: DlcCutsceneSequence;
@@ -700,6 +702,7 @@ export class GameEngine {
   // LAN Multiplayer synchronization state
   private lanRole: LanRole = 'none';
   private lanLocalPlayerId = 1;
+  private lanHasMobilePlayer = false;
   private lanRemoteInputs = new Map<number, { frame: LanClientInputFrame; receivedAtMs: number }>();
   private lanLastEmberCount = new Map<number, number>();
   private lanDisconnectedPlayers = new Set<number>();
@@ -3500,6 +3503,7 @@ export class GameEngine {
     this.cutsceneFocusX = null;
     this.cutsceneFocusY = null;
     this.dlc1FinaleDirector = null;
+    this.dlc1EpilogueBlackoutTimer = 0;
     this.isStandaloneCutscenePlayback = false;
     soundEngine.setDlcFinaleMusicActive(false);
     soundEngine.stopDlcTvRadio();
@@ -3578,6 +3582,14 @@ export class GameEngine {
 
   public skipActiveCutscene() {
     if (!this.activeCutscene || !this.activeCutscene.seq.skippable) return;
+    if (
+      !this.isStandaloneCutscenePlayback &&
+      this.isDlc1Active() &&
+      this.getActiveDlc1Phase() === 'epilogue' &&
+      this.dlc1EpilogueBlackoutTimer < 4.2
+    ) {
+      return;
+    }
     const minSkipElapsed =
       this.activeCutscene.seq.id === 'dlc1_act3_dawn_epilogue' ? 1.5 : 0.3;
     if (this.activeCutscene.elapsed < minSkipElapsed) return;
@@ -3647,43 +3659,22 @@ export class GameEngine {
     const dist = 34 + this.matchRng() * 14;
     const ix = Math.max(48, Math.min(this.width - 48, st.x + Math.cos(ang) * dist));
     const iy = Math.max(52, Math.min(this.height - 48, st.y + Math.sin(ang) * dist));
-    if (st.pose === 'couple_fire') {
-      this.items.push({
-        id: this.nextEntityId++,
-        x: ix,
-        y: iy,
-        kind: this.matchRng() < 0.5 ? 'ember' : 'match',
-        bobPhase: this.matchRng() * Math.PI * 2,
-        life: 160,
-      });
-    } else if (st.pose === 'lantern_man') {
-      this.items.push({
-        id: this.nextEntityId++,
-        x: ix,
-        y: iy,
-        kind: 'drop',
-        bobPhase: this.matchRng() * Math.PI * 2,
-        life: 160,
-      });
-    } else if (st.pose === 'van_sitter') {
-      this.items.push({
-        id: this.nextEntityId++,
-        x: ix,
-        y: iy,
-        kind: 'moto_part',
-        bobPhase: this.matchRng() * Math.PI * 2,
-        life: 160,
-      });
-    } else if (st.pose === 'can_holder') {
-      this.items.push({
-        id: this.nextEntityId++,
-        x: ix,
-        y: iy,
-        kind: 'heart',
-        bobPhase: this.matchRng() * Math.PI * 2,
-        life: 160,
-      });
-    }
+    const kind: DropKind =
+      st.pose === 'couple_fire' || st.pose === 'van_sitter'
+        ? 'ember'
+        : st.pose === 'lantern_man' || st.pose === 'can_holder'
+          ? 'heart'
+          : this.matchRng() < 0.5
+            ? 'ember'
+            : 'heart';
+    this.items.push({
+      id: this.nextEntityId++,
+      x: ix,
+      y: iy,
+      kind,
+      bobPhase: this.matchRng() * Math.PI * 2,
+      life: 160,
+    });
   }
 
   private updateDlcGameplay(dt: number) {
@@ -4070,11 +4061,30 @@ export class GameEngine {
     this.pushHud(true);
   }
 
+  private startDlc1EpilogueDirectorAndMusic() {
+    if (this.dlc1FinaleDirector) return;
+    this.dlc1FinaleDirector = new Dlc1FinaleDirector(this.mapSeed || 1337, ARENA_WIDTH, ARENA_HEIGHT);
+    soundEngine.setTitleMusicActive(false);
+    soundEngine.startDlcFinaleMusic();
+
+    const def = getDlcDefinition('pines_2_dlc_1');
+    const epilogueSeq = def.cutscenes.act3_dawn_epilogue;
+    if (epilogueSeq) {
+      this.startCutscene(epilogueSeq, () => {
+        this.finishDlc1FinaleToTitle();
+      });
+    } else {
+      this.finishDlc1FinaleToTitle();
+    }
+  }
+
   private enterDlc1DawnEpilogue() {
     if (!this.dlcRuntime) return;
     if ((this.dlcRuntime.phase as Dlc1Phase) === 'epilogue') return;
     this.dlcRuntime.phase = 'epilogue';
     this.dlcRuntime.phaseTimer = 0;
+    this.dlc1EpilogueBlackoutTimer = 0;
+    this.dlc1FinaleDirector = null;
     this.status = 'PLAYING';
     this.showGameOverOverlay = false;
     this.gameOverReason = null;
@@ -4084,7 +4094,7 @@ export class GameEngine {
     soundEngine.stopDlcTvRadio();
     soundEngine.setStageMusic('none');
     soundEngine.setTitleMusicActive(false);
-    soundEngine.playDlcBlackout();
+    soundEngine.setDlcFinaleMusicActive(false);
     this.resetArenaViewportDimensions();
     this.cameraX = 0;
     this.cameraY = 0;
@@ -4106,6 +4116,8 @@ export class GameEngine {
     this.thrownDynamites = [];
     this.floatingTexts = [];
     this.lightPulses = [];
+    this.particles = [];
+    this.boneDebris = [];
     this.dlc1Statues = [];
     this.lanObstacleRev += 1;
 
@@ -4120,19 +4132,6 @@ export class GameEngine {
 
     this.dawnFactor = 1.0;
     this.roundElapsed = this.roundDurationSeconds;
-    this.dlc1FinaleDirector = new Dlc1FinaleDirector(this.mapSeed || 1337, ARENA_WIDTH, ARENA_HEIGHT);
-    soundEngine.setTitleMusicActive(false);
-    soundEngine.startDlcFinaleMusic();
-
-    const def = getDlcDefinition('pines_2_dlc_1');
-    const epilogueSeq = def.cutscenes.act3_dawn_epilogue;
-    if (epilogueSeq) {
-      this.startCutscene(epilogueSeq, () => {
-        this.finishDlc1FinaleToTitle();
-      });
-    } else {
-      this.finishDlc1FinaleToTitle();
-    }
     this.pushHud(true);
   }
 
@@ -4252,7 +4251,7 @@ export class GameEngine {
         y: sy,
         lightRadius: 104,
         pointingAngle: Math.atan2(doorY - sy, doorX - sx),
-        lootHintKind: 'branch',
+        lootHintKind: 'ember',
         lootRespawnTimer: 0,
       },
       {
@@ -4262,7 +4261,7 @@ export class GameEngine {
         y: s2y,
         lightRadius: 104,
         pointingAngle: -Math.PI / 2,
-        lootHintKind: 'drop',
+        lootHintKind: 'heart',
         lootRespawnTimer: 0,
       },
       {
@@ -5209,7 +5208,7 @@ export class GameEngine {
       durationMinutes: opts.durationMinutes,
       gameMode: 'battle',
       battleScenario: opts.scenario,
-      battleAimPolicy: opts.aimPolicy,
+      battleAimPolicy: this.isTouchMode ? 'nearest' : opts.aimPolicy,
       battleWinRule: opts.winRule,
       slots: ([0, 1, 2, 3] as const).map((slotIdx) => {
         const occupied = slotIdx < totalPlayers;
@@ -5255,7 +5254,7 @@ export class GameEngine {
     this.botAiState.clear();
 
     this.battleScenario = rules.scenario;
-    this.battleAimPolicy = rules.battleAimPolicy ?? 'manual';
+    this.battleAimPolicy = this.isTouchMode ? 'nearest' : (rules.battleAimPolicy ?? 'nearest');
     this.battleWinRule = rules.battleWinRule ?? 'timed';
     this.battleDurationMinutes = Math.max(1, Math.min(20, Math.round(setup.durationMinutes || 5)));
     this.battleBotDifficulty = rules.botDifficulty ?? 'medium';
@@ -5928,6 +5927,7 @@ export class GameEngine {
   public stopLanSession() {
     this.lanRole = 'none';
     this.lanLocalPlayerId = 1;
+    this.lanHasMobilePlayer = false;
     this.lanRemoteInputs.clear();
     this.lanLastEmberCount.clear();
     this.lanDisconnectedPlayers.clear();
@@ -5949,7 +5949,9 @@ export class GameEngine {
     soundEngine.unlock();
     const setup = buildLanRoomToMatchSetup(room);
     this.setMatchSetup(setup);
-    this.battleAimPolicy = room.battleAimPolicy ?? 'manual';
+    const roomHasMobile = room.slots.some((s) => s.occupied && Boolean(s.isMobile));
+    this.battleAimPolicy =
+      roomHasMobile || this.isTouchMode ? 'nearest' : (room.battleAimPolicy ?? 'nearest');
     this.battleWinRule = room.battleWinRule ?? 'timed';
     this.battleScenario = room.battleScenario ?? 'forest';
     this.battleDurationMinutes = Math.max(1, Math.min(20, Math.round(room.durationMinutes || 5)));
@@ -6126,6 +6128,7 @@ export class GameEngine {
 
   public startLanHostMatch(room: LanRoomState) {
     this.stopLanSession();
+    const hasMobilePlayer = room.slots.some((s) => s.occupied && Boolean(s.isMobile));
     this.lanRole = 'host';
     this.lanLocalPlayerId = 1;
     soundEngine.setEventTap((method, args) => {
@@ -6158,6 +6161,7 @@ export class GameEngine {
 
     this.lanRole = 'host';
     this.lanLocalPlayerId = 1;
+    this.lanHasMobilePlayer = hasMobilePlayer;
     this.lanClientLastObstacleRev = 0;
 
     for (const slot of room.slots) {
@@ -6172,6 +6176,7 @@ export class GameEngine {
     this.stopLanSession();
     this.lanRole = 'client';
     this.lanLocalPlayerId = assignedPlayerId;
+    this.lanHasMobilePlayer = room.slots.some((s) => s.occupied && Boolean(s.isMobile));
     soundEngine.unlock();
 
     if (room.gameMode === 'battle') {
@@ -6641,6 +6646,10 @@ export class GameEngine {
             finaleElapsed: this.dlc1FinaleDirector
               ? Number(this.dlc1FinaleDirector.elapsed.toFixed(2))
               : undefined,
+            epilogueBlackoutTimer:
+              (this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue'
+                ? Number(this.dlc1EpilogueBlackoutTimer.toFixed(2))
+                : undefined,
           }
         : undefined,
     };
@@ -6752,20 +6761,35 @@ export class GameEngine {
       this.dlc1CompletedAct1 = snap.dlc1State.completedAct1;
       this.dlc1Act3GraceTimer = snap.dlc1State.breachSecondsLeft ?? 0;
       if (snap.dlc1State.phase === 'epilogue') {
-        if (!this.dlc1FinaleDirector) {
-          this.dlc1FinaleDirector = new Dlc1FinaleDirector(this.mapSeed, ARENA_WIDTH, ARENA_HEIGHT);
+        const blackoutTimer = snap.dlc1State.epilogueBlackoutTimer ?? 0;
+        this.dlc1EpilogueBlackoutTimer = blackoutTimer;
+        if (blackoutTimer >= 3.0) {
+          if (!this.dlc1FinaleDirector) {
+            this.dlc1FinaleDirector = new Dlc1FinaleDirector(this.mapSeed, ARENA_WIDTH, ARENA_HEIGHT);
+            soundEngine.setTitleMusicActive(false);
+            soundEngine.startDlcFinaleMusic();
+          }
+          if (
+            typeof snap.dlc1State.finaleElapsed === 'number' &&
+            Math.abs(snap.dlc1State.finaleElapsed - this.dlc1FinaleDirector.elapsed) > 0.18
+          ) {
+            this.dlc1FinaleDirector.elapsed = snap.dlc1State.finaleElapsed;
+          }
+        } else {
+          if (this.dlc1FinaleDirector) {
+            this.dlc1FinaleDirector = null;
+          }
+          soundEngine.setDlcFinaleMusicActive(false);
+          soundEngine.stopDlcTvRadio();
+          soundEngine.setStageMusic('none');
           soundEngine.setTitleMusicActive(false);
-          soundEngine.startDlcFinaleMusic();
         }
-        if (
-          typeof snap.dlc1State.finaleElapsed === 'number' &&
-          Math.abs(snap.dlc1State.finaleElapsed - this.dlc1FinaleDirector.elapsed) > 0.18
-        ) {
-          this.dlc1FinaleDirector.elapsed = snap.dlc1State.finaleElapsed;
+      } else {
+        this.dlc1EpilogueBlackoutTimer = 0;
+        if (this.dlc1FinaleDirector) {
+          this.dlc1FinaleDirector = null;
+          soundEngine.setDlcFinaleMusicActive(false);
         }
-      } else if (this.dlc1FinaleDirector) {
-        this.dlc1FinaleDirector = null;
-        soundEngine.setDlcFinaleMusicActive(false);
       }
       if (prevDlcPhase !== snap.dlc1State.phase) {
         this.rebuildActiveGroundCanvas();
@@ -6849,7 +6873,7 @@ export class GameEngine {
           cur.x = prevX;
           cur.y = prevY;
           cur.walkPhase = prevWalk;
-          if (isLocal && this.settings.aimMode === 'mouse' && !this.isTouchMode) {
+          if (isLocal && this.settings.aimMode === 'mouse' && !this.isTouchMode && !this.lanHasMobilePlayer) {
             cur.aimAngle = prevAim;
           } else if (!isLocal) {
             cur.aimAngle = prevAim;
@@ -6994,16 +7018,18 @@ export class GameEngine {
     let hasExplicitAim = false;
     let aimAngle = localPlayer?.aimAngle ?? -Math.PI / 2;
 
+    const lanMobileLocked = this.lanHasMobilePlayer;
     const battleNearestForced =
-      this.activeMatchMode === 'battle' && this.battleAimPolicy === 'nearest';
+      this.activeMatchMode === 'battle' &&
+      (this.battleAimPolicy === 'nearest' || this.isTouchMode || lanMobileLocked);
     const battleManualForced =
-      this.activeMatchMode === 'battle' && this.battleAimPolicy === 'manual';
+      this.activeMatchMode === 'battle' && !battleNearestForced && this.battleAimPolicy === 'manual';
+    const forceAutoNearest = battleNearestForced || this.isTouchMode || lanMobileLocked;
     const useMouseAim =
-      !battleNearestForced &&
+      !forceAutoNearest &&
       (this.settings.aimMode === 'mouse' || battleManualForced) &&
-      (!this.isTouchMode || this.touchAimActive) &&
       allowKeyboard;
-    if (!battleNearestForced && gpState && Math.hypot(gpState.aimX, gpState.aimY) > 0.15) {
+    if (!forceAutoNearest && gpState && Math.hypot(gpState.aimX, gpState.aimY) > 0.15) {
       hasExplicitAim = true;
       aimAngle = Math.atan2(gpState.aimY, gpState.aimX);
     } else if (useMouseAim && localPlayer) {
@@ -7013,10 +7039,7 @@ export class GameEngine {
         (this.mouseY * viewH) / ARENA_HEIGHT + this.cameraY - (localPlayer.y - 14),
         (this.mouseX * viewW) / ARENA_WIDTH + this.cameraX - localPlayer.x
       );
-    } else if (this.isTouchMode && this.settings.aimMode === 'mouse' && localPlayer) {
-      hasExplicitAim = true;
-      aimAngle = localPlayer.aimAngle;
-    } else if (battleManualForced && localPlayer) {
+    } else if (!forceAutoNearest && battleManualForced && localPlayer) {
       hasExplicitAim = true;
       aimAngle =
         Math.hypot(ix, iy) > 0.1
@@ -7325,17 +7348,7 @@ export class GameEngine {
       p.walkPhase += dt * 11;
       p.lastMoveAngle = Math.atan2(p.vy, p.vx);
     }
-    if (this.isTouchMode && this.settings.aimMode === 'mouse') {
-      if (this.touchAimActive) {
-        const { width: viewW, height: viewH } = this.getActiveViewportSize();
-        p.aimAngle = Math.atan2(
-          (this.mouseY * viewH) / ARENA_HEIGHT + this.cameraY - (p.y - 14),
-          (this.mouseX * viewW) / ARENA_WIDTH + this.cameraX - p.x
-        );
-      }
-    } else {
-      p.aimAngle = p.lastMoveAngle;
-    }
+    p.aimAngle = p.lastMoveAngle;
 
     p.x = Math.max(margin, Math.min(this.width - margin, p.x + (p.vx + p.knockVx) * dt));
     p.y = Math.max(margin + 8, Math.min(this.height - margin, p.y + (p.vy + p.knockVy) * dt));
@@ -7514,6 +7527,8 @@ export class GameEngine {
 
   public isLocalPlayerUsingMouseAim(): boolean {
     if (this.controlsPreviewActive) return false;
+    if (this.isTouchMode) return false;
+    if (this.lanRole !== 'none' && this.lanHasMobilePlayer) return false;
     if (this.status !== 'PLAYING' && this.status !== 'PAUSED') return false;
     const targetPlayer =
       this.lanRole === 'client'
@@ -8131,18 +8146,36 @@ export class GameEngine {
                   ? (clientDlc?.breachSecondsLeft ?? Math.max(0, Number(this.dlc1Act3GraceTimer.toFixed(1))))
                   : null,
               epilogueActive: phase === 'epilogue',
+              epilogueBlackoutActive:
+                phase === 'epilogue' &&
+                !this.isStandaloneCutscenePlayback &&
+                (clientDlc?.epilogueBlackoutTimer ?? this.dlc1EpilogueBlackoutTimer) < 4.0,
             };
           })()
         : null,
-      cutscene: this.activeCutscene
-        ? {
-            active: true,
-            hideHud: this.activeCutscene.seq.hideHud,
-            letterboxProgress: this.cutsceneLetterbox,
-            fadeAlpha: this.cutsceneFadeAlpha,
-            skippable: this.activeCutscene.seq.skippable,
-          }
-        : null,
+      cutscene:
+        this.isDlc1Active() &&
+        this.getActiveDlc1Phase() === 'epilogue' &&
+        !this.isStandaloneCutscenePlayback &&
+        (this.lanRole === 'client'
+          ? (this.lanClientDlc1State?.epilogueBlackoutTimer ?? this.dlc1EpilogueBlackoutTimer)
+          : this.dlc1EpilogueBlackoutTimer) < 4.0
+          ? {
+              active: true,
+              hideHud: true,
+              letterboxProgress: 0,
+              fadeAlpha: 1,
+              skippable: false,
+            }
+          : this.activeCutscene
+            ? {
+                active: true,
+                hideHud: this.activeCutscene.seq.hideHud,
+                letterboxProgress: this.cutsceneLetterbox,
+                fadeAlpha: this.cutsceneFadeAlpha,
+                skippable: this.activeCutscene.seq.skippable,
+              }
+            : null,
     });
   }
 
@@ -8569,6 +8602,13 @@ export class GameEngine {
       this.dlc1FinaleDirector ||
       (this.activeDlcId && (this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue')
     ) {
+      if (!this.isStandaloneCutscenePlayback && this.dlc1EpilogueBlackoutTimer < 4.5) {
+        const prevBlackout = this.dlc1EpilogueBlackoutTimer;
+        this.dlc1EpilogueBlackoutTimer += clampedDt;
+        if (prevBlackout < 3.0 && this.dlc1EpilogueBlackoutTimer >= 3.0) {
+          this.startDlc1EpilogueDirectorAndMusic();
+        }
+      }
       if (this.dlc1FinaleDirector) {
         this.dlc1FinaleDirector.update(clampedDt);
         if (this.activeCutscene && this.activeCutscene.seq.id === 'dlc1_act3_dawn_epilogue') {
@@ -9507,7 +9547,9 @@ export class GameEngine {
       const reachedRedLineVictory =
         this.isGraveyardEscalationActive() && this.graveyardStarsEarned >= 7;
       if (this.activeMatchMode === 'graveyard') {
-        recordGraveyardStageStars(this.getActiveCampaignStage(), this.graveyardStarsEarned);
+        const stage = this.getActiveCampaignStage();
+        recordGraveyardStageStars(stage, this.graveyardStarsEarned);
+        recordGraveyardStageTime(stage, this.roundElapsed);
       }
       this.finalizeMatchResults(reachedRedLineVictory);
     }
@@ -9534,7 +9576,9 @@ export class GameEngine {
         const st = this.getActiveCampaignStage();
         recordCampaignStageClear('heart_3', st);
       } else if (this.activeMatchMode === 'graveyard') {
-        recordGraveyardStageStars(this.getActiveCampaignStage(), this.graveyardStarsEarned);
+        const st = this.getActiveCampaignStage();
+        recordGraveyardStageStars(st, this.graveyardStarsEarned);
+        recordGraveyardStageTime(st, this.roundElapsed);
       }
       this.finalizeMatchResults(true);
     }
@@ -10839,15 +10883,17 @@ export class GameEngine {
             !pl.isBot &&
             !this.activeGamepadStates[idx]
         );
+      const lanMobileAutoForced = this.lanRole !== 'none' && this.lanHasMobilePlayer;
       const battleNearestForced =
-        this.activeMatchMode === 'battle' && this.battleAimPolicy === 'nearest';
+        this.activeMatchMode === 'battle' &&
+        (this.battleAimPolicy === 'nearest' || this.isTouchMode || lanMobileAutoForced);
       const battleManualForced =
-        this.activeMatchMode === 'battle' && this.battleAimPolicy === 'manual';
+        this.activeMatchMode === 'battle' && !battleNearestForced && this.battleAimPolicy === 'manual';
+      const forceAutoNearest = battleNearestForced || this.isTouchMode || lanMobileAutoForced;
       const useMouseAim =
         !isBot &&
-        !battleNearestForced &&
+        !forceAutoNearest &&
         (this.settings.aimMode === 'mouse' || battleManualForced) &&
-        (!this.isTouchMode || this.touchAimActive) &&
         i === 0 &&
         allowKeyboard &&
         (!isCoop || !otherPlayersNeedKeyboard || this.lanRole === 'host');
@@ -10870,9 +10916,9 @@ export class GameEngine {
           p.aimAngle = p.lastMoveAngle;
         }
       } else if (isRemoteLanGuest) {
-        if (remoteFrame?.hasExplicitAim) {
+        if (!forceAutoNearest && remoteFrame?.hasExplicitAim) {
           p.aimAngle = remoteFrame.aimAngle;
-        } else if (battleManualForced) {
+        } else if (!forceAutoNearest && battleManualForced) {
           p.aimAngle = p.lastMoveAngle;
         } else {
           const nearest = this.findNearestZombieInRange(p.x, p.y - 12, SHOOT_MAX_RANGE);
@@ -10882,7 +10928,7 @@ export class GameEngine {
             p.aimAngle = p.lastMoveAngle;
           }
         }
-      } else if (gpState && Math.hypot(gpState.aimX, gpState.aimY) > 0.15) {
+      } else if (!forceAutoNearest && gpState && Math.hypot(gpState.aimX, gpState.aimY) > 0.15) {
         p.aimAngle = Math.atan2(gpState.aimY, gpState.aimX);
       } else if (useMouseAim) {
         const { width: viewW, height: viewH } = this.getActiveViewportSize();
@@ -10890,9 +10936,7 @@ export class GameEngine {
           (this.mouseY * viewH) / ARENA_HEIGHT + this.cameraY - (p.y - 14),
           (this.mouseX * viewW) / ARENA_WIDTH + this.cameraX - p.x
         );
-      } else if (this.isTouchMode && i === 0 && this.settings.aimMode === 'mouse') {
-        // Keep current touch free aim direction when no touch drag is active
-      } else if (battleManualForced) {
+      } else if (!forceAutoNearest && battleManualForced) {
         p.aimAngle = p.lastMoveAngle;
       } else {
         const nearest = this.findNearestZombieInRange(p.x, p.y - 12, SHOOT_MAX_RANGE);
@@ -11652,6 +11696,7 @@ export class GameEngine {
 
       const allowTreeDrop =
         !this.isForestStage(6) &&
+        !this.isDlc1Active() &&
         (this.activeMatchMode === 'custom'
           ? this.activeSandboxRules.itemGeneration && this.activeSandboxRules.spawnTreeDrops
           : this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops);
@@ -14684,7 +14729,9 @@ export class GameEngine {
     this.graveyardStarsVisible = true;
     this.graveyardStarRattleTimer = 1.15;
     if (this.activeMatchMode === 'graveyard') {
-      recordGraveyardStageStars(this.getActiveCampaignStage(), newStarCount);
+      const stage = this.getActiveCampaignStage();
+      recordGraveyardStageStars(stage, newStarCount);
+      recordGraveyardStageTime(stage, this.roundElapsed);
     }
     const isFinal = newStarCount >= 7;
     soundEngine.playStarMilestone(isFinal);
@@ -16434,8 +16481,7 @@ export class GameEngine {
     if (this.isDlc1Active()) {
       const ix = Math.max(44, Math.min(this.width - 44, z.x));
       const iy = Math.max(48, Math.min(this.height - 44, z.y));
-      const rollDlc1 = this.matchRng();
-      if (rollDlc1 < 0.055) {
+      if (z.kind === 'runner') {
         this.items.push({
           id: this.nextEntityId++,
           x: ix,
@@ -16444,15 +16490,70 @@ export class GameEngine {
           bobPhase: this.matchRng() * Math.PI * 2,
           life: rollItemDespawnSeconds(this.matchRng),
         });
-      } else if (rollDlc1 < 0.1) {
-        this.items.push({
-          id: this.nextEntityId++,
-          x: ix,
-          y: iy,
-          kind: 'ember',
-          bobPhase: this.matchRng() * Math.PI * 2,
-          life: rollItemDespawnSeconds(this.matchRng),
-        });
+      } else if (z.kind === 'tracker') {
+        if (this.matchRng() < 0.2) {
+          this.items.push({
+            id: this.nextEntityId++,
+            x: ix,
+            y: iy,
+            kind: 'heart',
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        }
+      } else if (z.kind === 'extinguisher') {
+        if (this.matchRng() < 0.1) {
+          this.items.push({
+            id: this.nextEntityId++,
+            x: ix,
+            y: iy,
+            kind: 'ember',
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        }
+      } else if (z.kind === 'brute') {
+        if (this.matchRng() < 0.25) {
+          this.items.push({
+            id: this.nextEntityId++,
+            x: Math.min(this.width - 44, ix + 8),
+            y: iy,
+            kind: 'ember',
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        }
+        if (this.matchRng() < 0.2) {
+          this.items.push({
+            id: this.nextEntityId++,
+            x: Math.max(44, ix - 8),
+            y: iy,
+            kind: 'heart',
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        }
+      } else {
+        const rollDlc1 = this.matchRng();
+        if (rollDlc1 < 0.08) {
+          this.items.push({
+            id: this.nextEntityId++,
+            x: ix,
+            y: iy,
+            kind: 'heart',
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        } else if (rollDlc1 < 0.14) {
+          this.items.push({
+            id: this.nextEntityId++,
+            x: ix,
+            y: iy,
+            kind: 'ember',
+            bobPhase: this.matchRng() * Math.PI * 2,
+            life: rollItemDespawnSeconds(this.matchRng),
+          });
+        }
       }
       return;
     }
@@ -16661,65 +16762,6 @@ export class GameEngine {
         : this.lastMatchSetup.itemGeneration;
     if (!itemGenEnabled) return;
 
-    if (this.isDlc1Active()) {
-      if (z.kind === 'tracker') {
-        if (this.matchRng() < 0.2) {
-          this.items.push({
-            id: this.nextEntityId++,
-            x: ix,
-            y: iy,
-            kind: 'heart',
-            bobPhase: this.matchRng() * Math.PI * 2,
-            life: rollItemDespawnSeconds(this.matchRng),
-          });
-        }
-      } else if (z.kind === 'extinguisher') {
-        if (this.matchRng() < 0.05) {
-          this.items.push({
-            id: this.nextEntityId++,
-            x: ix,
-            y: iy,
-            kind: 'ember',
-            bobPhase: this.matchRng() * Math.PI * 2,
-            life: rollItemDespawnSeconds(this.matchRng),
-          });
-        }
-      } else if (z.kind === 'brute') {
-        if (this.matchRng() < 0.2 && this.matchRng() >= 0.35) {
-          this.items.push({
-            id: this.nextEntityId++,
-            x: ix,
-            y: iy,
-            kind: 'ember',
-            bobPhase: this.matchRng() * Math.PI * 2,
-            life: rollItemDespawnSeconds(this.matchRng),
-          });
-        }
-      } else if (z.kind === 'normal') {
-        const roll = this.matchRng();
-        if (roll < 0.1) {
-          this.items.push({
-            id: this.nextEntityId++,
-            x: ix,
-            y: iy,
-            kind: 'heart',
-            bobPhase: this.matchRng() * Math.PI * 2,
-            life: rollItemDespawnSeconds(this.matchRng),
-          });
-        } else if (roll < 0.13) {
-          this.items.push({
-            id: this.nextEntityId++,
-            x: ix,
-            y: iy,
-            kind: 'ember',
-            bobPhase: this.matchRng() * Math.PI * 2,
-            life: rollItemDespawnSeconds(this.matchRng),
-          });
-        }
-      }
-      return;
-    }
-
     const allowRemnants =
       this.activeMatchMode === 'custom'
         ? this.activeSandboxRules.spawnZombieRemnants
@@ -16889,6 +16931,10 @@ export class GameEngine {
       p.invulnTimer = 0.25;
       return;
     }
+    const willEndAct3Breach =
+      isAct3Breach &&
+      p.hp - amount <= 0 &&
+      (this.players.length <= 1 || !this.players.some((pl) => pl !== p && pl.alive));
     p.hp = Math.max(0, p.hp - amount);
     p.invulnTimer = PLAYER_INVULN_SECONDS;
     if (amount > 0) {
@@ -16924,17 +16970,17 @@ export class GameEngine {
       }
     }
     const hurtIdx = this.players.indexOf(p);
-    if (hurtIdx >= 0) this.rumblePlayerSlot(hurtIdx, 160, 0.5, 0.7);
+    if (!willEndAct3Breach && hurtIdx >= 0) this.rumblePlayerSlot(hurtIdx, 160, 0.5, 0.7);
     const isLocalHurt =
       this.lanRole === 'client'
         ? p.id === this.lanLocalPlayerId
         : this.lanRole === 'host'
           ? p.id === 1
           : !p.isBot;
-    if (this.settings.screenShake && isLocalHurt) {
+    if (!willEndAct3Breach && this.settings.screenShake && isLocalHurt) {
       this.screenShake = 9.0;
     }
-    if (!skipHurtSound) {
+    if (!willEndAct3Breach && !skipHurtSound) {
       soundEngine.playPlayerHurt();
     }
 
@@ -17509,10 +17555,13 @@ export class GameEngine {
       if (phase === 'act1_camp' || phase === 'act1_door_open' || phase === 'act2_cabin') {
         this.branchSpawnTimer -= dt;
         if (this.branchSpawnTimer <= 0) {
-          this.branchSpawnTimer = 30.0;
+          this.branchSpawnTimer = 26.0;
           const groundHearts = this.items.filter((i) => i.kind === 'heart').length;
+          const groundEmbers = this.items.filter((i) => i.kind === 'ember').length;
           if (groundHearts < 1) {
             this.spawnRandomItem('heart');
+          } else if (groundEmbers < 1) {
+            this.spawnRandomItem('ember');
           }
         }
       }
@@ -17542,6 +17591,11 @@ export class GameEngine {
       }
     }
 
+    const pullDlc1Act1ToStatues =
+      this.isDlc1Active() &&
+      (this.getActiveDlc1Phase() === 'act1_camp' || this.getActiveDlc1Phase() === 'act1_door_open') &&
+      this.dlc1Statues.length > 0;
+
     const remaining: DropItem[] = [];
 
     for (const item of this.items) {
@@ -17551,6 +17605,25 @@ export class GameEngine {
       if (item.ignoreTimer && item.ignoreTimer > 0) {
         item.ignoreTimer = Math.max(0, item.ignoreTimer - dt);
         if (item.ignoreTimer === 0) item.ignorePlayerId = undefined;
+      }
+
+      if (pullDlc1Act1ToStatues) {
+        let nearestStatue = this.dlc1Statues[0];
+        let nearestDistSq = Infinity;
+        for (const st of this.dlc1Statues) {
+          const dSq = (st.x - item.x) * (st.x - item.x) + (st.y - item.y) * (st.y - item.y);
+          if (dSq < nearestDistSq) {
+            nearestDistSq = dSq;
+            nearestStatue = st;
+          }
+        }
+        const dist = Math.sqrt(nearestDistSq);
+        const targetDist = Math.max(36, nearestStatue.lightRadius * 0.56);
+        if (dist > targetDist && dist > 0.001) {
+          const step = Math.min(dist - targetDist, 145 * dt);
+          item.x = Math.max(36, Math.min(this.width - 36, item.x + ((nearestStatue.x - item.x) / dist) * step));
+          item.y = Math.max(40, Math.min(this.height - 36, item.y + ((nearestStatue.y - item.y) / dist) * step));
+        }
       }
 
       let collector: Player | null = null;
@@ -18361,9 +18434,34 @@ export class GameEngine {
     if (
       this.status !== 'TITLE' &&
       this.status !== 'EDITOR' &&
+      !this.isStandaloneCutscenePlayback &&
+      this.isDlc1Active() &&
+      this.getActiveDlc1Phase() === 'epilogue'
+    ) {
+      const { width: fViewW, height: fViewH } = this.getActiveViewportSize();
+      if (this.dlc1EpilogueBlackoutTimer < 3.0 || !this.dlc1FinaleDirector) {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, fViewW, fViewH);
+        ctx.restore();
+        return;
+      }
+      this.dlc1FinaleDirector.render(ctx, fViewW, fViewH);
+      if (this.dlc1EpilogueBlackoutTimer < 4.0) {
+        const blackAlpha = Math.max(0, Math.min(1, 1 - (this.dlc1EpilogueBlackoutTimer - 3.0)));
+        if (blackAlpha > 0.005) {
+          ctx.fillStyle = `rgba(0, 0, 0, ${blackAlpha.toFixed(3)})`;
+          ctx.fillRect(0, 0, fViewW, fViewH);
+        }
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (
+      this.status !== 'TITLE' &&
+      this.status !== 'EDITOR' &&
       this.dlc1FinaleDirector &&
-      (this.isStandaloneCutscenePlayback ||
-        (this.isDlc1Active() && this.getActiveDlc1Phase() === 'epilogue'))
+      this.isStandaloneCutscenePlayback
     ) {
       const { width: fViewW, height: fViewH } = this.getActiveViewportSize();
       this.dlc1FinaleDirector.render(ctx, fViewW, fViewH);
