@@ -4,6 +4,7 @@ import { ARENA_HEIGHT, ARENA_WIDTH, GameEngine } from './game/engine';
 import {
   CharacterPortrait,
   EditorSpritePreview,
+  PixelBatteryIcon,
   PixelBoneFuelIcon,
   PixelCharcoalIcon,
   PixelCopyIcon,
@@ -12,7 +13,10 @@ import {
   PixelEmberIcon,
   PixelFlame,
   PixelFolderIcon,
+  PixelFuseIcon,
+  PixelGasCanIcon,
   PixelGearIcon,
+  PixelHeadlightIcon,
   PixelHeart,
   PixelLogIcon,
   PixelMatchIcon,
@@ -2524,9 +2528,22 @@ export default function App() {
   }, [hud.status]);
 
   useEffect(() => {
-    if (hud.dlc1Hud?.epilogueActive || (hud.cutscene?.active && hud.cutscene.hideHud)) return;
+    if (
+      hud.dlc1Hud?.epilogueActive ||
+      hud.dlc2Hud?.endingBlackoutActive ||
+      (hud.cutscene?.active && hud.cutscene.hideHud)
+    ) {
+      return;
+    }
     soundEngine.setTitleMusicActive(hud.status === 'TITLE' && !mobileArenaPreviewOpen);
-  }, [hud.status, hud.dlc1Hud?.epilogueActive, hud.cutscene?.active, hud.cutscene?.hideHud, mobileArenaPreviewOpen]);
+  }, [
+    hud.status,
+    hud.dlc1Hud?.epilogueActive,
+    hud.dlc2Hud?.endingBlackoutActive,
+    hud.cutscene?.active,
+    hud.cutscene?.hideHud,
+    mobileArenaPreviewOpen,
+  ]);
 
   useEffect(() => {
     engineRef.current?.setInfiniteHealthCheat(infiniteHealthCheat);
@@ -3605,7 +3622,7 @@ export default function App() {
       mode,
       coopBotCount: campaignBotsCheat ? (prev.coopBotCount ?? 0) : 0,
       selectedDlcId: undefined,
-      seedText: prev.seedText.trim() || generateRandomSeed(),
+      seedText: generateRandomSeed(),
     }));
     setSetupModalMode('level_map');
   };
@@ -3639,7 +3656,7 @@ export default function App() {
             mode === 'coop'
               ? (Math.max(2, prev.coopPlayerCount) as 2 | 3 | 4)
               : prev.coopPlayerCount,
-          seedText: prev.seedText.trim() || generateRandomSeed(),
+          seedText: generateRandomSeed(),
         };
       });
     } else if (mode === 'custom') {
@@ -3652,7 +3669,7 @@ export default function App() {
           selectedDlcId: undefined,
           coopPlayerCount: Math.max(prev.coopPlayerCount, Math.min(4, 1 + editorBots)) as 2 | 3 | 4,
           botDifficulty: sandboxRules.botDifficulty ?? prev.botDifficulty ?? 'medium',
-          seedText: prev.seedText.trim() || generateRandomSeed(),
+          seedText: generateRandomSeed(),
         }));
       } else {
         setMatchSetup((prev) => ({
@@ -3824,7 +3841,7 @@ export default function App() {
         !durationUnlocked || prev.selectedAreaId !== areaId || prev.durationMinutes === 7
           ? areaDefaultDuration
           : prev.durationMinutes,
-      seedText: prev.seedText.trim() || generateRandomSeed(),
+      seedText: generateRandomSeed(),
     }));
     setSetupModalMode(matchSetup.mode);
   };
@@ -3842,7 +3859,7 @@ export default function App() {
       selectedStage: 1,
       selectedDlcId: dlcId,
       durationMinutes: dlcTimeCheat ? prev.durationMinutes : 7,
-      seedText: prev.seedText.trim() || generateRandomSeed(),
+      seedText: generateRandomSeed(),
     }));
     setSetupModalMode(matchSetup.mode);
   };
@@ -3995,7 +4012,7 @@ export default function App() {
           : matchSetup.durationMinutes;
       const seedText =
         mapSelection.source === 'campaign'
-          ? matchSetup.seedText.trim() || generateRandomSeed()
+          ? generateRandomSeed()
           : mapSelection.layout.seedText || String(mapSelection.layout.mapSeed || generateRandomSeed());
 
       const onlineCode = transport === 'online' ? generateOnlineRoomCode() : undefined;
@@ -6133,8 +6150,157 @@ export default function App() {
             style={isMobile ? { top: mobileTopSafe, left: mobileLeftSafe } : undefined}
             className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2.5"
           >
-            {/* Campfire / Statues Fire Level OR DLC 1 Root Meter */}
-            {hud.dlc1Hud?.active ? (
+            {/* Campfire / Statues Fire Level OR DLC 1 Root Meter OR DLC 2 Impala Dashboard */}
+            {hud.dlc2Hud?.active ? (
+              hud.dlc2Hud.endingBlackoutActive ||
+              hud.dlc2Hud.phase.startsWith('cutscene_') ? null : (
+                <div
+                  className={`flex flex-col gap-1.5 bg-[#0e1118]/92 px-2.5 py-1.5 border w-max max-w-[270px] ${
+                    hud.dlc2Hud.stalledWaitingResources || hud.dlc2Hud.carHp <= 6
+                      ? 'border-[#ff5247]'
+                      : hud.dlc2Hud.readyToBoard
+                        ? 'border-[#86d49c]'
+                        : hud.dlc2Hud.gas < hud.dlc2Hud.requiredGas ||
+                            hud.dlc2Hud.battery < hud.dlc2Hud.requiredBattery
+                          ? 'border-[#e6b84d]'
+                          : 'border-[#3a4258]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-pixel-display text-[8.5px] text-[#ffe07d] tracking-wide">
+                      IMPALA
+                    </span>
+                    <span
+                      className={`font-pixel-ui text-[8px] tabular-nums ${
+                        hud.dlc2Hud.carHp <= 6 ? 'text-[#ff6b6b]' : 'text-[#cbd5e1]'
+                      }`}
+                    >
+                      CARRO {hud.dlc2Hud.carHp}/{hud.dlc2Hud.carMaxHp}
+                    </span>
+                  </div>
+
+                  {/* Car Hull Bar */}
+                  <div className="w-full h-1.5 bg-[#151821] border border-[#2a3040] overflow-hidden">
+                    <div
+                      className={`h-full transition-[width] duration-100 ${
+                        hud.dlc2Hud.carHp <= 6
+                          ? 'bg-[#ff5247]'
+                          : hud.dlc2Hud.carHp <= 14
+                            ? 'bg-[#e6b84d]'
+                            : 'bg-[#d9413b]'
+                      }`}
+                      style={{
+                        width: `${Math.max(
+                          0,
+                          Math.min(100, (hud.dlc2Hud.carHp / Math.max(1, hud.dlc2Hud.carMaxHp)) * 100)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+
+                  {/* Gasolina Gauge */}
+                  <div className="flex items-center gap-1.5">
+                    <PixelGasCanIcon size={13} />
+                    <div className="relative w-24 h-2 bg-[#151821] border border-[#2a3040] overflow-hidden">
+                      <div
+                        className={`h-full transition-[width] duration-100 ${
+                          hud.dlc2Hud.gas < hud.dlc2Hud.requiredGas ? 'bg-[#ff7340]' : 'bg-[#ff9f43]'
+                        }`}
+                        style={{
+                          width: `${Math.max(
+                            0,
+                            Math.min(100, (hud.dlc2Hud.gas / Math.max(1, hud.dlc2Hud.maxGas)) * 100)
+                          )}%`,
+                        }}
+                      />
+                      {hud.dlc2Hud.requiredGas > 0 && (
+                        <div
+                          className="absolute top-0 bottom-0 w-[2px] bg-white/90"
+                          style={{
+                            left: `${Math.min(99, (hud.dlc2Hud.requiredGas / Math.max(1, hud.dlc2Hud.maxGas)) * 100)}%`,
+                          }}
+                        />
+                      )}
+                    </div>
+                    <span
+                      className={`font-pixel-ui text-[8px] tabular-nums ${
+                        hud.dlc2Hud.gas < hud.dlc2Hud.requiredGas ? 'text-[#ff9c66]' : 'text-[#ffd099]'
+                      }`}
+                    >
+                      {Math.round(hud.dlc2Hud.gas)}%
+                      {hud.dlc2Hud.requiredGas > 0 ? `/${hud.dlc2Hud.requiredGas}` : ''}
+                    </span>
+                  </div>
+
+                  {/* Bateria Gauge + Faróis Toggle */}
+                  <div className="flex items-center gap-1.5">
+                    <PixelBatteryIcon size={13} />
+                    <div className="relative w-24 h-2 bg-[#151821] border border-[#2a3040] overflow-hidden">
+                      <div
+                        className={`h-full transition-[width] duration-100 ${
+                          hud.dlc2Hud.battery <= 15
+                            ? 'bg-[#ff5247]'
+                            : hud.dlc2Hud.battery < hud.dlc2Hud.requiredBattery
+                              ? 'bg-[#48c9f0]'
+                              : 'bg-[#7ee8fa]'
+                        }`}
+                        style={{
+                          width: `${Math.max(
+                            0,
+                            Math.min(100, (hud.dlc2Hud.battery / Math.max(1, hud.dlc2Hud.maxBattery)) * 100)
+                          )}%`,
+                        }}
+                      />
+                      {hud.dlc2Hud.requiredBattery > 0 && (
+                        <div
+                          className="absolute top-0 bottom-0 w-[2px] bg-white/90"
+                          style={{
+                            left: `${Math.min(
+                              99,
+                              (hud.dlc2Hud.requiredBattery / Math.max(1, hud.dlc2Hud.maxBattery)) * 100
+                            )}%`,
+                          }}
+                        />
+                      )}
+                    </div>
+                    <span
+                      className={`font-pixel-ui text-[8px] tabular-nums ${
+                        hud.dlc2Hud.battery < hud.dlc2Hud.requiredBattery
+                          ? 'text-[#ffcf70]'
+                          : 'text-[#a6f0ff]'
+                      }`}
+                    >
+                      {Math.round(hud.dlc2Hud.battery)}%
+                      {hud.dlc2Hud.requiredBattery > 0 ? `/${hud.dlc2Hud.requiredBattery}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => engineRef.current?.toggleDlc2Headlights()}
+                      className={`pointer-events-auto ml-1 px-1.5 py-0.5 border font-pixel-ui text-[7.5px] flex items-center gap-1 cursor-pointer ${
+                        hud.dlc2Hud.headlightsOn
+                          ? 'bg-[#2c2510] border-[#ffe066] text-[#fff1a8]'
+                          : 'bg-[#141822] border-[#4b5670] text-[#9aa5b8]'
+                      }`}
+                      title="Ligar / desligar faróis do Impala"
+                    >
+                      <PixelHeadlightIcon on={hud.dlc2Hud.headlightsOn} size={11} />
+                      <span>{hud.dlc2Hud.headlightsOn ? 'ON' : 'OFF'}</span>
+                    </button>
+                  </div>
+
+                  {hud.dlc2Hud.readyToBoard ? (
+                    <span className="font-pixel-ui text-[7.5px] text-[#86d49c] animate-pulse">
+                      ENTRE NO CARRO PARA PARTIR!
+                    </span>
+                  ) : hud.dlc2Hud.stalledWaitingResources ? (
+                    <span className="font-pixel-ui text-[7.5px] text-[#ff8f4a] animate-pulse">
+                      ABASTEÇA GASOLINA E BATERIA PARA PARTIR!
+                    </span>
+                  ) : null}
+                </div>
+              )
+            ) : hud.dlc1Hud?.active ? (
               hud.dlc1Hud.epilogueActive ? null : hud.dlc1Hud.phase === 'act2_cabin' ||
                 hud.dlc1Hud.phase === 'act3_breach' ? (
                 <div
@@ -6262,6 +6428,24 @@ export default function App() {
                       <span>{hud.players[0].pocketEmbers}</span>
                     </div>
                   )}
+                  {(hud.players[0].carriedGasCans ?? 0) > 0 && (
+                    <div className="flex items-center gap-1 text-[#ff8f52]">
+                      <PixelGasCanIcon size={15} />
+                      <span>{hud.players[0].carriedGasCans}</span>
+                    </div>
+                  )}
+                  {(hud.players[0].carriedBatteries ?? 0) > 0 && (
+                    <div className="flex items-center gap-1 text-[#7ee8fa]">
+                      <PixelBatteryIcon size={15} />
+                      <span>{hud.players[0].carriedBatteries}</span>
+                    </div>
+                  )}
+                  {(hud.players[0].carriedFuses ?? 0) > 0 && (
+                    <div className="flex items-center gap-1 text-[#ffe066]">
+                      <PixelFuseIcon size={15} />
+                      <span>{hud.players[0].carriedFuses}</span>
+                    </div>
+                  )}
                   {hud.players[0].carriedBranches > 0 && (
                     <div className="flex items-center gap-1 text-[#f2d08a]">
                       {hud.activeScenario === 'graveyard' ? (
@@ -6348,6 +6532,24 @@ export default function App() {
                           <div className="flex items-center gap-0.5 text-[#ffae42]">
                             <PixelEmberIcon size={12} />
                             <span>{pl.pocketEmbers}</span>
+                          </div>
+                        )}
+                        {(pl.carriedGasCans ?? 0) > 0 && (
+                          <div className="flex items-center gap-0.5 text-[#ff8f52]">
+                            <PixelGasCanIcon size={13} />
+                            <span>{pl.carriedGasCans}</span>
+                          </div>
+                        )}
+                        {(pl.carriedBatteries ?? 0) > 0 && (
+                          <div className="flex items-center gap-0.5 text-[#7ee8fa]">
+                            <PixelBatteryIcon size={13} />
+                            <span>{pl.carriedBatteries}</span>
+                          </div>
+                        )}
+                        {(pl.carriedFuses ?? 0) > 0 && (
+                          <div className="flex items-center gap-0.5 text-[#ffe066]">
+                            <PixelFuseIcon size={13} />
+                            <span>{pl.carriedFuses}</span>
                           </div>
                         )}
                         {pl.carriedBranches > 0 && (
@@ -6490,6 +6692,7 @@ export default function App() {
           !mobileArenaPreviewOpen &&
           !hideHudForCutscene &&
           !hud.dlc1Hud?.active &&
+          !hud.dlc2Hud?.active &&
           hud.activeMatchMode !== 'battle' && (
           <div
             className={`pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-700 ${
@@ -6508,7 +6711,8 @@ export default function App() {
         {isPlaying &&
           hud.cutscene?.active &&
           hud.cutscene.skippable &&
-          !hud.dlc1Hud?.epilogueBlackoutActive && (
+          !hud.dlc1Hud?.epilogueBlackoutActive &&
+          !hud.dlc2Hud?.endingBlackoutActive && (
           <button
             type="button"
             tabIndex={-1}
@@ -6877,20 +7081,22 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* USE EMBER */}
-                {(hasEmbers || mobileArenaPreviewOpen) && (
+                {/* USE EMBER / DLC 2 HEADLIGHTS */}
+                {(hasEmbers || hud.dlc2Hud?.active || mobileArenaPreviewOpen) && (
                   <div
                     style={{
                       left: `${emberSlot.x}%`,
                       top: `${emberSlot.y}%`,
-                      opacity: mobileControlsCfg.opacity * (hasEmbers ? 1 : 0.45),
+                      opacity:
+                        mobileControlsCfg.opacity *
+                        (hasEmbers || hud.dlc2Hud?.active ? 1 : 0.45),
                       transform: `translate(-50%, -50%) scale(${emberSlot.scale})`,
                     }}
                     className="pointer-events-auto absolute z-20"
                   >
                     <button
                       type="button"
-                      aria-label="Usar brasa"
+                      aria-label={hud.dlc2Hud?.active ? 'Alternar faróis do Impala' : 'Usar brasa'}
                       onPointerDown={(e) => {
                         e.stopPropagation();
                         try {
@@ -6912,17 +7118,30 @@ export default function App() {
                       <div
                         key={emberPopTick}
                         className={`mobile-btn-tactile relative w-full h-full rounded-full border-2 flex items-center justify-center shadow-[0_4px_0_#260d04] ${
-                          emberHeld
-                            ? 'mobile-btn-pressed bg-[#eb861f] border-[#fff1b5] text-white shadow-[0_0_14px_rgba(255,200,90,0.55),0_2px_0_#260d04]'
-                            : emberPopTick > 0
-                              ? 'mobile-btn-rebound bg-[#c96f16]/92 border-[#ffe075] text-[#fff8e7]'
+                          hud.dlc2Hud?.active
+                            ? hud.dlc2Hud.headlightsOn
+                              ? 'bg-[#b38f1c]/92 border-[#fff2a8] text-[#fff8e7]'
+                              : 'bg-[#1c2333]/92 border-[#6a7691] text-[#b8c4d9]'
+                            : emberHeld
+                              ? 'mobile-btn-pressed bg-[#eb861f] border-[#fff1b5] text-white shadow-[0_0_14px_rgba(255,200,90,0.55),0_2px_0_#260d04]'
                               : 'bg-[#c96f16]/92 border-[#ffe075] text-[#fff8e7]'
                         }`}
                       >
-                        <PixelEmberIcon size={26} />
-                        <span className="absolute -bottom-1 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1b120b] border border-[#ffe075] font-pixel-display text-[8px] text-[#ffe075] flex items-center justify-center tabular-nums">
-                          {localMobilePlayer?.pocketEmbers ?? 0}
-                        </span>
+                        {hud.dlc2Hud?.active ? (
+                          <>
+                            <PixelHeadlightIcon on={hud.dlc2Hud.headlightsOn} size={24} />
+                            <span className="absolute -bottom-1 -right-0.5 min-w-[22px] h-[18px] px-1 rounded-full bg-[#121620] border border-[#ffe075] font-pixel-display text-[7px] text-[#ffe075] flex items-center justify-center">
+                              {hud.dlc2Hud.headlightsOn ? 'ON' : 'OFF'}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <PixelEmberIcon size={26} />
+                            <span className="absolute -bottom-1 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1b120b] border border-[#ffe075] font-pixel-display text-[8px] text-[#ffe075] flex items-center justify-center tabular-nums">
+                              {localMobilePlayer?.pocketEmbers ?? 0}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </button>
                   </div>
@@ -7298,14 +7517,15 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                const nextSeed = generateRandomSeed();
                 setEditingPresetId(null);
                 setPresetNameInput('');
                 setPresets(loadArenaPresets());
-                setEditorSeedInput(matchSetup.seedText);
+                setEditorSeedInput(nextSeed);
                 setEditorEraseMode(false);
                 setMobileEditorDrawerOpen(false);
                 setEditorToolbarOpen(true);
-                engineRef.current?.enterEditorMode();
+                engineRef.current?.enterEditorMode(undefined, nextSeed);
                 setSandboxRules(
                   engineRef.current?.getEditorSandboxRules() ?? getDefaultSandboxRules('forest')
                 );
@@ -7603,7 +7823,9 @@ export default function App() {
           const displayedDurationMinutes = isDlcSetup
             ? hasDlcDurationCheat
               ? matchSetup.durationMinutes
-              : 7
+              : matchSetup.selectedDlcId === 'pines_2_dlc_2'
+                ? 9
+                : 7
             : !durationChangeUnlocked
               ? matchSetup.selectedAreaId === 'heart_3'
                 ? 6
@@ -9906,6 +10128,10 @@ export default function App() {
                     <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]">
                       DLC 1
                     </h2>
+                  ) : hud.activeDlcId === 'pines_2_dlc_2' ? (
+                    <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]">
+                      DLC 2
+                    </h2>
                   ) : hud.graveyardRedLineActive ? (
                     <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]">
                       LINHA VERMELHA · VITÓRIA!
@@ -11295,7 +11521,13 @@ export default function App() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => setSoloBattleModalOpen(true)}
+                          onClick={() => {
+                            setSoloBattleConfig((prev) => ({
+                              ...prev,
+                              seedText: generateRandomSeed(),
+                            }));
+                            setSoloBattleModalOpen(true);
+                          }}
                           className={`ui-focusable px-4 bg-[#6b1d1d] hover:bg-[#822626] border-2 border-[#ff6b6b] text-white font-pixel-display text-[9.5px] cursor-pointer shrink-0 ${
                             isMobile ? 'min-h-[44px]' : 'py-2.5'
                           }`}

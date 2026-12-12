@@ -464,6 +464,76 @@ export interface DlcRuntimeState {
   ato23Scaffold?: Dlc1Ato23ScaffoldState;
 }
 
+export type Dlc2LegId = 1 | 2 | 3 | 4 | 5;
+
+export type Dlc2Phase =
+  | 'cutscene_intro'
+  | 'leg1_bairro'
+  | 'leg2_posto'
+  | 'leg3_estrada'
+  | 'cutscene_statue'
+  | 'leg4_floresta'
+  | 'leg5_portico'
+  | 'cutscene_prefinal'
+  | 'cutscene_final';
+
+export interface Dlc2RoadsideStatue {
+  x: number;
+  y: number;
+  angle?: number;
+  leg?: Dlc2LegId;
+}
+
+export interface Dlc2ChristmasHouse {
+  id?: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  corner?: 'tl' | 'tr' | 'bl' | 'br';
+  roofOnly: boolean;
+  variant: number;
+}
+
+export interface Dlc2GasPumpProp {
+  x: number;
+  y: number;
+  variant: number;
+}
+
+export interface Dlc2State {
+  leg: Dlc2LegId;
+  phase: Dlc2Phase;
+  carX: number;
+  carY: number;
+  carAngle: number;
+  carHp: number;
+  carMaxHp: number;
+  carHitFlash: number;
+  carDamageTier: 0 | 1 | 2 | 3;
+  gas: number;
+  maxGas: number;
+  battery: number;
+  maxBattery: number;
+  requiredGas: number;
+  requiredBattery: number;
+  headlightsOn: boolean;
+  headlightFlickerTimer: number;
+  legTimer: number;
+  legDuration: number;
+  stalledWaitingResources: boolean;
+  stallAlertTimer: number;
+  readyToBoard: boolean;
+  boardedPlayerIds: number[];
+  roadsideStatue: Dlc2RoadsideStatue | null;
+  christmasHouses: Dlc2ChristmasHouse[];
+  gasPumps: Dlc2GasPumpProp[];
+  exitArchway: { x: number; y: number } | null;
+  endingFrozenClock: string | null;
+  endingBlackoutTimer: number;
+  endingQuoteAlpha: number;
+}
+
 export interface StageProgressData {
   clearedStages: Record<CampaignAreaId, number[]>;
   clearedDlcs?: Record<CampaignAreaId, number[]>;
@@ -503,6 +573,9 @@ export interface Player {
   carriedTrunks: number;
   carriedCharcoal: number;
   carriedMotoParts: number;
+  carriedGasCans?: number;
+  carriedBatteries?: number;
+  carriedFuses?: number;
   pocketEmbers: number;
   torchActive: boolean;
   torchAttackCooldown: number;
@@ -715,7 +788,18 @@ export interface AcidSpit {
   reflectedByPlayerId: number | null;
 }
 
-export type DropKind = 'branch' | 'trunk' | 'ember' | 'match' | 'charcoal' | 'moto_part' | 'drop' | 'heart';
+export type DropKind =
+  | 'branch'
+  | 'trunk'
+  | 'ember'
+  | 'match'
+  | 'charcoal'
+  | 'moto_part'
+  | 'gas_can'
+  | 'battery_cell'
+  | 'car_fuse'
+  | 'drop'
+  | 'heart';
 
 export interface DropItem {
   id: number;
@@ -883,6 +967,9 @@ export interface HudPlayerState {
   carriedTrunks: number;
   carriedCharcoal: number;
   carriedMotoParts: number;
+  carriedGasCans?: number;
+  carriedBatteries?: number;
+  carriedFuses?: number;
   pocketEmbers: number;
   torchActive: boolean;
   activeWeaponSlot: number;
@@ -1022,6 +1109,28 @@ export interface HudSnapshot {
     breachSecondsLeft: number | null;
     epilogueActive: boolean;
     epilogueBlackoutActive?: boolean;
+  } | null;
+  dlc2Hud?: {
+    active: boolean;
+    leg: Dlc2LegId;
+    legTitle: string;
+    phase: Dlc2Phase;
+    carHp: number;
+    carMaxHp: number;
+    carDamageTier: 0 | 1 | 2 | 3;
+    gas: number;
+    maxGas: number;
+    battery: number;
+    maxBattery: number;
+    requiredGas: number;
+    requiredBattery: number;
+    headlightsOn: boolean;
+    stalledWaitingResources: boolean;
+    readyToBoard: boolean;
+    nearCarCanDeposit: boolean;
+    nearCarCanToggleLights: boolean;
+    endingBlackoutActive: boolean;
+    endingQuoteText: string | null;
   } | null;
   cutscene?: {
     active: boolean;

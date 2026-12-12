@@ -39,6 +39,7 @@ class SoundEngine {
   private tvRadioPlaying = false;
 
   private appSuspended = false;
+  private cutsceneSilenced = false;
   private interactionBound = false;
   private boundHandler: (() => void) | null = null;
   private eventTap: ((method: string, args: unknown[]) => void) | null = null;
@@ -172,7 +173,7 @@ class SoundEngine {
 
   private ensureContext(forMusic = false): AudioContext | null {
     const activeVol = forMusic ? this.musicVolume : this.sfxVolume;
-    if (this.muted || activeVol <= 0.001 || this.appSuspended) return null;
+    if (this.muted || this.cutsceneSilenced || activeVol <= 0.001 || this.appSuspended) return null;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return null;
     if (!this.ctx && typeof window !== 'undefined') {
       const AudioCtx =
@@ -2242,6 +2243,69 @@ class SoundEngine {
       .finally(() => {
         this.tvRadioLoading = false;
       });
+  }
+
+  public playHeadlightSwitch(on: boolean) {
+    this.emitTap('playHeadlightSwitch', [on]);
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(on ? 520 : 340, now);
+    osc.frequency.exponentialRampToValueAtTime(on ? 860 : 190, now + 0.05);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.002, now + 0.06);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.065);
+  }
+
+  public playImpalaEngineDrive() {
+    this.emitTap('playImpalaEngineDrive');
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(58, now);
+    osc.frequency.linearRampToValueAtTime(92, now + 0.45);
+    osc.frequency.linearRampToValueAtTime(74, now + 1.0);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(240, now);
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.14);
+    gain.gain.exponentialRampToValueAtTime(0.002, now + 1.05);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 1.08);
+  }
+
+  public silenceAllForCutscene(active: boolean) {
+    this.cutsceneSilenced = active;
+    if (active) {
+      this.pauseTrack(this.titleAudio, false);
+      this.pauseTrack(this.fogueira3Audio, false);
+      this.pauseTrack(this.dlcFinaleAudio, false);
+      this.stopDlcFinaleWebAudio(false);
+      this.stopDlcTvRadio();
+      if (this.sfxMasterGain && this.ctx) {
+        this.sfxMasterGain.gain.setValueAtTime(0, this.ctx.currentTime);
+      }
+    } else {
+      if (this.sfxMasterGain && this.ctx) {
+        this.sfxMasterGain.gain.setValueAtTime(this.muted ? 0 : this.sfxVolume, this.ctx.currentTime);
+      }
+      this.syncMusicVolumes();
+    }
   }
 }
 

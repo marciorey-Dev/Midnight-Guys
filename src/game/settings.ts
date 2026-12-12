@@ -663,10 +663,7 @@ export function loadMatchSetup(): MatchSetupConfig {
         (DURATION_OPTIONS.includes(parsed.durationMinutes) || parsed.durationMinutes === 7)
           ? parsed.durationMinutes
           : defaults.durationMinutes,
-      seedText:
-        typeof parsed.seedText === 'string' && parsed.seedText.trim().length > 0
-          ? parsed.seedText.trim()
-          : generateRandomSeed(),
+      seedText: generateRandomSeed(),
       zombieDrops: typeof parsed.zombieDrops === 'boolean' ? parsed.zombieDrops : defaults.zombieDrops,
       itemGeneration: typeof parsed.itemGeneration === 'boolean' ? parsed.itemGeneration : defaults.itemGeneration,
       spawnEmbers: typeof parsed.spawnEmbers === 'boolean' ? parsed.spawnEmbers : defaults.spawnEmbers,

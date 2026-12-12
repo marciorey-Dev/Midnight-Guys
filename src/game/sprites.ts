@@ -1,5 +1,5 @@
 import { PLAYER_COLORS } from './settings';
-import { AcidSpit, ArenaPresetLayout, BoneDebris, Bullet, CityBoneDecal, CitySnowPatch, CityStatueState, Dlc1Ato23ScaffoldState, Dlc1CabinExteriorState, Dlc1StatueState, DlcCabinBarrierNode, DlcCabinLightNode, DlcChannelActionState, DropItem, EditorTool, EnemyKind, FloatingIconKind, GroundFireHazard, LightPulse, Obstacle, Particle, Player, PlayerColorId, RedImpala, ThrownDynamite, WeaponId, Zombie } from './types';
+import { AcidSpit, ArenaPresetLayout, BoneDebris, Bullet, CityBoneDecal, CitySnowPatch, CityStatueState, Dlc1Ato23ScaffoldState, Dlc1CabinExteriorState, Dlc1StatueState, Dlc2ChristmasHouse, Dlc2GasPumpProp, Dlc2LegId, Dlc2RoadsideStatue, DlcCabinBarrierNode, DlcCabinLightNode, DlcChannelActionState, DropItem, EditorTool, EnemyKind, FloatingIconKind, GroundFireHazard, LightPulse, Obstacle, Particle, Player, PlayerColorId, RedImpala, ThrownDynamite, WeaponId, Zombie } from './types';
 
 // Ordered 4x4 Bayer dithering matrix normalized 0..15
 const BAYER_4X4 = [
@@ -2963,6 +2963,37 @@ export function drawDropItem(ctx: CanvasRenderingContext2D, item: DropItem, time
     ctx.fillRect(x - 4, y - 6 + bob, 3, 3);
     // Exhaust pipe / cylinder fin accent
     drawVoxel(ctx, x + 1, y - 2 + bob, 7, 4, 3, '#b8612c', '#693212', '#e0894c');
+  } else if (item.kind === 'gas_can') {
+    // Classic red gasoline jerrycan with spout & yellow stripe
+    ctx.fillStyle = 'rgba(255, 140, 56, 0.24)';
+    ctx.fillRect(x - 9, y - 10 + bob, 18, 15);
+    drawVoxel(ctx, x - 6, y - 4 + bob, 12, 8, 7, '#d93829', '#7d1712', '#ff6b52', '#4a0b08');
+    // Handle cutout & yellow spout
+    ctx.fillStyle = '#290d0a';
+    ctx.fillRect(x - 3, y - 9 + bob, 5, 2);
+    ctx.fillStyle = '#ffd452';
+    ctx.fillRect(x + 3, y - 12 + bob, 3, 3);
+    ctx.fillRect(x - 4, y - 5 + bob, 8, 2);
+  } else if (item.kind === 'battery_cell') {
+    // Heavy-duty dry-cell battery (+ terminal on top)
+    ctx.fillStyle = 'rgba(94, 224, 168, 0.22)';
+    ctx.fillRect(x - 8, y - 10 + bob, 16, 14);
+    drawVoxel(ctx, x - 5, y - 3 + bob, 10, 6, 7, '#2d7a64', '#164236', '#5ee0a8', '#0c241d');
+    ctx.fillStyle = '#ffd452';
+    ctx.fillRect(x - 5, y - 10 + bob, 10, 2);
+    ctx.fillStyle = '#d6e3f0';
+    ctx.fillRect(x - 2, y - 12 + bob, 4, 2);
+  } else if (item.kind === 'car_fuse') {
+    // Automotive blade/glass fuse with glowing cyan-amber core
+    const pulse = Math.sin(time * 10 + item.bobPhase) > 0;
+    ctx.fillStyle = 'rgba(110, 218, 255, 0.28)';
+    ctx.fillRect(x - 9, y - 9 + bob, 18, 13);
+    drawVoxel(ctx, x - 7, y - 3 + bob, 14, 5, 5, '#3574a8', '#1c3e5e', '#74c7ff', '#112236');
+    ctx.fillStyle = '#e4edf7';
+    ctx.fillRect(x - 6, y - 2 + bob, 3, 4);
+    ctx.fillRect(x + 3, y - 2 + bob, 3, 4);
+    ctx.fillStyle = pulse ? '#fff59e' : '#73f0ff';
+    ctx.fillRect(x - 2, y - 7 + bob, 4, 3);
   } else if (item.kind === 'heart') {
     const pulse = Math.sin(time * 7 + item.bobPhase) > 0;
     ctx.fillStyle = 'rgba(224, 83, 60, 0.28)';
@@ -5960,7 +5991,15 @@ export class PixelLightRenderer {
     blueFlame = false,
     extraFires: Array<{ x: number; y: number; radius: number; intensity?: number }> = [],
     zombieLights: Array<{ x: number; y: number; radius: number; tint: 'green' | 'red' }> = [],
-    redFlame = false
+    redFlame = false,
+    coneLights: Array<{
+      x: number;
+      y: number;
+      angle: number;
+      halfFovRad: number;
+      rangePx: number;
+      intensity?: number;
+    }> = []
   ) {
     const lw = Math.ceil(width / 2);
     const lh = Math.ceil(height / 2);
@@ -6029,6 +6068,24 @@ export class PixelLightRenderer {
         strength: zl.tint === 'green' ? 0.78 : 0.48,
       };
     });
+
+    const halfCones = coneLights
+      .filter((cl) => cl.rangePx > 4 && (cl.intensity ?? 1) > 0.01)
+      .map((cl) => {
+        const range = Math.max(8, cl.rangePx * 0.5);
+        const halfFov = Math.max(0.08, Math.min(Math.PI * 0.85, cl.halfFovRad));
+        return {
+          x: cl.x * 0.5,
+          y: cl.y * 0.5,
+          dirX: Math.cos(cl.angle),
+          dirY: Math.sin(cl.angle),
+          range,
+          r2: range * range,
+          cosHalfFov: Math.cos(halfFov),
+          invConeSpan: 1 / Math.max(0.02, 1 - Math.cos(halfFov)),
+          strength: cl.intensity ?? 1,
+        };
+      });
 
     // Real pitch darkness when extinguished (alpha ~254 outside faint campfire & torch radii)
     const darknessScale = 1 - dawnFactor * 0.88;
@@ -6103,6 +6160,28 @@ export class PixelLightRenderer {
           }
         }
 
+        for (let ci = 0; ci < halfCones.length; ci++) {
+          const hc = halfCones[ci];
+          const dxC = x - hc.x;
+          const dyC = y - hc.y;
+          const dC2 = dxC * dxC + dyC * dyC;
+          if (dC2 < hc.r2) {
+            const dist = Math.sqrt(dC2);
+            if (dist < 10) {
+              const nearGlow = (1 - dist / 14) * hc.strength * 0.85;
+              if (nearGlow > light) light = nearGlow;
+            } else {
+              const dot = (dxC * hc.dirX + dyC * hc.dirY) / dist;
+              if (dot >= hc.cosHalfFov) {
+                const radial = 1 - dist / hc.range;
+                const angRatio = Math.min(1, (dot - hc.cosHalfFov) * hc.invConeSpan);
+                const cLight = radial * (0.38 + 0.62 * Math.sqrt(angRatio)) * hc.strength;
+                if (cLight > light) light = cLight;
+              }
+            }
+          }
+        }
+
         const threshold = (bayerRow[x & 3] + 0.5) / 16;
         const dithered = light * 4 + (threshold - 0.5) * 0.45;
 
@@ -6126,7 +6205,12 @@ export class PixelLightRenderer {
     mainCtx.imageSmoothingEnabled = false;
     mainCtx.drawImage(this.lightCanvas, 0, 0, width, height);
 
-    if ((hasMainFire && (fireFuel > 15 || blueFlame || (redFlame && fireFuel > 0))) || extraFires.length > 0 || zombieLights.length > 0) {
+    if (
+      (hasMainFire && (fireFuel > 15 || blueFlame || (redFlame && fireFuel > 0))) ||
+      extraFires.length > 0 ||
+      zombieLights.length > 0 ||
+      coneLights.length > 0
+    ) {
       mainCtx.globalCompositeOperation = 'lighter';
       if (hasMainFire && (fireFuel > 15 || blueFlame || (redFlame && fireFuel > 0))) {
         const intensity = Math.ceil((fireFuel / 100) * 6);
@@ -6180,6 +6264,22 @@ export class PixelLightRenderer {
           zl.tint === 'green' ? 'rgba(85, 255, 95, 0.14)' : 'rgba(255, 45, 45, 0.11)';
         mainCtx.beginPath();
         mainCtx.arc(Math.round(zl.x), Math.round(zl.y - 10), Math.round(zl.radius * 0.6), 0, Math.PI * 2);
+        mainCtx.fill();
+      }
+      for (const cl of coneLights) {
+        if (cl.rangePx <= 4 || (cl.intensity ?? 1) <= 0.01) continue;
+        const inten = Math.max(0.15, Math.min(1.1, cl.intensity ?? 1));
+        const endX = cl.x + Math.cos(cl.angle) * cl.rangePx * 0.85;
+        const endY = cl.y + Math.sin(cl.angle) * cl.rangePx * 0.85;
+        const grad = mainCtx.createLinearGradient(cl.x, cl.y, endX, endY);
+        grad.addColorStop(0, `rgba(255, 236, 172, ${(0.14 * inten).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(255, 224, 140, ${(0.065 * inten).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(255, 224, 140, 0)');
+        mainCtx.fillStyle = grad;
+        mainCtx.beginPath();
+        mainCtx.moveTo(cl.x, cl.y);
+        mainCtx.arc(cl.x, cl.y, cl.rangePx * 0.9, cl.angle - cl.halfFovRad, cl.angle + cl.halfFovRad);
+        mainCtx.closePath();
         mainCtx.fill();
       }
     }
@@ -7378,3 +7478,377 @@ export function drawSnowstormOverlay(
 
   ctx.restore();
 }
+
+export function buildDlc2RoadGroundCanvas(
+  width: number,
+  height: number,
+  leg: Dlc2LegId,
+  seed: number
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+
+  const roadTop = Math.round(height * 0.36);
+  const roadBot = Math.round(height * 0.66);
+
+  for (let y = 0; y < height; y += 4) {
+    for (let x = 0; x < width; x += 4) {
+      const n = hash2d(x >> 2, y >> 2, seed + leg * 97);
+      const inRoad = y >= roadTop && y <= roadBot;
+      const inCurb = (y >= roadTop - 6 && y < roadTop) || (y > roadBot && y <= roadBot + 6);
+      if (inRoad) {
+        if (leg === 2 && y > roadBot - 44 && x > 140 && x < width - 160) {
+          ctx.fillStyle = n > 0.72 ? '#2b303a' : n > 0.35 ? '#242933' : '#1f232c';
+        } else {
+          ctx.fillStyle = n > 0.78 ? '#232833' : n > 0.36 ? '#1c2029' : '#171a22';
+        }
+      } else if (inCurb) {
+        ctx.fillStyle = leg === 1 ? (n > 0.5 ? '#4c5464' : '#3d4452') : n > 0.5 ? '#2e3038' : '#24262e';
+      } else if (leg === 1) {
+        // Bairro suburban snowy lawns & paved driveways
+        ctx.fillStyle = n > 0.78 ? '#26342a' : n > 0.45 ? '#1b271f' : '#151f18';
+      } else if (leg === 2) {
+        // Posto abandonado concrete apron + gravel
+        const inApron = y < roadTop && x > 180 && x < width - 180;
+        ctx.fillStyle = inApron
+          ? n > 0.7 ? '#333844' : '#2a2e38'
+          : n > 0.65 ? '#262421' : '#1c1b1a';
+      } else if (leg === 3) {
+        // Beira da estrada gravel & dark pine grass
+        ctx.fillStyle = n > 0.72 ? '#292924' : n > 0.38 ? '#1c221b' : '#151a15';
+      } else if (leg === 4) {
+        // Floresta deep moss & pine needles
+        ctx.fillStyle = n > 0.75 ? '#1e2c1c' : n > 0.4 ? '#152014' : '#101810';
+      } else {
+        // Pórtico de saída cracked asphalt & gravel margin
+        ctx.fillStyle = n > 0.7 ? '#252932' : n > 0.35 ? '#1b2024' : '#14171c';
+      }
+      ctx.fillRect(x, y, 4, 4);
+    }
+  }
+
+  // Painted yellow dashed road center line
+  const centerY = Math.round((roadTop + roadBot) * 0.5) - 1;
+  ctx.fillStyle = leg >= 4 ? '#9e8238' : '#d6b249';
+  for (let x = 16; x < width - 16; x += 48) {
+    ctx.fillRect(x, centerY, 26, 3);
+  }
+
+  // Subtle white shoulder lines
+  ctx.fillStyle = 'rgba(220, 228, 236, 0.25)';
+  ctx.fillRect(0, roadTop + 4, width, 2);
+  ctx.fillRect(0, roadBot - 6, width, 2);
+
+  // Stop 2 concrete station apron markings
+  if (leg === 2) {
+    ctx.fillStyle = '#3d4352';
+    ctx.fillRect(Math.round(width * 0.24), roadTop - 86, Math.round(width * 0.52), 78);
+    ctx.fillStyle = '#252933';
+    ctx.fillRect(Math.round(width * 0.24) + 4, roadTop - 82, Math.round(width * 0.52) - 8, 70);
+  }
+
+  return canvas;
+}
+
+export function drawDlc2ChristmasHouse(
+  ctx: CanvasRenderingContext2D,
+  house: Dlc2ChristmasHouse,
+  time: number
+) {
+  const x = Math.round(house.x);
+  const y = Math.round(house.y);
+  const w = Math.round(house.width);
+  const h = Math.round(house.height);
+  const halfW = Math.round(w * 0.5);
+  const lightPalette = ['#ff4747', '#49e66f', '#ffd447', '#52b2ff'];
+
+  ctx.save();
+  if (house.roofOnly) {
+    // Bottom edge houses: ONLY the peaked roofs / eaves are visible along the lower border
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(x - halfW - 4, y - h - 4, w + 8, h + 10);
+    drawVoxel(ctx, x - halfW, y - h, w, h, 8, '#4a312b', '#2c1c18', '#69463e', '#1a100e');
+    // Roof ridge & snowy eaves
+    ctx.fillStyle = '#80574d';
+    ctx.fillRect(x - halfW + 4, y - h - 6, w - 8, 4);
+    ctx.fillStyle = '#d6e3ef';
+    ctx.fillRect(x - halfW, y - h - 2, w, 2);
+    // Faint Christmas lights along the visible roof eave
+    for (let lx = x - halfW + 6; lx <= x + halfW - 6; lx += 10) {
+      const idx = Math.abs(Math.floor(lx / 10) + house.variant) % lightPalette.length;
+      const blink = Math.sin(time * 4.5 + lx * 0.18 + house.variant) > -0.35;
+      ctx.fillStyle = blink ? lightPalette[idx] : '#2b2f3b';
+      ctx.fillRect(lx, y - h - 1, 3, 3);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Upper corner suburban houses with warm windows and twinkling Christmas lights
+  ctx.fillStyle = 'rgba(0,0,0,0.48)';
+  ctx.fillRect(x - halfW - 4, y - h + 6, w + 8, h + 12);
+  const wallTop = house.variant % 2 === 0 ? '#5b4b43' : '#43505e';
+  const wallFront = house.variant % 2 === 0 ? '#3b302a' : '#2b343d';
+  drawVoxel(ctx, x - halfW, y - Math.round(h * 0.45), w, Math.round(h * 0.52), 18, wallTop, wallFront);
+  // Roof
+  drawVoxel(
+    ctx,
+    x - halfW - 4,
+    y - Math.round(h * 0.72),
+    w + 8,
+    Math.round(h * 0.36),
+    10,
+    '#663932',
+    '#3d211c',
+    '#854c44'
+  );
+  // Warm yellow lit windows & front door
+  ctx.fillStyle = '#ffcf6e';
+  ctx.fillRect(x - halfW + 14, y - 22, 14, 12);
+  ctx.fillRect(x + halfW - 28, y - 22, 14, 12);
+  ctx.fillStyle = '#332016';
+  ctx.fillRect(x - 8, y - 22, 16, 20);
+  // Twinkling Christmas lights across the upper eaves
+  const eaveY = y - Math.round(h * 0.38);
+  for (let lx = x - halfW + 2; lx <= x + halfW - 4; lx += 9) {
+    const idx = Math.abs(Math.floor(lx / 9) + house.variant) % lightPalette.length;
+    const pulse = Math.sin(time * 5 + lx * 0.25 + house.variant) > -0.25;
+    if (pulse) {
+      ctx.fillStyle = `${lightPalette[idx]}33`;
+      ctx.fillRect(lx - 2, eaveY - 2, 7, 7);
+    }
+    ctx.fillStyle = pulse ? lightPalette[idx] : '#262b38';
+    ctx.fillRect(lx, eaveY, 3, 3);
+  }
+  ctx.restore();
+}
+
+export function drawDlc2GasPump(ctx: CanvasRenderingContext2D, pump: Dlc2GasPumpProp, time: number) {
+  const rx = Math.round(pump.x);
+  const ry = Math.round(pump.y);
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.48)';
+  ctx.fillRect(rx - 14, ry - 4, 28, 12);
+  // Concrete island base
+  drawVoxel(ctx, rx - 12, ry - 4, 24, 10, 4, '#5e6575', '#393e4a', '#7c8599');
+  // Red abandoned gas pump body
+  drawVoxel(ctx, rx - 8, ry - 14, 16, 10, 18, '#b5342b', '#691b16', '#de5449');
+  // Faded pump meter display
+  ctx.fillStyle = '#cbd6c4';
+  ctx.fillRect(rx - 5, ry - 26, 10, 6);
+  // Dangling rubber hose
+  ctx.fillStyle = '#181b22';
+  ctx.fillRect(rx + 8, ry - 22, 3, 14);
+  ctx.fillRect(rx + 6, ry - 9, 4, 3);
+  // Subtle flickering sign light on pump 0
+  if (pump.variant === 0 && Math.sin(time * 11) > 0.2) {
+    ctx.fillStyle = 'rgba(255, 194, 82, 0.28)';
+    ctx.fillRect(rx - 7, ry - 32, 14, 6);
+  }
+  ctx.restore();
+}
+
+export function drawDlc2RoadsideStatue(
+  ctx: CanvasRenderingContext2D,
+  statue: Dlc2RoadsideStatue,
+  time: number
+) {
+  const rx = Math.round(statue.x);
+  const ry = Math.round(statue.y);
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.52)';
+  ctx.fillRect(rx - 14, ry - 4, 28, 12);
+  // Stone pedestal
+  drawVoxel(ctx, rx - 11, ry - 5, 22, 10, 6, '#5f6778', '#363c48', '#7d879c', '#20242c');
+  // Cloaked weathered stone figure
+  drawVoxel(ctx, rx - 7, ry - 14, 14, 8, 16, '#717a8c', '#434a57', '#929db3', '#272b33');
+  // Stone head
+  drawVoxel(ctx, rx - 5, ry - 28, 10, 8, 8, '#818b9e', '#4d5463', '#a6b2c9');
+  // Subtle eerie eye glint
+  if (Math.sin(time * 2.4) > 0.4) {
+    ctx.fillStyle = '#cfd8eb';
+    ctx.fillRect(rx - 2, ry - 30, 2, 2);
+    ctx.fillRect(rx + 2, ry - 30, 2, 2);
+  }
+  ctx.restore();
+}
+
+export function drawDlc2ExitArchway(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  dawnFactor: number
+) {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  ctx.save();
+  // Left & Right steel gantry pillars flanking the road
+  drawVoxel(ctx, rx - 12, ry - 76, 12, 12, 42, '#4a5263', '#2a2f3b', '#69748a');
+  drawVoxel(ctx, rx - 12, ry + 56, 12, 12, 42, '#4a5263', '#2a2f3b', '#69748a');
+  // Overhead green highway exit signboard ("SAÍDA")
+  drawVoxel(ctx, rx - 16, ry - 86, 18, 146, 14, '#216b43', '#133d26', '#339460');
+  ctx.fillStyle = '#e8f5ec';
+  ctx.fillRect(rx - 14, ry - 98, 2, 142);
+  ctx.save();
+  ctx.translate(rx - 4, ry - 16);
+  ctx.rotate(-Math.PI / 2);
+  ctx.font = 'bold 9px "Press Start 2P", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#f5efe0';
+  ctx.fillText('SAÍDA', 0, 0);
+  ctx.restore();
+
+  if (dawnFactor > 0.05) {
+    ctx.fillStyle = `rgba(255, 206, 120, ${(0.22 * dawnFactor).toFixed(3)})`;
+    ctx.fillRect(rx - 26, ry - 110, 36, 180);
+  }
+  ctx.restore();
+}
+
+export function drawDlc2ImpalaParked(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  damageTier: 0 | 1 | 2 | 3,
+  headlightsOn: boolean,
+  batteryRatio: number,
+  hitFlash: number,
+  flickerTimer: number,
+  time: number,
+  dawnTouchAlpha = 0
+) {
+  ctx.save();
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  ctx.translate(rx, ry);
+  ctx.rotate(angle);
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.56)';
+  ctx.fillRect(-42, -13, 84, 28);
+
+  const flickerOff = flickerTimer > 0 && Math.sin(time * 42) > 0.25;
+  const beamActive = headlightsOn && batteryRatio > 0 && !flickerOff;
+
+  if (beamActive) {
+    const beamLen = 96 + batteryRatio * 140;
+    const beamSpread = 22 + batteryRatio * 42;
+    const hGrad = ctx.createLinearGradient(36, 0, 36 + beamLen, 0);
+    hGrad.addColorStop(0, `rgba(255, 240, 178, ${(0.22 + batteryRatio * 0.22).toFixed(2)})`);
+    hGrad.addColorStop(1, 'rgba(255, 240, 178, 0)');
+    ctx.fillStyle = hGrad;
+    ctx.beginPath();
+    ctx.moveTo(36, -11);
+    ctx.lineTo(36 + beamLen, -beamSpread);
+    ctx.lineTo(36 + beamLen, beamSpread);
+    ctx.lineTo(36, 11);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Tires
+  ctx.fillStyle = '#101218';
+  ctx.fillRect(-28, -16, 13, 4);
+  ctx.fillRect(15, -16, 13, 4);
+  ctx.fillRect(-28, 12, 13, 4);
+  ctx.fillRect(15, 12, 13, 4);
+
+  // Chrome bumpers (slightly crooked on damageTier >= 2)
+  ctx.fillStyle = '#c8d2de';
+  ctx.fillRect(-39, -12, 4, 24);
+  ctx.fillRect(35, damageTier >= 2 ? -10 : -12, 4, 22);
+
+  // Body (flash white on zombie impact)
+  const bodyTop = hitFlash > 0 ? '#ff9d96' : damageTier >= 3 ? '#94211c' : '#c92a24';
+  const bodyFront = hitFlash > 0 ? '#e0584f' : '#7a1512';
+  const bodyHi = hitFlash > 0 ? '#ffd4cf' : '#eb4b44';
+  drawVoxel(ctx, -36, -13, 72, 24, 10, bodyTop, bodyFront, bodyHi, '#4f0c0a');
+
+  // Chrome trim
+  ctx.fillStyle = damageTier >= 2 ? '#8c97a6' : '#d4dee8';
+  ctx.fillRect(-34, 0, damageTier >= 2 ? 52 : 68, 2);
+
+  // Hood bulge
+  ctx.fillStyle = hitFlash > 0 ? '#ffb5b0' : '#de3831';
+  ctx.fillRect(9, -17, 23, 12);
+
+  // Dawn golden sunlight touching the hood in pre-final cutscene
+  if (dawnTouchAlpha > 0.01) {
+    ctx.fillStyle = `rgba(255, 214, 130, ${(0.55 * dawnTouchAlpha).toFixed(3)})`;
+    ctx.fillRect(10, -17, 22, 11);
+    ctx.fillStyle = `rgba(255, 242, 194, ${(0.45 * dawnTouchAlpha).toFixed(3)})`;
+    ctx.fillRect(22, -16, 10, 9);
+  }
+
+  // Cabin & glass
+  drawVoxel(ctx, -19, -11, 29, 18, 7, '#a8201b', '#66110e', '#d9413b');
+  ctx.fillStyle = '#25394f';
+  ctx.fillRect(4, -15, 7, 13);
+  ctx.fillRect(-20, -15, 5, 13);
+
+  // Visible bodywork damage from Stop 2 onward (damageTier >= 1)
+  if (damageTier >= 1) {
+    // Front fender dent & dark scratches
+    ctx.fillStyle = '#330b09';
+    ctx.fillRect(24, -15, 8, 3);
+    ctx.fillRect(14, -7, 12, 2);
+    ctx.fillStyle = '#5c1411';
+    ctx.fillRect(-8, -11, 10, 2);
+  }
+  if (damageTier >= 2) {
+    // Cracked windshield & primer scrapes
+    ctx.fillStyle = '#a8c3db';
+    ctx.fillRect(5, -13, 2, 4);
+    ctx.fillRect(7, -10, 3, 2);
+    ctx.fillStyle = '#474e5c';
+    ctx.fillRect(18, -16, 6, 4);
+    ctx.fillRect(-24, -8, 7, 4);
+  }
+  if (damageTier >= 3) {
+    // Heavy crumpled hood & soot marks
+    ctx.fillStyle = '#1d1f26';
+    ctx.fillRect(12, -16, 15, 5);
+    ctx.fillRect(-14, -15, 10, 4);
+  }
+
+  // Headlights (left headlight flickers/dims at tier >= 2)
+  const leftLit = beamActive && !(damageTier >= 2 && Math.sin(time * 24) > 0.35);
+  ctx.fillStyle = leftLit ? '#fff5b8' : '#4a4538';
+  ctx.fillRect(35, -10, 3, 4);
+  ctx.fillStyle = beamActive ? '#fff5b8' : '#4a4538';
+  ctx.fillRect(35, 6, 3, 4);
+
+  // Taillights
+  ctx.fillStyle = '#ff382e';
+  ctx.fillRect(-38, -10, 3, 5);
+  ctx.fillRect(-38, 5, 3, 5);
+
+  ctx.restore();
+}
+
+export function drawDlc2FinaleQuote(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  alpha: number
+) {
+  if (alpha <= 0.01) return;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.font = 'bold 13px "Press Start 2P", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const text = 'Essa é a história de como você morreu.';
+  const cx = Math.round(width / 2);
+  const cy = Math.round(height / 2);
+  ctx.fillStyle = '#000000';
+  ctx.fillText(text, cx + 2, cy + 2);
+  ctx.fillStyle = '#f5efe0';
+  ctx.fillText(text, cx, cy);
+  ctx.restore();
+}
+

@@ -107,7 +107,77 @@ export const DLC_CATALOG: Record<DlcId, DlcDefinition> = {
       },
     },
   },
-  pines_2_dlc_2: createDlcStub('pines_2', 2, 'forest', 'Fogueira · DLC 2', 'black'),
+  pines_2_dlc_2: {
+    id: 'pines_2_dlc_2',
+    areaId: 'pines_2',
+    slot: 2,
+    scenario: 'forest',
+    implemented: true,
+    title: 'DLC 2',
+    bookTheme: 'black',
+    mechanicTags: [
+      'impala_headlights',
+      'gas_and_battery',
+      'car_hull_damage',
+      'five_road_legs',
+      'four_silent_cutscenes',
+    ],
+    cutscenes: {
+      intro: {
+        id: 'dlc2_intro_departure',
+        duration: 2.8,
+        lockPlayerInput: true,
+        hideHud: true,
+        skippable: true,
+        keyframes: [
+          { t: 0, cameraZoom: 1.15, letterbox: 1, fadeAlpha: 1 },
+          { t: 0.2, cameraZoom: 1.12, letterbox: 1, fadeAlpha: 0.1 },
+          { t: 0.8, cameraZoom: 1.04, letterbox: 0.9, fadeAlpha: 0 },
+          { t: 1, cameraZoom: 1, letterbox: 0, fadeAlpha: 0 },
+        ],
+      },
+      statue_pass: {
+        id: 'dlc2_statue_pass',
+        duration: 4.0,
+        lockPlayerInput: true,
+        hideHud: true,
+        skippable: true,
+        keyframes: [
+          { t: 0, cameraZoom: 1.02, letterbox: 0.4, fadeAlpha: 0.9 },
+          { t: 0.12, cameraZoom: 1.08, letterbox: 1, fadeAlpha: 0 },
+          { t: 0.52, cameraZoom: 1.14, letterbox: 1, fadeAlpha: 0 },
+          { t: 0.88, cameraZoom: 1.06, letterbox: 1, fadeAlpha: 0.15 },
+          { t: 1, cameraZoom: 1.0, letterbox: 0.3, fadeAlpha: 0.95 },
+        ],
+      },
+      prefinal_dawn: {
+        id: 'dlc2_prefinal_dawn',
+        duration: 3.6,
+        lockPlayerInput: true,
+        hideHud: true,
+        skippable: false,
+        keyframes: [
+          { t: 0, cameraZoom: 1.0, letterbox: 0.2, fadeAlpha: 0.85 },
+          { t: 0.16, cameraZoom: 1.08, letterbox: 1, fadeAlpha: 0 },
+          { t: 0.82, cameraZoom: 1.12, letterbox: 1, fadeAlpha: 0 },
+          { t: 1, cameraZoom: 1.14, letterbox: 1, fadeAlpha: 0.15 },
+        ],
+      },
+      final_impact: {
+        id: 'dlc2_final_impact',
+        duration: 9.1,
+        lockPlayerInput: true,
+        hideHud: true,
+        skippable: true,
+        keyframes: [
+          { t: 0, cameraZoom: 1.14, letterbox: 1, fadeAlpha: 0 },
+          { t: 0.236, cameraZoom: 1.2, letterbox: 1, fadeAlpha: 0 },
+          { t: 0.302, cameraZoom: 1.26, letterbox: 1, fadeAlpha: 1 },
+          { t: 1, cameraZoom: 1.26, letterbox: 1, fadeAlpha: 1 },
+        ],
+      },
+    },
+  },
   pines_2_dlc_3: createDlcStub('pines_2', 3, 'forest', 'Fogueira · DLC 3', 'cyan'),
   clearing_1_dlc_1: createDlcStub('clearing_1', 1, 'graveyard', 'Cemitério · DLC 1'),
   clearing_1_dlc_2: createDlcStub('clearing_1', 2, 'graveyard', 'Cemitério · DLC 2'),
@@ -116,6 +186,86 @@ export const DLC_CATALOG: Record<DlcId, DlcDefinition> = {
   heart_3_dlc_2: createDlcStub('heart_3', 2, 'city', 'Cidade · DLC 2'),
   heart_3_dlc_3: createDlcStub('heart_3', 3, 'city', 'Cidade · DLC 3'),
 };
+
+export interface Dlc2LegConfig {
+  leg: 1 | 2 | 3 | 4 | 5;
+  title: string;
+  timeWindowLabel: string;
+  durationSeconds: number;
+  requiredGas: number;
+  requiredBattery: number;
+  travelGasCost: number;
+  travelBatteryCost: number;
+  maxConcurrent: number;
+  allowedEnemies: Array<'normal' | 'runner' | 'gnawer' | 'spitter' | 'tracker' | 'brute' | 'extinguisher'>;
+}
+
+export const DLC2_LEGS: readonly Dlc2LegConfig[] = [
+  {
+    leg: 1,
+    title: 'Bairro',
+    timeWindowLabel: '21:00 – 23:00',
+    durationSeconds: 120,
+    requiredGas: 30,
+    requiredBattery: 25,
+    travelGasCost: 20,
+    travelBatteryCost: 15,
+    maxConcurrent: 6,
+    allowedEnemies: ['normal'],
+  },
+  {
+    leg: 2,
+    title: 'Posto Abandonado',
+    timeWindowLabel: '23:00 – 01:00',
+    durationSeconds: 120,
+    requiredGas: 45,
+    requiredBattery: 40,
+    travelGasCost: 22,
+    travelBatteryCost: 18,
+    maxConcurrent: 9,
+    allowedEnemies: ['normal', 'runner', 'gnawer'],
+  },
+  {
+    leg: 3,
+    title: 'Beira da Estrada',
+    timeWindowLabel: '01:00 – 03:00',
+    durationSeconds: 120,
+    requiredGas: 60,
+    requiredBattery: 55,
+    travelGasCost: 25,
+    travelBatteryCost: 20,
+    maxConcurrent: 13,
+    allowedEnemies: ['normal', 'runner', 'gnawer', 'spitter'],
+  },
+  {
+    leg: 4,
+    title: 'Floresta',
+    timeWindowLabel: '03:00 – 05:00',
+    durationSeconds: 120,
+    requiredGas: 75,
+    requiredBattery: 70,
+    travelGasCost: 25,
+    travelBatteryCost: 22,
+    maxConcurrent: 17,
+    allowedEnemies: ['normal', 'runner', 'gnawer', 'spitter', 'tracker', 'brute', 'extinguisher'],
+  },
+  {
+    leg: 5,
+    title: 'Pórtico de Saída',
+    timeWindowLabel: '05:00 – 05:58',
+    durationSeconds: 54,
+    requiredGas: 0,
+    requiredBattery: 0,
+    travelGasCost: 0,
+    travelBatteryCost: 0,
+    maxConcurrent: 22,
+    allowedEnemies: ['normal', 'runner', 'gnawer', 'spitter', 'tracker', 'brute', 'extinguisher'],
+  },
+] as const;
+
+export function getDlc2LegConfig(leg: 1 | 2 | 3 | 4 | 5): Dlc2LegConfig {
+  return DLC2_LEGS[leg - 1] ?? DLC2_LEGS[0];
+}
 
 export function createDefaultDlc1Ato23Scaffold(): Dlc1Ato23ScaffoldState {
   return {
@@ -191,8 +341,8 @@ export const CUTSCENE_CATALOG: CutsceneGalleryEntry[] = [
     dlcId: 'pines_2_dlc_2',
     areaId: 'pines_2',
     title: 'DLC 02 · Fogueira',
-    subtitle: 'Em breve',
-    implemented: false,
+    subtitle: 'A Estrada do Impala · 05:58',
+    implemented: true,
   },
   {
     id: 'dlc3_fogueira',

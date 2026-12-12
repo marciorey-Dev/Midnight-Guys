@@ -583,3 +583,52 @@ export function PixelCrosshairIcon({ size = 50 }: { size?: number }) {
   );
 }
 
+export function PixelGasCanIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="5" y="0" width="2" height="2" fill="#ffd452" />
+      <rect x="1" y="1" width="4" height="1" fill="#9e2017" />
+      <rect x="1" y="2" width="6" height="6" fill="#d93829" />
+      <rect x="2" y="2" width="2" height="1" fill="#290d0a" />
+      <rect x="2" y="4" width="4" height="1" fill="#ffd452" />
+      <rect x="1" y="6" width="6" height="2" fill="#7d1712" />
+    </svg>
+  );
+}
+
+export function PixelBatteryIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="3" y="0" width="2" height="1" fill="#d6e3f0" />
+      <rect x="1" y="1" width="6" height="2" fill="#ffd452" />
+      <rect x="1" y="3" width="6" height="5" fill="#2d7a64" />
+      <rect x="2" y="4" width="2" height="3" fill="#5ee0a8" />
+      <rect x="1" y="7" width="6" height="1" fill="#164236" />
+    </svg>
+  );
+}
+
+export function PixelFuseIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="0" y="2" width="2" height="4" fill="#d6e3f0" />
+      <rect x="6" y="2" width="2" height="4" fill="#d6e3f0" />
+      <rect x="2" y="1" width="4" height="6" fill="#3574a8" />
+      <rect x="3" y="3" width="2" height="2" fill="#fff59e" />
+    </svg>
+  );
+}
+
+export function PixelHeadlightIcon({ on, size = 14 }: { on: boolean; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="0" y="2" width="3" height="4" fill={on ? '#ffe89a' : '#4a5060'} />
+      <rect x="3" y="1" width="1" height="6" fill={on ? '#fff7d1' : '#303542'} />
+      <rect x="4" y="1" width="4" height="1" fill={on ? '#ffe89a' : 'transparent'} opacity={on ? 0.65 : 0} />
+      <rect x="4" y="3" width="4" height="2" fill={on ? '#ffe89a' : 'transparent'} opacity={on ? 0.85 : 0} />
+      <rect x="4" y="6" width="4" height="1" fill={on ? '#ffe89a' : 'transparent'} opacity={on ? 0.65 : 0} />
+    </svg>
+  );
+}
+
+
