@@ -334,8 +334,14 @@ export interface Dlc3SegmentConfig {
   maxConcurrent: number;
 }
 
-export const DLC3_WORLD_WIDTH = 10260;
+export const DLC3_SEG1_END = 4560;
+export const DLC3_SEG2_END = 9360;
+export const DLC3_WORLD_WIDTH = 13680;
 export const DLC3_WORLD_HEIGHT = 540;
+export const DLC3_BORDER_SIGN_X = DLC3_SEG2_END;
+export const DLC3_GOAL_X = 13480;
+export const DLC3_STATUE_X = 13525;
+export const DLC3_STATUE_FLASHLIGHT_X = 13470;
 
 export const DLC3_SEGMENTS: readonly Dlc3SegmentConfig[] = [
   {
@@ -344,7 +350,7 @@ export const DLC3_SEGMENTS: readonly Dlc3SegmentConfig[] = [
     title: 'Orla da Floresta',
     subtitle: 'Tutorial do alarme e fôlego',
     startX: 0,
-    endX: 3420,
+    endX: DLC3_SEG1_END,
     hordeIntervalSeconds: 6.8,
     maxConcurrent: 11,
   },
@@ -353,8 +359,8 @@ export const DLC3_SEGMENTS: readonly Dlc3SegmentConfig[] = [
     index: 2,
     title: 'Miolo Engarrafado',
     subtitle: 'Corredores apertados e explosões em cadeia',
-    startX: 3420,
-    endX: 7020,
+    startX: DLC3_SEG1_END,
+    endX: DLC3_SEG2_END,
     hordeIntervalSeconds: 5.2,
     maxConcurrent: 17,
   },
@@ -363,8 +369,8 @@ export const DLC3_SEGMENTS: readonly Dlc3SegmentConfig[] = [
     index: 3,
     title: 'Entrada Urbana',
     subtitle: 'Neve, postes e a última corrida',
-    startX: 7020,
-    endX: 10260,
+    startX: DLC3_SEG2_END,
+    endX: DLC3_WORLD_WIDTH,
     hordeIntervalSeconds: 4.3,
     maxConcurrent: 22,
   },

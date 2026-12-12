@@ -385,6 +385,10 @@ const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string 
   { tool: 'camp_cooler', shortLabel: 'Cooler', label: 'Cooler Portátil (Obstáculo)' },
   { tool: 'dlc1_statue', shortLabel: 'Estátua D1', label: 'Estátua da DLC 1 (Luz e Raízes)' },
   { tool: 'dlc1_cabin', shortLabel: 'Cabana D1', label: 'Cabana da DLC 1 (Exclusivo DLC)' },
+  { tool: 'dlc3_car', shortLabel: 'Carro D3', label: 'Carro Engarrafamento (DLC 3)' },
+  { tool: 'dlc3_lamp', shortLabel: 'Poste D3', label: 'Poste Urbano (DLC 3)' },
+  { tool: 'dlc3_border_sign', shortLabel: 'Placa D3', label: 'Placa de Fronteira (DLC 3)' },
+  { tool: 'dlc3_statue', shortLabel: 'Estátua D3', label: 'Estátua da Jessica (DLC 3)' },
 ];
 
 const EDITOR_TOOL_META = new Map(EDITOR_TOOLS.map((item) => [item.tool, item]));
@@ -469,7 +473,17 @@ const EDITOR_DLC_GROUPS: Array<{
     title: 'DLC',
     accentBorder: 'border-[#2f6e49]',
     accentText: 'text-[#8ef2b5]',
-    tools: ['camp_van', 'camp_tent', 'camp_table', 'camp_cooler', 'dlc1_statue'],
+    tools: [
+      'camp_van',
+      'camp_tent',
+      'camp_table',
+      'camp_cooler',
+      'dlc1_statue',
+      'dlc3_car',
+      'dlc3_lamp',
+      'dlc3_border_sign',
+      'dlc3_statue',
+    ],
   },
   {
     id: 'dlc_exclusive',
@@ -6235,7 +6249,7 @@ export default function App() {
                       }}
                     />
                     <div className="absolute top-0 bottom-0 left-[33%] w-[1px] bg-[#4b556b]" />
-                    <div className="absolute top-0 bottom-0 left-[71%] w-[1px] bg-[#4b556b]" />
+                    <div className="absolute top-0 bottom-0 left-[69%] w-[1px] bg-[#4b556b]" />
                   </div>
 
                   {/* Respirador (Tempo / Asma) */}
@@ -6813,7 +6827,13 @@ export default function App() {
             {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
               <div
                 className={`font-pixel-display text-[15px] sm:text-[18px] tracking-wider drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
-                  hud.isEndlessClock ? 'text-[#ff4d4d]' : 'text-[#f5efe0]'
+                  hud.dlc3Hud?.active
+                    ? hud.dlc3Hud.panicActive
+                      ? 'text-[#ff4d4d] animate-pulse'
+                      : 'text-[#a6f0ff]'
+                    : hud.isEndlessClock
+                      ? 'text-[#ff4d4d]'
+                      : 'text-[#f5efe0]'
                 }`}
                 aria-live="off"
               >
@@ -10513,7 +10533,11 @@ export default function App() {
                     {hud.clockText}
                   </span>
                   <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
-                    {hud.isEndlessClock ? 'TEMPO' : 'HORÁRIO'}
+                    {hud.activeDlcId === 'pines_2_dlc_3'
+                      ? 'FÔLEGO'
+                      : hud.isEndlessClock
+                        ? 'TEMPO'
+                        : 'HORÁRIO'}
                   </span>
                 </div>
               </div>

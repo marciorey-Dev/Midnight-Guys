@@ -2,6 +2,12 @@ import { soundEngine } from './audio';
 import {
   createDefaultDlc1Ato23Scaffold,
   DLC2_LEGS,
+  DLC3_BORDER_SIGN_X,
+  DLC3_GOAL_X,
+  DLC3_SEG1_END,
+  DLC3_SEG2_END,
+  DLC3_STATUE_FLASHLIGHT_X,
+  DLC3_STATUE_X,
   DLC3_WORLD_HEIGHT,
   DLC3_WORLD_WIDTH,
   evaluateCutsceneAt,
@@ -27,7 +33,7 @@ import {
   buildCityGroundCanvas,
   buildDlc1CabinInteriorGroundCanvas,
   buildDlc2RoadGroundCanvas,
-  buildDlc3CorridorGroundCanvas,
+  buildDlc3CorridorGroundSlice,
   buildGraveyardGroundCanvas,
   buildGroundCanvas,
   drawAcidSpit,
@@ -477,6 +483,8 @@ export class GameEngine {
   private lightPulses: LightPulse[] = [];
 
   private groundCanvas: HTMLCanvasElement | null = null;
+  private dlc3GroundChunks: HTMLCanvasElement[] = [];
+  private readonly dlc3ChunkWidth = 2048;
   private lastCampfireBakeTime = 0;
   private lightRenderer = new PixelLightRenderer();
 
@@ -556,6 +564,15 @@ export class GameEngine {
   private dlc3CutsceneSkippable = true;
   private dlc3BreathGaspCooldown = 0;
   private dlc3BorderTriggered = false;
+  private dlc3EndTriggered = false;
+  private dlc3Transition: {
+    phase: 'fade_out' | 'fade_in';
+    elapsed: number;
+    outDuration: number;
+    inDuration: number;
+    onMidpoint?: () => void;
+    onComplete?: () => void;
+  } | null = null;
   private isStandaloneCutscenePlayback = false;
   private activeCutscene: {
     seq: DlcCutsceneSequence;
@@ -2476,7 +2493,13 @@ export class GameEngine {
   }
 
   private isPointInEditorObstacle(o: Obstacle, x: number, y: number, pad = 12): boolean {
-    if (o.kind === 'fallen_trunk' || o.kind === 'camp_van' || o.kind === 'camp_table' || o.kind === 'dlc_cabin_wall') {
+    if (
+      o.kind === 'fallen_trunk' ||
+      o.kind === 'camp_van' ||
+      o.kind === 'camp_table' ||
+      o.kind === 'dlc_cabin_wall' ||
+      o.kind === 'dlc3_car'
+    ) {
       const hw = (o.halfW ?? o.radius ?? 30) + pad;
       const hh = (o.halfH ?? 14) + pad;
       return Math.abs(x - o.x) <= hw && Math.abs(y - o.y) <= hh;
@@ -2735,6 +2758,49 @@ export class GameEngine {
         radius: 10,
         kind: 'camp_cooler',
         variant: Math.floor(Math.random() * 4),
+      });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
+    } else if (tool === 'dlc3_car') {
+      this.editorObstacles.push({
+        x: nx,
+        y: ny,
+        radius: 34,
+        halfW: 34,
+        halfH: 15,
+        kind: 'dlc3_car',
+        variant: Math.floor(Math.random() * 6),
+        angle: this.editorOrientation === 'vertical' ? Math.PI / 2 : 0,
+      });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
+    } else if (tool === 'dlc3_lamp') {
+      this.editorObstacles.push({
+        x: nx,
+        y: ny,
+        radius: 10,
+        kind: 'dlc3_lamp',
+        variant: Math.floor(Math.random() * 8),
+      });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
+    } else if (tool === 'dlc3_border_sign') {
+      this.editorObstacles.push({
+        x: nx,
+        y: ny,
+        radius: 22,
+        halfW: 26,
+        halfH: 10,
+        kind: 'dlc3_border_sign',
+        variant: 0,
+      });
+      this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
+    } else if (tool === 'dlc3_statue') {
+      this.editorObstacles.push({
+        x: nx,
+        y: ny,
+        radius: 16,
+        halfW: 16,
+        halfH: 11,
+        kind: 'dlc3_statue',
+        variant: 0,
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'dlc1_statue') {
@@ -3575,6 +3641,8 @@ export class GameEngine {
     this.dlc3CutsceneSkippable = true;
     this.dlc3BreathGaspCooldown = 0;
     this.dlc3BorderTriggered = false;
+    this.dlc3EndTriggered = false;
+    this.dlc3Transition = null;
     this.isStandaloneCutscenePlayback = false;
     soundEngine.setDlcFinaleMusicActive(false);
     soundEngine.stopDlcTvRadio();
@@ -3594,6 +3662,7 @@ export class GameEngine {
       this.lanClientDlc1State = null;
       this.dlc2State = null;
       this.dlc3State = null;
+      this.dlc3GroundChunks = [];
     }
   }
 
@@ -4815,7 +4884,73 @@ export class GameEngine {
     this.pushHud(true);
   }
 
-  private buildDlc3CorridorScene() {
+  private startDlc3FadeTransition(opts: {
+    outDuration?: number;
+    inDuration?: number;
+    onMidpoint?: () => void;
+    onComplete?: () => void;
+    startInFadeIn?: boolean;
+  }) {
+    this.clearInputs();
+    const outDuration = opts.outDuration ?? 0.55;
+    const inDuration = opts.inDuration ?? 0.45;
+    if (opts.startInFadeIn) {
+      this.cutsceneFadeAlpha = 1;
+      this.dlc3Transition = {
+        phase: 'fade_in',
+        elapsed: 0,
+        outDuration,
+        inDuration,
+        onComplete: opts.onComplete,
+      };
+    } else {
+      this.cutsceneFadeAlpha = 0;
+      this.dlc3Transition = {
+        phase: 'fade_out',
+        elapsed: 0,
+        outDuration,
+        inDuration,
+        onMidpoint: opts.onMidpoint,
+        onComplete: opts.onComplete,
+      };
+    }
+    this.pushHud(true);
+  }
+
+  private resetDlc3SceneEntities(rebuildGround = false) {
+    const st = this.dlc3State;
+    if (!st) return;
+    st.activeAlarmLabel = null;
+    st.activeAlarmTimer = 0;
+    st.hordeSideBias = null;
+    st.hordeSideBiasTimer = 0;
+    this.screenShake = 0;
+    this.particles = [];
+    this.boneDebris = [];
+    this.floatingTexts = [];
+    this.lightPulses = [];
+    this.groundWeapons = [];
+    this.botAiState.clear();
+    this.prevActionDown.clear();
+    this.prevShootDown.clear();
+    this.buildDlc3CorridorScene(rebuildGround);
+  }
+
+  private positionDlc3PlayersAt(baseX: number, baseY: number) {
+    this.players.forEach((pl, i) => {
+      pl.x = baseX + (i % 2) * 20;
+      pl.y = baseY + Math.floor(i / 2) * 22;
+      pl.vx = 0;
+      pl.vy = 0;
+      pl.knockVx = 0;
+      pl.knockVy = 0;
+      pl.aimAngle = 0;
+      pl.lastMoveAngle = 0;
+    });
+    this.updateCamera(0, true);
+  }
+
+  private buildDlc3CorridorScene(rebuildGround = true) {
     const st = this.dlc3State;
     if (!st) return;
 
@@ -4893,30 +5028,39 @@ export class GameEngine {
       maxHp: 8,
     });
 
-    // Segment 1 (0..1140): Orla da floresta — spaced cars, tutorial of alarms & breath
-    const seg1Spots: Array<{
-      x: number;
-      y: number;
-      hasPresent: boolean;
-      hasAlarm: boolean;
-      lootKind?: Dlc3LootKind;
-      alarmSide?: Dlc3AlarmSide;
-      lootWeaponId?: WeaponId;
-    }> = [
-      { x: 380, y: 205, hasPresent: true, hasAlarm: false, lootKind: 'inhaler' },
-      { x: 470, y: 342, hasPresent: true, hasAlarm: true, lootKind: 'weapon', lootWeaponId: 'shotgun', alarmSide: 'left' },
-      { x: 645, y: 158, hasPresent: true, hasAlarm: false, lootKind: 'battery_cell' },
-      { x: 755, y: 282, hasPresent: true, hasAlarm: true, lootKind: 'inhaler', alarmSide: 'right' },
-      { x: 930, y: 382, hasPresent: true, hasAlarm: false, lootKind: 'heart' },
-      { x: 1020, y: 204, hasPresent: true, hasAlarm: true, lootKind: 'battery_cell', alarmSide: 'top' },
+    // Segment 1 (0..4560): Orla da floresta — doubled again, spaced cars, tutorial of alarms & breath
+    const seg1LootCycle: Dlc3LootKind[] = [
+      'inhaler',
+      'weapon',
+      'battery_cell',
+      'inhaler',
+      'heart',
+      'battery_cell',
     ];
-    for (const s of seg1Spots) {
-      addCar(s.x, s.y, 'forest_edge', s);
+    const seg1Weapons: WeaponId[] = ['shotgun', 'flaregun', 'nailgun', 'crossbow'];
+    const seg1YPattern = [205, 346, 158, 282, 386, 204, 332, 168, 274, 390, 196, 318];
+    for (let i = 0; i < 24; i++) {
+      const x = 380 + Math.round((i / 23) * (DLC3_SEG1_END - 520));
+      const y = seg1YPattern[i % seg1YPattern.length];
+      const lootKind = seg1LootCycle[i % seg1LootCycle.length];
+      addCar(x, y, 'forest_edge', {
+        hasPresent: true,
+        hasAlarm: i % 2 === 1,
+        lootKind,
+        lootWeaponId:
+          lootKind === 'weapon' ? seg1Weapons[Math.floor(i / 6) % seg1Weapons.length] : undefined,
+        alarmSide: 'right',
+      });
     }
 
-    // Segment 2 (1140..2340): Miolo engarrafado — bumper-to-bumper jam, narrow gaps, chain explosions
-    const seg2Columns = [1220, 1345, 1465, 1595, 1720, 1850, 1980, 2110, 2235];
-    seg2Columns.forEach((colX, colIdx) => {
+    // Segment 2 (4560..9360): Miolo engarrafado — bumper-to-bumper jam across doubled 4800px highway
+    const seg2ColumnCount = 36;
+    const seg2StartX = DLC3_SEG1_END + 100;
+    const seg2EndX = DLC3_SEG2_END - 120;
+    for (let colIdx = 0; colIdx < seg2ColumnCount; colIdx++) {
+      const colX = Math.round(
+        seg2StartX + (colIdx / Math.max(1, seg2ColumnCount - 1)) * (seg2EndX - seg2StartX)
+      );
       // Leave at least 2 navigable lane gaps per column so corridor never deadlocks
       const gapLaneA = colIdx % 5;
       const gapLaneB = (colIdx + 2) % 5;
@@ -4927,7 +5071,7 @@ export class GameEngine {
         const hasPresent = (colIdx + laneIdx) % 2 === 0;
         const hasAlarm = hasPresent && (colIdx + laneIdx) % 3 === 0;
         const lootKind: Dlc3LootKind =
-          colIdx % 3 === 0 && laneIdx === 1
+          colIdx % 2 === 0 && laneIdx === (colIdx + 1) % 5
             ? 'inhaler'
             : (colIdx + laneIdx) % 4 === 0
               ? 'weapon'
@@ -4940,33 +5084,37 @@ export class GameEngine {
           lootKind,
           hp: 4,
           maxHp: 4,
-          alarmSide: colIdx % 2 === 0 ? 'left' : 'right',
+          alarmSide: 'right',
         });
       });
-    });
+    }
 
-    // Segment 3 (2340..3420): Entrada urbana — snow, flickering street lamps, fewer cars, distant inhalers
-    const seg3Spots: Array<{
-      x: number;
-      y: number;
-      hasPresent: boolean;
-      hasAlarm: boolean;
-      lootKind: Dlc3LootKind;
-      alarmSide: Dlc3AlarmSide;
-      lootWeaponId?: WeaponId;
-    }> = [
-      { x: 2495, y: 196, hasPresent: true, hasAlarm: true, lootKind: 'inhaler', alarmSide: 'left' },
-      { x: 2635, y: 356, hasPresent: true, hasAlarm: false, lootKind: 'battery_cell', alarmSide: 'bottom' },
-      { x: 2810, y: 274, hasPresent: true, hasAlarm: true, lootKind: 'weapon', lootWeaponId: 'crossbow', alarmSide: 'right' },
-      { x: 2990, y: 172, hasPresent: true, hasAlarm: true, lootKind: 'heart', alarmSide: 'top' },
-      { x: 3095, y: 368, hasPresent: true, hasAlarm: true, lootKind: 'inhaler', alarmSide: 'left' },
+    // Segment 3 (9360..13680): Entrada urbana — snowy boulevard, flickering street lamps, fewer cars, distant inhalers
+    const seg3LootCycle: Dlc3LootKind[] = [
+      'inhaler',
+      'battery_cell',
+      'weapon',
+      'inhaler',
+      'heart',
     ];
-    for (const s of seg3Spots) {
-      addCar(s.x, s.y, 'city_entrance', s);
+    const seg3Weapons: WeaponId[] = ['crossbow', 'nailgun', 'chainsaw', 'shotgun'];
+    const seg3YPattern = [196, 356, 274, 172, 368, 214, 332, 176, 356, 254];
+    for (let i = 0; i < 20; i++) {
+      const x = DLC3_SEG2_END + 180 + Math.round((i / 19) * (this.width - DLC3_SEG2_END - 530));
+      const y = seg3YPattern[i % seg3YPattern.length];
+      const lootKind = seg3LootCycle[i % seg3LootCycle.length];
+      addCar(x, y, 'city_entrance', {
+        hasPresent: true,
+        hasAlarm: i % 3 !== 1,
+        lootKind,
+        lootWeaponId:
+          lootKind === 'weapon' ? seg3Weapons[Math.floor(i / 5) % seg3Weapons.length] : undefined,
+        alarmSide: 'right',
+      });
     }
 
     // Street lamps along Segment 3 curbs
-    for (let lx = 2420; lx <= 3320; lx += 220) {
+    for (let lx = DLC3_SEG2_END + 80; lx <= this.width - 100; lx += 220) {
       lamps.push({
         x: lx,
         y: 88,
@@ -4984,14 +5132,20 @@ export class GameEngine {
     st.cars = cars;
     st.streetLamps = lamps;
 
-    // Sparse distant world pickups in Segment 3 + emergency breath canisters
-    this.items = [
-      { id: this.nextEntityId++, x: 1525, y: 270, kind: 'inhaler', bobPhase: 0.4, life: 999 },
-      { id: this.nextEntityId++, x: 2045, y: 152, kind: 'inhaler', bobPhase: 1.2, life: 999 },
-      { id: this.nextEntityId++, x: 2560, y: 272, kind: 'inhaler', bobPhase: 2.1, life: 999 },
-      { id: this.nextEntityId++, x: 2880, y: 344, kind: 'battery_cell', bobPhase: 0.8, life: 999 },
-      { id: this.nextEntityId++, x: 3060, y: 230, kind: 'inhaler', bobPhase: 1.7, life: 999 },
-    ];
+    // Evenly distributed emergency breath/battery pickups across the full 13680px corridor
+    this.items = [];
+    for (let i = 0; i < 20; i++) {
+      const px = Math.round(920 + (i / 19) * (this.width - 1400));
+      const py = [268, 214, 336, 168, 286][i % 5];
+      this.items.push({
+        id: this.nextEntityId++,
+        x: px,
+        y: py,
+        kind: i % 4 === 2 ? 'battery_cell' : 'inhaler',
+        bobPhase: (i * 0.7) % (Math.PI * 2),
+        life: 999,
+      });
+    }
 
     this.obstacles = [];
     this.editorObstacles = [];
@@ -5003,7 +5157,24 @@ export class GameEngine {
     this.thrownDynamites = [];
     this.spawnTimer = 1.4;
 
-    this.groundCanvas = buildDlc3CorridorGroundCanvas(this.width, this.height, this.mapSeed);
+    if (rebuildGround || this.dlc3GroundChunks.length === 0) {
+      this.groundCanvas = null;
+      this.dlc3GroundChunks = [];
+      for (let startX = 0; startX < this.width; startX += this.dlc3ChunkWidth) {
+        const sliceW = Math.min(this.dlc3ChunkWidth, this.width - startX);
+        this.dlc3GroundChunks.push(
+          buildDlc3CorridorGroundSlice(
+            startX,
+            sliceW,
+            this.height,
+            this.mapSeed,
+            DLC3_SEG1_END,
+            DLC3_SEG2_END,
+            this.width
+          )
+        );
+      }
+    }
   }
 
   private startDlc3CorridorMatch(setup: MatchSetupConfig) {
@@ -5121,6 +5292,8 @@ export class GameEngine {
     this.virtualActionDown = false;
     this.dlc3BreathGaspCooldown = 0;
     this.dlc3BorderTriggered = false;
+    this.dlc3EndTriggered = false;
+    this.dlc3Transition = null;
 
     this.dlc3State = {
       phase: 'cutscene_intro',
@@ -5131,12 +5304,12 @@ export class GameEngine {
       maxBattery: 100,
       cars: [],
       streetLamps: [],
-      borderSignX: 2340,
-      goalX: 3220,
+      borderSignX: DLC3_BORDER_SIGN_X,
+      goalX: DLC3_GOAL_X,
       foreshadowStatue: {
-        x: 3265,
+        x: DLC3_STATUE_X,
         y: 128,
-        flashlightX: 3210,
+        flashlightX: DLC3_STATUE_FLASHLIGHT_X,
         flashlightY: 144,
       },
       endingBlackoutTimer: 0,
@@ -5149,7 +5322,7 @@ export class GameEngine {
       hordeSideBiasTimer: 0,
       defeatDetail: null,
     };
-    this.buildDlc3CorridorScene();
+    this.buildDlc3CorridorScene(true);
     this.updateCamera(0, true);
   }
 
@@ -5253,23 +5426,16 @@ export class GameEngine {
 
     if (car.hasAlarm) {
       car.alarmActiveTimer = 7.0;
-      st.hordeSideBias = car.alarmSide;
+      st.hordeSideBias = 'right';
       st.hordeSideBiasTimer = 8.5;
-      st.activeAlarmLabel =
-        car.alarmSide === 'left'
-          ? 'ALARME! HORDA DA ESQUERDA!'
-          : car.alarmSide === 'right'
-            ? 'ALARME! HORDA DA DIREITA!'
-            : car.alarmSide === 'top'
-              ? 'ALARME! HORDA DE CIMA!'
-              : 'ALARME! HORDA DE BAIXO!';
+      st.activeAlarmLabel = 'ALARME! HORDA À DIREITA!';
       st.activeAlarmTimer = 5.5;
       soundEngine.playDlc3CarAlarm();
       this.spawnFloatingText(car.x, car.y - 42, 'ALARME DISPARADO!', '#ff8042');
-      // Spawn an immediate directional burst from the triggered side
+      // Always spawn alarm bursts from the right side of the DLC 3 corridor
       const burstCount = st.segment === 'forest_edge' ? 3 : 4;
       for (let i = 0; i < burstCount; i++) {
-        this.spawnDlc3ZombieFromSide(car.alarmSide);
+        this.spawnDlc3ZombieFromSide('right');
       }
     }
     this.pushHud(true);
@@ -5379,33 +5545,13 @@ export class GameEngine {
     this.pushHud(true);
   }
 
-  private spawnDlc3ZombieFromSide(forcedSide?: Dlc3AlarmSide) {
+  private spawnDlc3ZombieFromSide(_forcedSide?: Dlc3AlarmSide) {
     const st = this.dlc3State;
     if (!st) return;
     const { width: viewW, height: viewH } = this.getActiveViewportSize();
-    const minX = Math.max(24, this.cameraX - 24);
-    const maxX = Math.min(this.width - 24, this.cameraX + viewW + 24);
-    const side: Dlc3AlarmSide =
-      forcedSide ??
-      (st.hordeSideBias && st.hordeSideBiasTimer > 0 && this.matchRng() < 0.78
-        ? st.hordeSideBias
-        : (['left', 'right', 'top', 'bottom'][Math.floor(this.matchRng() * 4)] as Dlc3AlarmSide));
-
-    let sx = this.cameraX + viewW * 0.5;
-    let sy = viewH * 0.5;
-    if (side === 'left') {
-      sx = Math.max(16, this.cameraX - 22);
-      sy = 84 + this.matchRng() * (viewH - 168);
-    } else if (side === 'right') {
-      sx = Math.min(this.width - 16, this.cameraX + viewW + 22);
-      sy = 84 + this.matchRng() * (viewH - 168);
-    } else if (side === 'top') {
-      sx = minX + this.matchRng() * Math.max(60, maxX - minX);
-      sy = 26;
-    } else {
-      sx = minX + this.matchRng() * Math.max(60, maxX - minX);
-      sy = viewH - 26;
-    }
+    // All DLC 3 zombies always spawn on the right side so the player never gets ambushed from behind
+    const sx = Math.min(this.width - 16, this.cameraX + viewW + 22);
+    const sy = 84 + this.matchRng() * (viewH - 168);
 
     const pool: EnemyKind[] =
       st.segment === 'forest_edge'
@@ -5420,7 +5566,7 @@ export class GameEngine {
 
   private updateDlc3Corridor(dt: number) {
     const st = this.dlc3State;
-    if (!st || this.dlc3CutsceneDirector) return;
+    if (!st || this.dlc3CutsceneDirector || this.dlc3Transition) return;
 
     // 1. Breath countdown (starts at 30s, <=10s panic pulse, 0s asthma defeat)
     if (!this.infiniteHealthCheat) {
@@ -5492,40 +5638,63 @@ export class GameEngine {
 
     const segCfg = getDlc3SegmentByX(leadX);
     if (segCfg.id !== st.segment) {
-      st.segment = segCfg.id;
       if (segCfg.id === 'traffic_core') {
+        st.segment = segCfg.id;
         st.phase = 'segment_2_traffic';
         if (this.dlcRuntime) this.dlcRuntime.phase = 'segment_2_traffic';
         this.spawnFloatingText(leadX, 160, 'MIOLO ENGARRAFADO!', '#ffd875');
+        this.pushHud(true);
       } else if (segCfg.id === 'city_entrance' && !this.dlc3BorderTriggered) {
         this.dlc3BorderTriggered = true;
-        st.phase = 'cutscene_border';
-        if (this.dlcRuntime) this.dlcRuntime.phase = 'cutscene_border';
-        this.pushHud(true);
-        this.startDlc3Director('border_sign', true, () => {
-          if (this.dlc3State) {
-            this.dlc3State.phase = 'segment_3_city';
-            this.dlc3State.segment = 'city_entrance';
-          }
-          if (this.dlcRuntime) this.dlcRuntime.phase = 'segment_3_city';
-          this.pushHud(true);
+        this.startDlc3FadeTransition({
+          outDuration: 0.55,
+          onMidpoint: () => {
+            this.resetDlc3SceneEntities(false);
+            if (this.dlc3State) {
+              this.dlc3State.phase = 'cutscene_border';
+              this.dlc3State.segment = 'city_entrance';
+            }
+            if (this.dlcRuntime) this.dlcRuntime.phase = 'cutscene_border';
+            this.cutsceneFadeAlpha = 0;
+            this.dlc3Transition = null;
+            this.startDlc3Director('border_sign', true, () => {
+              this.resetDlc3SceneEntities(false);
+              if (this.dlc3State) {
+                this.dlc3State.phase = 'segment_3_city';
+                this.dlc3State.segment = 'city_entrance';
+                this.positionDlc3PlayersAt(this.dlc3State.borderSignX + 72, 286);
+              }
+              if (this.dlcRuntime) this.dlcRuntime.phase = 'segment_3_city';
+              this.startDlc3FadeTransition({
+                startInFadeIn: true,
+                inDuration: 0.45,
+              });
+            });
+          },
         });
         return;
       }
-      this.pushHud(true);
     }
 
-    if (leadX >= st.goalX) {
-      st.phase = 'cutscene_final';
-      if (this.dlcRuntime) this.dlcRuntime.phase = 'cutscene_final';
-      this.zombies = [];
-      this.bullets = [];
-      this.acidSpits = [];
-      this.startDlc3Director('final_statue', true, () => {
-        if (this.dlc3State) {
-          this.dlc3State.endingLanternLit = true;
-        }
-        this.completeRound();
+    if (leadX >= st.goalX && !this.dlc3EndTriggered) {
+      this.dlc3EndTriggered = true;
+      this.startDlc3FadeTransition({
+        outDuration: 0.6,
+        onMidpoint: () => {
+          this.resetDlc3SceneEntities(false);
+          if (this.dlc3State) {
+            this.dlc3State.phase = 'cutscene_final';
+          }
+          if (this.dlcRuntime) this.dlcRuntime.phase = 'cutscene_final';
+          this.cutsceneFadeAlpha = 0;
+          this.dlc3Transition = null;
+          this.startDlc3Director('final_statue', true, () => {
+            if (this.dlc3State) {
+              this.dlc3State.endingLanternLit = true;
+            }
+            this.completeRound();
+          });
+        },
       });
     }
   }
@@ -6039,13 +6208,19 @@ export class GameEngine {
         triggeredCutscenes: [],
       };
       this.startDlc3Director('intro_car', true, () => {
+        this.resetDlc3SceneEntities(false);
+        this.positionDlc3PlayersAt(255, 290);
         if (this.dlc3State) {
           this.dlc3State.phase = 'segment_1_forest';
+          this.dlc3State.segment = 'forest_edge';
         }
         if (this.dlcRuntime) {
           this.dlcRuntime.phase = 'segment_1_forest';
         }
-        this.pushHud(true);
+        this.startDlc3FadeTransition({
+          startInFadeIn: true,
+          inDuration: 0.45,
+        });
       });
       this.pushHud(true);
       return;
@@ -9313,10 +9488,10 @@ export class GameEngine {
       if (ov) return ov;
     }
     if (this.isDlc3Active() && this.dlc3State) {
-      const totalMinutes = 26 * 60 + Math.floor(this.dlc3State.distanceProgress * 224);
-      const hour24 = Math.floor(totalMinutes / 60) % 24;
-      const mins = totalMinutes % 60;
-      return `${hour24.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}`;
+      const rem = Math.max(0, Math.ceil(this.dlc3State.breathSeconds));
+      const m = Math.floor(rem / 60);
+      const s = rem % 60;
+      return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
     }
     if (this.isDlc2Active() && this.dlc2State) {
       if (this.dlc2State.endingFrozenClock) {
@@ -9762,7 +9937,15 @@ export class GameEngine {
             })()
           : null,
       cutscene:
-        this.dlc3CutsceneDirector
+        this.dlc3Transition && this.dlc3Transition.phase === 'fade_out'
+          ? {
+              active: true,
+              hideHud: true,
+              letterboxProgress: 0,
+              fadeAlpha: this.cutsceneFadeAlpha,
+              skippable: false,
+            }
+          : this.dlc3CutsceneDirector
           ? {
               active: true,
               hideHud: true,
@@ -10263,6 +10446,36 @@ export class GameEngine {
         this.dlc2CutsceneOnComplete = null;
         cb?.();
         return;
+      }
+      this.pushHud(false);
+      return;
+    }
+
+    if (this.dlc3Transition) {
+      const tr = this.dlc3Transition;
+      tr.elapsed += clampedDt;
+      if (tr.phase === 'fade_out') {
+        const t = Math.min(1, tr.elapsed / Math.max(0.01, tr.outDuration));
+        this.cutsceneFadeAlpha = t;
+        if (t >= 1) {
+          const mid = tr.onMidpoint;
+          tr.onMidpoint = undefined;
+          if (mid) {
+            mid();
+          } else {
+            tr.phase = 'fade_in';
+            tr.elapsed = 0;
+          }
+        }
+      } else {
+        const t = Math.min(1, tr.elapsed / Math.max(0.01, tr.inDuration));
+        this.cutsceneFadeAlpha = Math.max(0, 1 - t);
+        if (t >= 1) {
+          const done = tr.onComplete;
+          this.cutsceneFadeAlpha = 0;
+          this.dlc3Transition = null;
+          done?.();
+        }
       }
       this.pushHud(false);
       return;
@@ -14387,7 +14600,10 @@ export class GameEngine {
           const obs = this.obstacles[oi];
           if (obs.kind === 'fallen_trunk') continue;
           const isRectProp =
-            obs.kind === 'camp_van' || obs.kind === 'camp_table' || obs.kind === 'dlc_cabin_wall';
+            obs.kind === 'camp_van' ||
+            obs.kind === 'camp_table' ||
+            obs.kind === 'dlc_cabin_wall' ||
+            obs.kind === 'dlc3_car';
           const hitObs = isRectProp
             ? Math.abs(b.x - obs.x) <= (obs.halfW ?? obs.radius) &&
               Math.abs(b.y - obs.y) <= (obs.halfH ?? 12)
@@ -14415,7 +14631,10 @@ export class GameEngine {
                       obs.kind === 'car' ||
                       obs.kind === 'moto' ||
                       obs.kind === 'camp_van' ||
-                      obs.kind === 'camp_cooler'
+                      obs.kind === 'camp_cooler' ||
+                      obs.kind === 'dlc3_car' ||
+                      obs.kind === 'dlc3_lamp' ||
+                      obs.kind === 'dlc3_statue'
                     ? '#b0bac9'
                     : '#855836'
               );
@@ -17071,7 +17290,12 @@ export class GameEngine {
           (pl) => pl.alive && Math.hypot(cx - pl.x, cy - pl.y) < 92
         );
         const insideSolid = this.obstacles.some((o) => {
-          if (o.kind === 'dlc_cabin_wall' || o.kind === 'camp_van' || o.kind === 'camp_table') {
+          if (
+            o.kind === 'dlc_cabin_wall' ||
+            o.kind === 'camp_van' ||
+            o.kind === 'camp_table' ||
+            o.kind === 'dlc3_car'
+          ) {
             return (
               Math.abs(cx - o.x) < (o.halfW ?? o.radius) + 16 &&
               Math.abs(cy - o.y) < (o.halfH ?? 16) + 16
@@ -20363,7 +20587,7 @@ export class GameEngine {
 
     if (this.isDlc3Active() && this.dlc3State) {
       const st = this.dlc3State;
-      if (entity.x >= 1140 && entity.x <= 2340) {
+      if (entity.x >= DLC3_SEG1_END && entity.x <= DLC3_SEG2_END) {
         if (entity.y < 86 + radius) entity.y = 86 + radius;
         if (entity.y > this.height - 86 - radius) entity.y = this.height - 86 - radius;
       }
@@ -20456,7 +20680,7 @@ export class GameEngine {
 
       for (const obs of this.obstacles) {
         if (obs.kind === 'fallen_trunk' || obs.kind === 'dlc_cabin_wall') continue;
-        if (obs.kind === 'camp_van' || obs.kind === 'camp_table') {
+        if (obs.kind === 'camp_van' || obs.kind === 'camp_table' || obs.kind === 'dlc3_car') {
           this.pushCircleOutOfRect(
             entity,
             radius,
@@ -20727,7 +20951,22 @@ export class GameEngine {
         ? this.editorScenario === 'city'
         : this.isCityScenario() || this.isBattleCityScenario();
 
-    if (this.groundCanvas) {
+    if (this.isDlc3Active() && this.dlc3GroundChunks.length > 0 && useWorldCamera) {
+      const startChunk = Math.max(0, Math.floor(camX / this.dlc3ChunkWidth));
+      const endChunk = Math.min(
+        this.dlc3GroundChunks.length - 1,
+        Math.floor((camX + viewW) / this.dlc3ChunkWidth)
+      );
+      for (let ci = startChunk; ci <= endChunk; ci++) {
+        const chunk = this.dlc3GroundChunks[ci];
+        const chunkWorldX = ci * this.dlc3ChunkWidth;
+        const srcX = Math.max(0, camX - chunkWorldX);
+        const dstX = Math.max(0, chunkWorldX - camX);
+        const copyW = Math.min(chunk.width - srcX, viewW - dstX);
+        if (copyW <= 0) continue;
+        ctx.drawImage(chunk, srcX, camY, copyW, viewH, dstX, 0, copyW, viewH);
+      }
+    } else if (this.groundCanvas) {
       if (useWorldCamera) {
         ctx.drawImage(
           this.groundCanvas,
@@ -21471,7 +21710,7 @@ export class GameEngine {
                 const baseR = this.isDlc1Active()
                   ? 32
                   : this.isDlc3Active() || p.colorId === 'jessica'
-                    ? 64
+                    ? 192
                     : this.isDlc2Active()
                       ? p.torchActive
                         ? TORCH_LIGHT_RADIUS * 2
@@ -21888,6 +22127,40 @@ export class GameEngine {
       }
     }
 
+    // Lighting for DLC 3 street lamps & Jessica statues placed in the map editor
+    const editorOrCustomObs = this.status === 'EDITOR' ? this.editorObstacles : this.obstacles;
+    for (const obs of editorOrCustomObs) {
+      if (obs.kind !== 'dlc3_lamp' && obs.kind !== 'dlc3_statue') continue;
+      if (obs.x < camX - 180 || obs.x > camX + viewW + 180) continue;
+      if (obs.kind === 'dlc3_lamp') {
+        const flickerOn =
+          this.status === 'EDITOR' || Math.sin(this.time * 13 + (obs.variant ?? 0) * 1.37) > -0.55;
+        if (flickerOn) {
+          dlc3ExtraFires.push({
+            x: obs.x - camX + 6,
+            y: obs.y - camY - 22,
+            radius: 112,
+            intensity: 0.62,
+          });
+        }
+      } else {
+        dlc3ExtraFires.push({
+          x: obs.x - camX,
+          y: obs.y - camY - 8,
+          radius: 74,
+          intensity: 0.45,
+        });
+        dlc3Cones.push({
+          x: obs.x - 52 - camX,
+          y: obs.y + 14 - camY,
+          angle: Math.atan2(-14, 52),
+          halfFovRad: (24 * Math.PI) / 180,
+          rangePx: 125,
+          intensity: 0.68,
+        });
+      }
+    }
+
     this.lightRenderer.render(
       ctx,
       viewW,
@@ -22154,7 +22427,12 @@ export class GameEngine {
         const o = this.editorObstacles[sel.index];
         sx = o.x;
         sy = o.y;
-        if (o.kind === 'fallen_trunk' || o.kind === 'camp_van' || o.kind === 'camp_table') {
+        if (
+          o.kind === 'fallen_trunk' ||
+          o.kind === 'camp_van' ||
+          o.kind === 'camp_table' ||
+          o.kind === 'dlc3_car'
+        ) {
           rectHalfW = (o.halfW ?? o.radius ?? 30) + 8;
           rectHalfH = (o.halfH ?? 12) + 8;
         } else {
@@ -22575,40 +22853,66 @@ export class GameEngine {
       tool === 'camp_van' ||
       tool === 'camp_tent' ||
       tool === 'camp_table' ||
-      tool === 'camp_cooler'
+      tool === 'camp_cooler' ||
+      tool === 'dlc3_car' ||
+      tool === 'dlc3_lamp' ||
+      tool === 'dlc3_border_sign' ||
+      tool === 'dlc3_statue'
     ) {
       const obsKind = tool === 'car_wreck' ? 'car' : tool === 'moto_wreck' ? 'moto' : tool;
       const r =
-        obsKind === 'camp_van'
-          ? 30
-          : obsKind === 'car'
-            ? 22
-            : obsKind === 'camp_table'
-              ? 20
-              : obsKind === 'pine'
-                ? 18
-                : obsKind === 'camp_tent'
-                  ? 17
-                  : obsKind === 'tombstone'
-                    ? 15
-                    : obsKind === 'rock' || obsKind === 'snowman'
-                      ? 14
-                      : obsKind === 'moto' || obsKind === 'chest'
-                        ? 13
-                        : obsKind === 'bush' || obsKind === 'barrel'
-                          ? 12
-                          : 10;
+        obsKind === 'dlc3_car'
+          ? 34
+          : obsKind === 'camp_van'
+            ? 30
+            : obsKind === 'car' || obsKind === 'dlc3_border_sign'
+              ? 22
+              : obsKind === 'camp_table'
+                ? 20
+                : obsKind === 'pine'
+                  ? 18
+                  : obsKind === 'camp_tent'
+                    ? 17
+                    : obsKind === 'dlc3_statue'
+                      ? 16
+                      : obsKind === 'tombstone'
+                        ? 15
+                        : obsKind === 'rock' || obsKind === 'snowman'
+                          ? 14
+                          : obsKind === 'moto' || obsKind === 'chest'
+                            ? 13
+                            : obsKind === 'bush' || obsKind === 'barrel'
+                              ? 12
+                              : 10;
       drawObstacle(ctx, {
         x: mx,
         y: my,
         radius: r,
-        halfW: obsKind === 'camp_van' ? 30 : obsKind === 'camp_table' ? 20 : undefined,
-        halfH: obsKind === 'camp_van' ? 15 : obsKind === 'camp_table' ? 10 : undefined,
+        halfW:
+          obsKind === 'dlc3_car'
+            ? 34
+            : obsKind === 'camp_van'
+              ? 30
+              : obsKind === 'camp_table'
+                ? 20
+                : obsKind === 'dlc3_border_sign'
+                  ? 26
+                  : obsKind === 'dlc3_statue'
+                    ? 16
+                    : undefined,
+        halfH:
+          obsKind === 'dlc3_car' || obsKind === 'camp_van'
+            ? 15
+            : obsKind === 'camp_table' || obsKind === 'dlc3_border_sign'
+              ? 10
+              : obsKind === 'dlc3_statue'
+                ? 11
+                : undefined,
         kind: obsKind,
         variant: 0,
         hp: obsKind === 'barrel' ? 2 : 3,
         isWreck: tool === 'car_wreck' || tool === 'moto_wreck',
-        angle: 0,
+        angle: obsKind === 'dlc3_car' && this.editorOrientation === 'vertical' ? Math.PI / 2 : 0,
         chestMode: obsKind === 'chest' ? this.activeEditorChestMode : undefined,
         chestWeaponId:
           obsKind === 'chest' && this.activeEditorChestMode === 'specific'

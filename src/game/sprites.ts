@@ -223,7 +223,15 @@ export function buildGroundCanvas(
 
   // Baked AO shadows under obstacles
   for (const obs of obstacles) {
-    if (obs.kind === 'barrel' || obs.kind === 'chest' || obs.kind === 'snowman') continue;
+    if (
+      obs.kind === 'barrel' ||
+      obs.kind === 'chest' ||
+      obs.kind === 'snowman' ||
+      obs.kind === 'dlc3_car' ||
+      obs.kind === 'dlc3_lamp' ||
+      obs.kind === 'dlc3_border_sign' ||
+      obs.kind === 'dlc3_statue'
+    ) continue;
     const ox = Math.round(obs.x);
     const oy = Math.round(obs.y);
     if (obs.kind === 'fallen_trunk' || obs.kind === 'camp_van' || obs.kind === 'camp_table' || obs.kind === 'dlc_cabin_wall') {
@@ -946,7 +954,11 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
     obs.kind !== 'fallen_trunk' &&
     obs.kind !== 'camp_van' &&
     obs.kind !== 'camp_table' &&
-    obs.kind !== 'dlc_cabin_wall';
+    obs.kind !== 'dlc_cabin_wall' &&
+    obs.kind !== 'dlc3_car' &&
+    obs.kind !== 'dlc3_lamp' &&
+    obs.kind !== 'dlc3_border_sign' &&
+    obs.kind !== 'dlc3_statue';
 
   if (hasGenericRotation) {
     ctx.save();
@@ -1606,6 +1618,47 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
     ctx.fillRect(x - 7, y - 11, 14, 3);
   } else if (obs.kind === 'dlc_cabin_wall') {
     // Collision footprint only; visual facade is drawn by drawDlc1CabinExterior
+  } else if (obs.kind === 'dlc3_car') {
+    drawDlc3TrafficCar(
+      ctx,
+      {
+        id: obs.variant ?? 1,
+        x,
+        y,
+        width: (obs.halfW ?? 34) * 2,
+        height: (obs.halfH ?? 15) * 2,
+        angle: obs.angle ?? 0,
+        variant: (obs.variant ?? 0) % 3,
+        colorVariant: (obs.variant ?? 0) % 6,
+        segment: 'forest_edge',
+        state: 'intact',
+        hp: 5,
+        maxHp: 5,
+        hitFlash: 0,
+        hasAlarm: false,
+        alarmActiveTimer: 0,
+        alarmSide: 'right',
+        hasPresent: false,
+        presentColor: 0,
+        lootKind: 'inhaler',
+        lootProgress: 0,
+        burnTimer: 0,
+        maxBurnTimer: 3.5,
+        isStarterCar: false,
+      },
+      0,
+      false
+    );
+  } else if (obs.kind === 'dlc3_lamp') {
+    drawDlc3StreetLamp(
+      ctx,
+      { x, y, lit: true, flickerSeed: (obs.variant ?? 0) * 1.37 },
+      0
+    );
+  } else if (obs.kind === 'dlc3_border_sign') {
+    drawDlc3BorderSign(ctx, x, y);
+  } else if (obs.kind === 'dlc3_statue') {
+    drawDlc3JessicaStatue(ctx, x, y, x - 56, y + 16, true, 0, true);
   }
 
   if (hasGenericRotation) {
@@ -7089,6 +7142,46 @@ export function drawEditorToolIcon(
     ctx.restore();
     return;
   }
+  if (tool === 'dlc3_car') {
+    ctx.save();
+    ctx.translate(cx, cy + 3);
+    ctx.scale(0.45, 0.45);
+    drawObstacle(ctx, {
+      x: 0,
+      y: 0,
+      radius: 34,
+      halfW: 34,
+      halfH: 15,
+      kind: 'dlc3_car',
+      variant: 1,
+    });
+    ctx.restore();
+    return;
+  }
+  if (tool === 'dlc3_lamp') {
+    ctx.save();
+    ctx.translate(cx, cy + 14);
+    ctx.scale(0.62, 0.62);
+    drawObstacle(ctx, { x: 0, y: 0, radius: 10, kind: 'dlc3_lamp', variant: 0 });
+    ctx.restore();
+    return;
+  }
+  if (tool === 'dlc3_border_sign') {
+    ctx.save();
+    ctx.translate(cx, cy + 12);
+    ctx.scale(0.36, 0.36);
+    drawObstacle(ctx, { x: 0, y: 0, radius: 22, kind: 'dlc3_border_sign', variant: 0 });
+    ctx.restore();
+    return;
+  }
+  if (tool === 'dlc3_statue') {
+    ctx.save();
+    ctx.translate(cx + 6, cy + 10);
+    ctx.scale(0.44, 0.44);
+    drawObstacle(ctx, { x: 0, y: 0, radius: 16, kind: 'dlc3_statue', variant: 0 });
+    ctx.restore();
+    return;
+  }
   if (tool === 'weapon_drop') {
     drawWeaponIcon(ctx, weaponId, size, size);
   }
@@ -7945,116 +8038,192 @@ export function drawDlc2FinaleQuote(
 }
 
 /**
- * DLC 3 ("Congestionamento") 3-segment horizontal corridor ground canvas:
- * Segment 1 (0..1140): Orla da floresta (pine needles & dirt shoulders)
- * Segment 2 (1140..2340): Miolo engarrafado (cracked highway asphalt & concrete dividers)
- * Segment 3 (2340..3420): Entrada urbana (urban curbs, crosswalks & snow patches)
+ * Builds a seamless slice [startX, startX + sliceWidth) of the DLC 3 ("Congestionamento")
+ * 3-segment corridor ground canvas with snow across all segments:
+ * Segment 1 (0..seg1End): Orla da floresta (snow-dusted pine needles & road)
+ * Segment 2 (seg1End..seg2End): Miolo engarrafado (snowy highway asphalt & concrete dividers)
+ * Segment 3 (seg2End..totalWidth): Entrada urbana (snowy urban curbs, crosswalks & drifts)
  */
-export function buildDlc3CorridorGroundCanvas(
-  width: number,
+export function buildDlc3CorridorGroundSlice(
+  startX: number,
+  sliceWidth: number,
   height: number,
-  seed: number
+  seed: number,
+  seg1End: number,
+  seg2End: number,
+  totalWidth: number,
+  crosswalkXs?: number[]
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
-  canvas.width = width;
+  canvas.width = sliceWidth;
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
 
-  const seg1End = 1140;
-  const seg2End = 2340;
   const roadTop = 94;
   const roadBot = height - 94;
+  const endX = startX + sliceWidth;
 
   for (let y = 0; y < height; y += 4) {
-    for (let x = 0; x < width; x += 4) {
-      const n = hash2d(x >> 2, y >> 2, seed + 517);
+    for (let lx = 0; lx < sliceWidth; lx += 4) {
+      const wx = startX + lx;
+      const n = hash2d(wx >> 2, y >> 2, seed + 517);
+      const snowMacro = hash2d(wx >> 4, y >> 4, seed + 901);
+      const snowMid = hash2d(wx >> 3, y >> 3, seed + 404);
       const inRoad = y >= roadTop && y <= roadBot;
       const inCurb = (y >= roadTop - 8 && y < roadTop) || (y > roadBot && y <= roadBot + 8);
-      const isCity = x >= seg2End;
-      const isForest = x < seg1End;
+      const isCity = wx >= seg2End;
+      const isForest = wx < seg1End;
 
       if (inRoad) {
         if (isCity) {
-          // Snow-dusted urban boulevard asphalt
-          const snow = hash2d(x >> 4, y >> 4, seed + 901);
-          if (snow > 0.84) {
-            ctx.fillStyle = n > 0.5 ? '#c4d4e6' : '#a8bdd4';
+          if (snowMacro > 0.72 || snowMid > 0.88) {
+            ctx.fillStyle = n > 0.45 ? '#d0dfef' : '#b2c7dd';
           } else {
             ctx.fillStyle = n > 0.76 ? '#242934' : n > 0.35 ? '#1c202a' : '#161922';
           }
         } else if (isForest) {
-          // Older rural two-lane asphalt with leaf grit
-          ctx.fillStyle = n > 0.8 ? '#272a26' : n > 0.38 ? '#1c2020' : '#151819';
+          if (snowMacro > 0.82) {
+            ctx.fillStyle = n > 0.5 ? '#c6d6e6' : '#a7bdd2';
+          } else if (snowMid > 0.9) {
+            ctx.fillStyle = '#9bb0c4';
+          } else {
+            ctx.fillStyle = n > 0.8 ? '#272a26' : n > 0.38 ? '#1c2020' : '#151819';
+          }
         } else {
-          // Congested multi-lane highway
-          ctx.fillStyle = n > 0.78 ? '#232732' : n > 0.36 ? '#1b1f29' : '#141720';
+          if (snowMacro > 0.8) {
+            ctx.fillStyle = n > 0.5 ? '#c4d4e6' : '#a5bacf';
+          } else if (snowMid > 0.89) {
+            ctx.fillStyle = '#96abc0';
+          } else {
+            ctx.fillStyle = n > 0.78 ? '#232732' : n > 0.36 ? '#1b1f29' : '#141720';
+          }
         }
       } else if (inCurb) {
-        if (isCity) {
+        if (snowMid > 0.62) {
+          ctx.fillStyle = n > 0.5 ? '#cfe0f0' : '#aec2d6';
+        } else if (isCity) {
           ctx.fillStyle = n > 0.45 ? '#586275' : '#434b5c';
         } else {
           ctx.fillStyle = n > 0.5 ? '#35383e' : '#262930';
         }
       } else if (isForest) {
-        // Pine forest needles & dark moss
-        ctx.fillStyle = n > 0.75 ? '#1e2c1c' : n > 0.4 ? '#152014' : '#0f170f';
+        if (snowMid > 0.52) {
+          ctx.fillStyle = n > 0.5 ? '#c8daeb' : '#a4bad0';
+        } else {
+          ctx.fillStyle = n > 0.75 ? '#1e2c1c' : n > 0.4 ? '#152014' : '#0f170f';
+        }
       } else if (isCity) {
-        // Snowy urban sidewalks & cold slate
-        const snow = hash2d(x >> 3, y >> 3, seed + 404);
-        ctx.fillStyle = snow > 0.58 ? '#b8cbe0' : n > 0.55 ? '#2a303c' : '#20252f';
+        ctx.fillStyle = snowMid > 0.38 ? '#c4d6e9' : n > 0.55 ? '#2a303c' : '#20252f';
       } else {
-        // Highway gravel embankment
-        ctx.fillStyle = n > 0.7 ? '#26292e' : n > 0.35 ? '#1b1f21' : '#141719';
+        ctx.fillStyle = snowMid > 0.48 ? '#bed0e3' : n > 0.7 ? '#26292e' : n > 0.35 ? '#1b1f21' : '#141719';
       }
-      ctx.fillRect(x, y, 4, 4);
+      ctx.fillRect(lx, y, 4, 4);
     }
   }
 
-  // Highway lane lines across the corridor
+  // Highway lane lines across the corridor (aligned in world space)
   const midY = Math.round(height / 2);
   ctx.fillStyle = '#c8a642';
-  for (let x = 24; x < width - 24; x += 52) {
-    ctx.fillRect(x, midY - 2, 28, 3);
+  const firstYellow = Math.max(24, Math.floor((startX - 24) / 52) * 52 + 24);
+  for (let wx = firstYellow; wx < Math.min(totalWidth - 24, endX); wx += 52) {
+    ctx.fillRect(wx - startX, midY - 2, 28, 3);
   }
   ctx.fillStyle = 'rgba(220, 232, 244, 0.24)';
-  for (let x = 16; x < width - 16; x += 48) {
-    ctx.fillRect(x, roadTop + 56, 22, 2);
-    ctx.fillRect(x, roadBot - 58, 22, 2);
+  const firstWhite = Math.max(16, Math.floor((startX - 16) / 48) * 48 + 16);
+  for (let wx = firstWhite; wx < Math.min(totalWidth - 16, endX); wx += 48) {
+    ctx.fillRect(wx - startX, roadTop + 56, 22, 2);
+    ctx.fillRect(wx - startX, roadBot - 58, 22, 2);
   }
   ctx.fillStyle = 'rgba(225, 234, 245, 0.32)';
-  ctx.fillRect(0, roadTop + 4, width, 2);
-  ctx.fillRect(0, roadBot - 6, width, 2);
+  ctx.fillRect(0, roadTop + 4, sliceWidth, 2);
+  ctx.fillRect(0, roadBot - 6, sliceWidth, 2);
 
   // Guardrail strips along Segment 2
-  for (let x = seg1End; x < seg2End; x += 28) {
+  const railStart = Math.max(startX, Math.max(0, seg1End));
+  const railEnd = Math.min(endX, Math.min(totalWidth, seg2End));
+  const firstRail = Math.floor(railStart / 28) * 28;
+  for (let wx = firstRail; wx < railEnd; wx += 28) {
+    if (wx + 24 < startX) continue;
+    const lx = wx - startX;
     ctx.fillStyle = '#4c5669';
-    ctx.fillRect(x, roadTop - 11, 24, 4);
-    ctx.fillRect(x, roadBot + 7, 24, 4);
+    ctx.fillRect(lx, roadTop - 11, 24, 4);
+    ctx.fillRect(lx, roadBot + 7, 24, 4);
+    ctx.fillStyle = '#d3e3f2';
+    ctx.fillRect(lx, roadTop - 12, 24, 2);
+    ctx.fillRect(lx, roadBot + 6, 24, 2);
     ctx.fillStyle = '#252b36';
-    ctx.fillRect(x + 10, roadTop - 13, 4, 6);
-    ctx.fillRect(x + 10, roadBot + 7, 4, 6);
+    ctx.fillRect(lx + 10, roadTop - 13, 4, 6);
+    ctx.fillRect(lx + 10, roadBot + 7, 4, 6);
   }
 
   // City entrance crosswalk stripes at Segment 3 boundary & finale approach
-  for (const cwX of [seg2End + 46, width - 320]) {
+  const resolvedCrosswalks =
+    crosswalkXs ?? (seg2End < totalWidth ? [seg2End + 46, totalWidth - 320] : []);
+  for (const cwX of resolvedCrosswalks) {
+    if (cwX < startX - 24 || cwX > endX || cwX > totalWidth - 24) continue;
     ctx.fillStyle = 'rgba(226, 235, 246, 0.42)';
     for (let sy = roadTop + 14; sy < roadBot - 18; sy += 24) {
-      ctx.fillRect(cwX, sy, 22, 12);
+      ctx.fillRect(cwX - startX, sy, 22, 12);
     }
   }
 
-  // Extra snow drifts in Segment 3
-  for (let i = 0; i < 24; i++) {
-    const sx = seg2End + 36 + Math.floor(hash2d(i, 7, seed) * (width - seg2End - 72));
-    const sy = i % 2 === 0 ? Math.floor(hash2d(i, 13, seed) * (roadTop - 22)) : roadBot + 16 + Math.floor(hash2d(i, 19, seed) * 60);
-    ctx.fillStyle = 'rgba(214, 230, 247, 0.55)';
-    ctx.fillRect(sx - 18, sy - 6, 36, 12);
-    ctx.fillStyle = 'rgba(240, 248, 255, 0.72)';
-    ctx.fillRect(sx - 12, sy - 4, 24, 7);
+  // Snow drifts across the entire corridor shoulders (aligned in world space)
+  const driftSpacing = 56;
+  const firstDriftIdx = Math.max(0, Math.floor((startX - 48) / driftSpacing));
+  const lastDriftIdx = Math.min(
+    Math.ceil(totalWidth / driftSpacing),
+    Math.ceil((endX + 48) / driftSpacing)
+  );
+  for (let i = firstDriftIdx; i <= lastDriftIdx; i++) {
+    const wx = i * driftSpacing + Math.floor(hash2d(i, 7, seed) * 34);
+    if (wx < startX - 28 || wx > endX + 28) continue;
+    const isCity = wx >= seg2End;
+    const sy =
+      i % 2 === 0
+        ? Math.floor(hash2d(i, 13, seed) * (roadTop - 20))
+        : roadBot + 16 + Math.floor(hash2d(i, 19, seed) * 58);
+    const lx = wx - startX;
+    const w = isCity ? 40 : 30;
+    const h = isCity ? 13 : 10;
+    ctx.fillStyle = isCity ? 'rgba(220, 234, 248, 0.65)' : 'rgba(208, 224, 240, 0.5)';
+    ctx.fillRect(lx - Math.round(w / 2), sy - Math.round(h / 2), w, h);
+    ctx.fillStyle = isCity ? 'rgba(244, 250, 255, 0.8)' : 'rgba(236, 245, 255, 0.66)';
+    ctx.fillRect(lx - Math.round(w / 3), sy - Math.round(h / 2) + 2, Math.round((w * 2) / 3), Math.max(4, h - 4));
   }
 
   return canvas;
+}
+
+export function buildDlc3CorridorGroundCanvas(
+  width: number,
+  height: number,
+  seed: number,
+  seg1End = Math.round(width / 3),
+  seg2End = Math.round((width * 2) / 3),
+  crosswalkXs?: number[]
+): HTMLCanvasElement {
+  return buildDlc3CorridorGroundSlice(0, width, height, seed, seg1End, seg2End, width, crosswalkXs);
+}
+
+/**
+ * Builds a dedicated isolated ground canvas sized to the viewport for each DLC 3 cutscene,
+ * ensuring every cutscene takes place in its own self-contained snowy scene.
+ */
+export function buildDlc3IsolatedCutsceneGroundCanvas(
+  scene: 'intro_car' | 'border_sign' | 'final_statue',
+  width: number,
+  height: number,
+  seed: number
+): HTMLCanvasElement {
+  if (scene === 'intro_car') {
+    return buildDlc3CorridorGroundCanvas(width, height, seed + 11, width + 1, width + 2, []);
+  }
+  if (scene === 'border_sign') {
+    const borderX = Math.round(width * (460 / 960));
+    return buildDlc3CorridorGroundCanvas(width, height, seed + 29, -1, borderX, [borderX + 46]);
+  }
+  return buildDlc3CorridorGroundCanvas(width, height, seed + 47, -1, 0, [width - 320]);
 }
 
 const DLC3_CAR_PALETTES = [

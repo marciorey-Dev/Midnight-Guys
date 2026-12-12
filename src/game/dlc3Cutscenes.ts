@@ -1,6 +1,6 @@
 import { soundEngine } from './audio';
 import {
-  buildDlc3CorridorGroundCanvas,
+  buildDlc3IsolatedCutsceneGroundCanvas,
   drawDlc3BorderSign,
   drawDlc3JessicaStatue,
   drawDlc3StreetLamp,
@@ -11,7 +11,7 @@ import {
   drawZombie,
   PixelLightRenderer,
 } from './sprites';
-import { Dlc3TrafficCar, Particle, Player, Zombie } from './types';
+import { Dlc3StreetLamp, Dlc3TrafficCar, Particle, Player, Zombie } from './types';
 
 export type Dlc3CutsceneMode =
   | 'intro_car'
@@ -25,9 +25,9 @@ interface Dlc3ReelSegment {
 }
 
 const GALLERY_REEL_SEGMENTS: readonly Dlc3ReelSegment[] = [
-  { mode: 'intro_car', duration: 4.4 },
+  { mode: 'intro_car', duration: 6.0 },
   { mode: 'border_sign', duration: 2.8 },
-  { mode: 'final_statue', duration: 8.2 },
+  { mode: 'final_statue', duration: 9.8 },
 ];
 
 export const DLC3_GALLERY_TOTAL_DURATION = GALLERY_REEL_SEGMENTS.reduce(
@@ -145,28 +145,33 @@ export class Dlc3CutsceneDirector {
   public readonly duration: number;
   public elapsed = 0;
 
+  private readonly seed: number;
   private readonly viewW: number;
   private readonly viewH: number;
   private readonly lightRenderer = new PixelLightRenderer();
-  private corridorCanvas: HTMLCanvasElement;
+  private sceneCanvases: Record<Exclude<Dlc3CutsceneMode, 'gallery_reel'>, HTMLCanvasElement>;
+  private activeSegmentName: Exclude<Dlc3CutsceneMode, 'gallery_reel'>;
 
-  private jessica: Player;
-  private starterCar: Dlc3TrafficCar;
-  private parkedCars: Dlc3TrafficCar[];
-  private leftZombies: Zombie[];
-  private rightZombies: Zombie[];
+  private jessica!: Player;
+  private starterCar!: Dlc3TrafficCar;
+  private parkedCars: Dlc3TrafficCar[] = [];
+  private sceneLamps: Dlc3StreetLamp[] = [];
+  private leftZombies: Zombie[] = [];
+  private rightZombies: Zombie[] = [];
   private fxParticles: Particle[] = [];
 
   private introGaspPlayed = false;
   private introAlarmPlayed = false;
+  private introCarStopDustPlayed = false;
   private finalGaspPlayed = false;
   private finalHitPlayed = false;
   private finalFlashOffPlayed = false;
   private finalLanternDropPlayed = false;
-  private finalFlashOnPlayed = false;
+  private finalFlashClicksPlayed = 0;
 
   constructor(mode: Dlc3CutsceneMode, seed: number, viewW = 960, viewH = 540) {
     this.mode = mode;
+    this.seed = seed || 2026;
     this.viewW = viewW;
     this.viewH = viewH;
     this.duration =
@@ -174,12 +179,33 @@ export class Dlc3CutsceneDirector {
         ? DLC3_GALLERY_TOTAL_DURATION
         : GALLERY_REEL_SEGMENTS.find((s) => s.mode === mode)?.duration ?? 4.4;
 
-    this.corridorCanvas = buildDlc3CorridorGroundCanvas(3420, viewH, seed || 2026);
-    this.jessica = makeCutsceneJessica(250, 290);
+    this.sceneCanvases = {
+      intro_car: buildDlc3IsolatedCutsceneGroundCanvas('intro_car', viewW, viewH, this.seed),
+      border_sign: buildDlc3IsolatedCutsceneGroundCanvas('border_sign', viewW, viewH, this.seed),
+      final_statue: buildDlc3IsolatedCutsceneGroundCanvas('final_statue', viewW, viewH, this.seed),
+    };
 
-    this.starterCar = {
+    const initialSegment: Exclude<Dlc3CutsceneMode, 'gallery_reel'> =
+      mode === 'gallery_reel' ? 'intro_car' : mode;
+    this.activeSegmentName = initialSegment;
+    this.resetSegmentEntities(initialSegment);
+  }
+
+  private resetSegmentEntities(segment: Exclude<Dlc3CutsceneMode, 'gallery_reel'>) {
+    this.activeSegmentName = segment;
+    this.fxParticles = [];
+    this.introGaspPlayed = false;
+    this.introAlarmPlayed = false;
+    this.introCarStopDustPlayed = false;
+    this.finalGaspPlayed = false;
+    this.finalHitPlayed = false;
+    this.finalFlashOffPlayed = false;
+    this.finalLanternDropPlayed = false;
+    this.finalFlashClicksPlayed = 0;
+
+    const baseCar: Dlc3TrafficCar = {
       id: 9001,
-      x: 215,
+      x: segment === 'intro_car' ? -96 : 215,
       y: 256,
       width: 68,
       height: 30,
@@ -203,23 +229,43 @@ export class Dlc3CutsceneDirector {
       isStarterCar: true,
     };
 
-    this.parkedCars = [
-      { ...this.starterCar, id: 9002, x: 430, y: 205, angle: 0.08, colorVariant: 0, isStarterCar: false, hasPresent: true },
-      { ...this.starterCar, id: 9003, x: 590, y: 318, angle: -0.04, colorVariant: 2, isStarterCar: false, hasPresent: false },
-      { ...this.starterCar, id: 9004, x: 2120, y: 214, angle: 0.04, segment: 'traffic_core', colorVariant: 3, isStarterCar: false },
-      { ...this.starterCar, id: 9005, x: 2235, y: 330, angle: -0.09, segment: 'traffic_core', colorVariant: 4, isStarterCar: false },
-    ];
+    this.starterCar = { ...baseCar };
+    this.parkedCars = [];
+    this.sceneLamps = [];
+    this.leftZombies = [];
+    this.rightZombies = [];
 
-    this.leftZombies = [
-      makeCutsceneZombie(1, 56, 232, 0),
-      makeCutsceneZombie(2, 34, 286, 0),
-      makeCutsceneZombie(3, 62, 338, 0),
-    ];
-    this.rightZombies = [
-      makeCutsceneZombie(4, viewW - 58, 224, Math.PI),
-      makeCutsceneZombie(5, viewW - 38, 284, Math.PI),
-      makeCutsceneZombie(6, viewW - 64, 340, Math.PI),
-    ];
+    if (segment === 'intro_car') {
+      this.jessica = makeCutsceneJessica(212, 262);
+      this.parkedCars = [
+        { ...baseCar, id: 9002, x: 430, y: 205, angle: 0.08, colorVariant: 0, isStarterCar: false, hasPresent: true, hasAlarm: false },
+        { ...baseCar, id: 9003, x: 590, y: 318, angle: -0.04, colorVariant: 2, isStarterCar: false, hasPresent: false, hasAlarm: false },
+      ];
+      this.leftZombies = [
+        makeCutsceneZombie(1, 56, 232, 0),
+        makeCutsceneZombie(2, 34, 286, 0),
+        makeCutsceneZombie(3, 62, 338, 0),
+      ];
+      this.rightZombies = [
+        makeCutsceneZombie(4, this.viewW - 58, 224, Math.PI),
+        makeCutsceneZombie(5, this.viewW - 38, 284, Math.PI),
+        makeCutsceneZombie(6, this.viewW - 64, 340, Math.PI),
+      ];
+    } else if (segment === 'border_sign') {
+      const borderX = Math.round(this.viewW * (460 / 960));
+      this.jessica = makeCutsceneJessica(340, 286);
+      this.parkedCars = [
+        { ...baseCar, id: 9004, x: borderX - 220, y: 214, angle: 0.04, segment: 'traffic_core', colorVariant: 3, isStarterCar: false, hasAlarm: false },
+        { ...baseCar, id: 9005, x: borderX - 105, y: 330, angle: -0.09, segment: 'traffic_core', colorVariant: 4, isStarterCar: false, hasAlarm: false },
+      ];
+      this.sceneLamps = [
+        { x: borderX + 145, y: 112, lit: true, flickerSeed: 1.2 },
+        { x: borderX + 295, y: 446, lit: true, flickerSeed: 2.7 },
+      ];
+    } else {
+      const cx = Math.round(this.viewW * 0.5);
+      this.jessica = makeCutsceneJessica(cx + 8, 282);
+    }
   }
 
   public isFinished(): boolean {
@@ -261,6 +307,9 @@ export class Dlc3CutsceneDirector {
   public update(dt: number) {
     this.elapsed = Math.min(this.duration, this.elapsed + dt);
     const { segment, localElapsed } = this.resolveActiveSegment();
+    if (segment !== this.activeSegmentName) {
+      this.resetSegmentEntities(segment);
+    }
 
     if (this.fxParticles.length > 0) {
       const alive: Particle[] = [];
@@ -275,7 +324,34 @@ export class Dlc3CutsceneDirector {
     }
 
     if (segment === 'intro_car') {
-      if (localElapsed >= 1.75 && !this.introGaspPlayed) {
+      // 0..1.4s: Jessica's car drives in from the left and brakes to a halt
+      const arriveT = Math.max(0, Math.min(1, localElapsed / 1.4));
+      const brakeEase = 1 - Math.pow(1 - arriveT, 3);
+      this.starterCar.x = -96 + brakeEase * (215 + 96);
+      this.starterCar.angle = arriveT < 1 ? -0.015 * (1 - arriveT) : -0.05;
+
+      if (localElapsed >= 1.35 && !this.introCarStopDustPlayed) {
+        this.introCarStopDustPlayed = true;
+        for (let i = 0; i < 8; i++) {
+          this.fxParticles.push({
+            x: 215 + (Math.random() - 0.5) * 34,
+            y: 268 + (Math.random() - 0.5) * 10,
+            z: 2,
+            vx: -28 - Math.random() * 28,
+            vy: (Math.random() - 0.5) * 22,
+            vz: 0,
+            color: i % 2 === 0 ? '#d8e8f8' : '#a8bdd4',
+            size: 3,
+            life: 0.45,
+            maxLife: 0.45,
+            kind: 'smoke',
+          });
+        }
+      }
+
+      // 1.4..2.4s: Car sits completely stopped for 1 full second before Jessica exits
+      // 2.4..3.8s: Jessica exits the car and steps onto the road
+      if (localElapsed >= 2.85 && !this.introGaspPlayed) {
         this.introGaspPlayed = true;
         soundEngine.playDlc3BreathGasp(true);
         for (let i = 0; i < 6; i++) {
@@ -294,18 +370,18 @@ export class Dlc3CutsceneDirector {
           });
         }
       }
-      if (localElapsed >= 2.65 && !this.introAlarmPlayed) {
+      if (localElapsed >= 3.75 && !this.introAlarmPlayed) {
         this.introAlarmPlayed = true;
         soundEngine.playDlc3CarAlarm();
       }
-      this.starterCar.alarmActiveTimer = localElapsed >= 2.65 ? 2.5 : 0;
-      const stepT = smoothstep((localElapsed - 1.4) / 1.4);
+      this.starterCar.alarmActiveTimer = localElapsed >= 3.75 ? 2.5 : 0;
+      const stepT = smoothstep((localElapsed - 2.4) / 1.4);
       this.jessica.x = 212 + stepT * 78;
       this.jessica.y = 262 + stepT * 42;
-      this.jessica.vx = localElapsed >= 1.4 && localElapsed <= 2.9 ? 45 : 0;
+      this.jessica.vx = localElapsed >= 2.4 && localElapsed <= 3.9 ? 45 : 0;
       this.jessica.walkPhase += dt * 7;
-      this.jessica.aimAngle = localElapsed >= 2.65 ? Math.PI : 0.2;
-      for (const z of this.leftZombies) {
+      this.jessica.aimAngle = localElapsed >= 3.75 ? 0 : 0.2;
+      for (const z of this.rightZombies) {
         z.walkPhase += dt * 5;
       }
     } else if (segment === 'border_sign') {
@@ -355,8 +431,12 @@ export class Dlc3CutsceneDirector {
         soundEngine.silenceAllForCutscene(false);
         soundEngine.playDlc3LanternDrop();
       }
-      if (localElapsed >= 4.5 && !this.finalFlashOnPlayed) {
-        this.finalFlashOnPlayed = true;
+      const clickTimes = [4.5, 4.82, 5.14, 5.56];
+      if (
+        this.finalFlashClicksPlayed < clickTimes.length &&
+        localElapsed >= clickTimes[this.finalFlashClicksPlayed]
+      ) {
+        this.finalFlashClicksPlayed += 1;
         soundEngine.silenceAllForCutscene(false);
         soundEngine.playDlc3FlashlightClick(true);
       }
@@ -431,32 +511,32 @@ export class Dlc3CutsceneDirector {
     ctx.imageSmoothingEnabled = false;
 
     if (segment === 'intro_car') {
-      ctx.drawImage(this.corridorCanvas, 0, 0, viewW, viewH, 0, 0, viewW, viewH);
+      ctx.drawImage(this.sceneCanvases.intro_car, 0, 0, viewW, viewH);
 
       const drawList: Array<{ y: number; draw: () => void }> = [
         {
           y: this.starterCar.y,
           draw: () => drawDlc3TrafficCar(ctx, this.starterCar, this.elapsed, false),
         },
-        ...this.parkedCars.slice(0, 2).map((c) => ({
+        ...this.parkedCars.map((c) => ({
           y: c.y,
           draw: () => drawDlc3TrafficCar(ctx, c, this.elapsed, false),
         })),
       ];
 
-      if (localElapsed >= 1.35) {
+      if (localElapsed >= 2.4) {
         drawList.push({
           y: this.jessica.y,
           draw: () => drawPlayer(ctx, this.jessica, this.elapsed, false, undefined, true),
         });
       }
 
-      if (localElapsed >= 2.7) {
-        const zOff = smoothstep((localElapsed - 2.7) / 1.5) * 90;
-        for (const z of this.leftZombies) {
+      if (localElapsed >= 3.8) {
+        const zOff = smoothstep((localElapsed - 3.8) / 1.8) * 110;
+        for (const z of this.rightZombies) {
           drawList.push({
             y: z.y,
-            draw: () => drawZombie(ctx, { ...z, x: z.x - 40 + zOff }, this.elapsed),
+            draw: () => drawZombie(ctx, { ...z, x: z.x + 40 - zOff }, this.elapsed),
           });
         }
       }
@@ -467,7 +547,7 @@ export class Dlc3CutsceneDirector {
       for (const p of this.fxParticles) drawParticle(ctx, p);
 
       const cones =
-        localElapsed >= 1.45
+        localElapsed >= 2.45
           ? [
               {
                 x: this.jessica.x,
@@ -478,19 +558,30 @@ export class Dlc3CutsceneDirector {
                 intensity: 0.92,
               },
             ]
-          : [];
+          : localElapsed >= 0.05
+            ? [
+                {
+                  x: this.starterCar.x + 32,
+                  y: this.starterCar.y,
+                  angle: this.starterCar.angle,
+                  halfFovRad: (26 * Math.PI) / 180,
+                  rangePx: 230,
+                  intensity: 0.78,
+                },
+              ]
+            : [];
       this.lightRenderer.render(
         ctx,
         viewW,
         viewH,
         this.jessica.x,
         this.jessica.y,
-        localElapsed >= 1.35
+        localElapsed >= 2.4
           ? [
               { x: this.starterCar.x + 30, y: this.starterCar.y, radius: 75 },
-              { x: this.jessica.x, y: this.jessica.y, radius: 64 },
+              { x: this.jessica.x, y: this.jessica.y, radius: 192 },
             ]
-          : [{ x: this.starterCar.x + 30, y: this.starterCar.y, radius: 75 }],
+          : [{ x: this.starterCar.x + 30, y: this.starterCar.y, radius: 92 }],
         0,
         0,
         [],
@@ -503,22 +594,17 @@ export class Dlc3CutsceneDirector {
         cones
       );
     } else if (segment === 'border_sign') {
-      const srcX = 1880;
-      ctx.drawImage(this.corridorCanvas, srcX, 0, viewW, viewH, 0, 0, viewW, viewH);
-      const signScreenX = 2340 - srcX;
+      ctx.drawImage(this.sceneCanvases.border_sign, 0, 0, viewW, viewH);
+      const signScreenX = Math.round(viewW * (460 / 960));
       const drawList: Array<{ y: number; draw: () => void }> = [
         { y: 120, draw: () => drawDlc3BorderSign(ctx, signScreenX, 118) },
-        {
-          y: 112,
-          draw: () => drawDlc3StreetLamp(ctx, { x: signScreenX + 145, y: 112, lit: true, flickerSeed: 1.2 }, this.elapsed),
-        },
-        {
-          y: 446,
-          draw: () => drawDlc3StreetLamp(ctx, { x: signScreenX + 295, y: 446, lit: true, flickerSeed: 2.7 }, this.elapsed),
-        },
-        ...this.parkedCars.slice(2).map((c) => ({
+        ...this.sceneLamps.map((lamp) => ({
+          y: lamp.y,
+          draw: () => drawDlc3StreetLamp(ctx, lamp, this.elapsed),
+        })),
+        ...this.parkedCars.map((c) => ({
           y: c.y,
-          draw: () => drawDlc3TrafficCar(ctx, { ...c, x: c.x - srcX }, this.elapsed, false),
+          draw: () => drawDlc3TrafficCar(ctx, c, this.elapsed, false),
         })),
         {
           y: this.jessica.y,
@@ -536,7 +622,7 @@ export class Dlc3CutsceneDirector {
         this.jessica.y,
         [
           { x: signScreenX + 150, y: 80, radius: 95 },
-          { x: this.jessica.x, y: this.jessica.y, radius: 64 },
+          { x: this.jessica.x, y: this.jessica.y, radius: 192 },
         ],
         0,
         0,
@@ -564,7 +650,6 @@ export class Dlc3CutsceneDirector {
         ctx.fillStyle = '#020305';
         ctx.fillRect(0, 0, viewW, viewH);
       } else {
-        const srcX = 3420 - viewW;
         const cx = Math.round(viewW * 0.5);
         const cy = 282;
         const afterReveal = localElapsed >= 4.5;
@@ -584,7 +669,7 @@ export class Dlc3CutsceneDirector {
           );
         }
 
-        ctx.drawImage(this.corridorCanvas, srcX, 0, viewW, viewH, 0, 0, viewW, viewH);
+        ctx.drawImage(this.sceneCanvases.final_statue, 0, 0, viewW, viewH);
         const jx = Math.round(this.jessica.x);
         const visitorAlpha =
           localElapsed >= 2.7 && localElapsed < 3.0
@@ -611,12 +696,30 @@ export class Dlc3CutsceneDirector {
           smokeSpreadY = 52;
         }
 
+        // Flashlight blinks several times before holding steady ON
+        const flashlightPower = !afterReveal
+          ? 1
+          : localElapsed < 4.62
+            ? 0.55
+            : localElapsed < 4.82
+              ? 0
+              : localElapsed < 4.96
+                ? 0.72
+                : localElapsed < 5.14
+                  ? 0
+                  : localElapsed < 5.32
+                    ? 0.85
+                    : localElapsed < 5.56
+                      ? 0.08
+                      : 1;
+        const flashlightOn = flashlightPower > 0.02;
+
         const drawList: Array<{ y: number; draw: () => void }> = [];
         if (afterReveal) {
           drawList.push({
             y: cy,
             draw: () =>
-              drawDlc3JessicaStatue(ctx, cx - 72, cy, cx - 130, cy + 16, true, this.elapsed, true),
+              drawDlc3JessicaStatue(ctx, cx - 72, cy, cx - 130, cy + 16, flashlightOn, this.elapsed, true),
           });
         } else {
           drawList.push({
@@ -656,16 +759,18 @@ export class Dlc3CutsceneDirector {
         for (const p of this.fxParticles) drawParticle(ctx, p);
 
         const cones = afterReveal
-          ? [
-              {
-                x: cx - 126,
-                y: cy + 14,
-                angle: -0.22,
-                halfFovRad: (24 * Math.PI) / 180,
-                rangePx: 145,
-                intensity: 0.92,
-              },
-            ]
+          ? flashlightOn
+            ? [
+                {
+                  x: cx - 126,
+                  y: cy + 14,
+                  angle: -0.22,
+                  halfFovRad: (24 * Math.PI) / 180,
+                  rangePx: 145 * (0.85 + 0.15 * flashlightPower),
+                  intensity: 0.92 * flashlightPower,
+                },
+              ]
+            : []
           : [
               {
                 x: this.jessica.x,
@@ -683,8 +788,10 @@ export class Dlc3CutsceneDirector {
           cx,
           cy,
           afterReveal
-            ? [{ x: cx - 72, y: cy - 8, radius: 74 }]
-            : [{ x: this.jessica.x, y: this.jessica.y, radius: 64 }],
+            ? flashlightOn
+              ? [{ x: cx - 72, y: cy - 8, radius: 74 * (0.7 + 0.3 * flashlightPower) }]
+              : []
+            : [{ x: this.jessica.x, y: this.jessica.y, radius: 192 }],
           0,
           0,
           [],
@@ -700,11 +807,13 @@ export class Dlc3CutsceneDirector {
       }
     }
 
-    // Subtle transition fade inside gallery reel
+    // Gentle fade-in and fade-out at isolated cutscene boundaries (including final statue ending)
     let fadeAlpha = 0;
-    if (localElapsed < 0.35) fadeAlpha = 1 - localElapsed / 0.35;
-    else if (this.mode === 'gallery_reel' && segment !== 'final_statue' && localElapsed > segmentDuration - 0.35) {
-      fadeAlpha = Math.min(1, (localElapsed - (segmentDuration - 0.35)) / 0.35);
+    const fadeWindow = segment === 'final_statue' ? 1.1 : 0.45;
+    if (localElapsed < 0.45) {
+      fadeAlpha = 1 - localElapsed / 0.45;
+    } else if (localElapsed > segmentDuration - fadeWindow) {
+      fadeAlpha = Math.min(1, (localElapsed - (segmentDuration - fadeWindow)) / fadeWindow);
     }
     if (fadeAlpha > 0.01) {
       ctx.fillStyle = `rgba(3, 4, 7, ${fadeAlpha.toFixed(3)})`;

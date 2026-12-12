@@ -89,7 +89,11 @@ export type EditorTool =
   | 'camp_table'
   | 'camp_cooler'
   | 'dlc1_statue'
-  | 'dlc1_cabin';
+  | 'dlc1_cabin'
+  | 'dlc3_car'
+  | 'dlc3_lamp'
+  | 'dlc3_border_sign'
+  | 'dlc3_statue';
 
 export type EditorScenario = 'forest' | 'graveyard' | 'city';
 export type LightSourceKind = 'campfire' | 'lamp_post';
@@ -948,7 +952,11 @@ export type ObstacleKind =
   | 'camp_tent'
   | 'camp_table'
   | 'camp_cooler'
-  | 'dlc_cabin_wall';
+  | 'dlc_cabin_wall'
+  | 'dlc3_car'
+  | 'dlc3_lamp'
+  | 'dlc3_border_sign'
+  | 'dlc3_statue';
 
 export interface Obstacle {
   x: number;
