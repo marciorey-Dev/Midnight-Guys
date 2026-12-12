@@ -551,12 +551,11 @@ function normalizeCheatInput(raw: string): string {
 
 function PresetThumbnail({ preset }: { preset: ArenaPreset }) {
   const src = useMemo(() => {
-    if (preset.previewDataUrl) return preset.previewDataUrl;
-    return renderArenaThumbnail(preset.layout, ARENA_WIDTH, ARENA_HEIGHT);
+    return renderArenaThumbnail(preset.layout, ARENA_WIDTH, ARENA_HEIGHT) || preset.previewDataUrl || '';
   }, [preset]);
 
   return (
-    <div className="w-[120px] h-[68px] shrink-0 bg-[#070a0f] border-2 border-[#2a3040] overflow-hidden">
+    <div className="w-[196px] h-[110px] sm:w-[232px] sm:h-[130px] shrink-0 bg-[#070a0f] border-2 border-[#2a3040] overflow-hidden">
       {src && (
         <img
           src={src}
@@ -1887,6 +1886,7 @@ export default function App() {
     setSnowmanMusicCheat((prev) => {
       const next = !prev;
       soundEngine.setTitleMusicUseBbSound(next);
+      engineRef.current?.setTitleBbCityLocked(next);
       try {
         window.localStorage.setItem('mg_cheat_bb', next ? '1' : '0');
         window.localStorage.setItem('mg_cheat_boneco_de_neve', next ? '1' : '0');
@@ -1895,7 +1895,7 @@ export default function App() {
       }
       if (next) {
         soundEngine.playFireLevelUp();
-        showCheatToast('Cheat BB ativado: música BB Sound!');
+        showCheatToast('Cheat BB ativado: Cidade nevada e música BB Sound!');
       } else {
         soundEngine.playUiClick();
         showCheatToast('Cheat BB desativado.');
@@ -2091,6 +2091,9 @@ export default function App() {
   const [mobileEditorDrawerOpen, setMobileEditorDrawerOpen] = useState(false);
   const [desktopEditorSidebarOpen, setDesktopEditorSidebarOpen] = useState(true);
   const [editorToolbarOpen, setEditorToolbarOpen] = useState(true);
+  const [editorPadPanMode, setEditorPadPanMode] = useState(false);
+  const editorPadPanModeRef = useRef(false);
+  editorPadPanModeRef.current = editorPadPanMode;
   const [editorExpandedAreas, setEditorExpandedAreas] = useState<Record<CampaignAreaId, boolean>>({
     pines_2: false,
     heart_3: false,
@@ -2568,6 +2571,7 @@ export default function App() {
 
   useEffect(() => {
     soundEngine.setTitleMusicUseBbSound(snowmanMusicCheat);
+    engineRef.current?.setTitleBbCityLocked(snowmanMusicCheat);
   }, [snowmanMusicCheat]);
 
   // Track connected controllers (Xbox, PlayStation, generic)
@@ -2759,6 +2763,7 @@ export default function App() {
     engine.activeEditorChestMode = editorChestMode;
     engine.activeEditorChestWeaponId = editorChestWeaponId;
     engine.setInfiniteHealthCheat(infiniteHealthCheat);
+    engine.setTitleBbCityLocked(snowmanMusicCheat);
     engineRef.current = engine;
 
     const handleResize = () => {
@@ -3090,6 +3095,64 @@ export default function App() {
     lanPickingMode,
   ]);
 
+  // Editor gamepad navigation: pressing R3 toggles camera pan mode; sticks/D-pad pan the expanded arena
+  useEffect(() => {
+    if (
+      hud.status !== 'EDITOR' ||
+      activeScopeKey !== 'none' ||
+      listeningKey ||
+      listeningGamepad
+    ) {
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let prevR3 = false;
+    let initialized = false;
+
+    const step = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+      const engine = engineRef.current;
+      const pads = Array.from(navigator.getGamepads());
+      const gp = pads.find((p) => Boolean(p && p.connected)) ?? null;
+
+      if (gp && gp.connected && engine && engine.isEditorExpandedWorld()) {
+        const state = readNormalizedGamepad(gp, 0.24, 'auto');
+        const r3Down = Boolean(state.buttons[11]);
+
+        if (!initialized) {
+          prevR3 = r3Down;
+          initialized = true;
+        } else {
+          if (r3Down && !prevR3) {
+            const next = !editorPadPanModeRef.current;
+            editorPadPanModeRef.current = next;
+            setEditorPadPanMode(next);
+          }
+          if (editorPadPanModeRef.current) {
+            const panX = Math.abs(state.aimX) > Math.abs(state.moveX) ? state.aimX : state.moveX;
+            const panY = Math.abs(state.aimY) > Math.abs(state.moveY) ? state.aimY : state.moveY;
+            if (Math.abs(panX) > 0.08 || Math.abs(panY) > 0.08) {
+              const speed = 560;
+              engine.panEditorCamera(panX * speed * dt, panY * speed * dt);
+            }
+          }
+          prevR3 = r3Down;
+        }
+      } else {
+        initialized = false;
+      }
+
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [activeScopeKey, hud.status, listeningGamepad, listeningKey]);
+
   // Editor keyboard shortcuts + UI keyboard navigation
   useEffect(() => {
     const onGlobalKeyDown = (e: KeyboardEvent) => {
@@ -3352,6 +3415,8 @@ export default function App() {
     lastTapX: number;
     lastTapY: number;
     tap1PlacedEntity: boolean;
+    movedDuringPan: boolean;
+    armedUntil: number;
   }>({
     active: false,
     pointerId: null,
@@ -3361,6 +3426,8 @@ export default function App() {
     lastTapX: 0,
     lastTapY: 0,
     tap1PlacedEntity: false,
+    movedDuringPan: false,
+    armedUntil: 0,
   });
 
   const getCanvasCoords = (clientX: number, clientY: number): { x: number; y: number } => {
@@ -3388,6 +3455,9 @@ export default function App() {
       const canvas = canvasRef.current;
       const dxClient = clientX - editorPanRef.current.lastClientX;
       const dyClient = clientY - editorPanRef.current.lastClientY;
+      if (Math.hypot(dxClient, dyClient) > 2) {
+        editorPanRef.current.movedDuringPan = true;
+      }
       editorPanRef.current.lastClientX = clientX;
       editorPanRef.current.lastClientY = clientY;
       if (canvas) {
@@ -3429,20 +3499,23 @@ export default function App() {
       const pan = editorPanRef.current;
       const isDoubleTap =
         canPanBattleWorld &&
-        now - pan.lastTapAt <= 450 &&
-        Math.hypot(e.clientX - pan.lastTapX, e.clientY - pan.lastTapY) <= 44;
+        now - pan.lastTapAt <= 600 &&
+        Math.hypot(e.clientX - pan.lastTapX, e.clientY - pan.lastTapY) <= 64;
+      const isArmedPan = canPanBattleWorld && (editorPadPanModeRef.current || now <= pan.armedUntil);
 
-      if (isDoubleTap) {
-        if (pan.tap1PlacedEntity) {
+      if (isDoubleTap || isArmedPan) {
+        if (isDoubleTap && pan.tap1PlacedEntity) {
           engine.undoEditor();
           pan.tap1PlacedEntity = false;
         }
         engine.releaseEditorEntity();
         pan.active = true;
+        pan.movedDuringPan = false;
         pan.pointerId = e.pointerId;
         pan.lastClientX = e.clientX;
         pan.lastClientY = e.clientY;
         pan.lastTapAt = 0;
+        pan.armedUntil = 0;
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
         } catch {}
@@ -3464,17 +3537,23 @@ export default function App() {
   };
 
   const handleCanvasMouseUp = (e?: React.PointerEvent<HTMLCanvasElement>) => {
-    if (editorPanRef.current.active) {
-      if (!e || editorPanRef.current.pointerId === e.pointerId) {
-        if (e && editorPanRef.current.pointerId !== null) {
+    const pan = editorPanRef.current;
+    if (pan.active) {
+      if (!e || pan.pointerId === e.pointerId) {
+        if (e && pan.pointerId !== null) {
           try {
-            if (e.currentTarget.hasPointerCapture(editorPanRef.current.pointerId)) {
-              e.currentTarget.releasePointerCapture(editorPanRef.current.pointerId);
+            if (e.currentTarget.hasPointerCapture(pan.pointerId)) {
+              e.currentTarget.releasePointerCapture(pan.pointerId);
             }
           } catch {}
         }
-        editorPanRef.current.active = false;
-        editorPanRef.current.pointerId = null;
+        // If the user completed a double-tap without dragging, keep pan armed briefly so sliding immediately works
+        if (!pan.movedDuringPan && !editorPadPanModeRef.current) {
+          pan.armedUntil = performance.now() + 3000;
+        }
+        pan.active = false;
+        pan.pointerId = null;
+        pan.movedDuringPan = false;
       }
     }
     const engine = engineRef.current;
@@ -5390,6 +5469,23 @@ export default function App() {
                       );
                     })}
                   </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const next = !editorPadPanModeRef.current;
+                      editorPadPanModeRef.current = next;
+                      setEditorPadPanMode(next);
+                    }}
+                    title="Alternar modo mover câmera (R3 no controle ou 2 toques na tela)"
+                    className={`mt-0.5 px-1 py-0.5 border font-pixel-ui text-[7px] cursor-pointer flex items-center justify-center gap-1 ${
+                      editorPadPanMode
+                        ? 'bg-[#381d14] border-[#ffcf70] text-[#ffcf70]'
+                        : 'bg-[#121620] border-[#293042] text-[#9fa6b8] hover:text-white'
+                    }`}
+                  >
+                    <span>{editorPadPanMode ? 'MOVER: ON' : 'R3 / 2X MOVER'}</span>
+                  </button>
                 </div>
               </div>
             );
@@ -7625,15 +7721,15 @@ export default function App() {
                 >
                   JOGAR SOLO
                 </button>
-                <button
-                  type="button"
-                  onClick={() => openLevelMap('coop')}
-                  className={`ui-focusable w-full px-8 bg-[#244c7a] text-[#fff8e7] hover:bg-[#2d5f99] font-pixel-display tracking-wide border-2 border-[#6ea8f0] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#10233b] ${
-                    isMobile ? 'min-h-[46px] py-3 text-[13px]' : 'py-3.5 text-[13px] sm:text-[14px]'
-                  }`}
-                >
-                  JOGAR CO-OP
-                </button>
+                {!isMobile && (
+                  <button
+                    type="button"
+                    onClick={() => openLevelMap('coop')}
+                    className="ui-focusable w-full px-8 py-3.5 text-[13px] sm:text-[14px] bg-[#244c7a] text-[#fff8e7] hover:bg-[#2d5f99] font-pixel-display tracking-wide border-2 border-[#6ea8f0] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#10233b]"
+                  >
+                    JOGAR CO-OP
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -8823,7 +8919,7 @@ export default function App() {
             data-nav-scope="active"
             className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-4 py-3 sm:py-5 z-50"
           >
-            <div className="bg-[#181c26] px-4 sm:px-6 py-4 pixel-box w-full max-w-[680px] max-h-[92%] flex flex-col gap-3">
+            <div className="bg-[#181c26] px-4 sm:px-6 py-4 pixel-box w-full max-w-[840px] max-h-[92%] flex flex-col gap-3">
               <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-2.5">
                 <h2 className="font-pixel-display text-[13px] sm:text-[15px] text-[#ffcf70]">
                   ARENAS SALVAS ({presets.length})

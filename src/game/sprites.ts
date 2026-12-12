@@ -3596,43 +3596,106 @@ function drawDetailedCharacterBody(
   px(-3, -18 + ty, 6, 1, pal.jacketLight);
 
   if (!facingUp) {
-    // Undershirt neckline + center zipper placket (alternating dark & cream notches like reference)
-    px(-2, -17 + ty, 4, 1, pal.jacketDark);
-    for (let zy = 0; zy < 6; zy++) {
-      px(0, -16 + zy + ty, 2, 1, zy % 2 === 0 ? pal.jacketZip : pal.jacketDark);
+    if (colorId === 'blue') {
+      // ELLEN — Hoodie collar, drawstrings & front kangaroo pocket
+      px(-3, -18 + ty, 6, 1, pal.jacketAccent);
+      px(-2, -17 + ty, 1, 3, pal.jacketAccent);
+      px(1, -17 + ty, 1, 3, pal.jacketAccent);
+      px(-3, -13 + ty, 6, 3, pal.jacketDark);
+      px(-2, -12 + ty, 4, 2, pal.jacketSleeve);
+    } else if (colorId === 'green') {
+      // STEVE — Distinct casual layered t-shirt with bright cream inner chest band & hem
+      px(-2, -17 + ty, 4, 1, '#f2f0e4');
+      px(-4, -15 + ty, 8, 2, '#f2f0e4');
+      px(-3, -15 + ty, 6, 1, pal.jacketAccent);
+      px(-5, -11 + ty, 10, 1, '#f2f0e4');
+      px(-5, -13 + ty, 1, 2, pal.jacketDark);
+      px(4, -13 + ty, 1, 2, pal.jacketDark);
+    } else if (colorId === 'gold') {
+      // TOBI — Rugged ranger vest over dark inner shirt with brass-buckled leather belt
+      px(-2, -17 + ty, 4, 7, '#2c292b');
+      px(-5, -17 + ty, 3, 7, pal.jacketMid);
+      px(2, -17 + ty, 3, 7, pal.jacketMid);
+      px(-4, -15 + ty, 2, 2, pal.jacketLight);
+      px(2, -15 + ty, 2, 2, pal.jacketLight);
+      px(-4, -14 + ty, 1, 1, pal.jacketAccent);
+      px(-5, -11 + ty, 10, 1, '#4f3319');
+      px(-1, -11 + ty, 2, 1, '#f5d469');
+    } else if (colorId === 'jessica') {
+      // JESSICA — Cropped teal windbreaker with coral chevron chest stripe & zipper
+      px(-2, -17 + ty, 4, 1, pal.jacketDark);
+      px(-5, -15 + ty, 10, 1, pal.jacketAccent);
+      px(-4, -14 + ty, 8, 1, pal.jacketLight);
+      px(0, -16 + ty, 1, 6, pal.jacketZip);
+      px(-5, -12 + ty, 2, 2, pal.jacketDark);
+      px(3, -12 + ty, 2, 2, pal.jacketDark);
+    } else {
+      // JEAN — Red varsity jacket with diagonal utility strap, badge & cream zipper
+      px(-2, -17 + ty, 4, 1, pal.jacketDark);
+      for (let zy = 0; zy < 6; zy++) {
+        px(0, -16 + zy + ty, 2, 1, zy % 2 === 0 ? pal.jacketZip : pal.jacketDark);
+      }
+      // Diagonal strap across chest
+      px(-4, -17 + ty, 1, 2, '#5c341d');
+      px(-3, -15 + ty, 1, 2, '#5c341d');
+      px(-2, -13 + ty, 1, 2, '#5c341d');
+      px(-1, -11 + ty, 1, 1, '#5c341d');
+      // Varsity chest badge
+      px(2, -16 + ty, 2, 2, pal.jacketAccent);
+      px(-5, -13 + ty, 2, 3, pal.jacketDark);
+      px(3, -13 + ty, 2, 3, pal.jacketDark);
     }
-    // Pocket & torso side shading
-    px(-5, -13 + ty, 2, 3, pal.jacketDark);
-    px(3, -13 + ty, 2, 3, pal.jacketDark);
-    px(-4, -15 + ty, 2, 2, pal.jacketLight);
-    px(2, -15 + ty, 2, 2, pal.jacketLight);
   } else {
-    // Jacket back + subtle backpack strap / center seam
+    // Jacket back details per character
     px(-4, -17 + ty, 8, 6, pal.jacketMid);
-    px(-3, -16 + ty, 1, 5, pal.jacketDark);
-    px(2, -16 + ty, 1, 5, pal.jacketDark);
-    px(-2, -15 + ty, 4, 4, pal.jacketLight);
+    if (colorId === 'blue') {
+      // Ellen hood resting on upper back
+      px(-4, -18 + ty, 8, 3, pal.jacketLight);
+      px(-3, -15 + ty, 6, 1, pal.jacketDark);
+    } else if (colorId === 'green') {
+      // Steve t-shirt horizontal stripe across back
+      px(-5, -15 + ty, 10, 2, '#f2f0e4');
+      px(-4, -15 + ty, 8, 1, pal.jacketAccent);
+    } else if (colorId === 'gold') {
+      // Tobi belt + vest seam on back
+      px(-5, -11 + ty, 10, 1, '#4f3319');
+      px(-3, -16 + ty, 1, 5, pal.jacketDark);
+      px(2, -16 + ty, 1, 5, pal.jacketDark);
+    } else if (colorId === 'jessica') {
+      px(-5, -15 + ty, 10, 1, pal.jacketAccent);
+      px(-2, -14 + ty, 4, 3, pal.jacketLight);
+    } else {
+      // Jean varsity diagonal strap on back
+      px(-3, -16 + ty, 1, 5, pal.jacketDark);
+      px(2, -16 + ty, 1, 5, pal.jacketDark);
+      px(-2, -15 + ty, 4, 4, pal.jacketLight);
+      px(3, -17 + ty, 1, 2, '#5c341d');
+      px(2, -15 + ty, 1, 2, '#5c341d');
+    }
   }
 
   // Left arm (shoulder + sleeve + forearm skin + cuff)
-  px(-7, -17 + ty + leftArmOff, 2, 2, pal.jacketLight);
+  const leftSleeveColor = colorId === 'red' ? '#f0e6d0' : pal.jacketSleeve;
+  const rightSleeveColor = colorId === 'red' ? '#f0e6d0' : pal.jacketSleeve;
+  const sleeveH = colorId === 'green' ? 2 : 3;
+  px(-7, -17 + ty + leftArmOff, 2, 2, colorId === 'red' ? '#f5efe0' : pal.jacketLight);
   px(-6, -17 + ty + leftArmOff, 1, 1, pal.jacketAccent); // Shoulder stripe
-  px(-8, -15 + ty + leftArmOff, 2, 3, pal.jacketSleeve);
-  px(-7, -15 + ty + leftArmOff, 1, 3, pal.jacketMid);
-  px(-6, -15 + ty + leftArmOff, 1, 3, pal.jacketDark);
-  px(-8, -12 + ty + leftArmOff, 1, 2, pal.skinMid);
-  px(-7, -12 + ty + leftArmOff, 2, 2, pal.skinLight);
-  px(-8, -10 + ty + leftArmOff, 2, 1, pal.cuff);
+  px(-8, -15 + ty + leftArmOff, 2, sleeveH, leftSleeveColor);
+  px(-7, -15 + ty + leftArmOff, 1, sleeveH, colorId === 'red' ? '#e3d6ba' : pal.jacketMid);
+  px(-6, -15 + ty + leftArmOff, 1, sleeveH, colorId === 'red' ? '#c9b898' : pal.jacketDark);
+  px(-8, -15 + sleeveH + ty + leftArmOff, 1, 5 - sleeveH, pal.skinMid);
+  px(-7, -15 + sleeveH + ty + leftArmOff, 2, 5 - sleeveH, pal.skinLight);
+  px(-8, -10 + ty + leftArmOff, 2, 1, colorId === 'green' ? '#f2f0e4' : pal.cuff);
   px(-6, -11 + ty + leftArmOff, 1, 1, pal.skinShade);
 
   // Right arm (shoulder + sleeve + forearm skin + cuff)
-  px(5, -17 + ty + rightArmOff, 2, 2, pal.jacketLight);
+  px(5, -17 + ty + rightArmOff, 2, 2, colorId === 'red' ? '#f5efe0' : pal.jacketLight);
   px(5, -17 + ty + rightArmOff, 1, 1, pal.jacketAccent); // Shoulder stripe
-  px(6, -15 + ty + rightArmOff, 2, 3, pal.jacketSleeve);
-  px(5, -15 + ty + rightArmOff, 1, 3, pal.jacketDark);
-  px(6, -12 + ty + rightArmOff, 2, 2, pal.skinLight);
-  px(7, -12 + ty + rightArmOff, 1, 2, pal.skinMid);
-  px(6, -10 + ty + rightArmOff, 2, 1, pal.cuff);
+  px(6, -15 + ty + rightArmOff, 2, sleeveH, rightSleeveColor);
+  px(5, -15 + ty + rightArmOff, 1, sleeveH, colorId === 'red' ? '#c9b898' : pal.jacketDark);
+  px(6, -15 + sleeveH + ty + rightArmOff, 2, 5 - sleeveH, pal.skinLight);
+  px(7, -15 + sleeveH + ty + rightArmOff, 1, 5 - sleeveH, pal.skinMid);
+  px(6, -10 + ty + rightArmOff, 2, 1, colorId === 'green' ? '#f2f0e4' : pal.cuff);
   px(5, -11 + ty + rightArmOff, 1, 1, pal.skinShade);
 
   // --- HEAD: NECK, FACE, EYES, HAIR (rows -29 to -19) ---
@@ -3664,18 +3727,18 @@ function drawDetailedCharacterBody(
     // Nose bridge subtle shade
     px(-1, -22 + ty, 2, 1, pal.skinMid);
 
-    // Eyes (white outer sclera + rich colored iris + dark brow above)
+    // Eyes (both eyes always retain sclera + colored iris at every frontal angle)
     const eyeShift = Math.max(-1, Math.min(1, lookX));
     // Left eye (2x3)
     px(-4, -25 + ty, 2, 1, pal.brow);
-    px(-4, -24 + ty, 1, 2, eyeShift > 0 ? pal.eyeIris : '#ffffff');
+    px(-4, -24 + ty, 1, 2, eyeShift < 0 ? pal.eyeIris : '#ffffff');
     px(-3, -24 + ty, 1, 2, eyeShift < 0 ? '#ffffff' : pal.eyeIris);
     px(-3, -22 + ty, 1, 1, pal.skinShade);
 
     // Right eye (2x3)
     px(2, -25 + ty, 2, 1, pal.brow);
     px(2, -24 + ty, 1, 2, eyeShift > 0 ? '#ffffff' : pal.eyeIris);
-    px(3, -24 + ty, 1, 2, eyeShift < 0 ? pal.eyeIris : '#ffffff');
+    px(3, -24 + ty, 1, 2, eyeShift > 0 ? pal.eyeIris : '#ffffff');
     px(2, -22 + ty, 1, 1, pal.skinShade);
   }
 
@@ -3688,22 +3751,61 @@ function drawDetailedCharacterBody(
   px(-5, -27 + ty, 5, 1, pal.hairLight);
   px(2, -27 + ty, 3, 1, pal.hairMidDark);
 
-  // Side hair contour & wispy tuft
+  // Side hair contour & character-distinct silhouette tufts
   px(-7, -26 + ty, 1, 2, pal.hairDark);
-  px(-8, -26 + ty, 1, 1, pal.hairDark); // Iconic side flick tuft (Alex silhouette)
   px(6, -26 + ty, 1, 2, pal.hairDark);
   px(-6, -25 + ty, 12, 1, pal.hairMidDark);
   px(-5, -25 + ty, 3, 1, pal.hairMid);
-  // Uneven bangs dipping over forehead
-  px(-2, -25 + ty, 3, 1, pal.hairMid);
-  px(4, -25 + ty, 2, 1, pal.hairMidDark);
   px(-6, -24 + ty, 1, 1, pal.hairDark);
   px(5, -24 + ty, 1, 1, pal.hairDark);
 
-  // Character-specific hair / headband details
+  if (colorId === 'green') {
+    // STEVE — Spiky upright crown tuft & asymmetrical flick
+    px(-2, -30 + ty, 3, 1, pal.hairMid);
+    px(1, -30 + ty, 2, 1, pal.hairLight);
+    px(7, -26 + ty, 1, 1, pal.hairDark);
+    px(-3, -25 + ty, 2, 1, pal.hairMid);
+    px(2, -25 + ty, 3, 1, pal.hairMidDark);
+  } else if (colorId === 'blue') {
+    // ELLEN — Soft rounded crown + distinct front side lock (mecha frontal)
+    px(-8, -26 + ty, 1, 1, pal.hairMid);
+    if (!facingUp) {
+      px(-2, -25 + ty, 3, 1, pal.hairLight);
+      px(-1, -24 + ty, 2, 1, pal.hairMid);
+      px(0, -23 + ty, 1, 2, pal.hairLight);
+      px(1, -24 + ty, 1, 1, pal.hairDark);
+    }
+  } else if (colorId === 'gold') {
+    // TOBI — Tousled ranger hair swept back from forehead
+    px(-5, -29 + ty, 3, 1, pal.hairMid);
+    px(3, -29 + ty, 2, 1, pal.hairDark);
+    px(-4, -25 + ty, 2, 1, pal.hairDark);
+    px(3, -25 + ty, 2, 1, pal.hairMidDark);
+  } else if (colorId === 'jessica') {
+    // JESSICA — Side-swept copper bangs + bright hair clip
+    px(-8, -26 + ty, 1, 1, pal.hairDark);
+    if (!facingUp) {
+      px(-3, -25 + ty, 5, 1, pal.hairLight);
+      px(1, -24 + ty, 3, 1, pal.hairMid);
+      px(-4, -26 + ty, 2, 1, '#f5d469'); // Hair clip
+    }
+  } else {
+    // JEAN — Iconic side flick tuft + uneven forehead bangs
+    px(-8, -26 + ty, 1, 1, pal.hairDark);
+    px(-2, -25 + ty, 3, 1, pal.hairMid);
+    px(4, -25 + ty, 2, 1, pal.hairMidDark);
+  }
+
+  // Character-specific headband details (Jean)
   if (pal.headband) {
     px(-6, -26 + ty, 12, 1, pal.headband);
     if (pal.headbandLight) px(-3, -26 + ty, 4, 1, pal.headbandLight);
+    if (facingUp) {
+      // Red bandana knot tail behind head
+      px(-1, -25 + ty, 2, 2, pal.headband);
+      px(-2, -24 + ty, 1, 2, pal.headbandLight ?? pal.headband);
+      px(1, -24 + ty, 1, 2, pal.headband);
+    }
   }
 
   if (pal.longHair) {
@@ -7385,12 +7487,12 @@ export function renderArenaThumbnail(
   fctx.fillRect(0, 0, arenaWidth, arenaHeight);
 
   const thumb = document.createElement('canvas');
-  thumb.width = 240;
-  thumb.height = 135;
+  thumb.width = 360;
+  thumb.height = 202;
   const tctx = thumb.getContext('2d')!;
   tctx.imageSmoothingEnabled = false;
   tctx.drawImage(fullCanvas, 0, 0, thumb.width, thumb.height);
-  return thumb.toDataURL('image/jpeg', 0.82);
+  return thumb.toDataURL('image/jpeg', 0.86);
 }
 
 /**

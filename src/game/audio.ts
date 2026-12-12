@@ -579,7 +579,7 @@ class SoundEngine {
     }
     if (this.fogueira3Audio) {
       this.fogueira3Audio.muted = this.muted;
-      this.fogueira3Audio.volume = Math.max(0, Math.min(1, vol * 0.4));
+      this.fogueira3Audio.volume = Math.max(0, Math.min(1, vol * 0.36));
     }
     const dlcVol = Math.max(0, Math.min(1, vol * this.dlcFinaleFadeGain));
     if (this.dlcFinaleAudio) {
