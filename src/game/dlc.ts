@@ -178,7 +178,63 @@ export const DLC_CATALOG: Record<DlcId, DlcDefinition> = {
       },
     },
   },
-  pines_2_dlc_3: createDlcStub('pines_2', 3, 'forest', 'Fogueira · DLC 3', 'cyan'),
+  pines_2_dlc_3: {
+    id: 'pines_2_dlc_3',
+    areaId: 'pines_2',
+    slot: 3,
+    scenario: 'forest',
+    implemented: true,
+    title: 'DLC 3',
+    bookTheme: 'cyan',
+    mechanicTags: [
+      'jessica_asthma',
+      'traffic_jam_corridor',
+      'alarm_cars',
+      'car_chain_explosion',
+      'directional_flashlight',
+    ],
+    cutscenes: {
+      intro: {
+        id: 'dlc3_intro_car',
+        duration: 4.0,
+        lockPlayerInput: true,
+        hideHud: true,
+        skippable: true,
+        keyframes: [
+          { t: 0, cameraZoom: 1.16, letterbox: 1, fadeAlpha: 1 },
+          { t: 0.18, cameraZoom: 1.12, letterbox: 1, fadeAlpha: 0 },
+          { t: 0.85, cameraZoom: 1.04, letterbox: 0.85, fadeAlpha: 0 },
+          { t: 1, cameraZoom: 1, letterbox: 0, fadeAlpha: 0 },
+        ],
+      },
+      border: {
+        id: 'dlc3_border_sign',
+        duration: 3.4,
+        lockPlayerInput: true,
+        hideHud: true,
+        skippable: true,
+        keyframes: [
+          { t: 0, cameraZoom: 1.04, letterbox: 0.35, fadeAlpha: 0 },
+          { t: 0.25, cameraZoom: 1.12, letterbox: 1, fadeAlpha: 0 },
+          { t: 0.8, cameraZoom: 1.14, letterbox: 1, fadeAlpha: 0 },
+          { t: 1, cameraZoom: 1, letterbox: 0, fadeAlpha: 0 },
+        ],
+      },
+      final: {
+        id: 'dlc3_final_statue',
+        duration: 8.2,
+        lockPlayerInput: true,
+        hideHud: true,
+        skippable: true,
+        keyframes: [
+          { t: 0, cameraZoom: 1.06, letterbox: 1, fadeAlpha: 0 },
+          { t: 0.35, cameraZoom: 1.14, letterbox: 1, fadeAlpha: 0 },
+          { t: 0.9, cameraZoom: 1.18, letterbox: 1, fadeAlpha: 0 },
+          { t: 1, cameraZoom: 1.18, letterbox: 1, fadeAlpha: 0 },
+        ],
+      },
+    },
+  },
   clearing_1_dlc_1: createDlcStub('clearing_1', 1, 'graveyard', 'Cemitério · DLC 1'),
   clearing_1_dlc_2: createDlcStub('clearing_1', 2, 'graveyard', 'Cemitério · DLC 2'),
   clearing_1_dlc_3: createDlcStub('clearing_1', 3, 'graveyard', 'Cemitério · DLC 3'),
@@ -267,6 +323,59 @@ export function getDlc2LegConfig(leg: 1 | 2 | 3 | 4 | 5): Dlc2LegConfig {
   return DLC2_LEGS[leg - 1] ?? DLC2_LEGS[0];
 }
 
+export interface Dlc3SegmentConfig {
+  id: 'forest_edge' | 'traffic_core' | 'city_entrance';
+  index: 1 | 2 | 3;
+  title: string;
+  subtitle: string;
+  startX: number;
+  endX: number;
+  hordeIntervalSeconds: number;
+  maxConcurrent: number;
+}
+
+export const DLC3_WORLD_WIDTH = 10260;
+export const DLC3_WORLD_HEIGHT = 540;
+
+export const DLC3_SEGMENTS: readonly Dlc3SegmentConfig[] = [
+  {
+    id: 'forest_edge',
+    index: 1,
+    title: 'Orla da Floresta',
+    subtitle: 'Tutorial do alarme e fôlego',
+    startX: 0,
+    endX: 3420,
+    hordeIntervalSeconds: 6.8,
+    maxConcurrent: 11,
+  },
+  {
+    id: 'traffic_core',
+    index: 2,
+    title: 'Miolo Engarrafado',
+    subtitle: 'Corredores apertados e explosões em cadeia',
+    startX: 3420,
+    endX: 7020,
+    hordeIntervalSeconds: 5.2,
+    maxConcurrent: 17,
+  },
+  {
+    id: 'city_entrance',
+    index: 3,
+    title: 'Entrada Urbana',
+    subtitle: 'Neve, postes e a última corrida',
+    startX: 7020,
+    endX: 10260,
+    hordeIntervalSeconds: 4.3,
+    maxConcurrent: 22,
+  },
+] as const;
+
+export function getDlc3SegmentByX(x: number): Dlc3SegmentConfig {
+  if (x >= DLC3_SEGMENTS[2].startX) return DLC3_SEGMENTS[2];
+  if (x >= DLC3_SEGMENTS[1].startX) return DLC3_SEGMENTS[1];
+  return DLC3_SEGMENTS[0];
+}
+
 export function createDefaultDlc1Ato23Scaffold(): Dlc1Ato23ScaffoldState {
   return {
     cabinLights: [
@@ -349,8 +458,8 @@ export const CUTSCENE_CATALOG: CutsceneGalleryEntry[] = [
     dlcId: 'pines_2_dlc_3',
     areaId: 'pines_2',
     title: 'DLC 03 · Fogueira',
-    subtitle: 'Em breve',
-    implemented: false,
+    subtitle: 'Congestionamento · A Lanterna Caída',
+    implemented: true,
   },
   {
     id: 'dlc1_cemiterio',

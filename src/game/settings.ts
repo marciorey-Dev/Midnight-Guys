@@ -72,6 +72,19 @@ export const PLAYER_COLORS: Record<PlayerColorId, PlayerColorTheme> = {
     hatHighlight: '#474f66',
     uiHex: '#f0b848',
   },
+  jessica: {
+    id: 'jessica',
+    name: 'JESSICA',
+    archetype: 'CORREDORA',
+    hatStyle: 'cap',
+    top: '#cf4826',
+    front: '#85250e',
+    highlight: '#ff8a5c',
+    hatTop: '#b5381b',
+    hatFront: '#631909',
+    hatHighlight: '#e85d35',
+    uiHex: '#ff7648',
+  },
 };
 
 export const CHARACTER_LIST: PlayerColorTheme[] = [
@@ -616,7 +629,12 @@ export function saveSettings(settings: GameSettings): void {
 }
 
 function isValidCharId(val: unknown): val is PlayerColorId {
-  return val === 'red' || val === 'blue' || val === 'green' || val === 'gold';
+  return (
+    val === 'red' ||
+    val === 'blue' ||
+    val === 'green' ||
+    val === 'gold'
+  );
 }
 
 export function loadMatchSetup(): MatchSetupConfig {

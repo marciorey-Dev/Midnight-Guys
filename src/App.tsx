@@ -18,6 +18,7 @@ import {
   PixelGearIcon,
   PixelHeadlightIcon,
   PixelHeart,
+  PixelInhalerIcon,
   PixelLogIcon,
   PixelMatchIcon,
   PixelMotoPartIcon,
@@ -2531,6 +2532,7 @@ export default function App() {
     if (
       hud.dlc1Hud?.epilogueActive ||
       hud.dlc2Hud?.endingBlackoutActive ||
+      hud.dlc3Hud?.endingBlackoutActive ||
       (hud.cutscene?.active && hud.cutscene.hideHud)
     ) {
       return;
@@ -2540,6 +2542,7 @@ export default function App() {
     hud.status,
     hud.dlc1Hud?.epilogueActive,
     hud.dlc2Hud?.endingBlackoutActive,
+    hud.dlc3Hud?.endingBlackoutActive,
     hud.cutscene?.active,
     hud.cutscene?.hideHud,
     mobileArenaPreviewOpen,
@@ -3711,6 +3714,14 @@ export default function App() {
   };
 
   const handleSelectCharacter = (charId: PlayerColorId) => {
+    if (
+      matchSetup.selectedDlcId === 'pines_2_dlc_3' &&
+      setupModalMode !== 'custom' &&
+      (matchSetup.mode === 'solo' || activeCoopSlot === 0) &&
+      charId !== 'red'
+    ) {
+      return;
+    }
     if (matchSetup.mode === 'solo') {
       setMatchSetup((prev) => ({ ...prev, soloCharacter: charId }));
       return;
@@ -3831,18 +3842,37 @@ export default function App() {
     const areaDefaultDuration = areaId === 'heart_3' ? 6 : 3;
     setSetupSeedNote(null);
     setActiveCoopSlot(0);
-    setMatchSetup((prev) => ({
-      ...prev,
-      coopBotCount: campaignBotsCheat ? (prev.coopBotCount ?? 0) : 0,
-      selectedAreaId: areaId,
-      selectedStage: stageNum,
-      selectedDlcId: undefined,
-      durationMinutes:
-        !durationUnlocked || prev.selectedAreaId !== areaId || prev.durationMinutes === 7
-          ? areaDefaultDuration
-          : prev.durationMinutes,
-      seedText: generateRandomSeed(),
-    }));
+    setMatchSetup((prev) => {
+      const safeSoloChar: PlayerColorId =
+        prev.soloCharacter === 'jessica' ? 'red' : prev.soloCharacter;
+      const safeCoopChars = [...prev.coopCharacters] as [
+        PlayerColorId,
+        PlayerColorId,
+        PlayerColorId,
+        PlayerColorId,
+      ];
+      const defaults: PlayerColorId[] = ['red', 'blue', 'green', 'gold'];
+      for (let i = 0; i < safeCoopChars.length; i++) {
+        if (safeCoopChars[i] === 'jessica') {
+          safeCoopChars[i] =
+            defaults.find((c, di) => di === i || !safeCoopChars.includes(c)) ?? 'red';
+        }
+      }
+      return {
+        ...prev,
+        soloCharacter: safeSoloChar,
+        coopCharacters: safeCoopChars,
+        coopBotCount: campaignBotsCheat ? (prev.coopBotCount ?? 0) : 0,
+        selectedAreaId: areaId,
+        selectedStage: stageNum,
+        selectedDlcId: undefined,
+        durationMinutes:
+          !durationUnlocked || prev.selectedAreaId !== areaId || prev.durationMinutes === 7
+            ? areaDefaultDuration
+            : prev.durationMinutes,
+        seedText: generateRandomSeed(),
+      };
+    });
     setSetupModalMode(matchSetup.mode);
   };
 
@@ -3852,15 +3882,39 @@ export default function App() {
   ) => {
     setSetupSeedNote(null);
     setActiveCoopSlot(0);
-    setMatchSetup((prev) => ({
-      ...prev,
-      coopBotCount: 0,
-      selectedAreaId: areaId,
-      selectedStage: 1,
-      selectedDlcId: dlcId,
-      durationMinutes: dlcTimeCheat ? prev.durationMinutes : 7,
-      seedText: generateRandomSeed(),
-    }));
+    setMatchSetup((prev) => {
+      const nextSoloChar: PlayerColorId =
+        dlcId === 'pines_2_dlc_3' || prev.soloCharacter === 'jessica'
+          ? 'red'
+          : prev.soloCharacter;
+      const nextCoopChars = [...prev.coopCharacters] as [
+        PlayerColorId,
+        PlayerColorId,
+        PlayerColorId,
+        PlayerColorId,
+      ];
+      const fallbackPool: PlayerColorId[] = ['red', 'blue', 'green', 'gold'];
+      if (dlcId === 'pines_2_dlc_3') {
+        nextCoopChars[0] = 'red';
+      }
+      for (let i = 0; i < 4; i++) {
+        if (nextCoopChars[i] === 'jessica') {
+          nextCoopChars[i] = fallbackPool.find((c) => !nextCoopChars.includes(c)) ?? 'red';
+        }
+      }
+      return {
+        ...prev,
+        soloCharacter: nextSoloChar,
+        soloWeapon: dlcId === 'pines_2_dlc_3' ? 'starter' : prev.soloWeapon,
+        coopCharacters: nextCoopChars,
+        coopBotCount: 0,
+        selectedAreaId: areaId,
+        selectedStage: 1,
+        selectedDlcId: dlcId,
+        durationMinutes: dlcTimeCheat ? prev.durationMinutes : 7,
+        seedText: generateRandomSeed(),
+      };
+    });
     setSetupModalMode(matchSetup.mode);
   };
 
@@ -6150,8 +6204,119 @@ export default function App() {
             style={isMobile ? { top: mobileTopSafe, left: mobileLeftSafe } : undefined}
             className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2.5"
           >
-            {/* Campfire / Statues Fire Level OR DLC 1 Root Meter OR DLC 2 Impala Dashboard */}
-            {hud.dlc2Hud?.active ? (
+            {/* Campfire / Statues Fire Level OR DLC 1 / DLC 2 / DLC 3 Dashboard */}
+            {hud.dlc3Hud?.active ? (
+              hud.dlc3Hud.endingBlackoutActive ||
+              hud.dlc3Hud.phase.startsWith('cutscene_') ? null : (
+                <div
+                  className={`flex flex-col gap-1.5 bg-[#0e1118]/92 px-2.5 py-1.5 border w-max max-w-[275px] ${
+                    hud.dlc3Hud.panicActive
+                      ? 'border-[#ff4757] shadow-[0_0_14px_rgba(255,71,87,0.45)]'
+                      : hud.dlc3Hud.activeAlarmLabel
+                        ? 'border-[#ff9f43]'
+                        : 'border-[#3a4258]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-pixel-display text-[8px] text-[#5ce1ff] tracking-wide truncate">
+                      {hud.dlc3Hud.segmentTitle.toUpperCase()}
+                    </span>
+                    <span className="font-pixel-ui text-[8px] text-[#cbd5e1] tabular-nums shrink-0">
+                      {Math.round(hud.dlc3Hud.distanceProgress * 100)}%
+                    </span>
+                  </div>
+
+                  {/* 3-Segment Corridor Progress Bar */}
+                  <div className="w-full h-1.5 bg-[#151821] border border-[#2a3040] overflow-hidden relative">
+                    <div
+                      className="h-full transition-[width] duration-100 bg-[#5ce1ff]"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, hud.dlc3Hud.distanceProgress * 100))}%`,
+                      }}
+                    />
+                    <div className="absolute top-0 bottom-0 left-[33%] w-[1px] bg-[#4b556b]" />
+                    <div className="absolute top-0 bottom-0 left-[71%] w-[1px] bg-[#4b556b]" />
+                  </div>
+
+                  {/* Respirador (Tempo / Asma) */}
+                  <div className="flex items-center gap-1.5">
+                    <span className={hud.dlc3Hud.panicActive ? 'animate-pulse inline-flex' : 'inline-flex'}>
+                      <PixelInhalerIcon size={14} />
+                    </span>
+                    <div className="w-24 h-2 bg-[#151821] border border-[#2a3040] overflow-hidden">
+                      <div
+                        className={`h-full transition-[width] duration-100 ${
+                          hud.dlc3Hud.panicActive
+                            ? 'bg-[#ff4757]'
+                            : hud.dlc3Hud.breathSeconds <= 18
+                              ? 'bg-[#ffcf5c]'
+                              : 'bg-[#5ce1ff]'
+                        }`}
+                        style={{
+                          width: `${Math.max(
+                            0,
+                            Math.min(
+                              100,
+                              (hud.dlc3Hud.breathSeconds / Math.max(1, hud.dlc3Hud.maxBreathSeconds)) *
+                                100
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <span
+                      className={`font-pixel-display text-[8.5px] tabular-nums ${
+                        hud.dlc3Hud.panicActive
+                          ? 'text-[#ff6b6b] animate-pulse'
+                          : 'text-[#a6f0ff]'
+                      }`}
+                    >
+                      {Math.ceil(hud.dlc3Hud.breathSeconds)}S
+                    </span>
+                  </div>
+
+                  {/* Lanterna Direcional */}
+                  <div className="flex items-center gap-1.5">
+                    <PixelBatteryIcon size={13} />
+                    <div className="w-24 h-2 bg-[#151821] border border-[#2a3040] overflow-hidden">
+                      <div
+                        className={`h-full transition-[width] duration-100 ${
+                          hud.dlc3Hud.battery <= 0
+                            ? 'bg-[#8d6b2f]'
+                            : hud.dlc3Hud.battery <= 20
+                              ? 'bg-[#ffcf5c]'
+                              : 'bg-[#7ee8fa]'
+                        }`}
+                        style={{
+                          width: `${Math.max(
+                            0,
+                            Math.min(
+                              100,
+                              (hud.dlc3Hud.battery / Math.max(1, hud.dlc3Hud.maxBattery)) * 100
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <span
+                      className={`font-pixel-ui text-[8px] tabular-nums ${
+                        hud.dlc3Hud.battery <= 0
+                          ? 'text-[#ffcf70]'
+                          : 'text-[#a6f0ff]'
+                      }`}
+                    >
+                      {hud.dlc3Hud.battery <= 0 ? 'FRACA' : `${Math.round(hud.dlc3Hud.battery)}%`}
+                    </span>
+                  </div>
+
+                  {hud.dlc3Hud.activeAlarmLabel ? (
+                    <span className="font-pixel-ui text-[7.5px] text-[#ff9f43] animate-pulse">
+                      {hud.dlc3Hud.activeAlarmLabel}
+                    </span>
+                  ) : null}
+                </div>
+              )
+            ) : hud.dlc2Hud?.active ? (
               hud.dlc2Hud.endingBlackoutActive ||
               hud.dlc2Hud.phase.startsWith('cutscene_') ? null : (
                 <div
@@ -6693,6 +6858,7 @@ export default function App() {
           !hideHudForCutscene &&
           !hud.dlc1Hud?.active &&
           !hud.dlc2Hud?.active &&
+          !hud.dlc3Hud?.active &&
           hud.activeMatchMode !== 'battle' && (
           <div
             className={`pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-700 ${
@@ -6712,7 +6878,8 @@ export default function App() {
           hud.cutscene?.active &&
           hud.cutscene.skippable &&
           !hud.dlc1Hud?.epilogueBlackoutActive &&
-          !hud.dlc2Hud?.endingBlackoutActive && (
+          !hud.dlc2Hud?.endingBlackoutActive &&
+          !hud.dlc3Hud?.endingBlackoutActive && (
           <button
             type="button"
             tabIndex={-1}
@@ -7159,7 +7326,7 @@ export default function App() {
                 >
                   <button
                     type="button"
-                    aria-label="Machado e ação"
+                    aria-label={hud.dlc3Hud?.active ? 'Interagir / Machado' : 'Machado e ação'}
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       try {
@@ -7178,19 +7345,26 @@ export default function App() {
                       setActionHeld(false);
                       engineRef.current?.setVirtualAction(false);
                     }}
-                    className="w-[62px] h-[62px] cursor-pointer touch-none select-none bg-transparent border-0 p-0 flex items-center justify-center"
+                    className="relative w-[62px] h-[62px] cursor-pointer touch-none select-none bg-transparent border-0 p-0 flex items-center justify-center"
                   >
                     <div
                       key={actionPopTick}
-                      className={`mobile-btn-tactile w-full h-full rounded-full border-2 flex items-center justify-center shadow-[0_4px_0_#10131a] ${
+                      className={`mobile-btn-tactile relative w-full h-full rounded-full border-2 flex items-center justify-center shadow-[0_4px_0_#10131a] ${
                         actionHeld
                           ? 'mobile-btn-pressed bg-[#9e7440] border-[#ffcf70] text-white shadow-[0_0_12px_rgba(255,207,112,0.35),0_2px_0_#10131a]'
-                          : actionPopTick > 0
-                            ? 'mobile-btn-rebound bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
-                            : 'bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
+                          : hud.dlc3Hud?.active && hud.dlc3Hud.nearCarCanLoot
+                            ? 'bg-[#6e5224]/95 border-[#ffe075] text-[#fff8e7] shadow-[0_0_14px_rgba(255,224,117,0.45),0_4px_0_#10131a]'
+                            : actionPopTick > 0
+                              ? 'mobile-btn-rebound bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
+                              : 'bg-[#2a3142]/92 border-[#6c7894] text-[#f5efe0]'
                       }`}
                     >
                       <WeaponIconPreview weaponId="axe" size={36} />
+                      {hud.dlc3Hud?.active && hud.dlc3Hud.nearCarCanLoot && (
+                        <span className="absolute -bottom-1 -right-0.5 px-1.5 h-[17px] rounded-full bg-[#121620] border border-[#ffe075] font-pixel-display text-[7px] text-[#ffe075] flex items-center justify-center">
+                          AÇÃO
+                        </span>
+                      )}
                     </div>
                   </button>
                 </div>
@@ -8194,8 +8368,16 @@ export default function App() {
                       )}
                     </div>
 
-                    <div className="grid grid-cols-4 gap-1.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       {CHARACTER_LIST.map((char) => {
+                        const isDlc3LockedFlow =
+                          matchSetup.selectedDlcId === 'pines_2_dlc_3' && setupModalMode !== 'custom';
+                        const displayChar =
+                          isDlc3LockedFlow && char.id === 'red' ? PLAYER_COLORS.jessica : char;
+                        const isDlc3ForcedP1 =
+                          isDlc3LockedFlow &&
+                          (!effectiveCoop || activeCoopSlot === 0) &&
+                          char.id !== 'red';
                         const soloSelected =
                           !effectiveCoop && matchSetup.soloCharacter === char.id;
                         const coopOwnerIdx = effectiveCoop
@@ -8209,6 +8391,7 @@ export default function App() {
                           effectiveCoop &&
                           coopOwnerIdx !== -1 &&
                           coopOwnerIdx !== activeCoopSlot;
+                        const isDisabled = isLockedByOtherCoop || isDlc3ForcedP1;
                         const isGrayedSolo = !effectiveCoop && !soloSelected;
 
                         const badgeLabel = !effectiveCoop
@@ -8225,7 +8408,7 @@ export default function App() {
                           <button
                             key={char.id}
                             type="button"
-                            disabled={isLockedByOtherCoop}
+                            disabled={isDisabled}
                             onClick={() => {
                               if (isCustomBattle) {
                                 setMatchSetup((prev) => ({ ...prev, soloCharacter: char.id }));
@@ -8238,8 +8421,8 @@ export default function App() {
                             } transition-all ${
                               soloSelected || isOwnedByActiveCoop
                                 ? 'bg-[#202533] border-[#ffcf70] text-white cursor-pointer shadow-[0_0_0_1px_rgba(255,207,112,0.45)]'
-                                : isLockedByOtherCoop
-                                  ? 'bg-[#0f1219] border-[#262b38] text-[#6d7487] opacity-60 grayscale cursor-not-allowed'
+                                : isDisabled
+                                  ? 'bg-[#0f1219] border-[#262b38] text-[#6d7487] opacity-55 grayscale cursor-not-allowed'
                                   : isGrayedSolo
                                     ? 'bg-[#11141c] border-[#262b38] text-[#7a8194] opacity-55 grayscale hover:opacity-85 hover:grayscale-0 cursor-pointer'
                                     : 'bg-[#141822] border-[#32384b] text-[#ded6c3] hover:border-[#6e7ba0] cursor-pointer'
@@ -8248,24 +8431,26 @@ export default function App() {
                             <div className="h-3.5 flex items-center justify-center w-full">
                               {badgeLabel && (
                                 <span
-                                  className="px-1 py-0.5 font-pixel-display text-[7px] leading-none text-[#0b0d12] border border-black"
-                                  style={{ backgroundColor: char.uiHex }}
+                                  className="px-1 py-0.5 font-pixel-display text-[6.5px] leading-none text-[#0b0d12] border border-black"
+                                  style={{
+                                    backgroundColor: displayChar.uiHex,
+                                  }}
                                 >
                                   {badgeLabel}
                                 </span>
                               )}
                             </div>
 
-                            <CharacterPortrait colorId={char.id} />
+                            <CharacterPortrait colorId={displayChar.id} />
 
                             <span
-                              className="font-pixel-display text-[8px] truncate max-w-full"
+                              className="font-pixel-display text-[7.5px] truncate max-w-full"
                               style={{
                                 color:
-                                  soloSelected || coopOwnerIdx !== -1 ? char.uiHex : '#9fa6b8',
+                                  soloSelected || coopOwnerIdx !== -1 ? displayChar.uiHex : '#9fa6b8',
                               }}
                             >
-                              {char.name}
+                              {displayChar.name}
                             </span>
                           </button>
                         );
@@ -8351,9 +8536,13 @@ export default function App() {
                   ) : (
                     <>
                   {(() => {
-                    const selectedW1: WeaponId = effectiveCoop
-                      ? matchSetup.coopWeapons?.[activeCoopSlot] ?? 'starter'
-                      : matchSetup.soloWeapon ?? 'starter';
+                    const isDlc3FixedWeapon =
+                      matchSetup.selectedDlcId === 'pines_2_dlc_3' && setupModalMode !== 'custom';
+                    const selectedW1: WeaponId = isDlc3FixedWeapon
+                      ? 'starter'
+                      : effectiveCoop
+                        ? matchSetup.coopWeapons?.[activeCoopSlot] ?? 'starter'
+                        : matchSetup.soloWeapon ?? 'starter';
                     const activeCharId = effectiveCoop
                       ? matchSetup.coopCharacters[activeCoopSlot] ?? matchSetup.soloCharacter
                       : matchSetup.soloCharacter;
@@ -8371,6 +8560,11 @@ export default function App() {
                           <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
                             {effectiveCoop ? `ARMA · P${activeCoopSlot + 1}` : 'ARMA'}
                           </span>
+                          {isDlc3FixedWeapon && (
+                            <span className="font-pixel-ui text-[7.5px] text-[#5ce1ff]">
+                              ARMAS FORTES NOS CARROS
+                            </span>
+                          )}
                         </div>
 
                         <div
@@ -8383,11 +8577,14 @@ export default function App() {
                         >
                           <button
                             type="button"
+                            disabled={isDlc3FixedWeapon}
                             onClick={() => handleCycleSlotWeapon(-1)}
                             aria-label="Arma anterior"
-                            className={`ui-focusable border font-pixel-display text-[11px] leading-none shrink-0 flex items-center justify-center bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer ${
-                              isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
-                            }`}
+                            className={`ui-focusable border font-pixel-display text-[11px] leading-none shrink-0 flex items-center justify-center ${
+                              isDlc3FixedWeapon
+                                ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
+                                : 'bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer'
+                            } ${isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'}`}
                           >
                             &lt;
                           </button>
@@ -8408,11 +8605,14 @@ export default function App() {
 
                           <button
                             type="button"
+                            disabled={isDlc3FixedWeapon}
                             onClick={() => handleCycleSlotWeapon(1)}
                             aria-label="Próxima arma"
-                            className={`ui-focusable border font-pixel-display text-[11px] leading-none shrink-0 flex items-center justify-center bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer ${
-                              isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
-                            }`}
+                            className={`ui-focusable border font-pixel-display text-[11px] leading-none shrink-0 flex items-center justify-center ${
+                              isDlc3FixedWeapon
+                                ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
+                                : 'bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer'
+                            } ${isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'}`}
                           >
                             &gt;
                           </button>
@@ -10132,15 +10332,36 @@ export default function App() {
                     <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]">
                       DLC 2
                     </h2>
+                  ) : hud.activeDlcId === 'pines_2_dlc_3' ? (
+                    <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#5ce1ff]">
+                      DLC 3 · CONGESTIONAMENTO
+                    </h2>
                   ) : hud.graveyardRedLineActive ? (
                     <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]">
                       LINHA VERMELHA · VITÓRIA!
                     </h2>
                   ) : null
                 ) : (
-                  <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ff5247]">
-                    FIM DE JOGO
-                  </h2>
+                  <>
+                    <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ff5247]">
+                      FIM DE JOGO
+                    </h2>
+                    {hud.gameOverReason === 'asthma_attack' && (
+                      <span className="font-pixel-ui text-[9px] text-[#5ce1ff]">
+                        ATAQUE DE ASMA · FALTAVA O RESPIRADOR
+                      </span>
+                    )}
+                    {hud.gameOverReason === 'car_explosion' && (
+                      <span className="font-pixel-ui text-[9px] text-[#ff9f43]">
+                        EXPLOSÃO DE CARRO
+                      </span>
+                    )}
+                    {hud.gameOverReason === 'darkness' && (
+                      <span className="font-pixel-ui text-[9px] text-[#ff8b80]">
+                        CONSUMIDO PELA ESCURIDÃO
+                      </span>
+                    )}
+                  </>
                 )}
 
                 {hud.isEndlessClock && hud.graveyardStarsEarned > 0 && (
@@ -12131,12 +12352,12 @@ export default function App() {
                                     }
                                   }}
                                   style={{ backgroundColor: char.uiHex }}
-                                  className={`w-7 h-7 border-2 cursor-pointer ${
+                                  className={`w-7 h-7 border-2 ${
                                     active
-                                      ? 'border-white scale-110'
+                                      ? 'border-white scale-110 cursor-pointer'
                                       : takenByOther && !isHost
-                                        ? 'border-black opacity-25 cursor-not-allowed'
-                                        : 'border-black opacity-75 hover:opacity-100'
+                                        ? 'border-black opacity-25 grayscale cursor-not-allowed'
+                                        : 'border-black opacity-75 hover:opacity-100 cursor-pointer'
                                   }`}
                                   title={char.name}
                                 />
@@ -12276,27 +12497,27 @@ export default function App() {
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-col gap-1">
                     <span className="font-pixel-ui text-[9px] text-[#ffcf70]">SEU PERSONAGEM</span>
-                    <div className="grid grid-cols-4 gap-1.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       {CHARACTER_LIST.map((char) => {
                         const selected = soloBattleConfig.soloCharacter === char.id;
                         return (
                           <button
                             key={char.id}
                             type="button"
-                            onClick={() =>
-                              setSoloBattleConfig((prev) => ({ ...prev, soloCharacter: char.id }))
-                            }
-                            className={`ui-focusable py-1.5 px-1 border-2 flex flex-col items-center justify-between gap-1 cursor-pointer ${
+                            onClick={() => {
+                              setSoloBattleConfig((prev) => ({ ...prev, soloCharacter: char.id }));
+                            }}
+                            className={`ui-focusable relative py-1.5 px-1 border-2 flex flex-col items-center justify-between gap-1 ${
                               isMobile ? 'min-h-[86px]' : 'min-h-[96px]'
                             } ${
                               selected
-                                ? 'bg-[#202533] border-[#ffcf70] text-white'
-                                : 'bg-[#11141c] border-[#262b38] text-[#7a8194] opacity-60 grayscale hover:opacity-90 hover:grayscale-0'
+                                ? 'bg-[#202533] border-[#ffcf70] text-white cursor-pointer'
+                                : 'bg-[#11141c] border-[#262b38] text-[#7a8194] opacity-60 grayscale hover:opacity-90 hover:grayscale-0 cursor-pointer'
                             }`}
                           >
                             <CharacterPortrait colorId={char.id} />
                             <span
-                              className="font-pixel-display text-[8px] truncate max-w-full"
+                              className="font-pixel-display text-[7.5px] truncate max-w-full"
                               style={{ color: selected ? char.uiHex : '#9fa6b8' }}
                             >
                               {char.name}

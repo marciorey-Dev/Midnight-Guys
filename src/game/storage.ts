@@ -385,6 +385,11 @@ export function isDurationChangeUnlocked(progress: StageProgressData): boolean {
   return isAreaCompleted('heart_3', progress);
 }
 
+export function isJessicaUnlocked(progress: StageProgressData): boolean {
+  if (progress.allUnlocked) return true;
+  return Boolean(progress.clearedDlcs?.pines_2?.includes(3));
+}
+
 export function setAllCampaignStagesUnlocked(enabled: boolean): StageProgressData {
   const current = loadStageProgress();
   current.allUnlocked = Boolean(enabled);

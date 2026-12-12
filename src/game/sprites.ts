@@ -1,5 +1,5 @@
 import { PLAYER_COLORS } from './settings';
-import { AcidSpit, ArenaPresetLayout, BoneDebris, Bullet, CityBoneDecal, CitySnowPatch, CityStatueState, Dlc1Ato23ScaffoldState, Dlc1CabinExteriorState, Dlc1StatueState, Dlc2ChristmasHouse, Dlc2GasPumpProp, Dlc2LegId, Dlc2RoadsideStatue, DlcCabinBarrierNode, DlcCabinLightNode, DlcChannelActionState, DropItem, EditorTool, EnemyKind, FloatingIconKind, GroundFireHazard, LightPulse, Obstacle, Particle, Player, PlayerColorId, RedImpala, ThrownDynamite, WeaponId, Zombie } from './types';
+import { AcidSpit, ArenaPresetLayout, BoneDebris, Bullet, CityBoneDecal, CitySnowPatch, CityStatueState, Dlc1Ato23ScaffoldState, Dlc1CabinExteriorState, Dlc1StatueState, Dlc2ChristmasHouse, Dlc2GasPumpProp, Dlc2LegId, Dlc2RoadsideStatue, Dlc3StreetLamp, Dlc3TrafficCar, DlcCabinBarrierNode, DlcCabinLightNode, DlcChannelActionState, DropItem, EditorTool, EnemyKind, FloatingIconKind, GroundFireHazard, LightPulse, Obstacle, Particle, Player, PlayerColorId, RedImpala, ThrownDynamite, WeaponId, Zombie } from './types';
 
 // Ordered 4x4 Bayer dithering matrix normalized 0..15
 const BAYER_4X4 = [
@@ -3013,6 +3013,21 @@ export function drawDropItem(ctx: CanvasRenderingContext2D, item: DropItem, time
     // Highlight
     ctx.fillStyle = '#ffb3b3';
     ctx.fillRect(x - 4, y - 6 + bob, 2, 2);
+  } else if (item.kind === 'inhaler') {
+    const pulse = Math.sin(time * 8 + item.bobPhase) > 0;
+    ctx.fillStyle = 'rgba(72, 212, 255, 0.28)';
+    ctx.fillRect(x - 9, y - 11 + bob, 18, 14);
+    // Asthma inhaler canister + L-shaped cyan mouthpiece
+    drawVoxel(ctx, x - 3, y - 8 + bob, 7, 5, 7, '#d8e8f5', '#95aec4', '#ffffff', '#5e768f');
+    ctx.fillStyle = '#183754';
+    ctx.fillRect(x - 5, y - 6 + bob, 9, 8);
+    ctx.fillStyle = pulse ? '#4ce6ff' : '#26b6e6';
+    ctx.fillRect(x - 4, y - 5 + bob, 7, 6);
+    // Mouthpiece nozzle
+    ctx.fillStyle = '#1c4f78';
+    ctx.fillRect(x + 2, y - 2 + bob, 4, 4);
+    ctx.fillStyle = '#9cf2ff';
+    ctx.fillRect(x - 2, y - 9 + bob, 4, 2);
   } else {
     // Shattered bones (skull, thorax, arms, legs sliding on ground)
     drawVoxel(ctx, x - 8, y - 3 + bob, 16, 6, 3, '#cfc8b0', '#8f8875', '#ebe4ce');
@@ -3284,6 +3299,7 @@ interface CharacterSpritePalette {
   headbandLight?: string;
   longHair?: boolean;
   stubble?: boolean;
+  shorts?: boolean;
 }
 
 const CHARACTER_SPRITE_PALETTES: Record<Player['colorId'], CharacterSpritePalette> = {
@@ -3395,6 +3411,34 @@ const CHARACTER_SPRITE_PALETTES: Record<Player['colorId'], CharacterSpritePalett
     shoeSole: '#1c140e',
     stubble: true,
   },
+  jessica: {
+    // JESSICA — Long vibrant red hair, pale skin, emerald eyes, dark teal windbreaker, denim shorts, sneakers
+    hairLight: '#ff7a3b',
+    hairMid: '#db461a',
+    hairMidDark: '#a62a0a',
+    hairDark: '#691504',
+    brow: '#701906',
+    eyeIris: '#24a862',
+    skinLight: '#fce6d4',
+    skinMid: '#f2cbb0',
+    skinShade: '#d9a484',
+    skinOutline: '#8c4b2b',
+    jacketLight: '#499e9b',
+    jacketMid: '#2c7574',
+    jacketSleeve: '#1e5454',
+    jacketDark: '#0f2b2c',
+    jacketAccent: '#ff8a5c',
+    jacketZip: '#d8ecef',
+    cuff: '#8c4b2b',
+    pantsLight: '#587bbd',
+    pantsMid: '#3b578f',
+    pantsDark: '#1c2a4a',
+    shoeLight: '#f0f4fa',
+    shoeMid: '#b6c2d4',
+    shoeSole: '#2b3240',
+    longHair: true,
+    shorts: true,
+  },
 };
 
 function tintHexTowardRootGreen(hex: string, amount: number): string {
@@ -3446,12 +3490,22 @@ function drawDetailedCharacterBody(
 
   // --- LEGS & SNEAKERS / BOOTS (rows -9 to -1) ---
   // Inner gap shadow between thighs
-  px(-1, -9, 2, 5, pal.pantsDark);
+  px(-1, -9, 2, pal.shorts ? 2 : 5, pal.pantsDark);
+
+  const lColDark = pal.shorts ? pal.skinOutline : pal.pantsDark;
+  const lColMid = pal.shorts ? pal.skinMid : pal.pantsMid;
+  const lColLight = pal.shorts ? pal.skinLight : pal.pantsLight;
 
   // Left leg
-  px(-5, -9 + leftLegOff, 1, 6, pal.pantsDark);
-  px(-4, -9 + leftLegOff, 2, 6, pal.pantsMid);
-  px(-2, -9 + leftLegOff, 1, 6, pal.pantsLight);
+  px(-5, -9 + leftLegOff, 1, 6, lColDark);
+  px(-4, -9 + leftLegOff, 2, 6, lColMid);
+  px(-2, -9 + leftLegOff, 1, 6, lColLight);
+  if (pal.shorts) {
+    // Denim shorts upper thigh cuff
+    px(-5, -9 + leftLegOff, 4, 3, pal.pantsMid);
+    px(-4, -9 + leftLegOff, 2, 2, pal.pantsLight);
+    px(-5, -7 + leftLegOff, 4, 1, pal.pantsDark);
+  }
   // Left shoe
   px(-5, -4 + leftLegOff, 1, 1, pal.shoeMid);
   px(-4, -4 + leftLegOff, 2, 1, pal.shoeLight);
@@ -3461,9 +3515,14 @@ function drawDetailedCharacterBody(
   px(-5, -2 + leftLegOff, 4, 1, pal.shoeSole);
 
   // Right leg
-  px(1, -9 + rightLegOff, 1, 6, pal.pantsLight);
-  px(2, -9 + rightLegOff, 2, 6, pal.pantsMid);
-  px(4, -9 + rightLegOff, 1, 6, pal.pantsDark);
+  px(1, -9 + rightLegOff, 1, 6, lColLight);
+  px(2, -9 + rightLegOff, 2, 6, lColMid);
+  px(4, -9 + rightLegOff, 1, 6, lColDark);
+  if (pal.shorts) {
+    px(1, -9 + rightLegOff, 4, 3, pal.pantsMid);
+    px(2, -9 + rightLegOff, 2, 2, pal.pantsLight);
+    px(1, -7 + rightLegOff, 4, 1, pal.pantsDark);
+  }
   // Right shoe
   px(1, -4 + rightLegOff, 1, 1, pal.shoeMid);
   px(2, -4 + rightLegOff, 2, 1, pal.shoeLight);
@@ -3595,15 +3654,23 @@ function drawDetailedCharacterBody(
   }
 
   if (pal.longHair) {
-    // Flowing long side hair locks framing cheeks and shoulders (Ellen)
-    px(-7, -24 + ty, 2, 6, pal.hairDark);
-    px(-6, -24 + ty, 1, 6, pal.hairMid);
-    px(5, -24 + ty, 2, 6, pal.hairDark);
-    px(5, -24 + ty, 1, 5, pal.hairMid);
+    // Flowing long side hair locks framing cheeks and shoulders (Ellen & Jessica)
+    const hairLen = pal.shorts ? 9 : 6;
+    px(-7, -24 + ty, 2, hairLen, pal.hairDark);
+    px(-6, -24 + ty, 1, hairLen, pal.hairMid);
+    px(5, -24 + ty, 2, hairLen, pal.hairDark);
+    px(5, -24 + ty, 1, hairLen - 1, pal.hairMid);
+    if (pal.shorts) {
+      // Extra long windswept copper-red locks cascading past shoulders
+      px(-8, -22 + ty, 1, 6, pal.hairMidDark);
+      px(7, -22 + ty, 1, 5, pal.hairMidDark);
+      px(-6, -18 + ty, 2, 3, pal.hairLight);
+      px(5, -18 + ty, 2, 3, pal.hairLight);
+    }
     if (facingUp) {
-      px(-5, -25 + ty, 10, 8, pal.hairMid);
-      px(-4, -24 + ty, 8, 6, pal.hairLight);
-      px(-5, -18 + ty, 10, 2, pal.hairDark);
+      px(-5, -25 + ty, 10, pal.shorts ? 12 : 8, pal.hairMid);
+      px(-4, -24 + ty, 8, pal.shorts ? 10 : 6, pal.hairLight);
+      px(-5, (pal.shorts ? -14 : -18) + ty, 10, 2, pal.hairDark);
     }
   } else if (facingUp) {
     // Full back-of-head hair silhouette when facing away
@@ -6486,6 +6553,17 @@ export function drawCrosshair(
     drawOutlinedRect(ctx, 7, 10, 6, 3, hiCol);
     drawOutlinedRect(ctx, 10, 7, 3, 3, hiCol);
     drawOutlinedRect(ctx, -2, -2, 4, 4, hiCol);
+  } else if (colorId === 'jessica') {
+    // JESSICA (CORREDORA): Swept runner arc-bracket sight
+    drawOutlinedRect(ctx, -16, -1, 7, 2, mainCol);
+    drawOutlinedRect(ctx, 9, -1, 7, 2, mainCol);
+    drawOutlinedRect(ctx, -1, -16, 2, 7, mainCol);
+    drawOutlinedRect(ctx, -1, 9, 2, 7, mainCol);
+    drawOutlinedRect(ctx, -10, -10, 3, 3, hiCol);
+    drawOutlinedRect(ctx, 7, -10, 3, 3, hiCol);
+    drawOutlinedRect(ctx, -10, 7, 3, 3, hiCol);
+    drawOutlinedRect(ctx, 7, 7, 3, 3, hiCol);
+    drawOutlinedRect(ctx, -2, -2, 4, 4, hiCol);
   } else {
     // JEAN (GUARDA): Tactical guard bracket crosshair (scaled ~48x48)
     drawOutlinedRect(ctx, -16, -2, 9, 4, mainCol);
@@ -7301,6 +7379,20 @@ export function drawFloatingIcon(
     ctx.fillRect(x - 1, y + 2, 2, 2);
     ctx.fillStyle = '#ffb3b3';
     ctx.fillRect(x - 3, y - 2, 2, 1);
+  } else if (kind === 'inhaler') {
+    ctx.fillStyle = '#d8e8f5';
+    ctx.fillRect(x - 2, y - 5, 4, 4);
+    ctx.fillStyle = '#3ad2ff';
+    ctx.fillRect(x - 3, y - 3, 6, 6);
+    ctx.fillStyle = '#1c4f78';
+    ctx.fillRect(x + 1, y, 4, 3);
+  } else if (kind === 'battery_cell') {
+    ctx.fillStyle = '#2d7a64';
+    ctx.fillRect(x - 4, y - 3, 8, 7);
+    ctx.fillStyle = '#ffd452';
+    ctx.fillRect(x - 4, y - 4, 8, 2);
+    ctx.fillStyle = '#d6e3f0';
+    ctx.fillRect(x - 2, y - 6, 4, 2);
   } else {
     // 'drop' (remains)
     ctx.fillStyle = '#324a2b';
@@ -7851,4 +7943,443 @@ export function drawDlc2FinaleQuote(
   ctx.fillText(text, cx, cy);
   ctx.restore();
 }
+
+/**
+ * DLC 3 ("Congestionamento") 3-segment horizontal corridor ground canvas:
+ * Segment 1 (0..1140): Orla da floresta (pine needles & dirt shoulders)
+ * Segment 2 (1140..2340): Miolo engarrafado (cracked highway asphalt & concrete dividers)
+ * Segment 3 (2340..3420): Entrada urbana (urban curbs, crosswalks & snow patches)
+ */
+export function buildDlc3CorridorGroundCanvas(
+  width: number,
+  height: number,
+  seed: number
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+
+  const seg1End = 1140;
+  const seg2End = 2340;
+  const roadTop = 94;
+  const roadBot = height - 94;
+
+  for (let y = 0; y < height; y += 4) {
+    for (let x = 0; x < width; x += 4) {
+      const n = hash2d(x >> 2, y >> 2, seed + 517);
+      const inRoad = y >= roadTop && y <= roadBot;
+      const inCurb = (y >= roadTop - 8 && y < roadTop) || (y > roadBot && y <= roadBot + 8);
+      const isCity = x >= seg2End;
+      const isForest = x < seg1End;
+
+      if (inRoad) {
+        if (isCity) {
+          // Snow-dusted urban boulevard asphalt
+          const snow = hash2d(x >> 4, y >> 4, seed + 901);
+          if (snow > 0.84) {
+            ctx.fillStyle = n > 0.5 ? '#c4d4e6' : '#a8bdd4';
+          } else {
+            ctx.fillStyle = n > 0.76 ? '#242934' : n > 0.35 ? '#1c202a' : '#161922';
+          }
+        } else if (isForest) {
+          // Older rural two-lane asphalt with leaf grit
+          ctx.fillStyle = n > 0.8 ? '#272a26' : n > 0.38 ? '#1c2020' : '#151819';
+        } else {
+          // Congested multi-lane highway
+          ctx.fillStyle = n > 0.78 ? '#232732' : n > 0.36 ? '#1b1f29' : '#141720';
+        }
+      } else if (inCurb) {
+        if (isCity) {
+          ctx.fillStyle = n > 0.45 ? '#586275' : '#434b5c';
+        } else {
+          ctx.fillStyle = n > 0.5 ? '#35383e' : '#262930';
+        }
+      } else if (isForest) {
+        // Pine forest needles & dark moss
+        ctx.fillStyle = n > 0.75 ? '#1e2c1c' : n > 0.4 ? '#152014' : '#0f170f';
+      } else if (isCity) {
+        // Snowy urban sidewalks & cold slate
+        const snow = hash2d(x >> 3, y >> 3, seed + 404);
+        ctx.fillStyle = snow > 0.58 ? '#b8cbe0' : n > 0.55 ? '#2a303c' : '#20252f';
+      } else {
+        // Highway gravel embankment
+        ctx.fillStyle = n > 0.7 ? '#26292e' : n > 0.35 ? '#1b1f21' : '#141719';
+      }
+      ctx.fillRect(x, y, 4, 4);
+    }
+  }
+
+  // Highway lane lines across the corridor
+  const midY = Math.round(height / 2);
+  ctx.fillStyle = '#c8a642';
+  for (let x = 24; x < width - 24; x += 52) {
+    ctx.fillRect(x, midY - 2, 28, 3);
+  }
+  ctx.fillStyle = 'rgba(220, 232, 244, 0.24)';
+  for (let x = 16; x < width - 16; x += 48) {
+    ctx.fillRect(x, roadTop + 56, 22, 2);
+    ctx.fillRect(x, roadBot - 58, 22, 2);
+  }
+  ctx.fillStyle = 'rgba(225, 234, 245, 0.32)';
+  ctx.fillRect(0, roadTop + 4, width, 2);
+  ctx.fillRect(0, roadBot - 6, width, 2);
+
+  // Guardrail strips along Segment 2
+  for (let x = seg1End; x < seg2End; x += 28) {
+    ctx.fillStyle = '#4c5669';
+    ctx.fillRect(x, roadTop - 11, 24, 4);
+    ctx.fillRect(x, roadBot + 7, 24, 4);
+    ctx.fillStyle = '#252b36';
+    ctx.fillRect(x + 10, roadTop - 13, 4, 6);
+    ctx.fillRect(x + 10, roadBot + 7, 4, 6);
+  }
+
+  // City entrance crosswalk stripes at Segment 3 boundary & finale approach
+  for (const cwX of [seg2End + 46, width - 320]) {
+    ctx.fillStyle = 'rgba(226, 235, 246, 0.42)';
+    for (let sy = roadTop + 14; sy < roadBot - 18; sy += 24) {
+      ctx.fillRect(cwX, sy, 22, 12);
+    }
+  }
+
+  // Extra snow drifts in Segment 3
+  for (let i = 0; i < 24; i++) {
+    const sx = seg2End + 36 + Math.floor(hash2d(i, 7, seed) * (width - seg2End - 72));
+    const sy = i % 2 === 0 ? Math.floor(hash2d(i, 13, seed) * (roadTop - 22)) : roadBot + 16 + Math.floor(hash2d(i, 19, seed) * 60);
+    ctx.fillStyle = 'rgba(214, 230, 247, 0.55)';
+    ctx.fillRect(sx - 18, sy - 6, 36, 12);
+    ctx.fillStyle = 'rgba(240, 248, 255, 0.72)';
+    ctx.fillRect(sx - 12, sy - 4, 24, 7);
+  }
+
+  return canvas;
+}
+
+const DLC3_CAR_PALETTES = [
+  { top: '#43699e', front: '#253c5e', hi: '#6a94cf' }, // Steel blue sedan
+  { top: '#8f4739', front: '#54241c', hi: '#b86454' }, // Rust brick coupe
+  { top: '#577355', front: '#314530', hi: '#7c9c7a' }, // Forest green station wagon
+  { top: '#877f66', front: '#4f4a39', hi: '#aba287' }, // Sand beige sedan
+  { top: '#6d5c80', front: '#3d324a', hi: '#937fa8' }, // Plum hatchback
+  { top: '#b8b6ad', front: '#696861', hi: '#e0ded5' }, // Silver taxi/compact
+];
+
+export function drawDlc3TrafficCar(
+  ctx: CanvasRenderingContext2D,
+  car: Dlc3TrafficCar,
+  time: number,
+  showInteractPrompt = false
+) {
+  const rx = Math.round(car.x);
+  const ry = Math.round(car.y);
+  const hw = Math.round(car.width * 0.5);
+  const hh = Math.round(car.height * 0.5);
+  const pal = DLC3_CAR_PALETTES[car.colorVariant % DLC3_CAR_PALETTES.length];
+
+  ctx.save();
+  ctx.translate(rx, ry);
+  ctx.rotate(car.angle);
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.52)';
+  ctx.fillRect(-hw - 4, -hh + 2, car.width + 8, car.height + 6);
+
+  if (car.state === 'wrecked') {
+    // Charred exploded frame (passable cleared lane)
+    drawVoxel(ctx, -hw, -hh, car.width, car.height - 2, 4, '#242730', '#12141a', '#353a47');
+    ctx.fillStyle = '#0f1014';
+    ctx.fillRect(-hw + 6, -hh + 3, car.width - 12, car.height - 8);
+    ctx.fillStyle = '#3a2b22';
+    ctx.fillRect(-hw + 12, -hh + 5, 16, 4);
+    ctx.restore();
+    return;
+  }
+
+  // Tires
+  ctx.fillStyle = '#11141c';
+  ctx.fillRect(-hw + 6, -hh - 3, 11, 3);
+  ctx.fillRect(hw - 17, -hh - 3, 11, 3);
+  ctx.fillRect(-hw + 6, hh, 11, 3);
+  ctx.fillRect(hw - 17, hh, 11, 3);
+
+  const flash = car.hitFlash > 0;
+  const topCol = flash ? '#ffd9cc' : car.state === 'burning' ? '#63372c' : pal.top;
+  const frontCol = flash ? '#e88b76' : car.state === 'burning' ? '#361b15' : pal.front;
+  const hiCol = flash ? '#ffffff' : car.state === 'burning' ? '#8c4b39' : pal.hi;
+
+  drawVoxel(ctx, -hw, -hh, car.width, car.height, 9, topCol, frontCol, hiCol, '#14171f');
+
+  // Cabin roof & glass
+  const cabW = Math.round(car.width * 0.48);
+  const cabH = Math.round(car.height * 0.72);
+  drawVoxel(ctx, -Math.round(cabW * 0.55), -Math.round(cabH * 0.5) - 3, cabW, cabH, 6, topCol, frontCol, hiCol);
+  ctx.fillStyle = '#243547';
+  ctx.fillRect(Math.round(cabW * 0.22), -Math.round(cabH * 0.42) - 4, 6, Math.round(cabH * 0.78));
+  ctx.fillRect(-Math.round(cabW * 0.5), -Math.round(cabH * 0.42) - 4, 4, Math.round(cabH * 0.78));
+
+  // Headlights & taillights
+  ctx.fillStyle = car.isStarterCar ? '#ffe599' : '#6e7582';
+  ctx.fillRect(hw - 2, -hh + 3, 3, 4);
+  ctx.fillRect(hw - 2, hh - 7, 3, 4);
+  ctx.fillStyle = car.alarmActiveTimer > 0 && Math.sin(time * 24) > 0 ? '#ff4a3d' : '#7a2520';
+  ctx.fillRect(-hw - 1, -hh + 3, 3, 4);
+  ctx.fillRect(-hw - 1, hh - 7, 3, 4);
+
+  // Wrapped Christmas present inside/on back seat when not yet looted
+  if (car.hasPresent && car.state === 'intact') {
+    const giftColors = [
+      { box: '#e03e3e', ribbon: '#ffd447' },
+      { box: '#2fa85b', ribbon: '#ff5252' },
+      { box: '#388ae6', ribbon: '#fff1a8' },
+    ];
+    const gc = giftColors[car.presentColor % giftColors.length];
+    const gx = -12;
+    const gy = -8;
+    const bounce = Math.round(Math.sin(time * 5 + car.id) * 1.2);
+    ctx.fillStyle = '#0c0f16';
+    ctx.fillRect(gx - 6, gy - 11 + bounce, 12, 11);
+    ctx.fillStyle = gc.box;
+    ctx.fillRect(gx - 5, gy - 10 + bounce, 10, 9);
+    ctx.fillStyle = gc.ribbon;
+    ctx.fillRect(gx - 1, gy - 10 + bounce, 2, 9);
+    ctx.fillRect(gx - 5, gy - 6 + bounce, 10, 2);
+    ctx.fillRect(gx - 3, gy - 12 + bounce, 6, 2);
+  }
+
+  // Alarm hazard blinking lights
+  if (car.alarmActiveTimer > 0) {
+    const blink = Math.sin(time * 26) > 0;
+    if (blink) {
+      ctx.fillStyle = 'rgba(255, 86, 56, 0.5)';
+      ctx.fillRect(-hw - 5, -hh - 4, 8, 8);
+      ctx.fillRect(hw - 3, hh - 4, 8, 8);
+      ctx.fillStyle = '#ffbf47';
+      ctx.fillRect(-hw - 2, -hh - 1, 3, 3);
+      ctx.fillRect(hw - 1, hh - 1, 3, 3);
+    }
+  }
+
+  // Burning flames & danger countdown indicator
+  if (car.state === 'burning') {
+    const flicker = Math.sin(time * 24 + car.id) * 3;
+    ctx.fillStyle = 'rgba(255, 118, 28, 0.45)';
+    ctx.beginPath();
+    ctx.arc(0, -8, 22 + flicker, 0, Math.PI * 2);
+    ctx.fill();
+    for (let f = -14; f <= 14; f += 9) {
+      const fh = 8 + Math.round(Math.abs(Math.sin(time * 18 + f)) * 9);
+      ctx.fillStyle = '#ff631c';
+      ctx.fillRect(f - 3, -10 - fh, 6, fh);
+      ctx.fillStyle = '#ffd54a';
+      ctx.fillRect(f - 1, -8 - Math.round(fh * 0.6), 3, Math.round(fh * 0.6));
+    }
+  }
+
+  ctx.restore();
+
+  // World-space upright overlays (blast timer)
+  if (car.state === 'burning') {
+    const pct = Math.max(0, Math.min(1, car.burnTimer / Math.max(0.1, car.maxBurnTimer)));
+    ctx.save();
+    ctx.strokeStyle = '#ff4b33';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.arc(rx, ry, 82, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(rx - 18, ry - 36, 36, 7);
+    ctx.fillStyle = pct < 0.35 ? '#ff3b30' : '#ffaa33';
+    ctx.fillRect(rx - 17, ry - 35, Math.max(2, Math.round(34 * pct)), 5);
+    ctx.restore();
+  }
+}
+
+export function drawDlc3StreetLamp(ctx: CanvasRenderingContext2D, lamp: Dlc3StreetLamp, time: number) {
+  const rx = Math.round(lamp.x);
+  const ry = Math.round(lamp.y);
+  const flickerOn = lamp.lit && Math.sin(time * 13 + lamp.flickerSeed) > -0.55;
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(rx - 8, ry - 2, 16, 6);
+  drawVoxel(ctx, rx - 4, ry - 4, 8, 6, 4, '#4d5566', '#2a2f3b', '#6d778c');
+  ctx.fillStyle = '#222733';
+  ctx.fillRect(rx - 2, ry - 44, 4, 40);
+  ctx.fillStyle = '#404859';
+  ctx.fillRect(rx - 2, ry - 46, 12, 3);
+  if (flickerOn) {
+    ctx.fillStyle = 'rgba(255, 224, 152, 0.2)';
+    ctx.beginPath();
+    ctx.arc(rx + 8, ry - 40, 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff0b3';
+    ctx.fillRect(rx + 6, ry - 43, 6, 4);
+  } else {
+    ctx.fillStyle = '#363b47';
+    ctx.fillRect(rx + 6, ry - 43, 6, 4);
+  }
+  ctx.restore();
+}
+
+export function drawDlc3BorderSign(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.48)';
+  ctx.fillRect(rx - 18, ry - 4, 36, 10);
+  // Steel highway posts
+  ctx.fillStyle = '#4f586b';
+  ctx.fillRect(rx - 14, ry - 46, 4, 44);
+  ctx.fillRect(rx + 10, ry - 46, 4, 44);
+  // Green highway sign
+  drawVoxel(ctx, rx - 30, ry - 60, 60, 14, 18, '#236e45', '#133d26', '#369964');
+  ctx.strokeStyle = '#e8f5ec';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(rx - 28, ry - 76, 56, 26);
+  ctx.font = 'bold 6px "Press Start 2P", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#f5efe0';
+  ctx.fillText('CIDADE', rx, ry - 64);
+  ctx.fillText('2 KM', rx, ry - 54);
+  ctx.restore();
+}
+
+export function drawDlc3FallenFlashlight(
+  ctx: CanvasRenderingContext2D,
+  targetX: number,
+  targetY: number,
+  flashlightX: number,
+  flashlightY: number,
+  flashlightOn: boolean
+) {
+  const rx = Math.round(targetX);
+  const ry = Math.round(targetY);
+  const fx = Math.round(flashlightX);
+  const fy = Math.round(flashlightY);
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(fx - 7, fy - 1, 14, 4);
+  ctx.fillStyle = '#363c4a';
+  ctx.fillRect(fx - 6, fy - 3, 9, 4);
+  ctx.fillStyle = '#6f788c';
+  ctx.fillRect(fx + 2, fy - 4, 4, 5);
+  if (flashlightOn) {
+    ctx.fillStyle = '#fff5bd';
+    ctx.fillRect(fx + 5, fy - 3, 2, 3);
+    const beamGrad = ctx.createLinearGradient(fx + 6, fy - 2, rx + 8, ry - 12);
+    beamGrad.addColorStop(0, 'rgba(255, 244, 185, 0.35)');
+    beamGrad.addColorStop(1, 'rgba(255, 244, 185, 0.04)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(fx + 5, fy - 3);
+    ctx.lineTo(rx - 14, ry - 36);
+    ctx.lineTo(rx + 18, ry + 4);
+    ctx.lineTo(fx + 5, fy + 1);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+export function drawDlc3JessicaStatue(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  flashlightX: number,
+  flashlightY: number,
+  flashlightOn: boolean,
+  time: number,
+  isStone = true
+) {
+  drawDlc3FallenFlashlight(ctx, x, y, flashlightX, flashlightY, flashlightOn);
+  if (isStone) {
+    drawCityStatue(
+      ctx,
+      {
+        id: 901,
+        corner: 'memorial',
+        x: Math.round(x),
+        y: Math.round(y),
+        lit: false,
+        lightFuel: 0,
+        remainingSeconds: 0,
+        maxSeconds: 180,
+        igniteProgress: 0,
+        bounceTimer: 0,
+      },
+      time,
+      false,
+      false
+    );
+  }
+}
+
+export function drawDlc3VisitorSilhouette(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  alpha: number,
+  time: number
+) {
+  if (alpha <= 0.01) return;
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  const sway = Math.round(Math.sin(time * 2.2) * 1);
+  // Tall eerie silhouette in dark coat
+  ctx.fillStyle = 'rgba(0,0,0,0.65)';
+  ctx.fillRect(rx - 10, ry - 3, 20, 6);
+  ctx.fillStyle = '#07090e';
+  ctx.fillRect(rx - 7, ry - 28 + sway, 14, 26);
+  ctx.fillRect(rx - 5, ry - 38 + sway, 10, 11);
+  // Subtle outstretched hand reaching for the flashlight
+  ctx.fillRect(rx - 14, ry - 22 + sway, 7, 4);
+  // Faint pale eyes in the dark
+  ctx.fillStyle = 'rgba(218, 228, 242, 0.58)';
+  ctx.fillRect(rx - 3, ry - 34 + sway, 2, 2);
+  ctx.fillRect(rx + 1, ry - 34 + sway, 2, 2);
+  ctx.restore();
+}
+
+export function drawDlc3BreathRing(
+  ctx: CanvasRenderingContext2D,
+  playerX: number,
+  playerY: number,
+  breathSeconds: number,
+  maxBreathSeconds: number,
+  time: number
+) {
+  const rx = Math.round(playerX);
+  const ry = Math.round(playerY) - 2;
+  const pct = Math.max(0, Math.min(1, breathSeconds / Math.max(1, maxBreathSeconds)));
+  const urgent = breathSeconds <= 10;
+  const pulseR = urgent ? 18 + Math.sin(time * 12) * 2.2 : 18;
+
+  ctx.save();
+  // Subtle dark track
+  ctx.strokeStyle = 'rgba(10, 14, 22, 0.65)';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.arc(rx, ry, pulseR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Active breath arc
+  ctx.strokeStyle = urgent
+    ? Math.sin(time * 14) > 0
+      ? '#ff4757'
+      : '#ff8a73'
+    : breathSeconds <= 18
+      ? '#ffcf5c'
+      : '#5ce1ff';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(rx, ry, pulseR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+  ctx.stroke();
+  ctx.restore();
+}
+
 

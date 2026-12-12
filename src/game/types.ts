@@ -198,7 +198,7 @@ export interface ArenaPreset {
   layout: ArenaPresetLayout;
 }
 
-export type PlayerColorId = 'red' | 'blue' | 'green' | 'gold';
+export type PlayerColorId = 'red' | 'blue' | 'green' | 'gold' | 'jessica';
 
 export type HatStyle = 'cap' | 'beanie' | 'hood' | 'ranger';
 
@@ -534,6 +534,82 @@ export interface Dlc2State {
   endingQuoteAlpha: number;
 }
 
+export type Dlc3SegmentId = 'forest_edge' | 'traffic_core' | 'city_entrance';
+
+export type Dlc3Phase =
+  | 'cutscene_intro'
+  | 'segment_1_forest'
+  | 'segment_2_traffic'
+  | 'cutscene_border'
+  | 'segment_3_city'
+  | 'cutscene_final';
+
+export type Dlc3LootKind = 'inhaler' | 'heart' | 'battery_cell' | 'weapon';
+
+export type Dlc3AlarmSide = 'left' | 'right' | 'top' | 'bottom';
+
+export interface Dlc3TrafficCar {
+  id: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  angle: number;
+  variant: number;
+  colorVariant: number;
+  segment: Dlc3SegmentId;
+  state: 'intact' | 'looted' | 'burning' | 'wrecked';
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  hasAlarm: boolean;
+  alarmActiveTimer: number;
+  alarmSide: Dlc3AlarmSide;
+  hasPresent: boolean;
+  presentColor: number;
+  lootKind: Dlc3LootKind;
+  lootWeaponId?: WeaponId;
+  lootProgress: number;
+  burnTimer: number;
+  maxBurnTimer: number;
+  isStarterCar?: boolean;
+}
+
+export interface Dlc3StreetLamp {
+  x: number;
+  y: number;
+  lit: boolean;
+  flickerSeed: number;
+}
+
+export interface Dlc3State {
+  phase: Dlc3Phase;
+  segment: Dlc3SegmentId;
+  breathSeconds: number;
+  maxBreathSeconds: number;
+  battery: number;
+  maxBattery: number;
+  cars: Dlc3TrafficCar[];
+  streetLamps: Dlc3StreetLamp[];
+  borderSignX: number;
+  goalX: number;
+  foreshadowStatue: {
+    x: number;
+    y: number;
+    flashlightX: number;
+    flashlightY: number;
+  };
+  endingBlackoutTimer: number;
+  endingLanternLit: boolean;
+  visitorAlpha: number;
+  distanceProgress: number;
+  activeAlarmLabel: string | null;
+  activeAlarmTimer: number;
+  hordeSideBias: Dlc3AlarmSide | null;
+  hordeSideBiasTimer: number;
+  defeatDetail: 'asthma_attack' | 'car_explosion' | 'fallen' | null;
+}
+
 export interface StageProgressData {
   clearedStages: Record<CampaignAreaId, number[]>;
   clearedDlcs?: Record<CampaignAreaId, number[]>;
@@ -799,7 +875,8 @@ export type DropKind =
   | 'battery_cell'
   | 'car_fuse'
   | 'drop'
-  | 'heart';
+  | 'heart'
+  | 'inhaler';
 
 export interface DropItem {
   id: number;
@@ -1040,7 +1117,7 @@ export interface HudSnapshot {
   hasWoodpile: boolean;
   woodpileFuel: number;
   woodpileMaxFuel: number;
-  gameOverReason: 'fallen' | 'darkness' | null;
+  gameOverReason: 'fallen' | 'darkness' | 'asthma_attack' | 'car_explosion' | null;
   showGameOverOverlay: boolean;
   clockText: string;
   isEndlessClock: boolean;
@@ -1131,6 +1208,24 @@ export interface HudSnapshot {
     nearCarCanToggleLights: boolean;
     endingBlackoutActive: boolean;
     endingQuoteText: string | null;
+  } | null;
+  dlc3Hud?: {
+    active: boolean;
+    phase: Dlc3Phase;
+    segment: Dlc3SegmentId;
+    segmentTitle: string;
+    breathSeconds: number;
+    maxBreathSeconds: number;
+    battery: number;
+    maxBattery: number;
+    panicActive: boolean;
+    distanceProgress: number;
+    nearCarCanLoot: boolean;
+    lootProgress: number;
+    activeAlarmLabel: string | null;
+    activeAlarmTimer: number;
+    endingBlackoutActive: boolean;
+    defeatDetail: 'asthma_attack' | 'car_explosion' | 'fallen' | null;
   } | null;
   cutscene?: {
     active: boolean;
@@ -1290,7 +1385,7 @@ export interface LanWorldSnapshot {
   friendlyFire: boolean;
   kills: number;
   itemsCollected: number;
-  gameOverReason: 'fallen' | 'darkness' | null;
+  gameOverReason: 'fallen' | 'darkness' | 'asthma_attack' | 'car_explosion' | null;
   showGameOverOverlay: boolean;
   clockText: string;
   isEndlessClock: boolean;

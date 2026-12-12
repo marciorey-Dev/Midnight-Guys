@@ -23,7 +23,9 @@ export function PixelHeart({
         ? '#47bd6b'
         : colorId === 'gold'
           ? '#f2c238'
-          : '#e0533c';
+          : colorId === 'jessica'
+            ? '#ff7648'
+            : '#e0533c';
 
   const hiHex =
     colorId === 'blue'
@@ -32,7 +34,9 @@ export function PixelHeart({
         ? '#9af2b4'
         : colorId === 'gold'
           ? '#ffeb99'
-          : '#ff9494';
+          : colorId === 'jessica'
+            ? '#ffc4ad'
+            : '#ff9494';
 
   return (
     <svg
@@ -630,5 +634,25 @@ export function PixelHeadlightIcon({ on, size = 14 }: { on: boolean; size?: numb
     </svg>
   );
 }
+
+export function PixelInhalerIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 8 8"
+      className="shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.85)]"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      <rect x="2" y="0" width="3" height="2" fill="#e2e8f0" />
+      <rect x="2" y="2" width="3" height="4" fill="#38bdf8" />
+      <rect x="3" y="2" width="1" height="3" fill="#bae6fd" />
+      <rect x="2" y="5" width="5" height="2" fill="#0284c7" />
+      <rect x="6" y="5" width="1" height="2" fill="#e0f2fe" />
+    </svg>
+  );
+}
+
 
 

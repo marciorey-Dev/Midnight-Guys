@@ -2,12 +2,16 @@ import { soundEngine } from './audio';
 import {
   createDefaultDlc1Ato23Scaffold,
   DLC2_LEGS,
+  DLC3_WORLD_HEIGHT,
+  DLC3_WORLD_WIDTH,
   evaluateCutsceneAt,
   getDlc2LegConfig,
+  getDlc3SegmentByX,
   getDlcDefinition,
 } from './dlc';
 import { Dlc1FinaleDirector } from './dlc1Finale';
 import { Dlc2CutsceneDirector, Dlc2CutsceneMode, Dlc2CutsceneOptions } from './dlc2Cutscenes';
+import { Dlc3CutsceneDirector, Dlc3CutsceneMode } from './dlc3Cutscenes';
 import { NormalizedGamepadState, readNormalizedGamepad, triggerGamepadRumble } from './gamepad';
 import { buildLanRoomToMatchSetup } from './lan';
 import {
@@ -23,6 +27,7 @@ import {
   buildCityGroundCanvas,
   buildDlc1CabinInteriorGroundCanvas,
   buildDlc2RoadGroundCanvas,
+  buildDlc3CorridorGroundCanvas,
   buildGraveyardGroundCanvas,
   buildGroundCanvas,
   drawAcidSpit,
@@ -46,6 +51,11 @@ import {
   drawDlc2GasPump,
   drawDlc2ImpalaParked,
   drawDlc2RoadsideStatue,
+  drawDlc3BorderSign,
+  drawDlc3BreathRing,
+  drawDlc3JessicaStatue,
+  drawDlc3StreetLamp,
+  drawDlc3TrafficCar,
   drawDropItem,
   drawFloatingIcon,
   drawGroundFireHazard,
@@ -103,6 +113,11 @@ import {
   Dlc2Phase,
   Dlc2RoadsideStatue,
   Dlc2State,
+  Dlc3AlarmSide,
+  Dlc3LootKind,
+  Dlc3State,
+  Dlc3StreetLamp,
+  Dlc3TrafficCar,
   DlcCabinBarrierNode,
   DlcCabinLightNode,
   DlcCutsceneEvent,
@@ -499,7 +514,7 @@ export class GameEngine {
   private extinguishedTimer = 0;
   private darknessDefeatTimer = 0;
   private autoTorchTriggered = false;
-  private gameOverReason: 'fallen' | 'darkness' | null = null;
+  private gameOverReason: 'fallen' | 'darkness' | 'asthma_attack' | 'car_explosion' | null = null;
   private defeatDelayTimer = 0;
   private showGameOverOverlay = false;
 
@@ -535,6 +550,12 @@ export class GameEngine {
   private dlc2CutsceneDirector: Dlc2CutsceneDirector | null = null;
   private dlc2CutsceneOnComplete: (() => void) | null = null;
   private dlc2CutsceneSkippable = true;
+  private dlc3State: Dlc3State | null = null;
+  private dlc3CutsceneDirector: Dlc3CutsceneDirector | null = null;
+  private dlc3CutsceneOnComplete: (() => void) | null = null;
+  private dlc3CutsceneSkippable = true;
+  private dlc3BreathGaspCooldown = 0;
+  private dlc3BorderTriggered = false;
   private isStandaloneCutscenePlayback = false;
   private activeCutscene: {
     seq: DlcCutsceneSequence;
@@ -3525,6 +3546,10 @@ export class GameEngine {
     return this.activeDlcId === 'pines_2_dlc_2';
   }
 
+  private isDlc3Active(): boolean {
+    return this.activeDlcId === 'pines_2_dlc_3';
+  }
+
   private isDlc2PlayerBoarded(playerId: number): boolean {
     return Boolean(
       this.isDlc2Active() &&
@@ -3545,6 +3570,11 @@ export class GameEngine {
     this.dlc2CutsceneDirector = null;
     this.dlc2CutsceneOnComplete = null;
     this.dlc2CutsceneSkippable = true;
+    this.dlc3CutsceneDirector = null;
+    this.dlc3CutsceneOnComplete = null;
+    this.dlc3CutsceneSkippable = true;
+    this.dlc3BreathGaspCooldown = 0;
+    this.dlc3BorderTriggered = false;
     this.isStandaloneCutscenePlayback = false;
     soundEngine.setDlcFinaleMusicActive(false);
     soundEngine.stopDlcTvRadio();
@@ -3563,6 +3593,7 @@ export class GameEngine {
       this.dlc1ChannelSoundCooldown = 0;
       this.lanClientDlc1State = null;
       this.dlc2State = null;
+      this.dlc3State = null;
     }
   }
 
@@ -3594,10 +3625,20 @@ export class GameEngine {
   }
 
   public isCutsceneInputLocked(): boolean {
-    return Boolean(this.activeCutscene?.seq.lockPlayerInput || this.dlc2CutsceneDirector);
+    return Boolean(
+      this.activeCutscene?.seq.lockPlayerInput ||
+        this.dlc2CutsceneDirector ||
+        this.dlc3CutsceneDirector
+    );
   }
 
   public isSkippableCutsceneActive(): boolean {
+    if (this.dlc3CutsceneDirector) {
+      if (!this.isStandaloneCutscenePlayback && this.dlc3CutsceneDirector.isSilenceBlackoutActive()) {
+        return false;
+      }
+      return this.dlc3CutsceneSkippable;
+    }
     if (this.dlc2CutsceneDirector) {
       if (!this.isStandaloneCutscenePlayback && this.dlc2CutsceneDirector.isSilenceBlackoutActive()) {
         return false;
@@ -3630,6 +3671,20 @@ export class GameEngine {
   }
 
   public skipActiveCutscene() {
+    if (this.dlc3CutsceneDirector) {
+      if (!this.dlc3CutsceneSkippable) return;
+      if (!this.isStandaloneCutscenePlayback && this.dlc3CutsceneDirector.isSilenceBlackoutActive()) {
+        return;
+      }
+      if (this.dlc3CutsceneDirector.elapsed < 0.3) return;
+      const cb = this.dlc3CutsceneOnComplete;
+      this.dlc3CutsceneDirector = null;
+      this.dlc3CutsceneOnComplete = null;
+      soundEngine.silenceAllForCutscene(false);
+      cb?.();
+      this.pushHud(true);
+      return;
+    }
     if (this.dlc2CutsceneDirector) {
       if (!this.dlc2CutsceneSkippable) return;
       if (!this.isStandaloneCutscenePlayback && this.dlc2CutsceneDirector.isSilenceBlackoutActive()) {
@@ -3746,6 +3801,10 @@ export class GameEngine {
     if (this.lanRole === 'client') return;
     if (this.isDlc2Active()) {
       this.updateDlc2RoadTrip(dt);
+      return;
+    }
+    if (this.isDlc3Active()) {
+      this.updateDlc3Corridor(dt);
       return;
     }
     if (this.activeDlcId !== 'pines_2_dlc_1') return;
@@ -4738,7 +4797,758 @@ export class GameEngine {
     this.buildDlc2LegScene(1);
   }
 
+  private startDlc3Director(
+    mode: Dlc3CutsceneMode,
+    skippable: boolean,
+    onComplete: () => void
+  ) {
+    this.clearInputs();
+    soundEngine.silenceAllForCutscene(false);
+    this.dlc3CutsceneDirector = new Dlc3CutsceneDirector(
+      mode,
+      this.mapSeed || 2026,
+      ARENA_WIDTH,
+      ARENA_HEIGHT
+    );
+    this.dlc3CutsceneSkippable = skippable;
+    this.dlc3CutsceneOnComplete = onComplete;
+    this.pushHud(true);
+  }
+
+  private buildDlc3CorridorScene() {
+    const st = this.dlc3State;
+    if (!st) return;
+
+    const cars: Dlc3TrafficCar[] = [];
+    const lamps: Dlc3StreetLamp[] = [];
+    let carId = 1;
+
+    const laneYs = [148, 214, 270, 326, 392];
+    const strongWeapons: WeaponId[] = ['shotgun', 'crossbow', 'chainsaw', 'nailgun', 'flaregun', 'slingshot', 'bow'];
+    let weaponPickIdx = 0;
+
+    const addCar = (
+      x: number,
+      y: number,
+      segment: Dlc3TrafficCar['segment'],
+      opts?: Partial<Dlc3TrafficCar>
+    ) => {
+      const idx = carId++;
+      const hasAlarm = opts?.hasAlarm ?? false;
+      const hasPresent = opts?.hasPresent ?? false;
+      let lootKind: Dlc3LootKind = opts?.lootKind ?? 'inhaler';
+      if (!opts?.lootKind) {
+        const mod = idx % 5;
+        lootKind =
+          mod === 0 || mod === 3
+            ? 'inhaler'
+            : mod === 1
+              ? 'battery_cell'
+              : mod === 2
+                ? 'heart'
+                : 'weapon';
+      }
+      const lootWeaponId =
+        lootKind === 'weapon'
+          ? opts?.lootWeaponId ?? strongWeapons[weaponPickIdx++ % strongWeapons.length]
+          : undefined;
+      cars.push({
+        id: idx,
+        x,
+        y,
+        width: opts?.width ?? 68,
+        height: opts?.height ?? 30,
+        angle: opts?.angle ?? ((this.matchRng() - 0.5) * 0.14),
+        variant: idx % 3,
+        colorVariant: opts?.colorVariant ?? (idx % 6),
+        segment,
+        state: opts?.state ?? 'intact',
+        hp: opts?.hp ?? 5,
+        maxHp: opts?.maxHp ?? 5,
+        hitFlash: 0,
+        hasAlarm,
+        alarmActiveTimer: 0,
+        alarmSide:
+          opts?.alarmSide ??
+          (['left', 'right', 'top', 'bottom'][idx % 4] as Dlc3AlarmSide),
+        hasPresent,
+        presentColor: idx % 3,
+        lootKind,
+        lootWeaponId,
+        lootProgress: 0,
+        burnTimer: 0,
+        maxBurnTimer: 3.5,
+        isStarterCar: opts?.isStarterCar ?? false,
+      });
+    };
+
+    // Jessica's stalled starter car
+    addCar(172, 268, 'forest_edge', {
+      angle: -0.04,
+      colorVariant: 1,
+      hasAlarm: false,
+      hasPresent: false,
+      isStarterCar: true,
+      hp: 8,
+      maxHp: 8,
+    });
+
+    // Segment 1 (0..1140): Orla da floresta — spaced cars, tutorial of alarms & breath
+    const seg1Spots: Array<{
+      x: number;
+      y: number;
+      hasPresent: boolean;
+      hasAlarm: boolean;
+      lootKind?: Dlc3LootKind;
+      alarmSide?: Dlc3AlarmSide;
+      lootWeaponId?: WeaponId;
+    }> = [
+      { x: 380, y: 205, hasPresent: true, hasAlarm: false, lootKind: 'inhaler' },
+      { x: 470, y: 342, hasPresent: true, hasAlarm: true, lootKind: 'weapon', lootWeaponId: 'shotgun', alarmSide: 'left' },
+      { x: 645, y: 158, hasPresent: true, hasAlarm: false, lootKind: 'battery_cell' },
+      { x: 755, y: 282, hasPresent: true, hasAlarm: true, lootKind: 'inhaler', alarmSide: 'right' },
+      { x: 930, y: 382, hasPresent: true, hasAlarm: false, lootKind: 'heart' },
+      { x: 1020, y: 204, hasPresent: true, hasAlarm: true, lootKind: 'battery_cell', alarmSide: 'top' },
+    ];
+    for (const s of seg1Spots) {
+      addCar(s.x, s.y, 'forest_edge', s);
+    }
+
+    // Segment 2 (1140..2340): Miolo engarrafado — bumper-to-bumper jam, narrow gaps, chain explosions
+    const seg2Columns = [1220, 1345, 1465, 1595, 1720, 1850, 1980, 2110, 2235];
+    seg2Columns.forEach((colX, colIdx) => {
+      // Leave at least 2 navigable lane gaps per column so corridor never deadlocks
+      const gapLaneA = colIdx % 5;
+      const gapLaneB = (colIdx + 2) % 5;
+      laneYs.forEach((ly, laneIdx) => {
+        if (laneIdx === gapLaneA || laneIdx === gapLaneB) return;
+        const jitterX = colX + Math.round((this.matchRng() - 0.5) * 20);
+        const jitterY = ly + Math.round((this.matchRng() - 0.5) * 10);
+        const hasPresent = (colIdx + laneIdx) % 2 === 0;
+        const hasAlarm = hasPresent && (colIdx + laneIdx) % 3 === 0;
+        const lootKind: Dlc3LootKind =
+          colIdx % 3 === 0 && laneIdx === 1
+            ? 'inhaler'
+            : (colIdx + laneIdx) % 4 === 0
+              ? 'weapon'
+              : (colIdx + laneIdx) % 2 === 0
+                ? 'battery_cell'
+                : 'heart';
+        addCar(jitterX, jitterY, 'traffic_core', {
+          hasPresent,
+          hasAlarm,
+          lootKind,
+          hp: 4,
+          maxHp: 4,
+          alarmSide: colIdx % 2 === 0 ? 'left' : 'right',
+        });
+      });
+    });
+
+    // Segment 3 (2340..3420): Entrada urbana — snow, flickering street lamps, fewer cars, distant inhalers
+    const seg3Spots: Array<{
+      x: number;
+      y: number;
+      hasPresent: boolean;
+      hasAlarm: boolean;
+      lootKind: Dlc3LootKind;
+      alarmSide: Dlc3AlarmSide;
+      lootWeaponId?: WeaponId;
+    }> = [
+      { x: 2495, y: 196, hasPresent: true, hasAlarm: true, lootKind: 'inhaler', alarmSide: 'left' },
+      { x: 2635, y: 356, hasPresent: true, hasAlarm: false, lootKind: 'battery_cell', alarmSide: 'bottom' },
+      { x: 2810, y: 274, hasPresent: true, hasAlarm: true, lootKind: 'weapon', lootWeaponId: 'crossbow', alarmSide: 'right' },
+      { x: 2990, y: 172, hasPresent: true, hasAlarm: true, lootKind: 'heart', alarmSide: 'top' },
+      { x: 3095, y: 368, hasPresent: true, hasAlarm: true, lootKind: 'inhaler', alarmSide: 'left' },
+    ];
+    for (const s of seg3Spots) {
+      addCar(s.x, s.y, 'city_entrance', s);
+    }
+
+    // Street lamps along Segment 3 curbs
+    for (let lx = 2420; lx <= 3320; lx += 220) {
+      lamps.push({
+        x: lx,
+        y: 88,
+        lit: (Math.floor(lx / 220) % 3) !== 1,
+        flickerSeed: lx * 0.017,
+      });
+      lamps.push({
+        x: lx + 110,
+        y: this.height - 64,
+        lit: (Math.floor(lx / 220) % 2) === 0,
+        flickerSeed: lx * 0.031 + 1.5,
+      });
+    }
+
+    st.cars = cars;
+    st.streetLamps = lamps;
+
+    // Sparse distant world pickups in Segment 3 + emergency breath canisters
+    this.items = [
+      { id: this.nextEntityId++, x: 1525, y: 270, kind: 'inhaler', bobPhase: 0.4, life: 999 },
+      { id: this.nextEntityId++, x: 2045, y: 152, kind: 'inhaler', bobPhase: 1.2, life: 999 },
+      { id: this.nextEntityId++, x: 2560, y: 272, kind: 'inhaler', bobPhase: 2.1, life: 999 },
+      { id: this.nextEntityId++, x: 2880, y: 344, kind: 'battery_cell', bobPhase: 0.8, life: 999 },
+      { id: this.nextEntityId++, x: 3060, y: 230, kind: 'inhaler', bobPhase: 1.7, life: 999 },
+    ];
+
+    this.obstacles = [];
+    this.editorObstacles = [];
+    this.lanObstacleRev += 1;
+    this.zombies = [];
+    this.bullets = [];
+    this.acidSpits = [];
+    this.groundFireHazards = [];
+    this.thrownDynamites = [];
+    this.spawnTimer = 1.4;
+
+    this.groundCanvas = buildDlc3CorridorGroundCanvas(this.width, this.height, this.mapSeed);
+  }
+
+  private startDlc3CorridorMatch(setup: MatchSetupConfig) {
+    this.width = DLC3_WORLD_WIDTH;
+    this.height = DLC3_WORLD_HEIGHT;
+    this.cameraX = 0;
+    this.cameraY = 0;
+    this.battleCampfires = [];
+    this.battleWinnerPlayerId = null;
+    this.lanClientBattleLeaderboard = [];
+
+    this.isCustomBattleActive = false;
+    this.activeStage = 1;
+    this.lastMatchSetup = {
+      ...setup,
+      selectedAreaId: 'pines_2',
+      selectedStage: 1,
+      selectedDlcId: 'pines_2_dlc_3',
+      soloCharacter: 'jessica',
+      soloWeapon: 'starter',
+      coopCharacters: [
+        'jessica',
+        setup.coopCharacters[1] ?? 'blue',
+        setup.coopCharacters[2] ?? 'green',
+        setup.coopCharacters[3] ?? 'gold',
+      ],
+    };
+    this.activeMatchMode = setup.mode === 'coop' ? 'coop' : 'solo';
+    this.editorScenario = 'forest';
+    this.editorLightSourceKind = 'campfire';
+    soundEngine.unlock();
+    this.activePresetId = null;
+    this.activeArenaName =
+      setup.mode === 'coop' ? `DLC 3 (${setup.coopPlayerCount}P Co-op)` : 'DLC 3 · Congestionamento';
+    this.activePlayerCount = setup.mode === 'coop' ? setup.coopPlayerCount : 1;
+    this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
+
+    const cleanSeed = setup.seedText.trim() || generateRandomSeed();
+    saveLastTitleArena({ kind: 'forest', seedText: cleanSeed });
+    this.seedText = cleanSeed;
+    this.mapSeed = hashSeedString(cleanSeed);
+    this.matchRng = createSeededRng(this.mapSeed ^ 0x7a9c2e13);
+
+    this.runRecorded = false;
+    this.lastMatchSummary = null;
+    this.defeatDelayTimer = 0;
+    this.showGameOverOverlay = false;
+    this.roundDurationSeconds = 360;
+    this.status = 'PLAYING';
+    this.gameOverReason = null;
+
+    this.activeBarrelSpawns = [];
+    this.editorBarrelSpawns = [];
+    this.graves = [];
+    this.graveyardSpawns = [];
+    this.cityStatues = [];
+    this.citySnowPatches = [];
+    this.cityBones = [];
+    this.activeImpalaSpawns = [];
+    this.redImpalas = [];
+    this.editorWoodpiles = [];
+    this.matchWoodpiles = [];
+    this.editorZombieSpawns = [];
+    this.editorGnawers = [];
+    this.editorPlacedZombies = [];
+    this.editorItems = [];
+    this.editorWeaponDrops = [];
+    this.editorLightSources = [];
+    this.matchLightSources = [];
+    this.editorCampfire = { x: 255, y: 290 };
+
+    const count = this.activePlayerCount;
+    const list: Player[] = [];
+    for (let i = 0; i < count; i++) {
+      const charId: PlayerColorId =
+        i === 0 || setup.coopCharacters[i] === 'red'
+          ? 'jessica'
+          : (setup.coopCharacters[i] ?? (['red', 'blue', 'green', 'gold'][i] as PlayerColorId));
+      const pl = this.createPlayerInstance(i + 1, charId, 255 + i * 22, 290 + (i % 2) * 18);
+      pl.aimAngle = 0;
+      list.push(pl);
+    }
+    this.players = list;
+    this.botAiState.clear();
+    this.resetLightRadiusAnimations();
+    this.prevActionDown.clear();
+    this.prevShootDown.clear();
+
+    this.particles = [];
+    this.boneDebris = [];
+    this.floatingTexts = [];
+    this.lightPulses = [];
+    this.groundWeapons = [];
+    this.usedWeaponsInCurrentRun.clear();
+
+    this.roundElapsed = 0;
+    this.dawnFactor = 0;
+    this.fireFuel = 0;
+    this.visualFireFuel = 0;
+    this.blueFlameTimer = 0;
+    this.blueFlameNoDecayTimer = 0;
+    this.resetGraveyardEscalationState();
+    this.extinguishedTimer = 0;
+    this.darknessDefeatTimer = 0;
+    this.autoTorchTriggered = false;
+    this.itemsCollected = 0;
+    this.kills = 0;
+    this.lastFireOutBlamePlayerId = null;
+    this.completedHordes = 0;
+    this.waveBreakTimer = 0;
+    this.rareEmberTimer = 999;
+    this.screenShake = 0;
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualActionDown = false;
+    this.dlc3BreathGaspCooldown = 0;
+    this.dlc3BorderTriggered = false;
+
+    this.dlc3State = {
+      phase: 'cutscene_intro',
+      segment: 'forest_edge',
+      breathSeconds: 30,
+      maxBreathSeconds: 45,
+      battery: 100,
+      maxBattery: 100,
+      cars: [],
+      streetLamps: [],
+      borderSignX: 2340,
+      goalX: 3220,
+      foreshadowStatue: {
+        x: 3265,
+        y: 128,
+        flashlightX: 3210,
+        flashlightY: 144,
+      },
+      endingBlackoutTimer: 0,
+      endingLanternLit: false,
+      visitorAlpha: 0,
+      distanceProgress: 0,
+      activeAlarmLabel: null,
+      activeAlarmTimer: 0,
+      hordeSideBias: null,
+      hordeSideBiasTimer: 0,
+      defeatDetail: null,
+    };
+    this.buildDlc3CorridorScene();
+    this.updateCamera(0, true);
+  }
+
+  private isPlayerNearDlc3Car(p: Player, car: Dlc3TrafficCar, pad = 26): boolean {
+    const dx = p.x - car.x;
+    const dy = p.y - car.y;
+    const cos = Math.cos(-car.angle);
+    const sin = Math.sin(-car.angle);
+    const lx = dx * cos - dy * sin;
+    const ly = dx * sin + dy * cos;
+    return (
+      Math.abs(lx) <= car.width * 0.5 + pad &&
+      Math.abs(ly) <= car.height * 0.5 + pad
+    );
+  }
+
+  private getNearestLootableDlc3Car(p: Player): Dlc3TrafficCar | null {
+    const st = this.dlc3State;
+    if (!st) return null;
+    let best: Dlc3TrafficCar | null = null;
+    let bestD = Infinity;
+    for (const car of st.cars) {
+      if (car.state !== 'intact' || !car.hasPresent) continue;
+      if (!this.isPlayerNearDlc3Car(p, car, 26)) continue;
+      const d = Math.hypot(p.x - car.x, p.y - car.y);
+      if (d < bestD) {
+        bestD = d;
+        best = car;
+      }
+    }
+    return best;
+  }
+
+  private lootDlc3Car(car: Dlc3TrafficCar, p: Player) {
+    const st = this.dlc3State;
+    if (!st || car.state !== 'intact' || !car.hasPresent) return;
+
+    car.hasPresent = false;
+    car.state = 'looted';
+    car.lootProgress = 0;
+
+    if (car.lootKind === 'inhaler') {
+      st.breathSeconds = Math.min(st.maxBreathSeconds, st.breathSeconds + 20);
+      soundEngine.playDlc3InhalerPuff();
+      this.floatingTexts.push({
+        x: p.x,
+        y: p.y - 30,
+        text: '+20s BOMBINHA',
+        color: '#5ce1ff',
+        life: 1.0,
+        maxLife: 1.0,
+        icon: 'inhaler',
+      });
+    } else if (car.lootKind === 'battery_cell') {
+      st.battery = Math.min(st.maxBattery, st.battery + 45);
+      soundEngine.playPickup(1);
+      this.floatingTexts.push({
+        x: p.x,
+        y: p.y - 30,
+        text: '+45% LANTERNA',
+        color: '#7ee8fa',
+        life: 1.0,
+        maxLife: 1.0,
+        icon: 'battery_cell',
+      });
+    } else if (car.lootKind === 'heart') {
+      p.hp = Math.min(p.maxHp, p.hp + 1);
+      soundEngine.playFireLevelUp();
+      this.floatingTexts.push({
+        x: p.x,
+        y: p.y - 30,
+        text: '+1 CORAÇÃO',
+        color: '#ff5964',
+        life: 1.0,
+        maxLife: 1.0,
+        icon: 'heart',
+      });
+    } else if (car.lootKind === 'weapon') {
+      const wId = car.lootWeaponId ?? 'shotgun';
+      const wDef = getWeaponDefinition(wId);
+      const dropAtPlayer = p.secondaryWeapon === 'starter' && !p.isBot;
+      const dropX = dropAtPlayer
+        ? p.x
+        : Math.max(40, Math.min(this.width - 40, p.x + 18));
+      const dropY = dropAtPlayer
+        ? p.y
+        : Math.max(48, Math.min(this.height - 44, p.y));
+      this.groundWeapons.push({
+        id: this.nextEntityId++,
+        weaponId: wId,
+        x: dropX,
+        y: dropY,
+        bobPhase: this.matchRng() * Math.PI * 2,
+        life: null,
+      });
+      soundEngine.playPickup(2);
+      if (!dropAtPlayer) {
+        this.spawnFloatingText(p.x, p.y - 30, wDef.name.toUpperCase(), '#ffd875');
+      }
+    }
+
+    if (car.hasAlarm) {
+      car.alarmActiveTimer = 7.0;
+      st.hordeSideBias = car.alarmSide;
+      st.hordeSideBiasTimer = 8.5;
+      st.activeAlarmLabel =
+        car.alarmSide === 'left'
+          ? 'ALARME! HORDA DA ESQUERDA!'
+          : car.alarmSide === 'right'
+            ? 'ALARME! HORDA DA DIREITA!'
+            : car.alarmSide === 'top'
+              ? 'ALARME! HORDA DE CIMA!'
+              : 'ALARME! HORDA DE BAIXO!';
+      st.activeAlarmTimer = 5.5;
+      soundEngine.playDlc3CarAlarm();
+      this.spawnFloatingText(car.x, car.y - 42, 'ALARME DISPARADO!', '#ff8042');
+      // Spawn an immediate directional burst from the triggered side
+      const burstCount = st.segment === 'forest_edge' ? 3 : 4;
+      for (let i = 0; i < burstCount; i++) {
+        this.spawnDlc3ZombieFromSide(car.alarmSide);
+      }
+    }
+    this.pushHud(true);
+  }
+
+  private damageDlc3Car(car: Dlc3TrafficCar, dmg: number, hitX: number, hitY: number) {
+    if (car.state === 'wrecked') return;
+    this.spawnHitSparks(hitX, hitY, '#ffcf70');
+    if (car.state === 'burning') return;
+
+    car.hp = Math.max(0, car.hp - dmg);
+    car.hitFlash = 0.14;
+    soundEngine.playChop();
+
+    if (car.hp <= 0) {
+      car.state = 'burning';
+      car.burnTimer = car.maxBurnTimer;
+      car.hasPresent = false;
+      car.lootProgress = 0;
+      car.alarmActiveTimer = 0;
+      soundEngine.playDlc3CarIgnite();
+      this.spawnFloatingText(car.x, car.y - 30, 'PEGOU FOGO!', '#ff7828');
+      this.pushHud(true);
+    }
+  }
+
+  private explodeDlc3Car(car: Dlc3TrafficCar) {
+    const st = this.dlc3State;
+    if (!st || car.state === 'wrecked') return;
+    car.state = 'wrecked';
+    car.hasPresent = false;
+    car.lootProgress = 0;
+    car.alarmActiveTimer = 0;
+    car.burnTimer = 0;
+
+    soundEngine.playDynamiteExplode();
+    if (this.settings.screenShake) {
+      this.screenShake = Math.max(this.screenShake, 14);
+    }
+    this.lightPulses.push({
+      x: car.x,
+      y: car.y,
+      radius: 26,
+      maxRadius: 210,
+      life: 0.65,
+      maxLife: 0.65,
+    });
+    for (let i = 0; i < 22; i++) {
+      const ang = (i / 22) * Math.PI * 2 + this.matchRng() * 0.4;
+      const spd = 75 + this.matchRng() * 165;
+      this.particles.push({
+        x: car.x + (this.matchRng() - 0.5) * 18,
+        y: car.y - 6 + (this.matchRng() - 0.5) * 12,
+        z: 6 + this.matchRng() * 14,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        vz: 48 + this.matchRng() * 72,
+        color: i % 3 === 0 ? '#ffd875' : i % 2 === 0 ? '#ff6a1a' : '#434854',
+        size: i % 2 === 0 ? 4 : 3,
+        life: 0.5 + this.matchRng() * 0.35,
+        maxLife: 0.85,
+        kind: i % 3 === 2 ? 'smoke' : 'ember',
+      });
+    }
+
+    // Insta-kill zombies within 102px
+    for (const z of this.zombies) {
+      if (z.hp <= 0 || z.emergeTimer > 0) continue;
+      const dx = z.x - car.x;
+      const dy = z.y - car.y;
+      if (dx * dx + dy * dy <= 102 * 102) {
+        const d = Math.hypot(dx, dy) || 1;
+        this.hitZombie(z, 9999, car.x, car.y, 1, (dx / d) * 260, (dy / d) * 260, '#ff8c2b');
+      }
+    }
+
+    // Insta-kill Jessica / players inside lethal blast zone (82px)
+    for (const p of this.players) {
+      if (!p.alive || p.downed || p.eliminated) continue;
+      const dx = p.x - car.x;
+      const dy = p.y - car.y;
+      if (dx * dx + dy * dy <= 82 * 82) {
+        if (!this.infiniteHealthCheat && !p.isBot) {
+          p.hp = 0;
+          p.alive = false;
+          p.eliminated = true;
+          this.spawnPlayerDeathBones(p);
+          st.defeatDetail = 'car_explosion';
+          this.triggerGameOver('car_explosion');
+          return;
+        }
+      }
+    }
+
+    // Chain-ignite nearby cars within 120px
+    for (const other of st.cars) {
+      if (other.id === car.id || other.state === 'wrecked' || other.state === 'burning') continue;
+      if (Math.hypot(other.x - car.x, other.y - car.y) <= 120) {
+        other.state = 'burning';
+        other.burnTimer = 0.75;
+        other.hasPresent = false;
+        other.lootProgress = 0;
+        other.alarmActiveTimer = 0;
+        soundEngine.playDlc3CarIgnite();
+      }
+    }
+    this.pushHud(true);
+  }
+
+  private spawnDlc3ZombieFromSide(forcedSide?: Dlc3AlarmSide) {
+    const st = this.dlc3State;
+    if (!st) return;
+    const { width: viewW, height: viewH } = this.getActiveViewportSize();
+    const minX = Math.max(24, this.cameraX - 24);
+    const maxX = Math.min(this.width - 24, this.cameraX + viewW + 24);
+    const side: Dlc3AlarmSide =
+      forcedSide ??
+      (st.hordeSideBias && st.hordeSideBiasTimer > 0 && this.matchRng() < 0.78
+        ? st.hordeSideBias
+        : (['left', 'right', 'top', 'bottom'][Math.floor(this.matchRng() * 4)] as Dlc3AlarmSide));
+
+    let sx = this.cameraX + viewW * 0.5;
+    let sy = viewH * 0.5;
+    if (side === 'left') {
+      sx = Math.max(16, this.cameraX - 22);
+      sy = 84 + this.matchRng() * (viewH - 168);
+    } else if (side === 'right') {
+      sx = Math.min(this.width - 16, this.cameraX + viewW + 22);
+      sy = 84 + this.matchRng() * (viewH - 168);
+    } else if (side === 'top') {
+      sx = minX + this.matchRng() * Math.max(60, maxX - minX);
+      sy = 26;
+    } else {
+      sx = minX + this.matchRng() * Math.max(60, maxX - minX);
+      sy = viewH - 26;
+    }
+
+    const pool: EnemyKind[] =
+      st.segment === 'forest_edge'
+        ? ['normal', 'runner']
+        : st.segment === 'traffic_core'
+          ? ['normal', 'runner', 'spitter', 'tracker']
+          : ['normal', 'runner', 'spitter', 'tracker', 'brute'];
+    const kind = pickSpawnerZombieKind(pool, this.matchRng);
+    const progress = st.segment === 'forest_edge' ? 0.2 : st.segment === 'traffic_core' ? 0.6 : 0.9;
+    this.zombies.push(this.createPreparedZombie(kind, sx, sy, false, progress));
+  }
+
+  private updateDlc3Corridor(dt: number) {
+    const st = this.dlc3State;
+    if (!st || this.dlc3CutsceneDirector) return;
+
+    // 1. Breath countdown (starts at 30s, <=10s panic pulse, 0s asthma defeat)
+    if (!this.infiniteHealthCheat) {
+      st.breathSeconds = Math.max(0, st.breathSeconds - dt);
+    }
+    this.dlc3BreathGaspCooldown = Math.max(0, this.dlc3BreathGaspCooldown - dt);
+    if (st.breathSeconds <= 10 && st.breathSeconds > 0 && this.dlc3BreathGaspCooldown <= 0) {
+      this.dlc3BreathGaspCooldown = Math.max(0.7, 0.5 + (st.breathSeconds / 10) * 0.9);
+      soundEngine.playDlc3BreathGasp(st.breathSeconds <= 5);
+    }
+    if (st.breathSeconds <= 0 && !this.infiniteHealthCheat) {
+      st.defeatDetail = 'asthma_attack';
+      soundEngine.playDlc3BreathGasp(true);
+      this.triggerGameOver('asthma_attack');
+      return;
+    }
+
+    // 2. Flashlight battery drain (leaves weak emergency cone when depleted)
+    if (st.battery > 0) {
+      const prevBat = st.battery;
+      st.battery = Math.max(0, st.battery - 1.55 * dt);
+      if (prevBat > 0 && st.battery <= 0) {
+        soundEngine.playDlc3FlashlightClick(false);
+      }
+    }
+
+    // 3. Alarm / bias timers & burning cars
+    if (st.activeAlarmTimer > 0) {
+      st.activeAlarmTimer = Math.max(0, st.activeAlarmTimer - dt);
+      if (st.activeAlarmTimer === 0) st.activeAlarmLabel = null;
+    }
+    if (st.hordeSideBiasTimer > 0) {
+      st.hordeSideBiasTimer = Math.max(0, st.hordeSideBiasTimer - dt);
+      if (st.hordeSideBiasTimer === 0) st.hordeSideBias = null;
+    }
+
+    for (const car of st.cars) {
+      if (car.hitFlash > 0) car.hitFlash = Math.max(0, car.hitFlash - dt);
+      if (car.alarmActiveTimer > 0) car.alarmActiveTimer = Math.max(0, car.alarmActiveTimer - dt);
+      if (car.state === 'burning') {
+        car.burnTimer = Math.max(0, car.burnTimer - dt);
+        if (Math.random() < dt * 14) {
+          this.particles.push({
+            x: car.x + (Math.random() - 0.5) * 26,
+            y: car.y - 10,
+            z: 8 + Math.random() * 10,
+            vx: (Math.random() - 0.5) * 24,
+            vy: -16 - Math.random() * 18,
+            vz: 30 + Math.random() * 25,
+            color: Math.random() < 0.65 ? '#ff6b26' : '#ffd54a',
+            size: 3,
+            life: 0.38,
+            maxLife: 0.38,
+            kind: 'ember',
+          });
+        }
+        if (car.burnTimer <= 0) {
+          this.explodeDlc3Car(car);
+          if ((this.status as GameStatus) !== 'PLAYING') return;
+        }
+      }
+    }
+
+    // 4. Segment transitions & ending trigger based on lead player X
+    const living = this.players.filter((pl) => pl.alive && !pl.downed && !pl.eliminated);
+    const leadX =
+      living.length > 0 ? Math.max(...living.map((pl) => pl.x)) : 255;
+    st.distanceProgress = Math.max(0, Math.min(1, (leadX - 240) / Math.max(1, st.goalX - 240)));
+
+    const segCfg = getDlc3SegmentByX(leadX);
+    if (segCfg.id !== st.segment) {
+      st.segment = segCfg.id;
+      if (segCfg.id === 'traffic_core') {
+        st.phase = 'segment_2_traffic';
+        if (this.dlcRuntime) this.dlcRuntime.phase = 'segment_2_traffic';
+        this.spawnFloatingText(leadX, 160, 'MIOLO ENGARRAFADO!', '#ffd875');
+      } else if (segCfg.id === 'city_entrance' && !this.dlc3BorderTriggered) {
+        this.dlc3BorderTriggered = true;
+        st.phase = 'cutscene_border';
+        if (this.dlcRuntime) this.dlcRuntime.phase = 'cutscene_border';
+        this.pushHud(true);
+        this.startDlc3Director('border_sign', true, () => {
+          if (this.dlc3State) {
+            this.dlc3State.phase = 'segment_3_city';
+            this.dlc3State.segment = 'city_entrance';
+          }
+          if (this.dlcRuntime) this.dlcRuntime.phase = 'segment_3_city';
+          this.pushHud(true);
+        });
+        return;
+      }
+      this.pushHud(true);
+    }
+
+    if (leadX >= st.goalX) {
+      st.phase = 'cutscene_final';
+      if (this.dlcRuntime) this.dlcRuntime.phase = 'cutscene_final';
+      this.zombies = [];
+      this.bullets = [];
+      this.acidSpits = [];
+      this.startDlc3Director('final_statue', true, () => {
+        if (this.dlc3State) {
+          this.dlc3State.endingLanternLit = true;
+        }
+        this.completeRound();
+      });
+    }
+  }
+
   public playStandaloneCutscene(cutsceneId: string) {
+    if (cutsceneId === 'dlc3_fogueira') {
+      this.resetDlcAndCutsceneState(true);
+      this.resetArenaViewportDimensions();
+      soundEngine.unlock();
+      this.isStandaloneCutscenePlayback = true;
+      this.activeMatchMode = 'solo';
+      this.status = 'PLAYING';
+      this.runRecorded = true;
+      this.dawnFactor = 0;
+      this.roundElapsed = 0;
+      soundEngine.setTitleMusicActive(false);
+      this.startDlc3Director('gallery_reel', true, () => {
+        this.isStandaloneCutscenePlayback = false;
+        this.returnToTitle();
+      });
+      this.pushHud(true);
+      return;
+    }
     if (cutsceneId === 'dlc2_fogueira') {
       this.resetDlcAndCutsceneState(true);
       this.resetArenaViewportDimensions();
@@ -5215,6 +6025,31 @@ export class GameEngine {
       selectedDlcId: dlcId,
       seedText: setup.seedText.trim() || generateRandomSeed(),
     };
+    if (dlcId === 'pines_2_dlc_3') {
+      this.activeDlcId = dlcId;
+      this.startDlc3CorridorMatch(dlcSetup);
+      this.activeArenaName =
+        dlcSetup.mode === 'coop' ? `${def.title} (${dlcSetup.coopPlayerCount}P Co-op)` : def.title;
+      this.dlcRuntime = {
+        dlcId,
+        phase: 'cutscene_intro',
+        phaseTimer: 0,
+        flags: {},
+        counters: {},
+        triggeredCutscenes: [],
+      };
+      this.startDlc3Director('intro_car', true, () => {
+        if (this.dlc3State) {
+          this.dlc3State.phase = 'segment_1_forest';
+        }
+        if (this.dlcRuntime) {
+          this.dlcRuntime.phase = 'segment_1_forest';
+        }
+        this.pushHud(true);
+      });
+      this.pushHud(true);
+      return;
+    }
     if (dlcId === 'pines_2_dlc_2') {
       this.activeDlcId = dlcId;
       this.startDlc2RoadTripMatch(dlcSetup);
@@ -6458,14 +7293,16 @@ export class GameEngine {
         ? Math.max(1, Math.min(10, Math.round(this.activeSandboxRules.playerMaxHp)))
         : PLAYER_MAX_HP;
     const slotIdx = Math.max(0, id - 1);
-    const chosenWeapon1: WeaponId =
-      this.activePlayerCount > 1
+    const chosenWeapon1: WeaponId = this.isDlc3Active()
+      ? 'starter'
+      : this.activePlayerCount > 1
         ? this.lastMatchSetup.coopWeapons?.[slotIdx] ?? 'starter'
         : this.lastMatchSetup.soloWeapon ?? 'starter';
     const isDlc1 = this.isDlc1Active();
+    const isDlc3 = this.isDlc3Active();
     const slots: [WeaponId, WeaponId, WeaponId, WeaponId] = [
       'axe',
-      isDlc1 ? 'axe' : 'torch',
+      isDlc1 || isDlc3 ? 'axe' : 'torch',
       chosenWeapon1,
       chosenWeapon1,
     ];
@@ -6479,7 +7316,7 @@ export class GameEngine {
       ? getWeaponDefinition(chosenWeapon).reloadSeconds
       : getWeaponDefinition('axe').reloadSeconds;
     const hasNoTorches = this.lastMatchSetup.modifiers?.includes('no_torches');
-    const hasTorch = !isDlc1 && !hasNoTorches && slots.includes('torch');
+    const hasTorch = !isDlc1 && !isDlc3 && !hasNoTorches && slots.includes('torch');
 
     return {
       id,
@@ -8218,7 +9055,8 @@ export class GameEngine {
         this.lanRole !== 'client' &&
         this.status === 'PLAYING' &&
         (this.activeCutscene?.seq.skippable ||
-          (this.dlc2CutsceneDirector && this.isSkippableCutsceneActive())) &&
+          (this.dlc2CutsceneDirector && this.isSkippableCutsceneActive()) ||
+          (this.dlc3CutsceneDirector && this.isSkippableCutsceneActive())) &&
         (code === 'Space' || code === 'Enter')
       ) {
         if (!this.keys.has(code)) {
@@ -8474,6 +9312,12 @@ export class GameEngine {
       const ov = this.dlc2CutsceneDirector.getClockOverrideText();
       if (ov) return ov;
     }
+    if (this.isDlc3Active() && this.dlc3State) {
+      const totalMinutes = 26 * 60 + Math.floor(this.dlc3State.distanceProgress * 224);
+      const hour24 = Math.floor(totalMinutes / 60) % 24;
+      const mins = totalMinutes % 60;
+      return `${hour24.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}`;
+    }
     if (this.isDlc2Active() && this.dlc2State) {
       if (this.dlc2State.endingFrozenClock) {
         return this.dlc2State.endingFrozenClock;
@@ -8604,7 +9448,8 @@ export class GameEngine {
       (this.isDlc1Active() &&
         ((this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue' ||
           this.lanClientDlc1State?.phase === 'epilogue')) ||
-      Boolean(this.dlc2CutsceneDirector);
+      Boolean(this.dlc2CutsceneDirector) ||
+      Boolean(this.dlc3CutsceneDirector);
     soundEngine.setTitleMusicActive(
       this.status === 'TITLE' && !this.controlsPreviewActive && !isDlcEpilogueAudio
     );
@@ -8889,8 +9734,45 @@ export class GameEngine {
               };
             })()
           : null,
+      dlc3Hud:
+        this.isDlc3Active() && this.dlc3State
+          ? (() => {
+              const st = this.dlc3State!;
+              const focusP = hudSourcePlayers[0];
+              const nearCar = focusP ? this.getNearestLootableDlc3Car(focusP) : null;
+              const segCfg = getDlc3SegmentByX(focusP?.x ?? 255);
+              return {
+                active: true,
+                phase: st.phase,
+                segment: st.segment,
+                segmentTitle: `${segCfg.index}/3 · ${segCfg.title}`,
+                breathSeconds: st.breathSeconds,
+                maxBreathSeconds: st.maxBreathSeconds,
+                battery: Math.round(st.battery),
+                maxBattery: st.maxBattery,
+                panicActive: st.breathSeconds <= 10,
+                distanceProgress: st.distanceProgress,
+                nearCarCanLoot: Boolean(nearCar),
+                lootProgress: nearCar?.lootProgress ?? 0,
+                activeAlarmLabel: st.activeAlarmLabel,
+                activeAlarmTimer: st.activeAlarmTimer,
+                endingBlackoutActive: Boolean(this.dlc3CutsceneDirector?.isSilenceBlackoutActive()),
+                defeatDetail: st.defeatDetail,
+              };
+            })()
+          : null,
       cutscene:
-        this.dlc2CutsceneDirector
+        this.dlc3CutsceneDirector
+          ? {
+              active: true,
+              hideHud: true,
+              letterboxProgress: 1,
+              fadeAlpha: 0,
+              skippable:
+                this.dlc3CutsceneSkippable &&
+                !(!this.isStandaloneCutscenePlayback && this.dlc3CutsceneDirector.isSilenceBlackoutActive()),
+            }
+          : this.dlc2CutsceneDirector
           ? {
               active: true,
               hideHud: true,
@@ -9272,7 +10154,7 @@ export class GameEngine {
         ? (this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue'
           ? 0.9
           : 0
-        : this.isDlc2Active()
+        : this.isDlc2Active() || this.isDlc3Active()
           ? 0
           : Math.min(1, this.defeatDelayTimer / VICTORY_BURN_DELAY_SECONDS);
       this.updateParticles(clampedDt);
@@ -9280,7 +10162,7 @@ export class GameEngine {
       this.updateFloatingTexts(clampedDt);
       this.updateLightPulses(clampedDt);
 
-      if (!this.showGameOverOverlay && !this.isDlc1Active() && !this.isDlc2Active()) {
+      if (!this.showGameOverOverlay && !this.isDlc1Active() && !this.isDlc2Active() && !this.isDlc3Active()) {
         const remainingBurn = Math.max(0.2, VICTORY_BURN_DELAY_SECONDS - this.defeatDelayTimer + 0.15);
         for (const z of this.zombies) {
           z.burnTimer = Math.max(z.burnTimer, remainingBurn);
@@ -9386,19 +10268,32 @@ export class GameEngine {
       return;
     }
 
+    if (this.dlc3CutsceneDirector) {
+      this.dlc3CutsceneDirector.update(clampedDt);
+      if (this.dlc3CutsceneDirector.isFinished()) {
+        const cb = this.dlc3CutsceneOnComplete;
+        this.dlc3CutsceneDirector = null;
+        this.dlc3CutsceneOnComplete = null;
+        cb?.();
+        return;
+      }
+      this.pushHud(false);
+      return;
+    }
+
     if (this.activeCutscene) {
       this.updateCutscene(clampedDt);
     }
     if (this.activeDlcId) {
       this.updateDlcGameplay(clampedDt);
     }
-    if (this.dlc2CutsceneDirector || (this.status as GameStatus) !== 'PLAYING') {
+    if (this.dlc2CutsceneDirector || this.dlc3CutsceneDirector || (this.status as GameStatus) !== 'PLAYING') {
       this.pushHud(false);
       return;
     }
 
     if (this.activeMatchMode !== 'battle') {
-      if (this.isDlc1Active()) {
+      if (this.isDlc1Active() || this.isDlc3Active()) {
         for (const p of this.players) {
           p.torchActive = false;
         }
@@ -9439,6 +10334,8 @@ export class GameEngine {
       }
     } else if (this.isDlc2Active()) {
       // DLC 2 progression & finale cutscenes are driven by updateDlc2RoadTrip
+    } else if (this.isDlc3Active()) {
+      // DLC 3 corridor progression & finale cutscenes are driven by updateDlc3Corridor
     } else if (!isEndless && this.roundElapsed >= this.roundDurationSeconds) {
       this.roundElapsed = this.roundDurationSeconds;
       const anyAliveAtDawn = this.players.some((p) => p.alive);
@@ -9572,7 +10469,7 @@ export class GameEngine {
     } else if (this.isCityScenario()) {
       this.updateCityStatues(clampedDt, infiniteFire, noDarknessDefeat);
       if (this.status !== 'PLAYING') return;
-    } else if (!this.isDlc1Active() && !this.isDlc2Active()) {
+    } else if (!this.isDlc1Active() && !this.isDlc2Active() && !this.isDlc3Active()) {
       if (this.cityStatues.length > 0) {
         this.updateBonusCityStatues(clampedDt, infiniteFire);
       }
@@ -9672,6 +10569,7 @@ export class GameEngine {
     if (
       this.dlc1FinaleDirector ||
       this.dlc2CutsceneDirector ||
+      this.dlc3CutsceneDirector ||
       (this.activeDlcId && (this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue') ||
       (this.status as GameStatus) !== 'PLAYING'
     ) {
@@ -9682,6 +10580,7 @@ export class GameEngine {
     if (
       this.dlc1FinaleDirector ||
       this.dlc2CutsceneDirector ||
+      this.dlc3CutsceneDirector ||
       (this.activeDlcId && (this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue') ||
       (this.status as GameStatus) !== 'PLAYING'
     ) {
@@ -10290,7 +11189,7 @@ export class GameEngine {
     };
   }
 
-  private triggerGameOver(reason: 'fallen' | 'darkness') {
+  private triggerGameOver(reason: 'fallen' | 'darkness' | 'asthma_attack' | 'car_explosion') {
     if (this.isDlc1Active()) {
       const ph = this.getActiveDlc1Phase();
       if (ph === 'act2_cabin') {
@@ -10356,9 +11255,9 @@ export class GameEngine {
       }
       this.finalizeMatchResults(true);
     }
-    if (this.isDlc1Active() || this.isDlc2Active()) {
+    if (this.isDlc1Active() || this.isDlc2Active() || this.isDlc3Active()) {
       soundEngine.silenceAllForCutscene(false);
-      this.dawnFactor = this.isDlc2Active()
+      this.dawnFactor = this.isDlc2Active() || this.isDlc3Active()
         ? 0
         : (this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue'
           ? 0.9
@@ -11591,7 +12490,8 @@ export class GameEngine {
           : (p.rootMeter ?? 0) > 5
             ? Math.max(0.32, 1 - (((p.rootMeter ?? 0) - 5) / 95) * 0.68)
             : 1.0;
-      const speed = baseSpeed * carryFactor * customSpeedMult * rootFactor;
+      const jessicaSpeedMult = p.colorId === 'jessica' ? 1.16 : 1.0;
+      const speed = baseSpeed * carryFactor * customSpeedMult * rootFactor * jessicaSpeedMult;
       const onSnow = this.isPointOnCitySnow(p.x, p.y);
       if (onSnow) {
         const targetVx = ix * speed * 1.12;
@@ -11795,6 +12695,7 @@ export class GameEngine {
         }
       }
 
+      let didDlc3CarInteract = false;
       if (actionJustPressed) {
         if (p.carryingPlayerId !== null) {
           const carried = this.players.find((pl) => pl.id === p.carryingPlayerId);
@@ -11811,6 +12712,12 @@ export class GameEngine {
           nearbyDowned.reviveProgress = 0;
           soundEngine.playPickup(1);
           continue;
+        } else if (this.isDlc3Active() && this.dlc3State && !isCarryingHeavy && !p.isBot) {
+          const nearCar = this.getNearestLootableDlc3Car(p);
+          if (nearCar) {
+            this.lootDlc3Car(nearCar, p);
+            didDlc3CarInteract = true;
+          }
         }
       }
 
@@ -11946,7 +12853,7 @@ export class GameEngine {
         }
       }
 
-      if (wantAction && !isCarryingHeavy) {
+      if (wantAction && !isCarryingHeavy && !didDlc3CarInteract) {
         const pine = this.findNearestChoppablePine(p.x, p.y);
         const nearbyEnemy =
           p.torchActive ? this.findNearestZombieInRange(p.x, p.y - 8, 48) : null;
@@ -11993,7 +12900,8 @@ export class GameEngine {
       p.shootHoldTimer = 0;
       p.shootSwitchTriggered = false;
 
-      p.torchActive = !this.isDlc1Active() && !hasNoTorches && p.slots.includes('torch');
+      p.torchActive =
+        !this.isDlc1Active() && !this.isDlc3Active() && !hasNoTorches && p.slots.includes('torch');
 
       const activeSecWeapon = p.secondaryWeapon;
       const canUsePrimaryWeapon =
@@ -13458,6 +14366,22 @@ export class GameEngine {
           }
         }
       }
+      if (!hitSolid && this.isDlc3Active() && this.dlc3State) {
+        for (const car of this.dlc3State.cars) {
+          if (car.state === 'wrecked') continue;
+          const dx = b.x - car.x;
+          const dy = b.y - car.y;
+          const cos = Math.cos(-car.angle);
+          const sin = Math.sin(-car.angle);
+          const lx = dx * cos - dy * sin;
+          const ly = dx * sin + dy * cos;
+          if (Math.abs(lx) <= car.width * 0.5 && Math.abs(ly) <= car.height * 0.5) {
+            hitSolid = true;
+            this.damageDlc3Car(car, Math.max(1, b.damage ?? 1), b.x, b.y);
+            break;
+          }
+        }
+      }
       if (!hitSolid) {
         for (let oi = 0; oi < this.obstacles.length; oi++) {
           const obs = this.obstacles[oi];
@@ -14569,7 +15493,8 @@ export class GameEngine {
   public applyPreparedWeaponRecoil(player: Player, weaponId: WeaponId): void {
     const def = getWeaponDefinition(weaponId);
     if (def.recoilDesignPx <= 0) return;
-    const impulse = def.recoilDesignPx * ARENA_RENDER_SCALE * 7.5;
+    const jessicaRecoil = player.colorId === 'jessica' ? 2.4 : 1.0;
+    const impulse = def.recoilDesignPx * ARENA_RENDER_SCALE * 7.5 * jessicaRecoil;
     const dir = def.recoilDragsForward ? 1 : -1;
     player.knockVx += Math.cos(player.aimAngle) * impulse * dir;
     player.knockVy += Math.sin(player.aimAngle) * impulse * dir;
@@ -15909,6 +16834,22 @@ export class GameEngine {
           const kind = pickSpawnerZombieKind(legCfg.allowedEnemies, this.matchRng);
           const nightProgress = Math.min(1, (st.leg - 1) / 4);
           this.zombies.push(this.createPreparedZombie(kind, sx, sy, false, nightProgress));
+        }
+      }
+      return;
+    }
+
+    if (this.isDlc3Active() && this.dlc3State) {
+      if (this.dlc3CutsceneDirector) return;
+      const st = this.dlc3State;
+      const seg = st.segment;
+      const maxCap = seg === 'forest_edge' ? 9 : seg === 'traffic_core' ? 17 : 22;
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0) {
+        const baseRate = seg === 'forest_edge' ? 2.1 : seg === 'traffic_core' ? 1.4 : 1.1;
+        this.spawnTimer = baseRate + this.matchRng() * 0.45;
+        if (this.zombies.length < maxCap) {
+          this.spawnDlc3ZombieFromSide();
         }
       }
       return;
@@ -17589,6 +18530,10 @@ export class GameEngine {
       return;
     }
 
+    if (this.isDlc3Active()) {
+      return;
+    }
+
     const allowZombieDrops =
       this.activeMatchMode === 'custom'
         ? this.activeSandboxRules.zombieDrops
@@ -18296,7 +19241,11 @@ export class GameEngine {
 
   private canPlayerCarryKind(p: Player, kind: DropKind): boolean {
     if (!p.alive) return false;
+    if (kind === 'inhaler') return this.isDlc3Active();
     if (kind === 'heart') return p.hp < p.maxHp;
+    if (kind === 'battery_cell' && this.isDlc3Active()) {
+      return Boolean(this.dlc3State && this.dlc3State.battery < this.dlc3State.maxBattery);
+    }
     if (kind === 'gas_can' || kind === 'battery_cell' || kind === 'car_fuse') {
       const total =
         (p.carriedGasCans ?? 0) + (p.carriedBatteries ?? 0) + (p.carriedFuses ?? 0);
@@ -18312,7 +19261,16 @@ export class GameEngine {
 
   private giveKindToPlayer(p: Player, kind: DropKind) {
     let feedbackText = '+1';
-    if (kind === 'heart') {
+    if (kind === 'inhaler') {
+      if (this.dlc3State) {
+        this.dlc3State.breathSeconds = Math.min(
+          this.dlc3State.maxBreathSeconds,
+          this.dlc3State.breathSeconds + 20
+        );
+      }
+      soundEngine.playDlc3InhalerPuff();
+      feedbackText = '+20s BOMBINHA';
+    } else if (kind === 'heart') {
       p.hp = Math.min(p.maxHp, p.hp + 1);
       soundEngine.playFireLevelUp();
       feedbackText = '+1 VIDA';
@@ -18321,9 +19279,18 @@ export class GameEngine {
       soundEngine.playPickup(1);
       feedbackText = '+1 GALÃO';
     } else if (kind === 'battery_cell') {
-      p.carriedBatteries = (p.carriedBatteries ?? 0) + 1;
-      soundEngine.playPickup(1);
-      feedbackText = '+1 PILHA';
+      if (this.isDlc3Active() && this.dlc3State) {
+        this.dlc3State.battery = Math.min(
+          this.dlc3State.maxBattery,
+          this.dlc3State.battery + 45
+        );
+        soundEngine.playPickup(1);
+        feedbackText = '+45% LANTERNA';
+      } else {
+        p.carriedBatteries = (p.carriedBatteries ?? 0) + 1;
+        soundEngine.playPickup(1);
+        feedbackText = '+1 PILHA';
+      }
     } else if (kind === 'car_fuse') {
       p.carriedFuses = (p.carriedFuses ?? 0) + 1;
       soundEngine.playPickup(2);
@@ -18354,23 +19321,25 @@ export class GameEngine {
       y: p.y - 24,
       text: feedbackText,
       color:
-        kind === 'heart'
-          ? '#ff5964'
-          : kind === 'gas_can'
-            ? '#ff6b52'
-            : kind === 'battery_cell'
-              ? '#7ee8fa'
-              : kind === 'car_fuse'
-                ? '#ffe066'
-                : kind === 'ember'
-                  ? '#ffae42'
-                  : kind === 'charcoal'
-                    ? '#9ca3af'
-                    : kind === 'moto_part'
-                      ? '#f59e0b'
-                      : kind === 'drop'
-                        ? '#ebe4ce'
-                        : '#52e07c',
+        kind === 'inhaler'
+          ? '#5ce1ff'
+          : kind === 'heart'
+            ? '#ff5964'
+            : kind === 'gas_can'
+              ? '#ff6b52'
+              : kind === 'battery_cell'
+                ? '#7ee8fa'
+                : kind === 'car_fuse'
+                  ? '#ffe066'
+                  : kind === 'ember'
+                    ? '#ffae42'
+                    : kind === 'charcoal'
+                      ? '#9ca3af'
+                      : kind === 'moto_part'
+                        ? '#f59e0b'
+                        : kind === 'drop'
+                          ? '#ebe4ce'
+                          : '#52e07c',
       life: 0.9,
       maxLife: 0.9,
       icon: kind,
@@ -18641,7 +19610,8 @@ export class GameEngine {
     } else if (
       this.activeMatchMode !== 'battle' &&
       this.lastMatchSetup.itemGeneration &&
-      !this.isDlc1Active()
+      !this.isDlc1Active() &&
+      !this.isDlc3Active()
     ) {
       if (this.lastMatchSetup.spawnBranches) {
         this.branchSpawnTimer -= dt;
@@ -19391,6 +20361,53 @@ export class GameEngine {
       }
     }
 
+    if (this.isDlc3Active() && this.dlc3State) {
+      const st = this.dlc3State;
+      if (entity.x >= 1140 && entity.x <= 2340) {
+        if (entity.y < 86 + radius) entity.y = 86 + radius;
+        if (entity.y > this.height - 86 - radius) entity.y = this.height - 86 - radius;
+      }
+      this.pushCircleOutOfRect(entity, radius, st.foreshadowStatue.x, st.foreshadowStatue.y, 16, 11);
+      for (const car of st.cars) {
+        if (car.state === 'wrecked') continue;
+        if (Math.abs(car.angle) <= 0.02) {
+          this.pushCircleOutOfRect(
+            entity,
+            radius,
+            car.x,
+            car.y,
+            car.width * 0.5 - 2,
+            car.height * 0.5 - 2
+          );
+        } else {
+          const cos = Math.cos(-car.angle);
+          const sin = Math.sin(-car.angle);
+          const relX = entity.x - car.x;
+          const relY = entity.y - car.y;
+          const localEntity = {
+            x: relX * cos - relY * sin,
+            y: relX * sin + relY * cos,
+          };
+          const prevLx = localEntity.x;
+          const prevLy = localEntity.y;
+          this.pushCircleOutOfRect(
+            localEntity,
+            radius,
+            0,
+            0,
+            car.width * 0.5 - 2,
+            car.height * 0.5 - 2
+          );
+          if (localEntity.x !== prevLx || localEntity.y !== prevLy) {
+            const wCos = Math.cos(car.angle);
+            const wSin = Math.sin(car.angle);
+            entity.x = car.x + localEntity.x * wCos - localEntity.y * wSin;
+            entity.y = car.y + localEntity.x * wSin + localEntity.y * wCos;
+          }
+        }
+      }
+    }
+
     if (this.isDlc1CabinInteriorPhase()) {
       const scaffold = this.getActiveDlc1Scaffold();
       if (scaffold) {
@@ -19649,6 +20666,13 @@ export class GameEngine {
       return;
     }
 
+    if (this.status !== 'TITLE' && this.status !== 'EDITOR' && this.dlc3CutsceneDirector) {
+      const { width: d3W, height: d3H } = this.getActiveViewportSize();
+      this.dlc3CutsceneDirector.render(ctx, d3W, d3H);
+      ctx.restore();
+      return;
+    }
+
     if (this.settings.screenShake && this.screenShake > 0.1) {
       const sx = Math.round((Math.random() - 0.5) * this.screenShake);
       const sy = Math.round((Math.random() - 0.5) * this.screenShake);
@@ -19661,7 +20685,7 @@ export class GameEngine {
       this.status !== 'TITLE';
     const isEditorExpandedCamera =
       this.status === 'EDITOR' && (this.width > ARENA_WIDTH || this.height > ARENA_HEIGHT);
-    const useWorldCamera = isBattle || isEditorExpandedCamera;
+    const useWorldCamera = isBattle || isEditorExpandedCamera || this.isDlc3Active();
     const { width: viewW, height: viewH } = this.getActiveViewportSize();
     const camX = useWorldCamera ? Math.round(this.cameraX) : 0;
     const camY = useWorldCamera ? Math.round(this.cameraY) : 0;
@@ -19681,6 +20705,21 @@ export class GameEngine {
       ctx.translate(viewW / 2, viewH / 2);
       ctx.scale(this.cutsceneCameraZoom, this.cutsceneCameraZoom);
       ctx.translate(-targetScreenX, -targetScreenY);
+    } else if (
+      this.isDlc3Active() &&
+      this.dlc3State &&
+      this.dlc3State.breathSeconds <= 10 &&
+      this.status === 'PLAYING'
+    ) {
+      const focusP = this.players.find((pl) => pl.alive && !pl.eliminated) ?? this.players[0];
+      if (focusP) {
+        const panicZoom = 1 + 0.045 + Math.sin(this.time * 7.5) * 0.035;
+        const px = focusP.x - camX;
+        const py = focusP.y - camY;
+        ctx.translate(px, py);
+        ctx.scale(panicZoom, panicZoom);
+        ctx.translate(-px, -py);
+      }
     }
 
     const isCityGround =
@@ -19925,6 +20964,63 @@ export class GameEngine {
           },
         });
       }
+      if (this.isDlc3Active() && this.dlc3State) {
+        const d3 = this.dlc3State;
+        const focusP = this.players.find((pl) => pl.alive && !pl.eliminated) ?? this.players[0];
+        const nearLootCar = focusP ? this.getNearestLootableDlc3Car(focusP) : null;
+        for (const lamp of d3.streetLamps) {
+          if (lamp.x < camX - 64 || lamp.x > camX + viewW + 64) continue;
+          drawList.push({
+            y: lamp.y,
+            draw: () => drawDlc3StreetLamp(ctx, lamp, this.time),
+          });
+        }
+        if (d3.borderSignX >= camX - 80 && d3.borderSignX <= camX + viewW + 80) {
+          drawList.push({
+            y: 118,
+            draw: () => drawDlc3BorderSign(ctx, d3.borderSignX, 118),
+          });
+        }
+        if (d3.foreshadowStatue.x >= camX - 100 && d3.foreshadowStatue.x <= camX + viewW + 100) {
+          const fs = d3.foreshadowStatue;
+          drawList.push({
+            y: fs.y,
+            draw: () =>
+              drawDlc3JessicaStatue(
+                ctx,
+                fs.x,
+                fs.y,
+                fs.flashlightX,
+                fs.flashlightY,
+                true,
+                this.time,
+                true
+              ),
+          });
+        }
+        for (const car of d3.cars) {
+          if (car.x < camX - 90 || car.x > camX + viewW + 90) continue;
+          const showPrompt = Boolean(nearLootCar && nearLootCar.id === car.id);
+          drawList.push({
+            y: car.state === 'wrecked' ? car.y - 40 : car.y,
+            draw: () => drawDlc3TrafficCar(ctx, car, this.time, showPrompt),
+          });
+        }
+        if (focusP && focusP.alive && !focusP.eliminated && this.status === 'PLAYING') {
+          drawList.push({
+            y: focusP.y - 25,
+            draw: () =>
+              drawDlc3BreathRing(
+                ctx,
+                focusP.x,
+                focusP.y,
+                d3.breathSeconds,
+                d3.maxBreathSeconds,
+                this.time
+              ),
+          });
+        }
+      }
       if (this.isDlc1CabinInteriorPhase()) {
         const scaffold = this.getActiveDlc1Scaffold();
         if (scaffold) {
@@ -19971,7 +21067,7 @@ export class GameEngine {
       }
       const useStaticPreviewLights =
         this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE';
-      const sourcesToDraw = this.isDlc1Active() || this.isDlc2Active()
+      const sourcesToDraw = this.isDlc1Active() || this.isDlc2Active() || this.isDlc3Active()
         ? []
         : useStaticPreviewLights
         ? this.editorLightSources.length > 0
@@ -20374,15 +21470,17 @@ export class GameEngine {
                   : this.fireFuel;
                 const baseR = this.isDlc1Active()
                   ? 32
-                  : this.isDlc2Active()
-                    ? p.torchActive
-                      ? TORCH_LIGHT_RADIUS * 2
-                      : DARK_UNLIT_PLAYER_RADIUS * 2
-                    : p.torchActive
-                      ? torchLightR
-                      : ownerFuel <= 0
-                        ? DARK_UNLIT_PLAYER_RADIUS
-                        : LIT_FIRE_PLAYER_RADIUS;
+                  : this.isDlc3Active() || p.colorId === 'jessica'
+                    ? 64
+                    : this.isDlc2Active()
+                      ? p.torchActive
+                        ? TORCH_LIGHT_RADIUS * 2
+                        : DARK_UNLIT_PLAYER_RADIUS * 2
+                      : p.torchActive
+                        ? torchLightR
+                        : ownerFuel <= 0
+                          ? DARK_UNLIT_PLAYER_RADIUS
+                          : LIT_FIRE_PLAYER_RADIUS;
                 return {
                   x: p.x - camX,
                   y: p.y - camY,
@@ -20415,7 +21513,7 @@ export class GameEngine {
       this.controlsPreviewActive || this.status === 'EDITOR' || this.status === 'TITLE';
     const editorCamShiftX = this.status === 'EDITOR' ? camX : 0;
     const editorCamShiftY = this.status === 'EDITOR' ? camY : 0;
-    const renderLightSources = isBattle || this.isDlc1Active() || this.isDlc2Active()
+    const renderLightSources = isBattle || this.isDlc1Active() || this.isDlc2Active() || this.isDlc3Active()
       ? []
       : useEditorLightsPreview
         ? this.editorLightSources.length > 0
@@ -20440,7 +21538,7 @@ export class GameEngine {
     const primaryLight = renderLightSources[0];
     const activeFuel = this.isDlc1Active()
       ? 48
-      : this.isDlc2Active()
+      : this.isDlc2Active() || this.isDlc3Active()
         ? 0
         : useEditorLightsPreview
           ? MAX_FIRE_FUEL
@@ -20706,6 +21804,90 @@ export class GameEngine {
       }
     }
 
+    const dlc3ExtraFires: Array<{ x: number; y: number; radius: number; intensity?: number }> = [];
+    const dlc3Cones: Array<{
+      x: number;
+      y: number;
+      angle: number;
+      halfFovRad: number;
+      rangePx: number;
+      intensity: number;
+    }> = [];
+    if (this.isDlc3Active() && this.dlc3State) {
+      const d3 = this.dlc3State;
+      const batRatio = Math.max(0, Math.min(1, d3.battery / Math.max(1, d3.maxBattery)));
+      for (const lamp of d3.streetLamps) {
+        if (lamp.x < camX - 160 || lamp.x > camX + viewW + 160) continue;
+        const flickerOn = lamp.lit && Math.sin(this.time * 13 + lamp.flickerSeed) > -0.55;
+        if (flickerOn) {
+          dlc3ExtraFires.push({
+            x: lamp.x - camX + 6,
+            y: lamp.y - camY - 22,
+            radius: 112,
+            intensity: 0.62,
+          });
+        }
+      }
+      for (const car of d3.cars) {
+        if (car.x < camX - 140 || car.x > camX + viewW + 140) continue;
+        if (car.state === 'burning') {
+          dlc3ExtraFires.push({
+            x: car.x - camX,
+            y: car.y - camY - 4,
+            radius: 95 + Math.sin(this.time * 22 + car.id) * 6,
+            intensity: 0.72,
+          });
+        } else if (car.alarmActiveTimer > 0 && Math.sin(this.time * 26) > 0) {
+          dlc3ExtraFires.push({
+            x: car.x - camX,
+            y: car.y - camY,
+            radius: 52,
+            intensity: 0.35,
+          });
+        }
+      }
+      if (d3.foreshadowStatue.x >= camX - 180 && d3.foreshadowStatue.x <= camX + viewW + 180) {
+        const fs = d3.foreshadowStatue;
+        dlc3ExtraFires.push({
+          x: fs.x - camX,
+          y: fs.y - camY - 8,
+          radius: 74,
+          intensity: 0.45,
+        });
+        dlc3Cones.push({
+          x: fs.flashlightX - camX + 4,
+          y: fs.flashlightY - camY - 2,
+          angle: Math.atan2(fs.y - fs.flashlightY, fs.x - fs.flashlightX),
+          halfFovRad: (24 * Math.PI) / 180,
+          rangePx: 125,
+          intensity: 0.68,
+        });
+      }
+      for (const p of this.players) {
+        if (!p.alive || p.eliminated) continue;
+        if (batRatio > 0) {
+          dlc3Cones.push({
+            x: p.x - camX,
+            y: p.y - camY - 10,
+            angle: p.aimAngle,
+            halfFovRad: ((22 + batRatio * 11) * Math.PI) / 180,
+            rangePx: 145 + batRatio * 150,
+            intensity: 0.58 + batRatio * 0.42,
+          });
+        } else {
+          // Emergency weak light when flashlight battery hits 0%
+          dlc3Cones.push({
+            x: p.x - camX,
+            y: p.y - camY - 10,
+            angle: p.aimAngle,
+            halfFovRad: (20 * Math.PI) / 180,
+            rangePx: 108,
+            intensity: 0.42,
+          });
+        }
+      }
+    }
+
     this.lightRenderer.render(
       ctx,
       viewW,
@@ -20721,10 +21903,10 @@ export class GameEngine {
       isBlueFlame,
       isBattle
         ? [...battleExtraFires, ...cityExtraFires, ...dlc1ExtraFires]
-        : [...multiExtraFires, ...cityExtraFires, ...dlc1ExtraFires, ...dlc2ExtraFires],
+        : [...multiExtraFires, ...cityExtraFires, ...dlc1ExtraFires, ...dlc2ExtraFires, ...dlc3ExtraFires],
       zombieLights,
       isRedFlame,
-      dlc2Cones
+      [...dlc2Cones, ...dlc3Cones]
     );
 
     if (this.descendingStars.length > 0 && this.status !== 'EDITOR' && this.status !== 'TITLE') {
@@ -20940,46 +22122,6 @@ export class GameEngine {
       }
     }
 
-    ctx.font = 'bold 10px "Press Start 2P", monospace';
-    ctx.textBaseline = 'middle';
-    for (const ft of this.floatingTexts) {
-      const progress = 1 - Math.max(0, Math.min(1, ft.life / ft.maxLife));
-      // Quick full-opacity appear (first 15%), smooth fade out afterwards
-      const alpha = progress < 0.15 ? 1 : Math.max(0, 1 - (progress - 0.15) / 0.85);
-      ctx.globalAlpha = alpha;
-      const rx = Math.round(ft.x - camX);
-      const ry = Math.round(ft.y - camY);
-      if (ft.icon) {
-        const textW = ctx.measureText(ft.text).width;
-        const iconSize = 14;
-        const gap = 4;
-        const totalW = iconSize + gap + textW;
-        const startX = Math.round(rx - totalW / 2);
-        const iconCenterX = ft.iconAfterText
-          ? startX + textW + gap + iconSize / 2
-          : startX + iconSize / 2;
-        const tx = ft.iconAfterText ? startX : startX + iconSize + gap;
-        drawFloatingIcon(ctx, ft.icon, iconCenterX, ry - 1);
-        ctx.textAlign = 'left';
-        ctx.fillStyle = '#090b10';
-        ctx.fillText(ft.text, tx + 2, ry + 2);
-        ctx.fillText(ft.text, tx - 1, ry);
-        ctx.fillText(ft.text, tx + 1, ry);
-        ctx.fillText(ft.text, tx, ry - 1);
-        ctx.fillText(ft.text, tx, ry + 1);
-        ctx.fillStyle = ft.color;
-        ctx.fillText(ft.text, tx, ry);
-      } else {
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#090b10';
-        ctx.fillText(ft.text, rx + 2, ry + 2);
-        ctx.fillStyle = ft.color;
-        ctx.fillText(ft.text, rx, ry);
-      }
-      ctx.globalAlpha = 1;
-    }
-    ctx.textBaseline = 'alphabetic';
-
     ctx.restore();
 
     if (this.status === 'EDITOR' && this.selectedEditorEntity) {
@@ -21109,6 +22251,134 @@ export class GameEngine {
         ctx.fillRect(0, ARENA_HEIGHT - barH, ARENA_WIDTH, barH);
       }
     }
+    if (
+      this.isDlc3Active() &&
+      this.dlc3State &&
+      this.dlc3State.breathSeconds <= 10 &&
+      this.status === 'PLAYING'
+    ) {
+      const pulse = 0.24 + Math.max(0, Math.sin(this.time * 9.5)) * 0.28;
+      const urgency = 1 - Math.max(0, Math.min(1, this.dlc3State.breathSeconds / 10));
+      const alpha = Math.min(0.68, pulse + urgency * 0.25);
+      const grad = ctx.createRadialGradient(
+        ARENA_WIDTH * 0.5,
+        ARENA_HEIGHT * 0.5,
+        ARENA_HEIGHT * 0.28,
+        ARENA_WIDTH * 0.5,
+        ARENA_HEIGHT * 0.5,
+        ARENA_WIDTH * 0.65
+      );
+      grad.addColorStop(0, 'rgba(180, 14, 24, 0)');
+      grad.addColorStop(1, `rgba(185, 16, 26, ${alpha.toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+    }
+
+    const dlc3PromptCar =
+      this.isDlc3Active() &&
+      this.dlc3State &&
+      !this.dlc3CutsceneDirector &&
+      this.status === 'PLAYING'
+        ? (() => {
+            const focusP =
+              this.players.find((pl) => pl.alive && !pl.downed && !pl.eliminated && !pl.isBot) ??
+              null;
+            return focusP ? this.getNearestLootableDlc3Car(focusP) : null;
+          })()
+        : null;
+
+    if (this.floatingTexts.length > 0 || dlc3PromptCar) {
+      ctx.save();
+      if (isBattle && (viewW !== ARENA_WIDTH || viewH !== ARENA_HEIGHT)) {
+        ctx.scale(ARENA_WIDTH / viewW, ARENA_HEIGHT / viewH);
+      }
+      if (
+        this.activeCutscene &&
+        (Math.abs(this.cutsceneCameraZoom - 1) > 0.002 ||
+          this.cutsceneFocusX !== null ||
+          this.cutsceneFocusY !== null)
+      ) {
+        const targetScreenX = (this.cutsceneFocusX ?? viewW / 2 + camX) - camX;
+        const targetScreenY = (this.cutsceneFocusY ?? viewH / 2 + camY) - camY;
+        ctx.translate(viewW / 2, viewH / 2);
+        ctx.scale(this.cutsceneCameraZoom, this.cutsceneCameraZoom);
+        ctx.translate(-targetScreenX, -targetScreenY);
+      } else if (
+        this.isDlc3Active() &&
+        this.dlc3State &&
+        this.dlc3State.breathSeconds <= 10 &&
+        this.status === 'PLAYING'
+      ) {
+        const focusP = this.players.find((pl) => pl.alive && !pl.eliminated) ?? this.players[0];
+        if (focusP) {
+          const panicZoom = 1 + 0.045 + Math.sin(this.time * 7.5) * 0.035;
+          const px = focusP.x - camX;
+          const py = focusP.y - camY;
+          ctx.translate(px, py);
+          ctx.scale(panicZoom, panicZoom);
+          ctx.translate(-px, -py);
+        }
+      }
+      ctx.font = 'bold 10px "Press Start 2P", monospace';
+      ctx.textBaseline = 'middle';
+      if (dlc3PromptCar) {
+        const prx = Math.round(dlc3PromptCar.x - camX);
+        const pry = Math.round(dlc3PromptCar.y - 34 - camY + Math.sin(this.time * 6) * 2);
+        const promptLabel = dlc3PromptCar.hasAlarm ? '[AÇÃO] ALARME!' : '[AÇÃO] PRESENTE';
+        const promptColor = dlc3PromptCar.hasAlarm ? '#ff9357' : '#ffe075';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#090b10';
+        ctx.fillText(promptLabel, prx + 2, pry + 2);
+        ctx.fillText(promptLabel, prx - 1, pry);
+        ctx.fillText(promptLabel, prx + 1, pry);
+        ctx.fillText(promptLabel, prx, pry - 1);
+        ctx.fillText(promptLabel, prx, pry + 1);
+        ctx.fillStyle = promptColor;
+        ctx.fillText(promptLabel, prx, pry);
+      }
+      for (const ft of this.floatingTexts) {
+        const progress = 1 - Math.max(0, Math.min(1, ft.life / ft.maxLife));
+        const alpha = progress < 0.15 ? 1 : Math.max(0, 1 - (progress - 0.15) / 0.85);
+        ctx.globalAlpha = alpha;
+        const rx = Math.round(ft.x - camX);
+        const ry = Math.round(ft.y - camY);
+        if (ft.icon) {
+          const textW = ctx.measureText(ft.text).width;
+          const iconSize = 14;
+          const gap = 4;
+          const totalW = iconSize + gap + textW;
+          const startX = Math.round(rx - totalW / 2);
+          const iconCenterX = ft.iconAfterText
+            ? startX + textW + gap + iconSize / 2
+            : startX + iconSize / 2;
+          const tx = ft.iconAfterText ? startX : startX + iconSize + gap;
+          drawFloatingIcon(ctx, ft.icon, iconCenterX, ry - 1);
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#090b10';
+          ctx.fillText(ft.text, tx + 2, ry + 2);
+          ctx.fillText(ft.text, tx - 1, ry);
+          ctx.fillText(ft.text, tx + 1, ry);
+          ctx.fillText(ft.text, tx, ry - 1);
+          ctx.fillText(ft.text, tx, ry + 1);
+          ctx.fillStyle = ft.color;
+          ctx.fillText(ft.text, tx, ry);
+        } else {
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#090b10';
+          ctx.fillText(ft.text, rx + 2, ry + 2);
+          ctx.fillText(ft.text, rx - 1, ry);
+          ctx.fillText(ft.text, rx + 1, ry);
+          ctx.fillText(ft.text, rx, ry - 1);
+          ctx.fillText(ft.text, rx, ry + 1);
+          ctx.fillStyle = ft.color;
+          ctx.fillText(ft.text, rx, ry);
+        }
+        ctx.globalAlpha = 1;
+      }
+      ctx.textBaseline = 'alphabetic';
+      ctx.restore();
+    }
+
     if (this.cutsceneFadeAlpha > 0.005) {
       ctx.fillStyle = `rgba(3, 4, 7, ${Math.max(0, Math.min(1, this.cutsceneFadeAlpha))})`;
       ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
