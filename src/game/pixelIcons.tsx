@@ -1,5 +1,10 @@
-import { useEffect, useRef } from 'react';
-import { drawCharacterPreview, drawEditorToolIcon, drawWeaponIcon } from './sprites';
+import { useEffect, useRef, useState } from 'react';
+import {
+  drawEditorToolIcon,
+  drawWeaponIcon,
+  getCharacterCardPortraitPath,
+  subscribeRemasterAssetsReady,
+} from './sprites';
 import { EditorTool, EnemyKind, PlayerColorId, WeaponId } from './types';
 
 export function PixelHeart({
@@ -418,22 +423,22 @@ export function PixelArrow({ dir }: { dir: 'up' | 'down' | 'left' | 'right' }) {
   );
 }
 
-export function CharacterPortrait({ colorId }: { colorId: PlayerColorId }) {
-  const ref = useRef<HTMLCanvasElement | null>(null);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    drawCharacterPreview(ctx, colorId, canvas.width, canvas.height);
-  }, [colorId]);
-
+export function CharacterPortrait({
+  colorId,
+  className = 'w-[58px] h-[58px]',
+}: {
+  colorId: PlayerColorId;
+  className?: string;
+}) {
   return (
-    <canvas
-      ref={ref}
-      width={26}
-      height={34}
-      className="pixel-canvas w-[52px] h-[68px]"
+    <img
+      src={getCharacterCardPortraitPath(colorId)}
+      alt=""
+      draggable={false}
+      loading="eager"
+      decoding="sync"
+      style={{ imageRendering: 'pixelated' }}
+      className={`object-contain object-bottom select-none pointer-events-none ${className}`}
       aria-hidden="true"
     />
   );
@@ -447,19 +452,25 @@ export function WeaponIconPreview({
   size?: number;
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
+  const [remasterRev, setRemasterRev] = useState(0);
+
+  useEffect(() => {
+    return subscribeRemasterAssetsReady(() => setRemasterRev((r) => r + 1));
+  }, []);
+
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     drawWeaponIcon(ctx, weaponId, canvas.width, canvas.height);
-  }, [weaponId]);
+  }, [weaponId, remasterRev]);
 
   return (
     <canvas
       ref={ref}
-      width={64}
-      height={44}
+      width={128}
+      height={88}
       style={{ width: size, height: Math.round((size * 44) / 64) }}
       className="pixel-canvas shrink-0"
       aria-hidden="true"

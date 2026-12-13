@@ -9,6 +9,116 @@ const BAYER_4X4 = [
   [15, 7, 13, 5],
 ];
 
+const REMASTER_CHAR_KEYS: Array<Player['colorId']> = ['red', 'blue', 'green', 'gold', 'jessica'];
+const REMASTER_WEAPON_KEYS = [
+  'starter',
+  'starter_reload',
+  'axe',
+  'bow',
+  'bow_drawn',
+  'bow_unloaded',
+  'crossbow',
+  'crossbow_reload',
+  'shotgun',
+  'spear',
+  'pan',
+  'slingshot',
+  'slingshot_reload',
+  'scythe',
+  'nailgun',
+  'flaregun',
+  'dynamite',
+  'chainsaw',
+  'torch',
+  'arrow',
+  'bolt',
+] as const;
+
+const remasterCharImages = new Map<string, HTMLImageElement>();
+const remasterWeaponImages = new Map<string, HTMLImageElement>();
+const remasterPortraitImages = new Map<string, HTMLImageElement>();
+const remasterListeners = new Set<() => void>();
+let remasterPreloadStarted = false;
+
+function notifyRemasterReady() {
+  for (const cb of remasterListeners) {
+    cb();
+  }
+}
+
+export function subscribeRemasterAssetsReady(cb: () => void): () => void {
+  remasterListeners.add(cb);
+  ensureRemasterAssetsLoaded();
+  return () => {
+    remasterListeners.delete(cb);
+  };
+}
+
+function preloadAndDecode(src: string, onReady?: () => void): HTMLImageElement {
+  const img = new Image();
+  img.decoding = 'sync';
+  img.onload = () => {
+    if (typeof img.decode === 'function') {
+      img.decode().catch(() => {}).finally(() => onReady?.());
+    } else {
+      onReady?.();
+    }
+  };
+  img.src = src;
+  return img;
+}
+
+export function preloadAllRemasterAssets() {
+  ensureRemasterAssetsLoaded();
+}
+
+function ensureRemasterAssetsLoaded() {
+  if (remasterPreloadStarted || typeof Image === 'undefined') return;
+  remasterPreloadStarted = true;
+  for (const id of REMASTER_CHAR_KEYS) {
+    remasterPortraitImages.set(
+      id,
+      preloadAndDecode(`./assets/remaster/portraits/${id}.png`, notifyRemasterReady)
+    );
+    for (const view of ['front', 'back'] as const) {
+      const key = `${id}_${view}`;
+      remasterCharImages.set(
+        key,
+        preloadAndDecode(`./assets/remaster/characters/${key}.png`, notifyRemasterReady)
+      );
+    }
+  }
+  for (const wk of REMASTER_WEAPON_KEYS) {
+    remasterWeaponImages.set(
+      wk,
+      preloadAndDecode(`./assets/remaster/weapons/${wk}.png`, notifyRemasterReady)
+    );
+  }
+}
+
+if (typeof Image !== 'undefined') {
+  ensureRemasterAssetsLoaded();
+}
+
+export function getRemasterWeaponImagePath(weaponId: WeaponId): string {
+  return `./assets/remaster/weapons/${weaponId}.png`;
+}
+
+export function getCharacterCardPortraitPath(colorId: PlayerColorId): string {
+  switch (colorId) {
+    case 'blue':
+    case 'green':
+    case 'gold':
+    case 'jessica':
+    case 'red':
+      return `./assets/remaster/portraits/${colorId}.png`;
+    default:
+      return './assets/remaster/portraits/red.png';
+  }
+}
+
+const SPRITE_MATRIX_REMASTER_KEY = new WeakMap<PixelSpriteMatrix, string>();
+
 // Deterministic integer hash for procedural pixel texture
 function hash2d(x: number, y: number, seed = 0): number {
   let n = (x * 374761393 + y * 668265263 + seed * 1442695041) ^ 0x5bf03635;
@@ -3536,6 +3646,38 @@ function drawDetailedCharacterBody(
   ctx.fillStyle = 'rgba(20, 24, 30, 0.58)';
   ctx.fillRect(cx - 7, by - 3, 14, 4);
 
+  // Use aligned compact remastered character sprite when ready (keep procedural path for DLC root tinting)
+  if (rootGreen <= 0.01) {
+    ensureRemasterAssetsLoaded();
+    const viewKey = facingUp ? 'back' : 'front';
+    const remasterImg = remasterCharImages.get(`${colorId}_${viewKey}`);
+    if (remasterImg && remasterImg.complete && remasterImg.naturalWidth > 0) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      // Simple alternating leg walk cycle: left up/right down -> left down/right up
+      const legLeftOff = step > 0.25 ? -2 : step < -0.25 ? 1 : 0;
+      const legRightOff = step < -0.25 ? -2 : step > 0.25 ? 1 : 0;
+      const baseLeftX = cx - 8;
+      const baseTopY = by - 31 - bodyBob;
+      const legBaseY = by - 9; // sy=44 in 32x60 PNG (top of legs, below jacket hem)
+
+      // Stretch top row of thigh cleanly whenever a leg steps down so no gap opens below the jacket
+      if (legLeftOff + bodyBob > 0) {
+        ctx.drawImage(remasterImg, 0, 44, 16, 2, baseLeftX, legBaseY - bodyBob, 8, legLeftOff + bodyBob + 1);
+      }
+      if (legRightOff + bodyBob > 0) {
+        ctx.drawImage(remasterImg, 16, 44, 16, 2, baseLeftX + 8, legBaseY - bodyBob, 8, legRightOff + bodyBob + 1);
+      }
+
+      // Draw left leg, right leg, then upper body on top so raised legs tuck smoothly under jacket hem
+      ctx.drawImage(remasterImg, 0, 44, 16, 16, baseLeftX, legBaseY + legLeftOff, 8, 8);
+      ctx.drawImage(remasterImg, 16, 44, 16, 16, baseLeftX + 8, legBaseY + legRightOff, 8, 8);
+      ctx.drawImage(remasterImg, 0, 0, 32, 44, baseLeftX, baseTopY, 16, 22);
+      ctx.restore();
+      return;
+    }
+  }
+
   const leftLegOff = step > 0.25 ? -2 : step < -0.25 ? 1 : 0;
   const rightLegOff = step < -0.25 ? -2 : step > 0.25 ? 1 : 0;
   const leftArmOff = step < -0.25 ? -1 : step > 0.25 ? 1 : 0;
@@ -4123,12 +4265,40 @@ function drawPixelSpriteRotated(
   angle: number,
   flipY = false,
   pixelScale = 1,
-  paletteOverride?: Record<string, string>
+  paletteOverride?: Record<string, string>,
+  remasterKeyOverride?: string
 ) {
   const rows = sprite.rows;
   const h = rows.length;
   const w = rows[0]?.length ?? 0;
   if (w === 0 || h === 0) return;
+
+  ensureRemasterAssetsLoaded();
+  const remasterKey =
+    remasterKeyOverride ??
+    (paletteOverride === STARTER_REVOLVER_RELOAD_PALETTE
+      ? 'starter_reload'
+      : SPRITE_MATRIX_REMASTER_KEY.get(sprite));
+  if (remasterKey) {
+    const rImg = remasterWeaponImages.get(remasterKey);
+    if (rImg && rImg.complete && rImg.naturalWidth > 0) {
+      const scale = Math.max(1, pixelScale);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(Math.round(worldX), Math.round(worldY));
+      ctx.rotate(angle);
+      if (flipY) ctx.scale(1, -1);
+      ctx.drawImage(
+        rImg,
+        -sprite.pivotX * scale,
+        -sprite.pivotY * scale,
+        w * scale,
+        h * scale
+      );
+      ctx.restore();
+      return;
+    }
+  }
 
   const palette = paletteOverride ?? sprite.palette;
   const scale = Math.max(1, Math.round(pixelScale));
@@ -4798,6 +4968,21 @@ const SLINGSHOT_RELOAD_SPRITE: PixelSpriteMatrix = {
   ],
 };
 
+// Register exact remaster PNG keys against each weapon matrix for zero-alignment-drift rendering
+(Object.entries(WEAPON_ICON_SPRITES) as Array<[WeaponId, PixelSpriteMatrix]>).forEach(
+  ([id, mat]) => {
+    SPRITE_MATRIX_REMASTER_KEY.set(mat, id);
+  }
+);
+SPRITE_MATRIX_REMASTER_KEY.set(STARTER_REVOLVER_SPRITE, 'starter');
+SPRITE_MATRIX_REMASTER_KEY.set(AXE_SPRITE, 'axe');
+SPRITE_MATRIX_REMASTER_KEY.set(BOW_DRAWN_SPRITE, 'bow_drawn');
+SPRITE_MATRIX_REMASTER_KEY.set(BOW_UNLOADED_SPRITE, 'bow_unloaded');
+SPRITE_MATRIX_REMASTER_KEY.set(CROSSBOW_RELOAD_SPRITE, 'crossbow_reload');
+SPRITE_MATRIX_REMASTER_KEY.set(SLINGSHOT_RELOAD_SPRITE, 'slingshot_reload');
+SPRITE_MATRIX_REMASTER_KEY.set(ARROW_PROJECTILE_SPRITE, 'arrow');
+SPRITE_MATRIX_REMASTER_KEY.set(BOLT_PROJECTILE_SPRITE, 'bolt');
+
 function drawPanSwing(
   ctx: CanvasRenderingContext2D,
   px: number,
@@ -4928,7 +5113,17 @@ export function drawGroundWeapon(
     palette: sprite.palette,
   };
 
-  drawPixelSpriteRotated(ctx, centeredGround, x, y - Math.round(h / 2) + 2 + bob, -0.15 + extraAngle, false, 1);
+  drawPixelSpriteRotated(
+    ctx,
+    centeredGround,
+    x,
+    y - Math.round(h / 2) + 2 + bob,
+    -0.15 + extraAngle,
+    false,
+    1,
+    undefined,
+    weaponId
+  );
 }
 
 /**
@@ -4946,7 +5141,8 @@ export function drawWeaponIcon(
   const sprite = WEAPON_ICON_SPRITES[weaponId] ?? STARTER_REVOLVER_SPRITE;
   const sw = sprite.rows[0]?.length ?? 18;
   const sh = sprite.rows.length;
-  const pixelScale = Math.max(1, Math.floor(Math.min((width - 4) / sw, (height - 4) / sh)));
+  const fitScale = Math.min((width - 6) / sw, (height - 6) / sh);
+  const pixelScale = Math.max(1, Math.floor(fitScale));
   const cx = Math.round(width / 2);
   const cy = Math.round(height / 2);
 
@@ -4960,7 +5156,20 @@ export function drawWeaponIcon(
     palette: sprite.palette,
   };
 
-  drawPixelSpriteRotated(ctx, centeredSprite, cx, cy, -0.18, false, pixelScale);
+  ensureRemasterAssetsLoaded();
+  const rImg = remasterWeaponImages.get(weaponId);
+  const hasRemaster = Boolean(rImg && rImg.complete && rImg.naturalWidth > 0);
+  drawPixelSpriteRotated(
+    ctx,
+    centeredSprite,
+    cx,
+    cy,
+    -0.18,
+    false,
+    hasRemaster ? Math.max(1, Math.floor(fitScale * 2) / 2) : pixelScale,
+    undefined,
+    weaponId
+  );
 }
 
 /**

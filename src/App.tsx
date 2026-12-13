@@ -8125,15 +8125,11 @@ export default function App() {
           return (
           <div
             data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/88 px-3 sm:px-4 py-2 sm:py-3 z-50 overflow-y-auto"
+            className="pointer-events-auto fixed inset-0 w-screen h-screen flex flex-col bg-[#090c12] px-4 sm:px-8 py-3 sm:py-5 z-50 overflow-hidden"
           >
-            <div
-              className={`bg-[#181c26] px-4 sm:px-5 py-3 pixel-box w-full max-h-[95%] flex flex-col gap-2.5 ${
-                isMobile ? 'max-w-[700px]' : 'max-w-[660px]'
-              }`}
-            >
+            <div className="w-full h-full max-w-[1440px] mx-auto flex flex-col gap-3 min-h-0">
               {/* Clean Header */}
-              <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2 shrink-0">
+              <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2.5 shrink-0">
                 <div className="flex flex-col min-w-0">
                   <h2
                     className={`font-pixel-display text-[12px] sm:text-[14px] ${
@@ -8173,11 +8169,11 @@ export default function App() {
                 )}
               </div>
 
-              {/* Scrollable Body: Top 2-Column Grid + Bottom Same-Line Duration & Seed */}
-              <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col gap-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Full-Screen Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col gap-4 justify-between">
+              <div className="grid grid-cols-1 lg:grid-cols-[1.65fr_1fr] gap-4 sm:gap-6 flex-1 min-h-0 items-stretch">
                 {/* Left Column: Team & Characters */}
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-3 min-h-0">
                   {/* Custom Mode Sub-toggle */}
                   {setupModalMode === 'custom' && !isCustomBattle && (
                     <div className="grid grid-cols-2 gap-1.5">
@@ -8447,7 +8443,7 @@ export default function App() {
                   )}
 
                   {/* Character Selection */}
-                  <div className="flex flex-col gap-1.5">
+                  <div className="flex flex-col gap-2 flex-1 min-h-0">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
                         {effectiveCoop
@@ -8484,7 +8480,7 @@ export default function App() {
                       )}
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 sm:gap-3 flex-1 min-h-0">
                       {CHARACTER_LIST.map((char) => {
                         const isDlc3LockedFlow =
                           matchSetup.selectedDlcId === 'pines_2_dlc_3' && setupModalMode !== 'custom';
@@ -8532,22 +8528,22 @@ export default function App() {
                                 handleSelectCharacter(char.id);
                               }
                             }}
-                            className={`ui-focusable relative py-1.5 px-1 border-2 flex flex-col items-center justify-between gap-1 ${
-                              isMobile ? 'min-h-[92px]' : 'min-h-[104px]'
-                            } transition-all ${
+                            className={`ui-focusable relative pt-2 pb-2 px-1.5 border-2 flex flex-col items-center justify-between gap-1.5 h-full ${
+                              isMobile ? 'min-h-[150px]' : 'min-h-[240px] sm:min-h-[270px]'
+                            } transition-all overflow-hidden ${
                               soloSelected || isOwnedByActiveCoop
-                                ? 'bg-[#202533] border-[#ffcf70] text-white cursor-pointer shadow-[0_0_0_1px_rgba(255,207,112,0.45)]'
+                                ? 'bg-gradient-to-b from-[#23293a] to-[#141822] border-[#ffcf70] text-white cursor-pointer shadow-[0_0_0_2px_rgba(255,207,112,0.38)]'
                                 : isDisabled
-                                  ? 'bg-[#0f1219] border-[#262b38] text-[#6d7487] opacity-55 grayscale cursor-not-allowed'
+                                  ? 'bg-[#0e1118] border-[#262b38] text-[#6d7487] opacity-50 grayscale cursor-not-allowed'
                                   : isGrayedSolo
-                                    ? 'bg-[#11141c] border-[#262b38] text-[#7a8194] opacity-55 grayscale hover:opacity-85 hover:grayscale-0 cursor-pointer'
-                                    : 'bg-[#141822] border-[#32384b] text-[#ded6c3] hover:border-[#6e7ba0] cursor-pointer'
+                                    ? 'bg-[#121620] border-[#262b38] text-[#7a8194] opacity-60 grayscale hover:opacity-90 hover:grayscale-0 cursor-pointer'
+                                    : 'bg-[#151a26] border-[#32384b] text-[#ded6c3] hover:border-[#6e7ba0] cursor-pointer'
                             }`}
                           >
-                            <div className="h-3.5 flex items-center justify-center w-full">
+                            <div className="h-4 flex items-center justify-center w-full shrink-0">
                               {badgeLabel && (
                                 <span
-                                  className="px-1 py-0.5 font-pixel-display text-[6.5px] leading-none text-[#0b0d12] border border-black"
+                                  className="px-1.5 py-0.5 font-pixel-display text-[7px] leading-none text-[#0b0d12] border border-black"
                                   style={{
                                     backgroundColor: displayChar.uiHex,
                                   }}
@@ -8557,10 +8553,15 @@ export default function App() {
                               )}
                             </div>
 
-                            <CharacterPortrait colorId={displayChar.id} />
+                            <div className="flex-1 min-h-0 w-full flex items-end justify-center overflow-hidden">
+                              <CharacterPortrait
+                                colorId={displayChar.id}
+                                className="w-full h-full max-w-[160px] max-h-[210px]"
+                              />
+                            </div>
 
                             <span
-                              className="font-pixel-display text-[7.5px] truncate max-w-full"
+                              className="font-pixel-display text-[9px] sm:text-[10px] truncate max-w-full shrink-0 pt-1"
                               style={{
                                 color:
                                   soloSelected || coopOwnerIdx !== -1 ? displayChar.uiHex : '#9fa6b8',
@@ -8576,7 +8577,7 @@ export default function App() {
                 </div>
 
                 {/* Right Column: Weapons or Battle Rules + Duration & Seed */}
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2 min-h-0">
                   {isCustomBattle ? (
                     <>
                       <div className="flex flex-col gap-1">
@@ -8671,14 +8672,14 @@ export default function App() {
                     const def = getWeaponDefinition(safeWeaponId);
 
                     return (
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-col gap-2 flex-1 min-h-0">
+                        <div className="flex items-center justify-between gap-2 shrink-0">
                           <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
                             {effectiveCoop ? `ARMA · P${activeCoopSlot + 1}` : 'ARMA'}
                           </span>
                           {isDlc3FixedWeapon && (
                             <span className="font-pixel-ui text-[7.5px] text-[#5ce1ff]">
-                              ARMAS FORTES NOS CARROS
+                              ARMAS NOS CARROS
                             </span>
                           )}
                         </div>
@@ -8689,34 +8690,34 @@ export default function App() {
                             outline: `2px solid ${p1ColorHex}`,
                             outlineOffset: '-2px',
                           }}
-                          className="bg-[#12151e] border-2 px-1.5 py-1.5 flex items-center gap-1.5"
+                          className={`bg-gradient-to-b from-[#171c29] to-[#0e121a] border-2 px-2 sm:px-3 py-4 flex items-center gap-2 sm:gap-3 flex-1 ${
+                            isMobile ? 'min-h-[150px]' : 'min-h-[240px] sm:min-h-[270px]'
+                          }`}
                         >
                           <button
                             type="button"
                             disabled={isDlc3FixedWeapon}
                             onClick={() => handleCycleSlotWeapon(-1)}
                             aria-label="Arma anterior"
-                            className={`ui-focusable border font-pixel-display text-[11px] leading-none shrink-0 flex items-center justify-center ${
+                            className={`ui-focusable border-2 font-pixel-display text-[15px] leading-none shrink-0 flex items-center justify-center h-full max-h-[120px] ${
                               isDlc3FixedWeapon
                                 ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
                                 : 'bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer'
-                            } ${isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'}`}
+                            } ${isMobile ? 'min-w-[44px]' : 'w-11'}`}
                           >
                             &lt;
                           </button>
 
-                          <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                            <div className="w-7 h-7 bg-[#0a0c12] border border-[#262c3d] flex items-center justify-center shrink-0">
-                              <WeaponIconPreview weaponId={safeWeaponId} size={24} />
+                          <div className="flex flex-col items-center justify-center flex-1 min-w-0 h-full gap-3">
+                            <div className="flex-1 w-full flex items-center justify-center">
+                              <WeaponIconPreview
+                                weaponId={safeWeaponId}
+                                size={isMobile ? 128 : 196}
+                              />
                             </div>
-                            <div className="flex flex-col min-w-0">
-                              <span className="font-pixel-ui text-[9px] text-white truncate">
-                                {def.name}
-                              </span>
-                              <span className="font-pixel-ui text-[7.5px] text-[#8d94a6] truncate tabular-nums">
-                                {`${def.damage}D · ${def.reloadSeconds.toFixed(1)}s`}
-                              </span>
-                            </div>
+                            <span className="font-pixel-display text-[10px] sm:text-[12px] text-[#fff6df] truncate max-w-full tracking-wide">
+                              {def.name}
+                            </span>
                           </div>
 
                           <button
@@ -8724,11 +8725,11 @@ export default function App() {
                             disabled={isDlc3FixedWeapon}
                             onClick={() => handleCycleSlotWeapon(1)}
                             aria-label="Próxima arma"
-                            className={`ui-focusable border font-pixel-display text-[11px] leading-none shrink-0 flex items-center justify-center ${
+                            className={`ui-focusable border-2 font-pixel-display text-[15px] leading-none shrink-0 flex items-center justify-center h-full max-h-[120px] ${
                               isDlc3FixedWeapon
                                 ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
                                 : 'bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer'
-                            } ${isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'}`}
+                            } ${isMobile ? 'min-w-[44px]' : 'w-11'}`}
                           >
                             &gt;
                           </button>
