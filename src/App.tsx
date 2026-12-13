@@ -132,6 +132,13 @@ import {
   normalizeInitialArmoryWeapon,
   WEAPON_CHEAT_STORAGE_KEY,
 } from './game/weapons';
+import {
+  EXTRA_CHEAT_LIST,
+  ExtraCheatId,
+  ExtraCheatsState,
+  loadExtraCheats,
+  saveExtraCheats,
+} from './game/cheats';
 import { getImplementedBuildZombies, ZOMBIE_LIST } from './game/zombies';
 import { ControllerDiagram, KeyboardDiagram, MobileScreenDiagram } from './game/InputDiagrams';
 import { focusDefaultInActiveScope, moveSpatialFocus } from './game/uiNav';
@@ -522,6 +529,7 @@ type CheatId =
   | 'filme'
   | 'arsenal'
   | 'autoclick'
+  | ExtraCheatId
   | 'nao_sei';
 
 const CHEAT_CATALOG: Array<{
@@ -539,6 +547,12 @@ const CHEAT_CATALOG: Array<{
   { id: 'filme', code: 'filme', title: 'Cutscenes', hasToggle: true },
   { id: 'arsenal', code: 'arsenal', title: 'Todas Armas', hasToggle: true },
   { id: 'autoclick', code: 'autoclick', title: 'Auto Click', hasToggle: true },
+  ...EXTRA_CHEAT_LIST.map((c) => ({
+    id: c.id,
+    code: c.code,
+    title: c.title,
+    hasToggle: true,
+  })),
   { id: 'nao_sei', code: 'não sei', title: 'Lista Cheats', hasToggle: false },
 ];
 
@@ -1563,13 +1577,13 @@ function DirectArenaLevelSelector({
       <button
         type="button"
         onClick={onBack}
-        className="ui-focusable absolute top-4 left-4 z-40 px-4 py-2.5 bg-[#1c2230] text-[#ded6c3] hover:text-white font-pixel-display text-[11px] border-2 border-[#3a435c] cursor-pointer shadow-lg flex items-center gap-2"
+        className="ui-focusable comic-btn absolute top-4 left-4 z-40 px-4 py-2.5 bg-[#191d2b] text-[#f7ebd0] hover:text-white font-pixel-display text-[11px] cursor-pointer flex items-center gap-2 -rotate-1 hover:rotate-0"
       >
         <span>&larr; VOLTAR</span>
       </button>
 
       {alertMsg && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 bg-[#232730] border-2 border-[#ffcf70] px-5 py-2 z-[70] font-pixel-ui text-[11px] text-[#fff8e7] shadow-2xl text-center">
+        <div className="comic-caption comic-halftone-paper absolute top-16 left-1/2 -translate-x-1/2 px-5 py-2 z-[70] font-pixel-ui text-[11px] -rotate-1 text-center">
           {alertMsg}
         </div>
       )}
@@ -1579,13 +1593,13 @@ function DirectArenaLevelSelector({
         <div
           data-nav-scope="active"
           onClick={() => setSelectedNodeForStages(null)}
-          className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 z-50 p-4 overflow-y-auto"
+          className="absolute inset-0 flex flex-col items-center justify-center bg-[#050608]/68 z-50 p-4 overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex flex-col items-center gap-4 animate-slide-up"
+            className="comic-panel comic-halftone-dark bg-[#141722]/95 px-6 py-5 flex flex-col items-center gap-4 animate-slide-up"
           >
-            <span className="font-pixel-display text-[14px] sm:text-[16px] text-[#ffcf70] drop-shadow-[0_3px_0_#000] tracking-wider uppercase">
+            <span className="comic-caption px-3 py-1 font-comic-display text-[26px] sm:text-[30px] leading-none tracking-wider uppercase -rotate-1">
               {selectedNodeForStages.name}
             </span>
 
@@ -1762,6 +1776,9 @@ export default function App() {
   const [matchSetup, setMatchSetup] = useState<MatchSetupConfig>(() => loadMatchSetup());
   const [setupModalMode, setSetupModalMode] = useState<'solo' | 'coop' | 'custom' | 'level_map' | null>(null);
   const [activeCoopSlot, setActiveCoopSlot] = useState<number>(0);
+  const [charCarouselDir, setCharCarouselDir] = useState<'left' | 'right' | 'none'>('none');
+  const [weaponSwapDir, setWeaponSwapDir] = useState<'left' | 'right' | 'none'>('none');
+  const [battleCharDir, setBattleCharDir] = useState<'left' | 'right' | 'none'>('none');
   const [campaignProgressRev, setCampaignProgressRev] = useState(0);
   const [titleUnlockToast, setTitleUnlockToast] = useState<string | null>(null);
   const cheatToastTimerRef = useRef<number | null>(null);
@@ -1836,6 +1853,7 @@ export default function App() {
       return false;
     }
   });
+  const [extraCheats, setExtraCheats] = useState<ExtraCheatsState>(() => loadExtraCheats());
   const [weaponUnlockRev, setWeaponUnlockRev] = useState(0);
 
   const toggleAllUnlockedCheat = useCallback(() => {
@@ -2034,6 +2052,26 @@ export default function App() {
     });
   }, [showCheatToast]);
 
+  const toggleExtraCheat = useCallback(
+    (id: ExtraCheatId) => {
+      const meta = EXTRA_CHEAT_LIST.find((c) => c.id === id);
+      setExtraCheats((prev) => {
+        const next: ExtraCheatsState = { ...prev, [id]: !prev[id] };
+        saveExtraCheats(next);
+        engineRef.current?.setExtraCheats(next);
+        if (next[id]) {
+          soundEngine.playFireLevelUp();
+          showCheatToast(meta?.toastOn ?? `Cheat ${id} ativado!`);
+        } else {
+          soundEngine.playUiClick();
+          showCheatToast(meta?.toastOff ?? `Cheat ${id} desativado.`);
+        }
+        return next;
+      });
+    },
+    [showCheatToast]
+  );
+
   const toggleCheatById = useCallback(
     (id: CheatId, fromMenu = false) => {
       if (engineRef.current?.areCheatsLockedForMatch()) {
@@ -2049,6 +2087,7 @@ export default function App() {
       else if (id === 'filme') toggleFilmeCheat(!fromMenu);
       else if (id === 'arsenal') toggleAllWeaponsCheat();
       else if (id === 'autoclick') toggleAutoClickCheat();
+      else if (id !== 'nao_sei') toggleExtraCheat(id);
     },
     [
       showCheatToast,
@@ -2058,6 +2097,7 @@ export default function App() {
       toggleCampaignBotsCheat,
       toggleDlcTimeCheat,
       toggleEditorAllItemsCheat,
+      toggleExtraCheat,
       toggleFilmeCheat,
       toggleInfiniteHealthCheat,
       toggleSnowmanMusicCheat,
@@ -2614,6 +2654,10 @@ export default function App() {
     engineRef.current?.setAutoClickCheat(autoClickCheat);
   }, [autoClickCheat]);
 
+  useEffect(() => {
+    engineRef.current?.setExtraCheats(extraCheats);
+  }, [extraCheats]);
+
   // Track connected controllers (Xbox, PlayStation, generic)
   useEffect(() => {
     const syncPads = () => setConnectedGamepads(getConnectedGamepads());
@@ -2804,6 +2848,7 @@ export default function App() {
     engine.activeEditorChestWeaponId = editorChestWeaponId;
     engine.setInfiniteHealthCheat(infiniteHealthCheat);
     engine.setAutoClickCheat(autoClickCheat);
+    engine.setExtraCheats(extraCheats);
     engine.setTitleBbCityLocked(snowmanMusicCheat);
     engineRef.current = engine;
 
@@ -3844,6 +3889,7 @@ export default function App() {
       (w) => w.id !== 'axe' && w.id !== 'torch' && isArmoryWeaponUnlocked(w.id)
     );
     if (armoryList.length <= 1) return;
+    setWeaponSwapDir(delta < 0 ? 'left' : 'right');
 
     setMatchSetup((prev) => {
       const currentId: WeaponId =
@@ -4696,7 +4742,7 @@ export default function App() {
       {isEditor && !isMobile && desktopEditorSidebarOpen && (
         <aside
           style={{ width: `${Math.round(desktopSidebarBaseWidth * effectiveUiScale)}px` }}
-          className="relative bg-[#12151e] border-r-2 border-[#262c3d] z-20 shrink-0 overflow-hidden"
+          className="comic-scope comic-halftone-dark comic-drawer-in relative bg-[#141722] border-r-[3px] border-[#050608] z-20 shrink-0 overflow-hidden shadow-[4px_0_0_#050608]"
         >
           <div
             style={{
@@ -4707,15 +4753,17 @@ export default function App() {
             }}
             className="flex flex-col overflow-y-auto"
           >
-            <div className="p-2.5 border-b border-[#262c3d] flex items-center justify-between gap-1.5">
-              <span className="font-pixel-display text-[10px] text-[#ffcf70] truncate">CONSTRUTOR</span>
+            <div className="p-2.5 border-b-[3px] border-[#050608] bg-[#1a1f2e] flex items-center justify-between gap-1.5">
+              <span className="font-comic-display text-[20px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608] truncate">
+                CONSTRUTOR
+              </span>
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={() => setDesktopEditorSidebarOpen(false)}
                   title="Ocultar menu lateral"
                   aria-label="Ocultar menu lateral"
-                  className="p-1.5 bg-[#1b202e] border border-[#32384b] text-[#9fa6b8] hover:text-white cursor-pointer flex items-center justify-center"
+                  className="p-1.5 bg-[#24293b] border-2 border-[#050608] text-[#f7ebd0] hover:text-white cursor-pointer flex items-center justify-center"
                 >
                   <PixelChevronIcon dir="left" size={11} />
                 </button>
@@ -4729,7 +4777,7 @@ export default function App() {
                     setDesktopEditorSidebarOpen(true);
                     engineRef.current?.returnToTitle();
                   }}
-                  className="px-2 py-1 bg-[#1b202e] border border-[#32384b] font-pixel-ui text-[9px] text-[#9fa6b8] hover:text-white cursor-pointer"
+                  className="px-2 py-1 bg-[#4a161c] border-2 border-[#050608] font-pixel-ui text-[9px] text-[#ffc2c7] hover:text-white cursor-pointer"
                 >
                   SAIR
                 </button>
@@ -5411,7 +5459,7 @@ export default function App() {
             const qRow = Math.floor(activeQ / 2);
             const battlePlayerCount = Math.max(2, Math.min(4, 1 + (sandboxRules.battleBotCount ?? 3)));
             const btnBase =
-              'pointer-events-auto bg-[#12151e]/92 hover:bg-[#23293a] border-2 border-[#ffaa5e] text-[#ffcf70] hover:text-white font-pixel-ui text-[9px] flex items-center justify-center gap-1 shadow-[0_3px_0_rgba(0,0,0,0.85)] cursor-pointer select-none transition-colors';
+              'pointer-events-auto comic-btn bg-[#141722]/95 hover:bg-[#24293b] text-[#ffd466] hover:text-white font-pixel-ui text-[9px] flex items-center justify-center gap-1 cursor-pointer select-none';
             const northTopStyle = isMobile
               ? {
                   top: `calc(${mobileTopSafe} + ${Math.round(
@@ -5621,7 +5669,7 @@ export default function App() {
             onClick={() => setDesktopEditorSidebarOpen(true)}
             title="Mostrar menu lateral"
             aria-label="Mostrar menu lateral"
-            className="pointer-events-auto absolute top-3 left-3 z-30 px-2.5 py-2 bg-[#12151e]/95 border-2 border-[#ffaa5e] text-[#ffcf70] hover:text-white font-pixel-ui text-[10px] flex items-center gap-1.5 shadow-xl cursor-pointer"
+            className="pointer-events-auto comic-btn absolute top-3 left-3 z-30 px-2.5 py-2 bg-[#141722]/95 text-[#ffd466] hover:text-white font-pixel-ui text-[10px] flex items-center gap-1.5 cursor-pointer"
           >
             <PixelChevronIcon dir="right" size={11} />
             <span>MENU</span>
@@ -5637,7 +5685,7 @@ export default function App() {
                 onClick={() => setMobileEditorDrawerOpen(true)}
                 aria-label="Abrir paleta de elementos"
                 style={{ left: mobileLeftSafe }}
-                className="pointer-events-auto absolute top-1/2 -translate-y-1/2 z-30 min-w-[46px] min-h-[56px] p-1.5 bg-[#12151e]/95 border-2 border-[#ffaa5e] text-[#ffcf70] flex flex-col items-center justify-center gap-1 shadow-xl cursor-pointer"
+                className="pointer-events-auto comic-btn absolute top-1/2 -translate-y-1/2 z-30 min-w-[46px] min-h-[56px] p-1.5 bg-[#141722]/95 text-[#ffd466] flex flex-col items-center justify-center gap-1 cursor-pointer"
               >
                 {editorEraseMode ? (
                   <PixelTrashIcon size={18} />
@@ -5670,7 +5718,7 @@ export default function App() {
               >
                 <aside
                   onClick={(e) => e.stopPropagation()}
-                  className="w-[236px] max-w-[78%] h-full bg-[#12151e]/98 border-r-2 border-[#3a435c] flex flex-col overflow-y-auto p-2 gap-2 shadow-2xl"
+                  className="comic-scope comic-halftone-dark comic-drawer-in w-[236px] max-w-[78%] h-full bg-[#141722]/98 border-r-[3px] border-[#050608] flex flex-col overflow-y-auto p-2 gap-2 shadow-[6px_0_0_#050608]"
                 >
                   <div className="flex items-center justify-between gap-1 border-b border-[#262c3d] pb-1.5">
                     <button
@@ -6185,7 +6233,7 @@ export default function App() {
             }`}
           >
             {editorToolbarOpen ? (
-              <div className="pointer-events-auto bg-[#12151e]/95 border-2 border-[#2e354a] px-2 py-1 flex items-center gap-1.5 flex-wrap justify-center shadow-lg max-w-full">
+              <div className="pointer-events-auto comic-panel comic-scope comic-halftone-dark bg-[#141722]/96 px-2 py-1 flex items-center gap-1.5 flex-wrap justify-center max-w-full">
                 <input
                   type="text"
                   value={presetNameInput}
@@ -6388,7 +6436,7 @@ export default function App() {
           !mobileArenaPreviewOpen && (
           <div
             style={isMobile ? { top: mobileTopSafe, left: mobileLeftSafe } : undefined}
-            className="pointer-events-none absolute top-4 left-5 flex flex-col gap-2.5"
+            className="pointer-events-none absolute top-3 left-3 flex flex-col gap-1.5 z-20"
           >
             {/* Campfire / Statues Fire Level OR DLC 1 / DLC 2 / DLC 3 Dashboard */}
             {hud.dlc3Hud?.active ? (
@@ -6734,18 +6782,20 @@ export default function App() {
               )
             ) : (
               <div
-                className={`flex items-center gap-1.5 bg-[#0e1118]/85 px-2 py-1 border w-max ${
+                className={`comic-hud-chip flex items-center gap-1.5 bg-[#0f131d]/92 px-2 py-0.5 w-max -rotate-1 ${
                   hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
-                    ? 'border-[#ff5247]'
-                    : 'border-[#2a3040]'
+                    ? '!border-[#ff4757] bg-[#2e1015]/95 comic-critical-pulse'
+                    : hud.fireFuel <= 22
+                      ? 'comic-critical-pulse'
+                      : ''
                 }`}
               >
-                <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} size={18} />
+                <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} size={16} />
                 <span
-                  className={`font-pixel-ui text-[11px] tabular-nums drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
+                  className={`font-pixel-ui text-[10px] tabular-nums ${
                     hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
-                      ? 'text-[#ff6b6b]'
-                      : 'text-[#ffcf70]'
+                      ? 'text-[#ff7878]'
+                      : 'text-[#ffd466]'
                   }`}
                 >
                   {hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
@@ -6755,24 +6805,35 @@ export default function App() {
               </div>
             )}
 
-            {/* Solo Player HUD */}
+            {/* Solo Player HUD — Compact Corner Cluster */}
             {!isCoop && hud.players[0] && (
               <div className="flex flex-col gap-1 items-start">
                 <div
-                  className="flex items-center gap-1.5"
+                  className="comic-hud-chip bg-[#0f131d]/92 px-1.5 py-1 flex items-center gap-1"
                   aria-label={`Vida ${hud.players[0].hp} de ${hud.players[0].maxHp}`}
                 >
-                  {Array.from({ length: hud.players[0].maxHp }).map((_, i) => (
-                    <PixelHeart key={i} filled={i < hud.players[0].hp} colorId={hud.players[0].colorId} />
-                  ))}
+                  <div className="flex items-center gap-0.5">
+                    {Array.from({ length: hud.players[0].maxHp }).map((_, i) => (
+                      <span
+                        key={i}
+                        className={
+                          i < hud.players[0].hp && hud.players[0].hp === 1
+                            ? 'inline-flex comic-hp-pulse'
+                            : 'inline-flex'
+                        }
+                      >
+                        <PixelHeart filled={i < hud.players[0].hp} colorId={hud.players[0].colorId} />
+                      </span>
+                    ))}
+                  </div>
                   <div
-                    className="ml-1 bg-[#0e1118]/85 border border-[#2a3040] px-1.5 py-0.5 flex items-center justify-center"
+                    className="ml-1 pl-1.5 border-l-2 border-[#050608] flex items-center justify-center"
                     title={getWeaponDefinition(hud.players[0].activeWeaponId).name}
                   >
-                    <WeaponIconPreview weaponId={hud.players[0].activeWeaponId} size={24} />
+                    <WeaponIconPreview weaponId={hud.players[0].activeWeaponId} size={22} />
                   </div>
                 </div>
-                <div className="flex items-center gap-2.5 font-pixel-ui text-[10px] text-[#f5efe0] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] mt-0.5">
+                <div className="flex items-center gap-2 font-pixel-ui text-[9.5px] text-[#f7ebd0] drop-shadow-[1px_1px_0_#050608] flex-wrap">
                   {hud.players[0].pocketEmbers > 0 && (
                     <div className="flex items-center gap-1 text-[#ffae42]">
                       <PixelEmberIcon size={14} />
@@ -6831,9 +6892,9 @@ export default function App() {
               </div>
             )}
 
-            {/* Co-op / LAN Players HUD */}
+            {/* Co-op / LAN Players HUD — Compact Corner Chips */}
             {isCoop && (
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-1.5">
                 {hud.players.map((pl) => {
                   const theme = PLAYER_COLORS[pl.colorId] ?? PLAYER_COLORS.red;
                   const isYou = hud.lanRole !== 'none' && pl.id === hud.lanLocalPlayerId;
@@ -6842,28 +6903,28 @@ export default function App() {
                   return (
                     <div
                       key={pl.id}
-                      className={`flex flex-col gap-0.5 ${pl.alive ? '' : 'opacity-65'}`}
+                      className={`comic-hud-chip bg-[#0f131d]/92 px-1.5 py-1 flex flex-col gap-0.5 w-max ${pl.alive ? '' : 'opacity-60'}`}
                     >
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1">
                         <span
-                          className="font-pixel-display text-[10px] leading-none drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]"
-                          style={{ color: theme.uiHex }}
+                          className="font-pixel-display text-[9px] leading-none px-1 py-0.5 border border-[#050608] text-[#050608]"
+                          style={{ backgroundColor: theme.uiHex }}
                         >
                           P{pl.id}
                         </span>
                         {pl.isBot && (
-                          <span className="px-1 py-0.5 bg-[#2a1f36]/90 border border-[#a85ce6] font-pixel-ui text-[7px] leading-none text-[#ebd1ff]">
+                          <span className="px-1 py-0.5 bg-[#361c38] border border-[#050608] font-pixel-ui text-[6.5px] leading-none text-[#f4dcff]">
                             BOT
                           </span>
                         )}
                         {isYou && (
-                          <span className="px-1 py-0.5 bg-[#1b3556]/90 border border-[#6ea8f0] font-pixel-ui text-[7px] leading-none text-[#d7ebff]">
+                          <span className="px-1 py-0.5 bg-[#215999] border border-[#050608] font-pixel-ui text-[6.5px] leading-none text-[#f5fbff]">
                             VOCÊ
                           </span>
                         )}
                         {isSignalLost && (
-                          <span className="px-1 py-0.5 bg-[#3d2410]/90 border border-[#ffb74d] font-pixel-ui text-[7px] leading-none text-[#ffd480]">
-                            SEM SINAL
+                          <span className="px-1 py-0.5 bg-[#522f0f] border border-[#050608] font-pixel-ui text-[6.5px] leading-none text-[#ffd480]">
+                            OFF
                           </span>
                         )}
                         <div className="flex items-center gap-0.5">
@@ -6871,10 +6932,10 @@ export default function App() {
                             <PixelHeart key={i} filled={i < pl.hp} small colorId={pl.colorId} />
                           ))}
                           <div
-                            className="ml-1 bg-[#0e1118]/85 border border-[#2a3040] px-1 py-0.5 flex items-center justify-center"
+                            className="ml-0.5 pl-1 border-l-2 border-[#050608] flex items-center justify-center"
                             title={getWeaponDefinition(pl.activeWeaponId).name}
                           >
-                            <WeaponIconPreview weaponId={pl.activeWeaponId} size={18} />
+                            <WeaponIconPreview weaponId={pl.activeWeaponId} size={17} />
                           </div>
                         </div>
                       </div>
@@ -6952,10 +7013,10 @@ export default function App() {
               transform: `translateY(-${Math.round(hud.graveyardStarsDismissProgress * 92)}px)`,
               opacity: Math.max(0, 1 - hud.graveyardStarsDismissProgress),
             }}
-            className={`pointer-events-none absolute top-4 left-[200px] sm:left-[225px] z-20 flex items-center gap-1 px-2 py-1 border bg-[#0e1118]/85 shadow-[0_3px_0_rgba(0,0,0,0.85)] ${
+            className={`pointer-events-none comic-hud-chip absolute top-3 left-[170px] sm:left-[195px] z-20 flex items-center gap-1 px-2 py-1 bg-[#0f131d]/92 ${
               hud.graveyardRedLineActive
-                ? 'border-[#ff5959] shadow-[0_0_12px_rgba(255,89,89,0.45)]'
-                : 'border-[#3a4056]'
+                ? '!border-[#ff4757] shadow-[0_0_12px_rgba(255,89,89,0.45)]'
+                : ''
             } ${hud.graveyardStarRattleActive ? 'animate-star-rattle' : ''}`}
             aria-label={`Estrelas de sobrevivência: ${hud.graveyardStarsEarned} de 7`}
           >
@@ -6978,34 +7039,34 @@ export default function App() {
           </div>
         )}
 
-        {/* Top-Right Clock, LAN Ping & Optional FPS */}
+        {/* Top-Right Clock, LAN Ping & Optional FPS — Compact Comic Corner */}
         {!mobileArenaPreviewOpen && !hideHudForCutscene && (
           <div
             style={isMobile ? { top: mobileTopSafe, right: mobileRightSafe } : undefined}
-            className="absolute top-4 right-5 flex items-center gap-3 z-20 pointer-events-auto"
+            className="absolute top-3 right-3 flex items-center gap-2 z-20 pointer-events-auto"
           >
             {hud.lanRole === 'client' && lanPingMs !== null && isPlaying && (
-              <span className="px-2 py-0.5 bg-[#0e1118]/80 border border-[#2a3040] font-pixel-ui text-[9px] text-[#7dd3fc] tabular-nums">
+              <span className="comic-hud-chip px-1.5 py-0.5 bg-[#0f131d]/92 font-pixel-ui text-[8.5px] text-[#5ce1ff] tabular-nums">
                 {lanPingMs}ms
               </span>
             )}
 
             {settings.showFps && (
-              <span className="px-2 py-0.5 bg-[#0e1118]/80 border border-[#2a3040] font-pixel-ui text-[10px] text-[#86d49c]">
+              <span className="comic-hud-chip px-1.5 py-0.5 bg-[#0f131d]/92 font-pixel-ui text-[8.5px] text-[#86d49c]">
                 {fpsValue} FPS
               </span>
             )}
 
             {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
               <div
-                className={`font-pixel-display text-[15px] sm:text-[18px] tracking-wider drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
+                className={`comic-hud-chip px-2.5 py-0.5 rotate-1 font-comic-display text-[20px] sm:text-[23px] leading-none tracking-wider ${
                   hud.dlc3Hud?.active
                     ? hud.dlc3Hud.panicActive
-                      ? 'text-[#ff4d4d] animate-pulse'
-                      : 'text-[#a6f0ff]'
+                      ? 'bg-[#e63946] text-[#fff8e7] animate-pulse'
+                      : 'bg-[#0f131d]/95 text-[#7ce0ff]'
                     : hud.isEndlessClock
-                      ? 'text-[#ff4d4d]'
-                      : 'text-[#f5efe0]'
+                      ? 'bg-[#e63946] text-[#fff8e7]'
+                      : 'bg-[#f7ebd0] text-[#050608]'
                 }`}
                 aria-live="off"
               >
@@ -7017,12 +7078,12 @@ export default function App() {
 
         {/* Fullscreen Live Arena Preview Top Bar */}
         {mobileArenaPreviewOpen && (
-          <div className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-40 max-w-[94%] bg-[#121620]/95 border-2 border-[#ffaa5e] px-2.5 py-1.5 flex items-center gap-2 flex-wrap justify-center shadow-[0_6px_22px_rgba(0,0,0,0.75)]">
+          <div className="pointer-events-auto comic-panel comic-scope comic-halftone-dark absolute top-2.5 left-1/2 -translate-x-1/2 z-40 max-w-[94%] bg-[#141722]/96 px-3 py-1.5 flex items-center gap-2 flex-wrap justify-center">
             <div className="flex flex-col leading-tight pr-1">
-              <span className="font-pixel-display text-[9px] text-[#ffcf70]">
+              <span className="font-comic-display text-[17px] leading-none text-[#ffd466]">
                 PRÉVIA NA ARENA
               </span>
-              <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">
+              <span className="font-pixel-ui text-[8px] text-[#e8dcc2]">
                 Teste mover, atirar e recarregar
               </span>
             </div>
@@ -7030,14 +7091,14 @@ export default function App() {
             <button
               type="button"
               onClick={() => closeMobileArenaPreview(true)}
-              className="px-2.5 py-1.5 bg-[#1b3556] border border-[#6ea8f0] text-[#dbeeff] hover:text-white font-pixel-display text-[8px] cursor-pointer"
+              className="comic-btn px-2.5 py-1.5 bg-[#215999] text-[#f5fbff] hover:text-white font-pixel-display text-[8px] cursor-pointer"
             >
               EDITAR LAYOUT
             </button>
             <button
               type="button"
               onClick={() => closeMobileArenaPreview(false)}
-              className="px-2.5 py-1.5 bg-[#d9531e] border border-[#ffaa5e] text-[#fff8e7] font-pixel-display text-[8px] cursor-pointer"
+              className="comic-btn px-2.5 py-1.5 bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[8px] cursor-pointer"
             >
               SAIR
             </button>
@@ -7053,11 +7114,16 @@ export default function App() {
           !hud.dlc3Hud?.active &&
           hud.activeMatchMode !== 'battle' && (
           <div
-            className={`pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-700 ${
+            className={`pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-700 ${
               hud.waveBreakActive && hud.completedHordes > 0 ? 'opacity-100' : 'opacity-0'
             }`}
           >
-            <span className="font-pixel-display text-[10px] sm:text-[11px] tracking-wider text-[#ffcf70] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]">
+            <span
+              key={hud.completedHordes}
+              className={`comic-caption px-3 py-0.5 font-comic-display text-[18px] sm:text-[20px] leading-none tracking-wider -rotate-1 inline-block ${
+                hud.waveBreakActive && hud.completedHordes > 0 ? 'comic-badge-pop' : ''
+              }`}
+            >
               {hud.completedHordes === 1
                 ? '1 ORDA CONCLUÍDA'
                 : `${hud.completedHordes} ORDAS CONCLUÍDAS`}
@@ -7077,7 +7143,7 @@ export default function App() {
             tabIndex={-1}
             onClick={() => engineRef.current?.skipActiveCutscene()}
             style={isMobile ? { bottom: mobileBottomSafe, right: mobileRightSafe } : undefined}
-            className="pointer-events-auto absolute bottom-5 right-5 z-30 px-3 py-1.5 bg-[#0e1118]/88 border border-[#4a5268] text-[#ded6c3] hover:text-white font-pixel-ui text-[9px] cursor-pointer"
+            className="pointer-events-auto comic-btn absolute bottom-5 right-5 z-30 px-3 py-1.5 bg-[#141722]/95 text-[#f7ebd0] hover:text-white font-pixel-ui text-[9px] cursor-pointer"
           >
             {isMobile ? 'PULAR >>' : 'PULAR [ESPAÇO] >>'}
           </button>
@@ -7120,16 +7186,16 @@ export default function App() {
           hud.battleLeaderboard &&
           hud.battleLeaderboard.length > 0 && (
           <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[#06080d]/65 px-4">
-            <div className="w-full max-w-[420px] bg-[#141822]/96 border-2 border-[#ffaa5e] px-4 py-3.5 shadow-[0_10px_28px_rgba(0,0,0,0.85)] flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-2 border-b border-[#2a3040] pb-2">
+            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop w-full max-w-[420px] bg-[#141722]/96 px-4 py-3.5 flex flex-col gap-2.5 -rotate-1">
+              <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2">
                 <div className="flex items-center gap-2">
                   <PixelSkullIcon size={16} />
-                  <span className="font-pixel-display text-[11px] text-[#ff6b6b]">
+                  <span className="font-comic-display text-[22px] leading-none text-[#ff5c66] drop-shadow-[2px_2px_0_#050608]">
                     ABATIDO!
                   </span>
                 </div>
-                <span className="font-pixel-display text-[11px] text-[#ffcf70] tabular-nums">
-                  RENASCENDO EM {(hud.battleLocalRespawnTimer ?? 0).toFixed(1)}S
+                <span className="comic-caption px-2 py-0.5 font-pixel-display text-[9px] tabular-nums rotate-1">
+                  {(hud.battleLocalRespawnTimer ?? 0).toFixed(1)}S
                 </span>
               </div>
 
@@ -7761,7 +7827,7 @@ export default function App() {
             );
           })()}
 
-        {/* Title Screen Overlay */}
+        {/* Title Screen Overlay — Clean Side-Aligned Horror Comic Menu */}
         {hud.status === 'TITLE' &&
           !showSettings &&
           !mobileLayoutEditorOpen &&
@@ -7772,77 +7838,90 @@ export default function App() {
           !lanBrowserNoticeOpen && (
           <div
             data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex flex-col items-center justify-center px-6 text-center bg-black/25 z-25 overflow-y-auto py-3"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-start bg-gradient-to-r from-[#050608]/82 via-[#050608]/28 to-transparent z-25 overflow-y-auto py-4"
           >
-            <div className="flex flex-col items-center max-w-5xl w-full">
-              <h1
-                className={`font-pixel-display leading-[1.08] tracking-[0.04em] text-[#ffd67a] [text-shadow:0_6px_0_#240e04,0_0_28px_rgba(255,140,42,0.45)] animate-float text-balance ${
-                  isMobile
-                    ? 'text-[clamp(2rem,6vw,3.15rem)]'
-                    : 'text-[44px] sm:text-[62px] md:text-[74px] lg:text-[84px]'
-                }`}
-              >
-                MIDNIGHT GUYS
-              </h1>
+            <div
+              style={isMobile ? { paddingLeft: mobileLeftSafe } : undefined}
+              className={`flex flex-col items-start text-left max-w-[420px] w-full ${
+                isMobile ? 'pl-5 pr-4' : 'pl-10 sm:pl-14 md:pl-20 pr-6'
+              }`}
+            >
+              <span className="comic-caption comic-halftone-paper comic-badge-pop inline-block px-2.5 py-0.5 font-pixel-display text-[8px] sm:text-[9px] tracking-widest -rotate-2 mb-2">
+                NOITE #01
+              </span>
+
+              <div className="comic-title-pop">
+                <h1
+                  className={`font-comic-display comic-title-ink comic-cover-float leading-[0.88] text-[#ffd466] -rotate-2 select-none ${
+                    isMobile
+                      ? 'text-[clamp(3.1rem,11vw,4.3rem)]'
+                      : 'text-[66px] sm:text-[78px] md:text-[92px]'
+                  }`}
+                >
+                  MIDNIGHT
+                  <br />
+                  GUYS
+                </h1>
+              </div>
 
               <div
                 className={`${
-                  isMobile ? 'mt-4 gap-2.5 max-w-[270px]' : 'mt-7 gap-3.5 max-w-[320px]'
-                } flex flex-col items-center w-full`}
+                  isMobile ? 'mt-5 gap-2.5 max-w-[235px]' : 'mt-7 gap-3 max-w-[265px]'
+                } flex flex-col items-stretch w-full`}
               >
                 <button
                   type="button"
                   data-default-focus="true"
                   onClick={() => openLevelMap('solo')}
-                  className={`ui-focusable w-full px-8 bg-[#d9531e] text-[#fff8e7] font-pixel-display tracking-wide pixel-btn cursor-pointer whitespace-nowrap ${
-                    isMobile ? 'min-h-[48px] py-3 text-[14px]' : 'py-4 text-[14px] sm:text-[15px]'
+                  className={`ui-focusable comic-btn comic-menu-tilt comic-stagger-in comic-d-1 w-full px-6 bg-[#ff6b21] hover:bg-[#ff7f36] text-[#fff8e7] font-pixel-display tracking-wide cursor-pointer whitespace-nowrap text-left flex items-center justify-between ${
+                    isMobile ? 'min-h-[48px] py-3 text-[12px]' : 'py-3.5 text-[13px]'
                   }`}
                 >
-                  JOGAR SOLO
+                  <span>JOGAR SOLO</span>
+                  <PixelPlayIcon size={10} />
                 </button>
+
                 {!isMobile && (
                   <button
                     type="button"
                     onClick={() => openLevelMap('coop')}
-                    className="ui-focusable w-full px-8 py-3.5 text-[13px] sm:text-[14px] bg-[#244c7a] text-[#fff8e7] hover:bg-[#2d5f99] font-pixel-display tracking-wide border-2 border-[#6ea8f0] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#10233b]"
+                    className="ui-focusable comic-btn comic-menu-tilt comic-stagger-in comic-d-2 w-full px-6 py-3 text-[12px] bg-[#215999] hover:bg-[#2a6cb8] text-[#f5fbff] font-pixel-display tracking-wide cursor-pointer whitespace-nowrap text-left flex items-center justify-between"
                   >
-                    JOGAR CO-OP
+                    <span>JOGAR CO-OP</span>
+                    <span className="font-pixel-ui text-[9px] text-[#b8deff]">2–4P</span>
                   </button>
                 )}
 
                 <button
                   type="button"
                   onClick={handleOpenLanCentral}
-                  className={`ui-focusable w-full px-6 bg-[#18293d] text-[#dbeeff] hover:bg-[#213854] font-pixel-display tracking-wide border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#0d1926] flex items-center justify-center ${
-                    isMobile ? 'min-h-[46px] py-3 text-[12px]' : 'py-3 text-[12px] sm:text-[13px]'
+                  className={`ui-focusable comic-btn comic-menu-tilt comic-stagger-in comic-d-3 w-full px-6 bg-[#172336] hover:bg-[#21334d] text-[#d6eeff] font-pixel-display tracking-wide cursor-pointer whitespace-nowrap text-left flex items-center justify-between ${
+                    isMobile ? 'min-h-[46px] py-2.5 text-[11px]' : 'py-3 text-[11px]'
                   }`}
                 >
                   <span>MULTIPLAYER</span>
+                  <span className="font-pixel-ui text-[9px] text-[#5ce1ff]">LAN</span>
                 </button>
 
                 {filmeCheat && (
                   <button
                     type="button"
                     onClick={() => setCutsceneGalleryOpen(true)}
-                    className={`ui-focusable w-full px-6 bg-[#28193a] text-[#f3dcff] hover:bg-[#36224e] font-pixel-display tracking-wide border-2 border-[#b873ff] cursor-pointer whitespace-nowrap shadow-[0_4px_0_#140b21] flex items-center justify-center gap-2 ${
-                      isMobile ? 'min-h-[44px] py-2.5 text-[12px]' : 'py-2.5 text-[12px] sm:text-[13px]'
+                    className={`ui-focusable comic-btn comic-menu-tilt comic-stagger-in comic-d-4 w-full px-6 bg-[#311c48] hover:bg-[#412661] text-[#f4ddff] font-pixel-display tracking-wide cursor-pointer whitespace-nowrap text-left flex items-center justify-between ${
+                      isMobile ? 'min-h-[44px] py-2.5 text-[11px]' : 'py-2.5 text-[11px]'
                     }`}
                   >
-                    <PixelPlayIcon size={10} />
                     <span>FILME</span>
+                    <PixelPlayIcon size={9} />
                   </button>
                 )}
 
-                <div
-                  className={`mt-1 flex flex-col gap-2 w-full ${
-                    isMobile ? 'max-w-[220px]' : 'max-w-[215px]'
-                  }`}
-                >
+                <div className={`mt-1.5 flex items-center gap-2.5 w-full comic-stagger-in comic-d-5 ${isMobile ? '' : ''}`}>
                   <button
                     type="button"
                     onClick={() => setShowSettings(true)}
-                    className={`ui-focusable w-full px-5 bg-[#181c26]/90 text-[#d6d0c0] hover:text-white font-pixel-ui border-2 border-[#3c4459] cursor-pointer whitespace-nowrap ${
-                      isMobile ? 'min-h-[44px] py-2.5 text-[12px]' : 'py-2 text-[11px]'
+                    className={`ui-focusable comic-btn flex-1 px-4 bg-[#191d2b]/95 hover:bg-[#262c42] text-[#f7ebd0] font-pixel-ui cursor-pointer whitespace-nowrap text-center ${
+                      isMobile ? 'min-h-[44px] py-2.5 text-[11px]' : 'py-2.5 text-[11px]'
                     }`}
                   >
                     OPÇÕES
@@ -7854,7 +7933,7 @@ export default function App() {
                         void engineRef.current?.stopLanSession();
                         await quitDesktopApp();
                       }}
-                      className="ui-focusable w-full px-5 py-2 bg-[#381914] text-[#ffaa55] hover:bg-[#4a221a] font-pixel-ui text-[11px] border-2 border-[#8f3410] cursor-pointer whitespace-nowrap"
+                      className="ui-focusable comic-btn px-4 py-2.5 bg-[#4a161c] hover:bg-[#661e26] text-[#ffb8be] font-pixel-ui text-[11px] cursor-pointer whitespace-nowrap"
                     >
                       SAIR
                     </button>
@@ -7864,7 +7943,7 @@ export default function App() {
             </div>
 
             {titleUnlockToast && (
-              <div className="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 bg-[#231910] border-2 border-[#ffcf70] px-5 py-2 z-30 font-pixel-display text-[11px] text-[#fff8e7] shadow-2xl animate-slide-up">
+              <div className="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 comic-caption comic-halftone-paper comic-toast-in px-5 py-2 z-30 font-pixel-display text-[10px] -rotate-1">
                 {titleUnlockToast}
               </div>
             )}
@@ -7877,12 +7956,12 @@ export default function App() {
                 setSecretCheatOpen(true);
               }}
               style={isMobile ? { bottom: mobileBottomSafe, left: mobileLeftSafe } : undefined}
-              className="pointer-events-auto absolute bottom-4 left-4 text-left font-pixel-ui text-[10px] text-[#707c96] hover:text-[#b8c4db] cursor-pointer bg-transparent border-0 p-0"
+              className="pointer-events-auto absolute bottom-4 left-4 text-left font-pixel-ui text-[9.5px] text-[#9aa5bf]/80 hover:text-[#f7ebd0] cursor-pointer bg-[#050608]/55 px-2 py-1 border border-transparent hover:border-[#f7ebd0]/30 transition-colors"
             >
               V1.2.0 &bull; Márcio Rey &copy; 2026
             </button>
 
-            {/* Bottom-right Editor button with upgraded pixel gear icon */}
+            {/* Bottom-right Editor button styled as a crisp comic corner badge */}
             <button
               type="button"
               onClick={() => {
@@ -7900,11 +7979,11 @@ export default function App() {
                 );
               }}
               style={isMobile ? { bottom: mobileBottomSafe, right: mobileRightSafe } : undefined}
-              className={`ui-focusable absolute bottom-4 right-4 px-5 bg-[#1b2b22]/95 text-[#9ef0b6] hover:text-white hover:bg-[#22382b] hover:border-[#9ef0b6] font-pixel-display text-[13px] border-2 border-[#3b664d] cursor-pointer whitespace-nowrap flex items-center gap-2.5 shadow-[0_4px_0_#0b140f] ${
-                isMobile ? 'min-h-[50px] py-3' : 'min-h-[48px] py-3'
+              className={`ui-focusable comic-btn comic-wiggle-hover comic-stagger-in comic-d-4 absolute bottom-4 right-4 px-5 bg-[#1b3629] hover:bg-[#244a38] text-[#a7f7c2] font-pixel-display text-[12px] cursor-pointer whitespace-nowrap flex items-center gap-2.5 rotate-1 hover:rotate-0 ${
+                isMobile ? 'min-h-[48px] py-2.5' : 'min-h-[46px] py-2.5'
               }`}
             >
-              <PixelGearIcon size={20} />
+              <PixelGearIcon size={18} />
               <span>EDITOR</span>
             </button>
           </div>
@@ -7941,17 +8020,28 @@ export default function App() {
                   toggleFilmeCheat(true);
                 } else if (normalized === 'arsenal') {
                   toggleAllWeaponsCheat();
+                } else if (normalized === 'autoclick' || normalized === 'auto click') {
+                  toggleAutoClickCheat();
                 } else if (normalized === 'nao sei' || normalized === 'naosei') {
                   soundEngine.playUiClick();
                   setCheatsListOpen(true);
+                } else {
+                  const matchedExtra = EXTRA_CHEAT_LIST.find(
+                    (c) =>
+                      normalizeCheatInput(c.code) === normalized ||
+                      normalizeCheatInput(c.code).replace(/\s+/g, '') === normalized.replace(/\s+/g, '')
+                  );
+                  if (matchedExtra) {
+                    toggleExtraCheat(matchedExtra.id);
+                  }
                 }
                 setSecretCheatInput('');
                 setSecretCheatOpen(false);
               }}
-              className="bg-[#12151e] border-2 border-[#3a435c] px-5 py-4 pixel-box w-full max-w-[360px] flex flex-col gap-3 shadow-2xl"
+              className="comic-panel comic-halftone-dark comic-modal-pop bg-[#141722] px-5 py-4 w-full max-w-[360px] flex flex-col gap-3 -rotate-1"
             >
-              <span className="font-pixel-display text-[11px] text-[#f5efe0] text-center">
-                O que você tem a dizer
+              <span className="font-comic-display text-[22px] text-[#ffd466] text-center drop-shadow-[2px_2px_0_#050608]">
+                O QUE VOCÊ TEM A DIZER?
               </span>
               <div className="flex items-center gap-1.5">
                 <input
@@ -7962,12 +8052,12 @@ export default function App() {
                   onChange={(e) => setSecretCheatInput(e.target.value)}
                   maxLength={32}
                   enterKeyHint="done"
-                  className="flex-1 min-w-0 px-3 py-2 bg-[#080a0f] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[11px] outline-none focus:border-[#ffcf70]"
+                  className="flex-1 min-w-0 px-3 py-2 bg-[#0a0c12] border-[2.5px] border-[#050608] text-[#f7ebd0] font-pixel-ui text-[11px] outline-none focus:border-[#ffd466]"
                 />
                 <button
                   type="submit"
                   aria-label="Confirmar"
-                  className="px-3 py-2 bg-[#1c2230] border-2 border-[#3a435c] text-[#ffcf70] hover:text-white cursor-pointer flex items-center justify-center"
+                  className="comic-carousel-btn px-3 py-2 bg-[#ff6b21] text-[#fff8e7] cursor-pointer flex items-center justify-center"
                 >
                   <PixelPlayIcon size={10} />
                 </button>
@@ -7985,24 +8075,24 @@ export default function App() {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="bg-[#12151e] border-2 border-[#ffcf70] px-4 py-4 pixel-box w-full max-w-[440px] flex flex-col gap-3 shadow-2xl animate-slide-up"
+              className="comic-panel comic-halftone-dark comic-modal-pop bg-[#141722] px-4 py-4 w-full max-w-[680px] flex flex-col gap-3"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-[#2a3040] pb-2">
-                <span className="font-pixel-display text-[12px] text-[#ffcf70]">
-                  CHEATS
+              <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2">
+                <span className="font-comic-display text-[24px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608]">
+                  ARQUIVO DE CHEATS
                 </span>
                 <button
                   type="button"
                   data-default-focus="true"
                   onClick={() => setCheatsListOpen(false)}
                   aria-label="Fechar lista de cheats"
-                  className="ui-focusable px-2.5 py-1 bg-[#1b202e] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-display text-[10px] cursor-pointer"
+                  className="ui-focusable comic-carousel-btn px-2.5 py-1 bg-[#e63946] text-[#fff8e7] font-pixel-display text-[10px] cursor-pointer"
                 >
                   X
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[64vh] overflow-y-auto pr-0.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2 max-h-[64vh] overflow-y-auto pr-0.5">
                 {CHEAT_CATALOG.map((cheat) => {
                   const isActive =
                     cheat.id === 'fogueira'
@@ -8023,34 +8113,36 @@ export default function App() {
                                     ? allWeaponsCheat
                                     : cheat.id === 'autoclick'
                                       ? autoClickCheat
-                                      : false;
+                                      : cheat.id !== 'nao_sei'
+                                        ? Boolean(extraCheats[cheat.id])
+                                        : false;
                   return (
                     <div
                       key={cheat.id}
-                      className={`aspect-square bg-[#0b0e15] border-2 p-2 flex flex-col items-center justify-between text-center gap-1 ${
-                        isActive ? 'border-[#5ce085]' : 'border-[#2a3040]'
+                      className={`comic-card-reveal aspect-square bg-[#0e111a] border-[2.5px] border-[#050608] shadow-[3px_3px_0_#050608] p-2 flex flex-col items-center justify-between text-center gap-1 transition-transform duration-150 hover:-translate-y-0.5 ${
+                        isActive ? 'ring-2 ring-[#5ce085] bg-[#112018]' : ''
                       }`}
                     >
-                      <span className="px-1.5 py-0.5 bg-[#231910] border border-[#ffaa5e] font-pixel-display text-[7.5px] text-[#ffcf70] max-w-full truncate">
+                      <span className="comic-caption px-1.5 py-0.5 font-pixel-display text-[7px] max-w-full truncate -rotate-1">
                         {cheat.code}
                       </span>
-                      <span className="font-pixel-ui text-[9px] text-[#e8e1d0] leading-tight px-0.5">
+                      <span className="font-pixel-ui text-[9px] text-[#f7ebd0] leading-tight px-0.5">
                         {cheat.title}
                       </span>
                       {cheat.hasToggle ? (
                         <button
                           type="button"
                           onClick={() => toggleCheatById(cheat.id, true)}
-                          className={`ui-focusable w-full py-1.5 border font-pixel-display text-[7.5px] cursor-pointer transition-colors ${
+                          className={`ui-focusable comic-panel-sm w-full py-1.5 font-pixel-display text-[7.5px] cursor-pointer transition-colors ${
                             isActive
-                              ? 'bg-[#163822] border-[#5ce085] text-[#9ef0b6]'
-                              : 'bg-[#171b26] border-[#3a435c] text-[#9fa6b8] hover:text-white'
+                              ? 'bg-[#1f5c35] text-[#d6ffe3]'
+                              : 'bg-[#1c2131] text-[#b8bfd4] hover:text-white'
                           }`}
                         >
                           {isActive ? 'LIGADO' : 'DESLIGADO'}
                         </button>
                       ) : (
-                        <span className="w-full py-1.5 border border-[#2a3040] bg-[#12151e] font-pixel-display text-[7.5px] text-[#858d9e]">
+                        <span className="w-full py-1.5 border-2 border-[#050608] bg-[#1a1f2e] font-pixel-display text-[7.5px] text-[#b8bfd4]">
                           MENU
                         </span>
                       )}
@@ -8062,7 +8154,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setCheatsListOpen(false)}
-                className="ui-focusable w-full py-2 bg-[#1c2230] border-2 border-[#3a435c] text-[#f5efe0] hover:text-white font-pixel-display text-[10px] cursor-pointer"
+                className="ui-focusable comic-btn w-full py-2.5 bg-[#24293b] text-[#f7ebd0] hover:text-white font-pixel-display text-[10px] cursor-pointer"
               >
                 FECHAR
               </button>
@@ -8079,18 +8171,23 @@ export default function App() {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="bg-[#12151e] border-2 border-[#b873ff] px-5 py-4 pixel-box w-full max-w-[560px] flex flex-col gap-3 shadow-2xl animate-slide-up"
+              className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-5 py-4 w-full max-w-[560px] flex flex-col gap-3"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-[#2a3040] pb-2">
-                <span className="font-pixel-display text-[12px] text-[#e7c4ff]">
-                  CUTSCENES
-                </span>
+              <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="comic-caption !bg-[#b873ff] px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-2">
+                    CINE
+                  </span>
+                  <span className="font-comic-display text-[26px] leading-none text-[#f3dcff] drop-shadow-[2px_2px_0_#050608]">
+                    CUTSCENES
+                  </span>
+                </div>
                 <button
                   type="button"
                   data-default-focus="true"
                   onClick={() => setCutsceneGalleryOpen(false)}
                   aria-label="Fechar cutscenes"
-                  className="ui-focusable px-2.5 py-1 bg-[#1b202e] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-display text-[10px] cursor-pointer"
+                  className="ui-focusable comic-carousel-btn px-2.5 py-1 bg-[#e63946] text-[#fff8e7] font-pixel-display text-[10px] cursor-pointer"
                 >
                   X
                 </button>
@@ -8100,21 +8197,21 @@ export default function App() {
                 {CUTSCENE_CATALOG.map((entry) => (
                   <div
                     key={entry.id}
-                    className={`border-2 p-2.5 flex items-center justify-between gap-2 ${
+                    className={`comic-card-reveal border-[2.5px] border-[#050608] shadow-[3px_3px_0_#050608] p-2.5 flex items-center justify-between gap-2 transition-transform duration-150 hover:-translate-y-0.5 ${
                       entry.implemented
-                        ? 'bg-[#171224] border-[#8c52cc]'
-                        : 'bg-[#0b0e15] border-[#252a38] opacity-65'
+                        ? 'bg-[#221833]'
+                        : 'bg-[#0e111a] opacity-60'
                     }`}
                   >
                     <div className="flex flex-col gap-0.5 min-w-0">
                       <span
                         className={`font-pixel-display text-[9px] truncate ${
-                          entry.implemented ? 'text-[#f3dcff]' : 'text-[#858d9e]'
+                          entry.implemented ? 'text-[#f7ebd0]' : 'text-[#858d9e]'
                         }`}
                       >
                         {entry.title}
                       </span>
-                      <span className="font-pixel-ui text-[8.5px] text-[#a59ab5] truncate">
+                      <span className="font-pixel-ui text-[8.5px] text-[#c7b3de] truncate">
                         {entry.subtitle}
                       </span>
                     </div>
@@ -8125,13 +8222,13 @@ export default function App() {
                           setCutsceneGalleryOpen(false);
                           engineRef.current?.playStandaloneCutscene(entry.id);
                         }}
-                        className="ui-focusable shrink-0 px-2.5 py-1.5 bg-[#361c4f] border border-[#c68cff] text-[#fff8e7] hover:bg-[#49276b] font-pixel-display text-[8px] cursor-pointer flex items-center gap-1"
+                        className="ui-focusable comic-btn shrink-0 px-2.5 py-1.5 bg-[#6c34a6] text-[#fff8e7] hover:bg-[#8242c4] font-pixel-display text-[8px] cursor-pointer flex items-center gap-1"
                       >
                         <PixelPlayIcon size={8} />
                         <span>ASSISTIR</span>
                       </button>
                     ) : (
-                      <span className="shrink-0 px-2 py-1 border border-[#2a3040] bg-[#12151e] font-pixel-ui text-[8px] text-[#70788c] flex items-center gap-1">
+                      <span className="shrink-0 px-2 py-1 border-2 border-[#050608] bg-[#171b26] font-pixel-ui text-[8px] text-[#9aa5bf] flex items-center gap-1">
                         <PixelLockIcon size={9} />
                         <span>BLOQ.</span>
                       </span>
@@ -8143,7 +8240,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setCutsceneGalleryOpen(false)}
-                className="ui-focusable w-full py-2 bg-[#1c2230] border-2 border-[#3a435c] text-[#f5efe0] hover:text-white font-pixel-display text-[10px] cursor-pointer"
+                className="ui-focusable comic-btn w-full py-2.5 bg-[#24293b] text-[#f7ebd0] hover:text-white font-pixel-display text-[10px] cursor-pointer"
               >
                 FECHAR
               </button>
@@ -8206,34 +8303,47 @@ export default function App() {
           return (
           <div
             data-nav-scope="active"
-            className="pointer-events-auto fixed inset-0 flex items-center justify-center bg-[#06080d]/85 backdrop-blur-[2px] px-3 sm:px-5 py-3 sm:py-5 z-50 overflow-y-auto"
+            className="pointer-events-auto fixed inset-0 flex items-center justify-center bg-[#050608]/86 backdrop-blur-[2px] px-3 sm:px-5 py-3 sm:py-5 z-50 overflow-y-auto"
           >
-            <div className="w-full max-w-[780px] max-h-[calc(100dvh-24px)] sm:max-h-[calc(100dvh-40px)] bg-[#0d1119] border-2 border-[#3a435c] shadow-[0_14px_44px_rgba(0,0,0,0.72)] px-3.5 sm:px-5 py-3 sm:py-3.5 flex flex-col gap-2.5 min-h-0">
-              {/* Clean Header */}
-              <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2 shrink-0">
-                <div className="flex flex-col min-w-0">
-                  <h2
-                    className={`font-pixel-display text-[11px] sm:text-[13px] ${
+            <div className="comic-panel comic-halftone-dark comic-modal-pop w-full max-w-[780px] max-h-[calc(100dvh-24px)] sm:max-h-[calc(100dvh-40px)] bg-[#141722] px-3.5 sm:px-5 py-3 sm:py-3.5 flex flex-col gap-2.5 min-h-0">
+              {/* Clean Comic Header */}
+              <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`comic-caption px-2 py-0.5 font-pixel-display text-[8px] -rotate-2 shrink-0 ${
                       isCustomBattle
-                        ? 'text-[#ff7878]'
+                        ? '!bg-[#e63946] !text-[#fff8e7]'
                         : effectiveCoop
-                          ? 'text-[#6ea8f0]'
-                          : 'text-[#ffcf70]'
+                          ? '!bg-[#5ce1ff] !text-[#050608]'
+                          : '!bg-[#ffcf70] !text-[#050608]'
                     }`}
                   >
-                    {isCustomBattle
-                      ? 'BATALHA PERSONALIZADA'
-                      : setupModalMode === 'custom'
-                        ? 'NÍVEL PERSONALIZADO'
-                        : effectiveCoop
-                          ? 'SELEÇÃO DE PARTIDA · CO-OP'
-                          : 'SELEÇÃO DE PARTIDA'}
-                  </h2>
-                  {setupModalMode !== 'custom' && (
-                    <span className="font-pixel-ui text-[8.5px] text-[#b8b2a2] truncate">
-                      {selectedAreaLabel}
-                    </span>
-                  )}
+                    {isCustomBattle ? 'PVP' : effectiveCoop ? 'CO-OP' : 'SOLO'}
+                  </span>
+                  <div className="flex flex-col min-w-0">
+                    <h2
+                      className={`font-comic-display text-[22px] sm:text-[26px] leading-none tracking-wide ${
+                        isCustomBattle
+                          ? 'text-[#ff7878]'
+                          : effectiveCoop
+                            ? 'text-[#7ce0ff]'
+                            : 'text-[#ffd466]'
+                      } drop-shadow-[2px_2px_0_#050608]`}
+                    >
+                      {isCustomBattle
+                        ? 'BATALHA PERSONALIZADA'
+                        : setupModalMode === 'custom'
+                          ? 'NÍVEL PERSONALIZADO'
+                          : effectiveCoop
+                            ? 'ESCOLHA SEU ESQUADRÃO'
+                            : 'SELEÇÃO DE PARTIDA'}
+                    </h2>
+                    {setupModalMode !== 'custom' && (
+                      <span className="font-pixel-ui text-[8.5px] text-[#e8dcc2] truncate mt-0.5">
+                        {selectedAreaLabel}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 {setupModalMode === 'custom' && (
                   <button
@@ -8242,7 +8352,7 @@ export default function App() {
                       setSandboxModalTab(isCustomBattle ? 'rules' : 'zombies');
                       setShowSandboxModal(true);
                     }}
-                    className="px-2.5 py-1.5 bg-[#361c38] border border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer flex items-center gap-1"
+                    className="comic-btn px-2.5 py-1.5 bg-[#361c38] text-[#f4dcff] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer flex items-center gap-1"
                   >
                     <PixelGearIcon size={11} />
                     <span>{isCustomBattle ? 'REGRAS & BOTS' : 'REGRAS & HORDAS'}</span>
@@ -8253,8 +8363,8 @@ export default function App() {
               {/* Compact Centered Body */}
               <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col">
               <div className="w-full flex flex-col gap-3 py-0.5">
-              <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.55fr)_minmax(220px,1fr)] gap-3 sm:gap-4 items-end">
-                {/* Left Column: Team & Characters */}
+              <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.5fr)_minmax(220px,1fr)] gap-3 sm:gap-4 items-center">
+                {/* Left Column: Team & Character Carousel */}
                 <div className="flex flex-col gap-2.5 min-w-0">
                   {/* Custom Mode Sub-toggle */}
                   {setupModalMode === 'custom' && !isCustomBattle && (
@@ -8265,10 +8375,10 @@ export default function App() {
                           setMatchSetup((prev) => ({ ...prev, mode: 'solo', coopBotCount: 0 }));
                           updateSandboxRules((prev) => ({ ...prev, coopBotCount: 0 }));
                         }}
-                        className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 cursor-pointer ${
+                        className={`ui-focusable comic-panel-sm ${isMobile ? 'min-h-[44px]' : 'py-1.5'} font-pixel-display text-[9px] cursor-pointer ${
                           matchSetup.mode === 'solo'
-                            ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                            : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                            ? 'bg-[#ff6b21] text-white'
+                            : 'bg-[#1c2030] text-[#b8bfd4] hover:text-white'
                         }`}
                       >
                         SOLO (1P)
@@ -8291,10 +8401,10 @@ export default function App() {
                           });
                           updateSandboxRules((prev) => ({ ...prev, coopBotCount: nextBots }));
                         }}
-                        className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 cursor-pointer ${
+                        className={`ui-focusable comic-panel-sm ${isMobile ? 'min-h-[44px]' : 'py-1.5'} font-pixel-display text-[9px] cursor-pointer ${
                           matchSetup.mode === 'coop'
-                            ? 'bg-[#244c7a] border-[#6ea8f0] text-white'
-                            : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                            ? 'bg-[#215999] text-white'
+                            : 'bg-[#1c2030] text-[#b8bfd4] hover:text-white'
                         }`}
                       >
                         CO-OP (2–4P)
@@ -8306,7 +8416,7 @@ export default function App() {
                   {isCustomBattle && (
                     <div className="flex flex-col gap-1.5">
                       <div className="flex flex-col gap-1">
-                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">BOTS ADVERSÁRIOS</span>
+                        <span className="font-pixel-ui text-[9px] text-[#e8dcc2]">BOTS ADVERSÁRIOS</span>
                         <div className="grid grid-cols-3 gap-1">
                           {([1, 2, 3] as const).map((cnt) => (
                             <button
@@ -8315,10 +8425,10 @@ export default function App() {
                               onClick={() =>
                                 updateSandboxRules((prev) => ({ ...prev, battleBotCount: cnt }))
                               }
-                              className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 cursor-pointer ${
+                              className={`ui-focusable comic-panel-sm ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-display text-[9px] cursor-pointer ${
                                 battleBotCount === cnt
-                                  ? 'bg-[#6b1d1d] border-[#ff6b6b] text-white'
-                                  : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                  ? 'bg-[#b82532] text-white'
+                                  : 'bg-[#1c2030] text-[#b8bfd4] hover:text-white'
                               }`}
                             >
                               {cnt} {cnt === 1 ? 'BOT' : 'BOTS'}
@@ -8327,7 +8437,7 @@ export default function App() {
                         </div>
                       </div>
                       <div className="flex flex-col gap-1">
-                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
+                        <span className="font-pixel-ui text-[9px] text-[#e8dcc2]">
                           PERFORMANCE DOS BOTS
                         </span>
                         <div className="grid grid-cols-4 gap-1">
@@ -8345,10 +8455,10 @@ export default function App() {
                               onClick={() =>
                                 updateSandboxRules((prev) => ({ ...prev, botDifficulty: lvl.id }))
                               }
-                              className={`ui-focusable ${isMobile ? 'min-h-[38px]' : 'py-1.5'} px-1 font-pixel-ui text-[8px] border-2 cursor-pointer ${
+                              className={`ui-focusable comic-panel-sm ${isMobile ? 'min-h-[38px]' : 'py-1.5'} px-1 font-pixel-ui text-[8px] cursor-pointer ${
                                 battleBotDiff === lvl.id
-                                  ? 'bg-[#361c38] border-[#d478ff] text-white'
-                                  : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                  ? 'bg-[#5d2666] text-white'
+                                  : 'bg-[#1c2030] text-[#b8bfd4] hover:text-white'
                               }`}
                             >
                               {lvl.label}
@@ -8364,7 +8474,7 @@ export default function App() {
                     <div className="flex flex-col gap-1.5">
                       <div className="grid grid-cols-2 gap-1.5">
                         <div className="flex flex-col gap-1">
-                          <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">JOGADORES</span>
+                          <span className="font-pixel-ui text-[9px] text-[#e8dcc2]">JOGADORES</span>
                           <div className="grid grid-cols-3 gap-1">
                             {([2, 3, 4] as const).map((count) => {
                               const disabledOnTouch = touchOnlyCoop && count !== 1 + coopBots;
@@ -8374,12 +8484,12 @@ export default function App() {
                                   type="button"
                                   disabled={disabledOnTouch}
                                   onClick={() => handleCoopPlayerCountChange(count)}
-                                  className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-display text-[9px] border-2 ${
+                                  className={`ui-focusable comic-panel-sm ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-display text-[9px] ${
                                     disabledOnTouch
-                                      ? 'bg-[#0e1017] border-[#222736] text-[#555c6e] cursor-not-allowed'
+                                      ? 'bg-[#0e1017] text-[#555c6e] cursor-not-allowed opacity-60'
                                       : effectiveCoopCount === count
-                                        ? 'bg-[#244c7a] border-[#6ea8f0] text-white cursor-pointer'
-                                        : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white cursor-pointer'
+                                        ? 'bg-[#215999] text-white cursor-pointer'
+                                        : 'bg-[#1c2030] text-[#b8bfd4] hover:text-white cursor-pointer'
                                   }`}
                                 >
                                   {count}P
@@ -8390,16 +8500,16 @@ export default function App() {
                         </div>
 
                         <div className="flex flex-col gap-1">
-                          <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">FOGO AMIGO</span>
+                          <span className="font-pixel-ui text-[9px] text-[#e8dcc2]">FOGO AMIGO</span>
                           <button
                             type="button"
                             onClick={() =>
                               setMatchSetup((prev) => ({ ...prev, friendlyFire: !prev.friendlyFire }))
                             }
-                            className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 font-pixel-ui text-[9px] border-2 cursor-pointer ${
+                            className={`ui-focusable comic-panel-sm ${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 font-pixel-ui text-[9px] cursor-pointer ${
                               matchSetup.friendlyFire
-                                ? 'bg-[#9c2a2a] border-[#ff6b6b] text-white'
-                                : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                ? 'bg-[#b82532] text-white'
+                                : 'bg-[#1c2030] text-[#b8bfd4] hover:text-white'
                             }`}
                           >
                             {matchSetup.friendlyFire ? 'LIGADO' : 'DESLIGADO'}
@@ -8408,7 +8518,7 @@ export default function App() {
                       </div>
 
                       {allowCoopBots && (
-                        <div className="grid grid-cols-1 gap-1.5 bg-[#12151e] border border-[#2a3040] p-2">
+                        <div className="grid grid-cols-1 gap-1.5 bg-[#0e111a] border-2 border-[#050608] p-2">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-pixel-ui text-[8.5px] text-[#e9c8ff]">
                               BOTS ALIADOS
@@ -8420,10 +8530,10 @@ export default function App() {
                                     key={cnt}
                                     type="button"
                                     onClick={() => handleCoopBotCountChange(cnt)}
-                                    className={`ui-focusable px-2 py-1 font-pixel-display text-[8px] border cursor-pointer ${
+                                    className={`ui-focusable px-2 py-1 font-pixel-display text-[8px] border-2 border-[#050608] cursor-pointer ${
                                       coopBots === cnt
-                                        ? 'bg-[#361c38] border-[#d478ff] text-white'
-                                        : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                        ? 'bg-[#6b2f78] text-white'
+                                        : 'bg-[#1c2030] text-[#9fa6b8] hover:text-white'
                                     }`}
                                   >
                                     {cnt === 0 ? 'OFF' : cnt}
@@ -8452,10 +8562,10 @@ export default function App() {
                                       updateSandboxRules((prev) => ({ ...prev, botDifficulty: lvl.id }));
                                     }
                                   }}
-                                  className={`ui-focusable py-1 px-1 font-pixel-ui text-[7.5px] border cursor-pointer ${
+                                  className={`ui-focusable py-1 px-1 font-pixel-ui text-[7.5px] border-2 border-[#050608] cursor-pointer ${
                                     (matchSetup.botDifficulty ?? 'medium') === lvl.id
-                                      ? 'bg-[#2a1f36] border-[#a85ce6] text-[#f4dcff]'
-                                      : 'bg-[#181c26] border-[#2a3040] text-[#8d94a6] hover:text-white'
+                                      ? 'bg-[#4f2661] text-[#f4dcff]'
+                                      : 'bg-[#1c2030] text-[#8d94a6] hover:text-white'
                                   }`}
                                 >
                                   {lvl.label}
@@ -8469,7 +8579,7 @@ export default function App() {
                   )}
 
                   {allowSoloBots && (
-                    <div className="grid grid-cols-1 gap-1.5 bg-[#12151e] border border-[#2a3040] p-2">
+                    <div className="grid grid-cols-1 gap-1.5 bg-[#0e111a] border-2 border-[#050608] p-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-pixel-ui text-[8.5px] text-[#e9c8ff]">
                           BOTS ALIADOS
@@ -8482,10 +8592,10 @@ export default function App() {
                               onClick={() =>
                                 setMatchSetup((prev) => ({ ...prev, coopBotCount: cnt }))
                               }
-                              className={`ui-focusable px-2 py-1 font-pixel-display text-[8px] border cursor-pointer ${
+                              className={`ui-focusable px-2 py-1 font-pixel-display text-[8px] border-2 border-[#050608] cursor-pointer ${
                                 soloBots === cnt
-                                  ? 'bg-[#361c38] border-[#d478ff] text-white'
-                                  : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                  ? 'bg-[#6b2f78] text-white'
+                                  : 'bg-[#1c2030] text-[#9fa6b8] hover:text-white'
                               }`}
                             >
                               {cnt === 0 ? 'OFF' : cnt}
@@ -8510,10 +8620,10 @@ export default function App() {
                               onClick={() =>
                                 setMatchSetup((prev) => ({ ...prev, botDifficulty: lvl.id }))
                               }
-                              className={`ui-focusable py-1 px-1 font-pixel-ui text-[7.5px] border cursor-pointer ${
+                              className={`ui-focusable py-1 px-1 font-pixel-ui text-[7.5px] border-2 border-[#050608] cursor-pointer ${
                                 (matchSetup.botDifficulty ?? 'medium') === lvl.id
-                                  ? 'bg-[#2a1f36] border-[#a85ce6] text-[#f4dcff]'
-                                  : 'bg-[#181c26] border-[#2a3040] text-[#8d94a6] hover:text-white'
+                                  ? 'bg-[#4f2661] text-[#f4dcff]'
+                                  : 'bg-[#1c2030] text-[#8d94a6] hover:text-white'
                               }`}
                             >
                               {lvl.label}
@@ -8524,152 +8634,322 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Character Selection */}
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                        {effectiveCoop
-                          ? `PERSONAGEM · P${activeCoopSlot + 1}${isBotSlotIdx(activeCoopSlot) ? ' (BOT)' : ''}`
-                          : 'PERSONAGEM'}
-                      </span>
+                  {/* Character Selection — Horror Comic Horizontal Carousel */}
+                  {(() => {
+                    const isDlc3LockedFlow =
+                      matchSetup.selectedDlcId === 'pines_2_dlc_3' && setupModalMode !== 'custom';
+                    const isDlc3ForcedSlot =
+                      isDlc3LockedFlow && (!effectiveCoop || activeCoopSlot === 0);
+                    const totalChars = CHARACTER_LIST.length;
+                    const activeCharIdForCarousel = effectiveCoop
+                      ? matchSetup.coopCharacters[activeCoopSlot] ?? matchSetup.soloCharacter
+                      : matchSetup.soloCharacter;
+                    const currentIdx = Math.max(
+                      0,
+                      CHARACTER_LIST.findIndex((c) => c.id === activeCharIdForCarousel)
+                    );
+                    const prevIdx = (currentIdx - 1 + totalChars) % totalChars;
+                    const nextIdx = (currentIdx + 1) % totalChars;
 
-                      {effectiveCoop && (
-                        <div className="flex items-center gap-1">
-                          {Array.from({ length: effectiveCoopCount }).map((_, idx) => {
-                            const charColor = PLAYER_COLORS[matchSetup.coopCharacters[idx]]?.uiHex;
-                            const activeSlot = activeCoopSlot === idx;
-                            const slotIsBot = isBotSlotIdx(idx);
-                            return (
-                              <button
-                                key={idx}
-                                type="button"
-                                onClick={() => setActiveCoopSlot(idx)}
-                                className={`ui-focusable px-2 py-0.5 font-pixel-display text-[9px] border-2 cursor-pointer flex items-center gap-1 ${
-                                  activeSlot
-                                    ? 'bg-[#262c3d] border-[#ffcf70] text-white'
-                                    : 'bg-[#12151e] border-[#2e3447] text-[#9fa6b8] hover:text-white'
-                                }`}
-                              >
-                                <span
-                                  className="inline-block w-2 h-2 border border-black"
-                                  style={{ backgroundColor: charColor }}
-                                />
-                                {slotIsBot ? `B${idx + 1}` : `P${idx + 1}`}
-                              </button>
-                            );
-                          })}
+                    const getCharMeta = (char: (typeof CHARACTER_LIST)[number]) => {
+                      const displayChar =
+                        isDlc3LockedFlow && char.id === 'red' ? PLAYER_COLORS.jessica : char;
+                      const soloSelected = !effectiveCoop && matchSetup.soloCharacter === char.id;
+                      const coopOwnerIdx = effectiveCoop
+                        ? matchSetup.coopCharacters
+                            .slice(0, effectiveCoopCount)
+                            .findIndex((c) => c === char.id)
+                        : -1;
+                      const isLockedByOtherCoop =
+                        effectiveCoop && coopOwnerIdx !== -1 && coopOwnerIdx !== activeCoopSlot;
+                      const isDlc3ForcedP1 = isDlc3ForcedSlot && char.id !== 'red';
+                      const isDisabled = isLockedByOtherCoop || isDlc3ForcedP1;
+                      const badgeLabel = !effectiveCoop
+                        ? soloSelected
+                          ? 'P1'
+                          : null
+                        : coopOwnerIdx !== -1
+                          ? isBotSlotIdx(coopOwnerIdx)
+                            ? `B${coopOwnerIdx + 1}`
+                            : `P${coopOwnerIdx + 1}`
+                          : null;
+                      return { displayChar, isDisabled, badgeLabel, coopOwnerIdx, soloSelected };
+                    };
+
+                    const selectChar = (charId: PlayerColorId) => {
+                      if (isCustomBattle) {
+                        setMatchSetup((prev) => ({ ...prev, soloCharacter: charId }));
+                      } else {
+                        handleSelectCharacter(charId);
+                      }
+                    };
+
+                    const cycleCharacter = (dir: -1 | 1) => {
+                      if (isDlc3ForcedSlot) return;
+                      for (let step = 1; step < totalChars; step += 1) {
+                        const candidate =
+                          CHARACTER_LIST[(currentIdx + dir * step + totalChars * 2) % totalChars];
+                        if (!getCharMeta(candidate).isDisabled) {
+                          setCharCarouselDir(dir < 0 ? 'right' : 'left');
+                          selectChar(candidate.id);
+                          return;
+                        }
+                      }
+                    };
+
+                    const currChar = CHARACTER_LIST[currentIdx];
+                    const prevChar = CHARACTER_LIST[prevIdx];
+                    const nextChar = CHARACTER_LIST[nextIdx];
+                    const currMeta = getCharMeta(currChar);
+                    const prevMeta = getCharMeta(prevChar);
+                    const nextMeta = getCharMeta(nextChar);
+
+                    return (
+                      <div className="flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="font-pixel-ui text-[9px] text-[#ffd466]">
+                            {effectiveCoop
+                              ? `PERSONAGEM · P${activeCoopSlot + 1}${isBotSlotIdx(activeCoopSlot) ? ' (BOT)' : ''}`
+                              : 'PERSONAGEM'}
+                          </span>
+
+                          {effectiveCoop && (
+                            <div className="flex items-center gap-1">
+                              {Array.from({ length: effectiveCoopCount }).map((_, idx) => {
+                                const charColor = PLAYER_COLORS[matchSetup.coopCharacters[idx]]?.uiHex;
+                                const activeSlot = activeCoopSlot === idx;
+                                const slotIsBot = isBotSlotIdx(idx);
+                                return (
+                                  <button
+                                    key={idx}
+                                    type="button"
+                                    onClick={() => setActiveCoopSlot(idx)}
+                                    className={`ui-focusable px-2 py-0.5 font-pixel-display text-[9px] border-2 border-[#050608] cursor-pointer flex items-center gap-1 ${
+                                      activeSlot
+                                        ? 'bg-[#ffcf70] text-[#050608] shadow-[2px_2px_0_#050608]'
+                                        : 'bg-[#1c2030] text-[#c7cedf] hover:text-white'
+                                    }`}
+                                  >
+                                    <span
+                                      className="inline-block w-2 h-2 border border-[#050608]"
+                                      style={{ backgroundColor: charColor }}
+                                    />
+                                    {slotIsBot ? `B${idx + 1}` : `P${idx + 1}`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
 
-                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 sm:gap-3">
-                      {CHARACTER_LIST.map((char) => {
-                        const isDlc3LockedFlow =
-                          matchSetup.selectedDlcId === 'pines_2_dlc_3' && setupModalMode !== 'custom';
-                        const displayChar =
-                          isDlc3LockedFlow && char.id === 'red' ? PLAYER_COLORS.jessica : char;
-                        const isDlc3ForcedP1 =
-                          isDlc3LockedFlow &&
-                          (!effectiveCoop || activeCoopSlot === 0) &&
-                          char.id !== 'red';
-                        const soloSelected =
-                          !effectiveCoop && matchSetup.soloCharacter === char.id;
-                        const coopOwnerIdx = effectiveCoop
-                          ? matchSetup.coopCharacters
-                              .slice(0, effectiveCoopCount)
-                              .findIndex((c) => c === char.id)
-                          : -1;
-                        const isOwnedByActiveCoop =
-                          effectiveCoop && coopOwnerIdx === activeCoopSlot;
-                        const isLockedByOtherCoop =
-                          effectiveCoop &&
-                          coopOwnerIdx !== -1 &&
-                          coopOwnerIdx !== activeCoopSlot;
-                        const isDisabled = isLockedByOtherCoop || isDlc3ForcedP1;
-                        const isGrayedSolo = !effectiveCoop && !soloSelected;
-
-                        const badgeLabel = !effectiveCoop
-                          ? soloSelected
-                            ? 'P1'
-                            : null
-                          : coopOwnerIdx !== -1
-                            ? isBotSlotIdx(coopOwnerIdx)
-                              ? `P${coopOwnerIdx + 1}·BOT`
-                              : `P${coopOwnerIdx + 1}`
-                            : null;
-
-                        return (
+                        {/* Carousel Stage */}
+                        <div
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowLeft') {
+                              e.preventDefault();
+                              cycleCharacter(-1);
+                            } else if (e.key === 'ArrowRight') {
+                              e.preventDefault();
+                              cycleCharacter(1);
+                            }
+                          }}
+                          className="relative flex items-center justify-center gap-1.5 sm:gap-2.5 py-1.5 select-none"
+                        >
+                          {/* Previous Arrow */}
                           <button
-                            key={char.id}
                             type="button"
-                            disabled={isDisabled}
+                            disabled={isDlc3ForcedSlot}
+                            onClick={() => cycleCharacter(-1)}
+                            aria-label="Personagem anterior"
+                            className={`ui-focusable comic-carousel-btn shrink-0 flex items-center justify-center font-comic-display text-[26px] leading-none ${
+                              isDlc3ForcedSlot
+                                ? 'bg-[#141722] text-[#4b5368] cursor-not-allowed opacity-50'
+                                : 'bg-[#f7ebd0] hover:bg-[#ffd466] text-[#050608] cursor-pointer'
+                            } ${isMobile ? 'w-10 h-14' : 'w-9 h-14'}`}
+                          >
+                            &lsaquo;
+                          </button>
+
+                          {/* Left Peek Card */}
+                          <button
+                            type="button"
+                            disabled={prevMeta.isDisabled}
                             onClick={() => {
-                              if (isCustomBattle) {
-                                setMatchSetup((prev) => ({ ...prev, soloCharacter: char.id }));
-                              } else {
-                                handleSelectCharacter(char.id);
+                              if (!prevMeta.isDisabled) {
+                                setCharCarouselDir('right');
+                                selectChar(prevChar.id);
                               }
                             }}
-                            className={`ui-focusable relative p-1.5 sm:p-2 border-2 flex flex-col items-center gap-1 sm:gap-1.5 w-full transition-all overflow-hidden ${
-                              soloSelected || isOwnedByActiveCoop
-                                ? 'bg-gradient-to-b from-[#23293a] to-[#141822] border-[#ffcf70] text-white cursor-pointer shadow-[0_0_0_2px_rgba(255,207,112,0.38)]'
-                                : isDisabled
-                                  ? 'bg-[#0e1118] border-[#262b38] text-[#6d7487] opacity-50 grayscale cursor-not-allowed'
-                                  : isGrayedSolo
-                                    ? 'bg-[#121620] border-[#262b38] text-[#7a8194] opacity-60 grayscale hover:opacity-90 hover:grayscale-0 cursor-pointer'
-                                    : 'bg-[#151a26] border-[#32384b] text-[#ded6c3] hover:border-[#6e7ba0] cursor-pointer'
+                            aria-label={`Selecionar ${prevMeta.displayChar.name}`}
+                            className={`hidden sm:flex relative flex-col items-center justify-center w-[76px] md:w-[84px] aspect-[4/4.4] bg-[#0e111a] border-2 border-[#050608] shadow-[3px_3px_0_#050608] p-1 -rotate-6 comic-peek-card overflow-hidden shrink-0 ${
+                              prevMeta.isDisabled
+                                ? 'opacity-30 grayscale cursor-not-allowed'
+                                : 'opacity-60 grayscale hover:grayscale-0 hover:-rotate-2 cursor-pointer'
                             }`}
                           >
-                            {badgeLabel && (
+                            <div className="w-full flex-1 min-h-0 flex items-end justify-center overflow-hidden">
+                              <CharacterPortrait
+                                colorId={prevMeta.displayChar.id}
+                                className="w-full h-full"
+                              />
+                            </div>
+                            {prevMeta.badgeLabel && (
                               <span
-                                className="absolute top-1 left-1 z-10 px-1 py-0.5 font-pixel-display text-[7px] leading-none text-[#0b0d12] border border-black"
-                                style={{
-                                  backgroundColor: displayChar.uiHex,
-                                }}
+                                className="absolute top-0.5 right-0.5 px-1 font-pixel-display text-[6.5px] leading-tight text-[#050608] border border-[#050608]"
+                                style={{ backgroundColor: prevMeta.displayChar.uiHex }}
                               >
-                                {badgeLabel}
+                                {prevMeta.badgeLabel}
+                              </span>
+                            )}
+                          </button>
+
+                          {/* Active Featured Comic Poster Card */}
+                          <div
+                            key={`${activeCoopSlot}-${currMeta.displayChar.id}`}
+                            className={`comic-panel comic-halftone-warm relative flex flex-col items-center bg-[#1c2131] p-2 sm:p-2.5 w-[158px] sm:w-[178px] shrink-0 -rotate-1 ${
+                              charCarouselDir === 'left'
+                                ? 'comic-carousel-in-left'
+                                : charCarouselDir === 'right'
+                                  ? 'comic-carousel-in-right'
+                                  : ''
+                            }`}
+                            style={{
+                              boxShadow: `5px 5px 0 #050608, 0 0 0 2px ${currMeta.displayChar.uiHex}`,
+                            }}
+                          >
+                            {/* Top Player Accent Strip */}
+                            <div
+                              className="absolute top-0 left-0 right-0 h-1.5 border-b-2 border-[#050608]"
+                              style={{ backgroundColor: currMeta.displayChar.uiHex }}
+                            />
+
+                            {currMeta.badgeLabel && (
+                              <span
+                                className="comic-badge-pop absolute -top-2.5 -left-2 z-10 px-2 py-0.5 font-pixel-display text-[8px] leading-none text-[#050608] border-2 border-[#050608] shadow-[2px_2px_0_#050608] -rotate-6"
+                                style={{ backgroundColor: currMeta.displayChar.uiHex }}
+                              >
+                                {currMeta.badgeLabel}
                               </span>
                             )}
 
-                            <div className="w-full max-w-[84px] sm:max-w-[96px] aspect-square flex items-end justify-center overflow-hidden bg-[#0c0f16]/50">
+                            <div className="w-full aspect-square bg-[#0b0e16]/85 border-2 border-[#050608] overflow-hidden flex items-end justify-center mt-1">
                               <CharacterPortrait
-                                colorId={displayChar.id}
+                                colorId={currMeta.displayChar.id}
                                 className="w-full h-full"
                               />
                             </div>
 
-                            <span
-                              className="font-pixel-display text-[7.5px] sm:text-[8.5px] leading-tight truncate max-w-full shrink-0"
-                              style={{
-                                color:
-                                  soloSelected || coopOwnerIdx !== -1 ? displayChar.uiHex : '#9fa6b8',
-                              }}
-                            >
-                              {displayChar.name}
-                            </span>
+                            <div className="comic-caption w-[108%] -mb-1 mt-1.5 py-1 px-2 text-center rotate-1">
+                              <span
+                                className="font-comic-display text-[20px] sm:text-[22px] leading-none tracking-wide block truncate text-[#050608]"
+                              >
+                                {currMeta.displayChar.name}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Right Peek Card */}
+                          <button
+                            type="button"
+                            disabled={nextMeta.isDisabled}
+                            onClick={() => {
+                              if (!nextMeta.isDisabled) {
+                                setCharCarouselDir('left');
+                                selectChar(nextChar.id);
+                              }
+                            }}
+                            aria-label={`Selecionar ${nextMeta.displayChar.name}`}
+                            className={`hidden sm:flex relative flex-col items-center justify-center w-[76px] md:w-[84px] aspect-[4/4.4] bg-[#0e111a] border-2 border-[#050608] shadow-[3px_3px_0_#050608] p-1 rotate-6 comic-peek-card overflow-hidden shrink-0 ${
+                              nextMeta.isDisabled
+                                ? 'opacity-30 grayscale cursor-not-allowed'
+                                : 'opacity-60 grayscale hover:grayscale-0 hover:rotate-2 cursor-pointer'
+                            }`}
+                          >
+                            <div className="w-full flex-1 min-h-0 flex items-end justify-center overflow-hidden">
+                              <CharacterPortrait
+                                colorId={nextMeta.displayChar.id}
+                                className="w-full h-full"
+                              />
+                            </div>
+                            {nextMeta.badgeLabel && (
+                              <span
+                                className="absolute top-0.5 right-0.5 px-1 font-pixel-display text-[6.5px] leading-tight text-[#050608] border border-[#050608]"
+                                style={{ backgroundColor: nextMeta.displayChar.uiHex }}
+                              >
+                                {nextMeta.badgeLabel}
+                              </span>
+                            )}
                           </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+
+                          {/* Next Arrow */}
+                          <button
+                            type="button"
+                            disabled={isDlc3ForcedSlot}
+                            onClick={() => cycleCharacter(1)}
+                            aria-label="Próximo personagem"
+                            className={`ui-focusable comic-carousel-btn shrink-0 flex items-center justify-center font-comic-display text-[26px] leading-none ${
+                              isDlc3ForcedSlot
+                                ? 'bg-[#141722] text-[#4b5368] cursor-not-allowed opacity-50'
+                                : 'bg-[#f7ebd0] hover:bg-[#ffd466] text-[#050608] cursor-pointer'
+                            } ${isMobile ? 'w-10 h-14' : 'w-9 h-14'}`}
+                          >
+                            &rsaquo;
+                          </button>
+                        </div>
+
+                        {/* Quick-jump Character Indicator Strip */}
+                        <div className="flex items-center justify-center gap-2 pt-0.5">
+                          {CHARACTER_LIST.map((char, charIdx) => {
+                            const meta = getCharMeta(char);
+                            const isCurrent = char.id === currChar.id;
+                            return (
+                              <button
+                                key={char.id}
+                                type="button"
+                                disabled={meta.isDisabled}
+                                title={meta.displayChar.name}
+                                aria-label={meta.displayChar.name}
+                                onClick={() => {
+                                  if (!meta.isDisabled && charIdx !== currentIdx) {
+                                    setCharCarouselDir(charIdx > currentIdx ? 'left' : 'right');
+                                    selectChar(char.id);
+                                  }
+                                }}
+                                className={`ui-focusable relative border-2 border-[#050608] transition-all flex items-center justify-center font-pixel-display text-[7px] ${
+                                  isCurrent
+                                    ? 'w-9 h-5 shadow-[2px_2px_0_#050608] -translate-y-0.5 text-[#050608]'
+                                    : meta.isDisabled
+                                      ? 'w-5 h-4 opacity-35 grayscale cursor-not-allowed'
+                                      : 'w-6 h-4 opacity-80 hover:opacity-100 cursor-pointer'
+                                }`}
+                                style={{ backgroundColor: meta.displayChar.uiHex }}
+                              >
+                                {meta.badgeLabel ? meta.badgeLabel : isCurrent ? '•' : ''}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
-                {/* Right Column: Weapons or Battle Rules + Duration & Seed */}
+                {/* Right Column: Weapons or Battle Rules */}
                 <div className="flex flex-col gap-2 min-w-0">
                   {isCustomBattle ? (
                     <>
                       <div className="flex flex-col gap-1">
-                        <span className="font-pixel-ui text-[9px] text-[#ffcf70]">REGRA DA BATALHA</span>
+                        <span className="font-pixel-ui text-[9px] text-[#ffd466]">REGRA DA BATALHA</span>
                         <div className="grid grid-cols-2 gap-1.5">
                           <button
                             type="button"
                             onClick={() =>
                               updateSandboxRules((prev) => ({ ...prev, battleWinRule: 'timed' }))
                             }
-                            className={`ui-focusable ${isMobile ? 'min-h-[42px]' : 'py-2'} px-2 font-pixel-display text-[8.5px] border-2 cursor-pointer ${
+                            className={`ui-focusable comic-panel-sm ${isMobile ? 'min-h-[42px]' : 'py-2'} px-2 font-pixel-display text-[8.5px] cursor-pointer ${
                               (sandboxRules.battleWinRule ?? 'timed') === 'timed'
-                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                ? 'bg-[#ff6b21] text-white'
+                                : 'bg-[#1c2030] text-[#b8bfd4] hover:text-white'
                             }`}
                           >
                             POR TEMPO (4S)
@@ -8763,35 +9043,43 @@ export default function App() {
                         </div>
 
                         <div
+                          className="comic-panel comic-halftone-dark relative bg-[#1c2131] px-2 sm:px-3 py-2.5 sm:py-3 flex items-center gap-2 sm:gap-2.5 rotate-1"
                           style={{
-                            borderColor: p1ColorHex,
-                            outline: `2px solid ${p1ColorHex}`,
-                            outlineOffset: '-2px',
+                            boxShadow: `5px 5px 0 #050608, 0 0 0 2px ${p1ColorHex}`,
                           }}
-                          className="bg-gradient-to-b from-[#171c29] to-[#0e121a] border-2 px-2 sm:px-3 py-2 sm:py-2.5 flex items-center gap-2 sm:gap-3"
                         >
+                          <div
+                            className="absolute top-0 left-0 right-0 h-1.5 border-b-2 border-[#050608]"
+                            style={{ backgroundColor: p1ColorHex }}
+                          />
+
                           <button
                             type="button"
                             disabled={isDlc3FixedWeapon}
                             onClick={() => handleCycleSlotWeapon(-1)}
                             aria-label="Arma anterior"
-                            className={`ui-focusable border-2 font-pixel-display text-[13px] leading-none shrink-0 flex items-center justify-center ${
+                            className={`ui-focusable comic-carousel-btn font-comic-display text-[22px] leading-none shrink-0 flex items-center justify-center ${
                               isDlc3FixedWeapon
-                                ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
-                                : 'bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer'
-                            } ${isMobile ? 'min-w-[38px] min-h-[44px] h-[60px]' : 'w-8 h-[64px]'}`}
+                                ? 'bg-[#141722] text-[#4b5368] cursor-not-allowed opacity-50'
+                                : 'bg-[#f7ebd0] hover:bg-[#ffd466] text-[#050608] cursor-pointer'
+                            } ${isMobile ? 'min-w-[38px] min-h-[44px] h-[56px]' : 'w-8 h-[56px]'}`}
                           >
-                            &lt;
+                            &lsaquo;
                           </button>
 
-                          <div className="flex flex-col items-center justify-center flex-1 min-w-0 gap-1">
-                            <div className="w-full max-w-[112px] sm:max-w-[136px] aspect-[64/44] flex items-center justify-center">
+                          <div
+                            key={`${activeCoopSlot}-${safeWeaponId}`}
+                            className={`flex flex-col items-center justify-center flex-1 min-w-0 gap-1.5 pt-1 ${
+                              weaponSwapDir !== 'none' ? 'comic-weapon-pop' : ''
+                            }`}
+                          >
+                            <div className="w-full max-w-[116px] sm:max-w-[138px] aspect-[64/44] flex items-center justify-center bg-[#0b0e16]/75 border-2 border-[#050608] p-1">
                               <WeaponIconPreview
                                 weaponId={safeWeaponId}
                                 className="w-full h-full object-contain"
                               />
                             </div>
-                            <span className="font-pixel-display text-[8.5px] sm:text-[9.5px] leading-tight text-[#fff6df] truncate max-w-full tracking-wide">
+                            <span className="comic-caption px-2 py-0.5 font-comic-display text-[17px] sm:text-[18px] leading-none truncate max-w-full tracking-wide -rotate-1">
                               {def.name}
                             </span>
                           </div>
@@ -8801,13 +9089,13 @@ export default function App() {
                             disabled={isDlc3FixedWeapon}
                             onClick={() => handleCycleSlotWeapon(1)}
                             aria-label="Próxima arma"
-                            className={`ui-focusable border-2 font-pixel-display text-[13px] leading-none shrink-0 flex items-center justify-center ${
+                            className={`ui-focusable comic-carousel-btn font-comic-display text-[22px] leading-none shrink-0 flex items-center justify-center ${
                               isDlc3FixedWeapon
-                                ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
-                                : 'bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer'
-                            } ${isMobile ? 'min-w-[38px] min-h-[44px] h-[60px]' : 'w-8 h-[64px]'}`}
+                                ? 'bg-[#141722] text-[#4b5368] cursor-not-allowed opacity-50'
+                                : 'bg-[#f7ebd0] hover:bg-[#ffd466] text-[#050608] cursor-pointer'
+                            } ${isMobile ? 'min-w-[38px] min-h-[44px] h-[56px]' : 'w-8 h-[56px]'}`}
                           >
-                            &gt;
+                            &rsaquo;
                           </button>
                         </div>
                       </div>
@@ -8958,7 +9246,7 @@ export default function App() {
               </div>
 
               {/* Fixed Bottom Footer for Thumb Access */}
-              <div className="shrink-0 pt-2 border-t-2 border-[#2a3040] grid grid-cols-2 gap-2.5">
+              <div className="shrink-0 pt-2 border-t-[3px] border-[#050608] grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -8968,7 +9256,7 @@ export default function App() {
                       setSetupModalMode(null);
                     }
                   }}
-                  className={`ui-focusable w-full bg-[#282e3d] border-2 border-[#3c4459] font-pixel-display text-[10px] text-[#ded6c3] hover:text-white cursor-pointer ${
+                  className={`ui-focusable comic-btn w-full bg-[#24293b] font-pixel-display text-[10px] text-[#f7ebd0] hover:text-white cursor-pointer ${
                     isMobile ? 'min-h-[44px]' : 'py-2.5'
                   }`}
                 >
@@ -8978,7 +9266,7 @@ export default function App() {
                   type="button"
                   data-default-focus="true"
                   onClick={handleStartFromSetupModal}
-                  className={`ui-focusable w-full bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap ${
+                  className={`ui-focusable w-full bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap ${
                     isMobile ? 'min-h-[44px]' : 'py-2.5'
                   }`}
                 >
@@ -8997,11 +9285,16 @@ export default function App() {
             data-nav-scope="active"
             className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-4 py-3 sm:py-5 z-50"
           >
-            <div className="bg-[#181c26] px-4 sm:px-6 py-4 pixel-box w-full max-w-[840px] max-h-[92%] flex flex-col gap-3">
-              <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-2.5">
-                <h2 className="font-pixel-display text-[13px] sm:text-[15px] text-[#ffcf70]">
-                  ARENAS SALVAS ({presets.length})
-                </h2>
+            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-6 py-4 w-full max-w-[840px] max-h-[92%] flex flex-col gap-3">
+              <div className="flex items-center justify-between border-b-[3px] border-[#050608] pb-2.5 gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-2">
+                    EDITOR
+                  </span>
+                  <h2 className="font-comic-display text-[26px] sm:text-[30px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608]">
+                    ARENAS SALVAS ({presets.length})
+                  </h2>
+                </div>
                 <button
                   type="button"
                   data-default-focus={presets.length === 0 ? 'true' : undefined}
@@ -9009,7 +9302,7 @@ export default function App() {
                     setShowSavedArenas(false);
                     if (lanPickingMode === 'saved_arenas') setLanPickingMode('none');
                   }}
-                  className={`ui-focusable px-3 bg-[#282e3d] border border-[#3c4459] font-pixel-ui text-[10px] text-[#ded6c3] hover:text-white cursor-pointer ${
+                  className={`ui-focusable comic-btn px-3 bg-[#24293b] font-pixel-ui text-[10px] text-[#f7ebd0] hover:text-white cursor-pointer ${
                     isMobile ? 'min-h-[44px]' : 'py-1.5'
                   }`}
                 >
@@ -9154,20 +9447,25 @@ export default function App() {
             className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/80 px-3 sm:px-4 py-2 sm:py-3 overflow-y-auto z-50"
           >
             <div
-              className={`bg-[#181c26] px-4 sm:px-6 py-3.5 sm:py-4 pixel-box w-full max-h-[95%] flex flex-col gap-2.5 ${
+              className={`comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-6 py-3.5 sm:py-4 w-full max-h-[95%] flex flex-col gap-2.5 ${
                 isMobile ? 'max-w-[600px]' : 'max-w-[760px]'
               }`}
             >
               {/* Top Header */}
-              <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-2 shrink-0">
-                <h2 className="font-pixel-display text-[13px] sm:text-[15px] text-[#ffcf70]">
-                  CONFIGURAÇÕES
-                </h2>
+              <div className="flex items-center justify-between border-b-[3px] border-[#050608] pb-2 shrink-0 gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-2">
+                    AJUSTES
+                  </span>
+                  <h2 className="font-comic-display text-[26px] sm:text-[30px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608]">
+                    CONFIGURAÇÕES
+                  </h2>
+                </div>
                 <button
                   type="button"
                   onClick={handleResetDefaults}
-                  className={`ui-focusable px-2.5 bg-[#12151e] border border-[#32384b] font-pixel-ui text-[10px] text-[#9fa6b8] hover:text-white cursor-pointer whitespace-nowrap ${
-                    isMobile ? 'min-h-[40px]' : 'py-1'
+                  className={`ui-focusable comic-btn px-2.5 bg-[#24293b] font-pixel-ui text-[9.5px] text-[#f7ebd0] hover:text-white cursor-pointer whitespace-nowrap ${
+                    isMobile ? 'min-h-[40px]' : 'py-1.5'
                   }`}
                 >
                   RESTAURAR PADRÃO
@@ -9175,7 +9473,7 @@ export default function App() {
               </div>
 
               {/* 2 Main Tabs (Both Desktop & Mobile) */}
-              <div className="grid grid-cols-2 gap-1.5 shrink-0">
+              <div className="grid grid-cols-2 gap-2 shrink-0">
                 {(
                   [
                     { id: 'game_audio', label: 'JOGO & ÁUDIO' },
@@ -9194,12 +9492,12 @@ export default function App() {
                         setGamepadConflictMsg(null);
                         setSettingsTab(tab.id);
                       }}
-                      className={`ui-focusable ${
+                      className={`ui-focusable comic-btn ${
                         isMobile ? 'min-h-[42px]' : 'py-2'
-                      } px-2 font-pixel-display text-[9.5px] sm:text-[10px] border-2 cursor-pointer transition-colors ${
+                      } px-2 font-pixel-display text-[9.5px] sm:text-[10px] cursor-pointer transition-colors ${
                         active
-                          ? 'bg-[#d9531e] border-[#ffaa5e] text-[#fff8e7]'
-                          : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white hover:border-[#4b5573]'
+                          ? 'bg-[#ff6b21] text-[#fff8e7]'
+                          : 'bg-[#1c2131] text-[#b8bfd4] hover:text-white'
                       }`}
                     >
                       {tab.label}
@@ -9212,7 +9510,7 @@ export default function App() {
               <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col gap-2.5">
                 {/* TAB 1: JOGO & ÁUDIO */}
                 {settingsTab === 'game_audio' && (
-                  <div className="flex flex-col gap-2.5">
+                  <div key="settings-game-audio" className="comic-tab-enter flex flex-col gap-2.5">
                     {/* Desktop-Only Aim Mode */}
                     {!isMobile && (
                       <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1.5">
@@ -9500,7 +9798,7 @@ export default function App() {
 
                 {/* TAB 2: CONTROLES (Keyboard / Gamepad / Mobile Touch Controls) */}
                 {settingsTab === 'controls' && (
-                  <div className="flex flex-col gap-2.5">
+                  <div key="settings-controls" className="comic-tab-enter flex flex-col gap-2.5">
                     {/* Sub-tabs: Mobile Touch (Mobile Only), Gamepad, and Keyboard (Desktop) */}
                     <div className="grid grid-cols-2 gap-1.5">
                       {!isMobile && (
@@ -10011,7 +10309,7 @@ export default function App() {
                   setGamepadConflictMsg(null);
                   setShowSettings(false);
                 }}
-                className={`ui-focusable shrink-0 w-full bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap ${
+                className={`ui-focusable shrink-0 w-full bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap ${
                   isMobile ? 'min-h-[44px]' : 'py-3'
                 }`}
               >
@@ -10183,7 +10481,7 @@ export default function App() {
               return (
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
-                  className={`absolute left-1/2 -translate-x-1/2 z-40 w-[95%] max-w-[660px] bg-[#141822]/96 border-2 border-[#3c4660] p-2.5 flex flex-col gap-2 shadow-[0_8px_28px_rgba(0,0,0,0.8)] ${
+                  className={`comic-panel comic-scope comic-halftone-dark absolute left-1/2 -translate-x-1/2 z-40 w-[95%] max-w-[660px] bg-[#141722]/96 p-2.5 flex flex-col gap-2 ${
                     mobileEditorDockTop ? 'top-2.5' : 'bottom-2.5'
                   }`}
                 >
@@ -10400,14 +10698,19 @@ export default function App() {
             data-nav-scope="active"
             className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/60 px-4 z-25"
           >
-            <div className="bg-[#181c26] px-6 sm:px-8 py-5 sm:py-6 pixel-box flex flex-col items-center text-center min-w-[270px]">
-              <h2 className="font-pixel-display text-[16px] sm:text-[18px] text-[#f5efe0]">PAUSADO</h2>
+            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-6 sm:px-8 py-5 sm:py-6 flex flex-col items-center text-center min-w-[275px] -rotate-1">
+              <span className="comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] mb-1.5 rotate-2">
+                INTERVALO
+              </span>
+              <h2 className="font-comic-display comic-title-ink text-[38px] sm:text-[44px] leading-none text-[#ffd466]">
+                PAUSADO
+              </h2>
               <div className="mt-4 sm:mt-5 flex flex-col gap-2.5 w-full">
                 <button
                   type="button"
                   data-default-focus="true"
                   onClick={() => engineRef.current?.togglePause()}
-                  className="ui-focusable w-full min-h-[44px] px-6 py-2.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
+                  className="ui-focusable w-full min-h-[44px] px-6 py-2.5 bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
                 >
                   CONTINUAR
                 </button>
@@ -10468,7 +10771,7 @@ export default function App() {
             data-nav-scope="active"
             className="pointer-events-auto animate-darken-backdrop absolute inset-0 flex items-center justify-center px-3 sm:px-4 py-2 sm:py-4 z-30 overflow-y-auto"
           >
-            <div className="animate-slide-up bg-[#181c26] px-4 sm:px-7 py-4 sm:py-5 pixel-box flex flex-col items-center text-center w-full max-w-[660px] max-h-[95%] overflow-y-auto">
+            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-7 py-4 sm:py-5 flex flex-col items-center text-center w-full max-w-[660px] max-h-[95%] overflow-y-auto">
               {/* Visual Hero Header */}
               <div className="flex flex-col items-center gap-1.5">
                 <div
@@ -10507,37 +10810,37 @@ export default function App() {
                   return (
                     <>
                       <h2
-                        className="font-pixel-display text-[16px] sm:text-[21px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)]"
+                        className="font-comic-display comic-title-ink text-[34px] sm:text-[42px] leading-none"
                         style={{ color: winnerEntry ? winnerTheme.uiHex : '#ffd466' }}
                       >
                         {winnerEntry ? `${winnerEntry.name.toUpperCase()} VENCEU!` : 'FIM DA BATALHA'}
                       </h2>
-                      <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                      <span className="comic-caption px-2 py-0.5 font-pixel-ui text-[8.5px] -rotate-1">
                         MODO BATALHA · {scenarioLabel} · {ruleLabel} · {aimLabel}
                       </span>
                     </>
                   );
                 })() : hud.status === 'ROUND_CLEAR' || hud.graveyardRedLineActive ? (
                   hud.activeDlcId === 'pines_2_dlc_1' ? (
-                    <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]">
+                    <h2 className="font-comic-display comic-title-ink text-[36px] sm:text-[44px] leading-none text-[#ffd466]">
                       DLC 1
                     </h2>
                   ) : hud.activeDlcId === 'pines_2_dlc_2' ? (
-                    <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]">
+                    <h2 className="font-comic-display comic-title-ink text-[36px] sm:text-[44px] leading-none text-[#ffd466]">
                       DLC 2
                     </h2>
                   ) : hud.activeDlcId === 'pines_2_dlc_3' ? (
-                    <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#5ce1ff]">
+                    <h2 className="font-comic-display comic-title-ink text-[32px] sm:text-[40px] leading-none text-[#5ce1ff]">
                       DLC 3 · CONGESTIONAMENTO
                     </h2>
                   ) : hud.graveyardRedLineActive ? (
-                    <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ffd466]">
+                    <h2 className="font-comic-display comic-title-ink text-[34px] sm:text-[42px] leading-none text-[#ffd466]">
                       LINHA VERMELHA · VITÓRIA!
                     </h2>
                   ) : null
                 ) : (
                   <>
-                    <h2 className="font-pixel-display text-[17px] sm:text-[23px] drop-shadow-[0_3px_0_rgba(0,0,0,0.9)] text-[#ff5247]">
+                    <h2 className="font-comic-display comic-title-ink text-[38px] sm:text-[46px] leading-none text-[#ff5c66]">
                       FIM DE JOGO
                     </h2>
                     {hud.gameOverReason === 'asthma_attack' && (
@@ -10854,16 +11157,21 @@ export default function App() {
             data-nav-scope="active"
             className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[60] overflow-y-auto"
           >
-            <div className="bg-[#181c26] px-4 sm:px-6 py-3.5 pixel-box w-full max-w-[740px] max-h-[94%] flex flex-col gap-2.5">
-              <div className="flex items-center justify-between border-b-2 border-[#2a3040] pb-2">
-                <h2 className="font-pixel-display text-[13px] sm:text-[15px] text-[#e9c8ff]">
-                  REGRAS &amp; HORDAS
-                </h2>
+            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-6 py-3.5 w-full max-w-[740px] max-h-[94%] flex flex-col gap-2.5">
+              <div className="flex items-center justify-between border-b-[3px] border-[#050608] pb-2 gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="comic-caption !bg-[#e9c8ff] px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-2">
+                    BOTS &amp; MAPA
+                  </span>
+                  <h2 className="font-comic-display text-[26px] sm:text-[30px] leading-none text-[#f3dcff] drop-shadow-[2px_2px_0_#050608]">
+                    REGRAS &amp; HORDAS
+                  </h2>
+                </div>
                 <button
                   type="button"
                   data-default-focus="true"
                   onClick={() => setShowSandboxModal(false)}
-                  className={`ui-focusable px-3.5 bg-[#2d3852] border-2 border-[#566994] font-pixel-display text-[10px] text-white cursor-pointer ${
+                  className={`ui-focusable comic-btn px-3.5 bg-[#e63946] font-pixel-display text-[10px] text-[#fff8e7] cursor-pointer ${
                     isMobile ? 'min-h-[44px]' : 'py-1.5'
                   }`}
                 >
@@ -10876,10 +11184,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSandboxModalTab('zombies')}
-                  className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-2'} font-pixel-display text-[10px] border-2 cursor-pointer ${
+                  className={`ui-focusable comic-btn ${isMobile ? 'min-h-[44px]' : 'py-2'} font-pixel-display text-[10px] cursor-pointer ${
                     sandboxModalTab === 'zombies'
-                      ? 'bg-[#361c38] border-[#d478ff] text-white'
-                      : 'bg-[#12151e] border-[#2e354a] text-[#9fa6b8] hover:text-white'
+                      ? 'bg-[#6b2f78] text-white'
+                      : 'bg-[#1c2131] text-[#b8bfd4] hover:text-white'
                   }`}
                 >
                   ZUMBIS &amp; HORDAS
@@ -10887,10 +11195,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSandboxModalTab('rules')}
-                  className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-2'} font-pixel-display text-[10px] border-2 cursor-pointer ${
+                  className={`ui-focusable comic-btn ${isMobile ? 'min-h-[44px]' : 'py-2'} font-pixel-display text-[10px] cursor-pointer ${
                     sandboxModalTab === 'rules'
-                      ? 'bg-[#381d14] border-[#ffaa5e] text-white'
-                      : 'bg-[#12151e] border-[#2e354a] text-[#9fa6b8] hover:text-white'
+                      ? 'bg-[#ff6b21] text-white'
+                      : 'bg-[#1c2131] text-[#b8bfd4] hover:text-white'
                   }`}
                 >
                   REGRAS &amp; ITENS
@@ -10898,7 +11206,7 @@ export default function App() {
               </div>
 
               {sandboxModalTab === 'zombies' && (
-                <div className="flex-1 overflow-y-auto flex flex-col gap-2.5 pr-1">
+                <div key="sandbox-zombies" className="comic-tab-enter flex-1 overflow-y-auto flex flex-col gap-2.5 pr-1">
                   {/* Quick Presets */}
                   <div className="grid grid-cols-4 gap-1.5">
                     <button
@@ -11157,7 +11465,7 @@ export default function App() {
               )}
 
               {sandboxModalTab === 'rules' && (
-                <div className="flex-1 overflow-y-auto flex flex-col gap-2.5 pr-1">
+                <div key="sandbox-rules" className="comic-tab-enter flex-1 overflow-y-auto flex flex-col gap-2.5 pr-1">
                   {/* Arena Mode Toggle */}
                   <div className="bg-[#12151e] border border-[#2a3040] p-2 flex items-center justify-between gap-2 flex-wrap">
                     <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">MODO DA ARENA</span>
@@ -11687,16 +11995,25 @@ export default function App() {
             data-nav-scope="active"
             className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[55] overflow-y-auto"
           >
-            <div className="bg-[#181c26] px-4 sm:px-6 py-4 pixel-box w-full max-w-[740px] max-h-[94%] flex flex-col gap-3">
+            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-6 py-4 w-full max-w-[740px] max-h-[94%] flex flex-col gap-3">
               {/* Header */}
-              <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2.5 shrink-0">
-                <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2.5 shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={`comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-2 ${
+                      lanRoom?.transport === 'online' || lanMenuSection === 'online_bots'
+                        ? '!bg-[#9ef0bc]'
+                        : '!bg-[#5ce1ff]'
+                    }`}
+                  >
+                    {lanRoom?.transport === 'online' ? 'ONLINE' : lanMenuSection === 'lan' ? 'LAN' : 'MP'}
+                  </span>
                   {(lanTab !== 'menu' || lanMenuSection === 'lan') && (
-                    <span className={lanRoom?.transport === 'online' ? 'text-[#86d49c]' : 'text-[#6ea8f0]'}>
+                    <span className={lanRoom?.transport === 'online' ? 'text-[#86d49c]' : 'text-[#5ce1ff]'}>
                       <PixelWifiIcon size={16} />
                     </span>
                   )}
-                  <h2 className="font-pixel-display text-[12px] sm:text-[14px] text-[#dbeeff]">
+                  <h2 className="font-comic-display text-[25px] sm:text-[30px] leading-none text-[#dbeeff] drop-shadow-[2px_2px_0_#050608]">
                     {lanTab === 'host'
                       ? lanRoom?.transport === 'online'
                         ? 'SALA ONLINE · ANFITRIÃO'
@@ -11727,7 +12044,7 @@ export default function App() {
                       setLanModalOpen(false);
                     }
                   }}
-                  className={`ui-focusable px-3 bg-[#282e3d] border border-[#3c4459] font-pixel-ui text-[10px] text-[#ded6c3] hover:text-white cursor-pointer ${
+                  className={`ui-focusable comic-btn px-3 bg-[#24293b] font-pixel-ui text-[10px] text-[#f7ebd0] hover:text-white cursor-pointer ${
                     isMobile ? 'min-h-[44px]' : 'py-1.5'
                   }`}
                 >
@@ -11836,7 +12153,7 @@ export default function App() {
 
                   {/* Choice View: 2 Separated Buttons at Opposite Extremes */}
                   {lanMenuSection === 'choose' && (
-                    <div className="flex flex-col sm:flex-row items-stretch justify-between gap-4 pt-1">
+                    <div key="lan-choose" className="comic-tab-enter flex flex-col sm:flex-row items-stretch justify-between gap-4 pt-1">
                       <button
                         type="button"
                         data-default-focus="true"
@@ -11846,12 +12163,15 @@ export default function App() {
                             void handleScanLanHosts();
                           }
                         }}
-                        className="ui-focusable flex-1 bg-[#141d2b] hover:bg-[#1b293d] border-2 border-[#5fa3e6] p-4 flex flex-col items-start justify-between gap-2 text-left cursor-pointer shadow-[0_4px_0_#0b1420] min-h-[126px]"
+                        className="ui-focusable comic-choice-card comic-halftone-dark flex-1 bg-[#182840] hover:bg-[#203657] p-4 flex flex-col items-start justify-between gap-2 text-left cursor-pointer min-h-[128px] -rotate-1"
                       >
-                        <span className="font-pixel-display text-[12px] text-[#7dd3fc]">
+                        <span className="comic-caption !bg-[#5ce1ff] px-2 py-0.5 font-pixel-display text-[8px]">
+                          WI-FI · LOCAL
+                        </span>
+                        <span className="font-comic-display text-[26px] leading-none text-[#d6eeff] drop-shadow-[2px_2px_0_#050608]">
                           MULTIPLAYER LAN
                         </span>
-                        <span className="font-pixel-ui text-[9px] text-[#c7d4e6] leading-relaxed">
+                        <span className="font-pixel-ui text-[9px] text-[#c7dcf2] leading-relaxed">
                           Criar salas no LAN (Wi-Fi / Hotspot), busca automática e conexão manual por IP.
                         </span>
                       </button>
@@ -11859,10 +12179,13 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setLanMenuSection('online_bots')}
-                        className="ui-focusable flex-1 bg-[#12241d] hover:bg-[#173228] border-2 border-[#52b878] p-4 flex flex-col items-end sm:items-end justify-between gap-2 text-right cursor-pointer shadow-[0_4px_0_#0a1a13] min-h-[126px]"
+                        className="ui-focusable comic-choice-card comic-halftone-dark flex-1 bg-[#163026] hover:bg-[#1e4234] p-4 flex flex-col items-end justify-between gap-2 text-right cursor-pointer min-h-[128px] rotate-1"
                       >
-                        <span className="font-pixel-display text-[12px] text-[#9ef0bc]">
-                          MULTIPLAYER ONLINE / BOTS
+                        <span className="comic-caption !bg-[#9ef0bc] px-2 py-0.5 font-pixel-display text-[8px]">
+                          WEB · OFFLINE
+                        </span>
+                        <span className="font-comic-display text-[26px] leading-none text-[#d9ffe7] drop-shadow-[2px_2px_0_#050608]">
+                          ONLINE / BOTS
                         </span>
                         <span className="font-pixel-ui text-[9px] text-[#cbe6d6] leading-relaxed">
                           Criar ou entrar em sala online por código privado e jogar Batalha Solo com bots.
@@ -11902,7 +12225,7 @@ export default function App() {
 
                   {/* Online Private Rooms + Solo Battle vs Bots */}
                   {lanMenuSection === 'online_bots' && (
-                    <>
+                    <div key="lan-online-bots" className="comic-tab-enter flex flex-col gap-3">
                       <div className="bg-[#11191d] border-2 border-[#357a62] p-3 flex flex-col gap-2.5">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="font-pixel-display text-[9.5px] text-[#9ef0bc]">
@@ -11989,12 +12312,13 @@ export default function App() {
                           BATALHA SOLO
                         </button>
                       </div>
-                    </>
+                    </div>
                   )}
 
                   {/* Rede Local (LAN Wi-Fi / Hotspot) */}
                   {lanMenuSection === 'lan' && (
-                    isNativeLanSupported() ? (
+                    <div key="lan-local" className="comic-tab-enter">
+                    {isNativeLanSupported() ? (
                       <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-2.5">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <div className="flex items-center gap-1.5">
@@ -12124,7 +12448,8 @@ export default function App() {
                           Modo Rede Local (Wi-Fi direto por IP) disponível nos aplicativos PC (.exe) e Android (.apk). No navegador, use a opção Multiplayer Online / Bots.
                         </span>
                       </div>
-                    )
+                    )}
+                    </div>
                   )}
                 </div>
               )}
@@ -12152,7 +12477,7 @@ export default function App() {
                     : `192.168.43.1:${lanRoom.wsPort}`;
 
                 return (
-                  <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2.5 pr-0.5">
+                  <div key={`lan-lobby-${lanTab}`} className="comic-tab-enter flex-1 min-h-0 overflow-y-auto flex flex-col gap-2.5 pr-0.5">
                     {/* Top Connection & Map Strip */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div className="bg-[#12151e] border border-[#2a3040] px-3 py-2 flex items-center justify-between gap-2">
@@ -12708,15 +13033,15 @@ export default function App() {
             data-nav-scope="active"
             className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[62] overflow-y-auto"
           >
-            <div className="bg-[#181c26] px-4 sm:px-6 py-4 pixel-box w-full max-w-[680px] max-h-[94%] flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2 shrink-0">
-                <h2 className="font-pixel-display text-[12px] sm:text-[14px] text-[#ff9b9b]">
+            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-6 py-4 w-full max-w-[680px] max-h-[94%] flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2 shrink-0">
+                <h2 className="font-comic-display text-[24px] sm:text-[28px] leading-none text-[#ff7878] drop-shadow-[2px_2px_0_#050608]">
                   BATALHA SOLO · VS BOTS
                 </h2>
                 <button
                   type="button"
                   onClick={() => setSoloBattleModalOpen(false)}
-                  className={`ui-focusable px-3 bg-[#282e3d] border border-[#3c4459] font-pixel-ui text-[10px] text-[#ded6c3] hover:text-white cursor-pointer ${
+                  className={`ui-focusable comic-btn px-3 bg-[#24293b] font-pixel-ui text-[10px] text-[#f7ebd0] hover:text-white cursor-pointer ${
                     isMobile ? 'min-h-[42px]' : 'py-1.5'
                   }`}
                 >
@@ -12726,38 +13051,91 @@ export default function App() {
 
               <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3 pr-0.5">
                 <div className="flex flex-col gap-2">
-                  <div className="flex flex-col gap-1">
-                    <span className="font-pixel-ui text-[9px] text-[#ffcf70]">SEU PERSONAGEM</span>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                      {CHARACTER_LIST.map((char) => {
-                        const selected = soloBattleConfig.soloCharacter === char.id;
-                        return (
+                  {(() => {
+                    const totalChars = CHARACTER_LIST.length;
+                    const currIdx = Math.max(
+                      0,
+                      CHARACTER_LIST.findIndex((c) => c.id === soloBattleConfig.soloCharacter)
+                    );
+                    const currChar = CHARACTER_LIST[currIdx];
+                    const stepBattleChar = (dir: -1 | 1) => {
+                      setBattleCharDir(dir < 0 ? 'right' : 'left');
+                      const next = CHARACTER_LIST[(currIdx + dir + totalChars) % totalChars];
+                      setSoloBattleConfig((prev) => ({ ...prev, soloCharacter: next.id }));
+                    };
+                    return (
+                      <div className="flex flex-col gap-1.5">
+                        <span className="font-pixel-ui text-[9px] text-[#ffd466]">SEU PERSONAGEM</span>
+                        <div className="flex items-center justify-center gap-2 py-1">
                           <button
-                            key={char.id}
                             type="button"
-                            onClick={() => {
-                              setSoloBattleConfig((prev) => ({ ...prev, soloCharacter: char.id }));
-                            }}
-                            className={`ui-focusable relative py-1.5 px-1 border-2 flex flex-col items-center justify-between gap-1 ${
-                              isMobile ? 'min-h-[86px]' : 'min-h-[96px]'
-                            } ${
-                              selected
-                                ? 'bg-[#202533] border-[#ffcf70] text-white cursor-pointer'
-                                : 'bg-[#11141c] border-[#262b38] text-[#7a8194] opacity-60 grayscale hover:opacity-90 hover:grayscale-0 cursor-pointer'
-                            }`}
+                            onClick={() => stepBattleChar(-1)}
+                            aria-label="Personagem anterior"
+                            className="ui-focusable comic-carousel-btn w-9 h-14 bg-[#f7ebd0] hover:bg-[#ffd466] text-[#050608] font-comic-display text-[26px] leading-none flex items-center justify-center cursor-pointer"
                           >
-                            <CharacterPortrait colorId={char.id} />
-                            <span
-                              className="font-pixel-display text-[7.5px] truncate max-w-full"
-                              style={{ color: selected ? char.uiHex : '#9fa6b8' }}
-                            >
-                              {char.name}
-                            </span>
+                            &lsaquo;
                           </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                          <div
+                            key={currChar.id}
+                            className={`comic-panel comic-halftone-warm relative flex flex-col items-center bg-[#1c2131] p-2 w-[142px] -rotate-1 ${
+                              battleCharDir === 'left'
+                                ? 'comic-carousel-in-left'
+                                : battleCharDir === 'right'
+                                  ? 'comic-carousel-in-right'
+                                  : ''
+                            }`}
+                            style={{
+                              boxShadow: `5px 5px 0 #050608, 0 0 0 2px ${currChar.uiHex}`,
+                            }}
+                          >
+                            <div
+                              className="absolute top-0 left-0 right-0 h-1.5 border-b-2 border-[#050608]"
+                              style={{ backgroundColor: currChar.uiHex }}
+                            />
+                            <div className="w-full aspect-square bg-[#0b0e16]/85 border-2 border-[#050608] overflow-hidden flex items-end justify-center mt-1">
+                              <CharacterPortrait colorId={currChar.id} className="w-full h-full" />
+                            </div>
+                            <div className="comic-caption w-[108%] -mb-1 mt-1 py-0.5 px-2 text-center rotate-1">
+                              <span className="font-comic-display text-[19px] leading-none block truncate text-[#050608]">
+                                {currChar.name}
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => stepBattleChar(1)}
+                            aria-label="Próximo personagem"
+                            className="ui-focusable comic-carousel-btn w-9 h-14 bg-[#f7ebd0] hover:bg-[#ffd466] text-[#050608] font-comic-display text-[26px] leading-none flex items-center justify-center cursor-pointer"
+                          >
+                            &rsaquo;
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-center gap-1.5">
+                          {CHARACTER_LIST.map((c, cIdx) => {
+                            const active = c.id === currChar.id;
+                            return (
+                              <button
+                                key={c.id}
+                                type="button"
+                                aria-label={c.name}
+                                title={c.name}
+                                onClick={() => {
+                                  if (cIdx !== currIdx) {
+                                    setBattleCharDir(cIdx > currIdx ? 'left' : 'right');
+                                    setSoloBattleConfig((prev) => ({ ...prev, soloCharacter: c.id }));
+                                  }
+                                }}
+                                className={`ui-focusable border-2 border-[#050608] cursor-pointer transition-all ${
+                                  active ? 'w-7 h-4 shadow-[2px_2px_0_#050608] -translate-y-0.5' : 'w-4 h-3.5 opacity-70 hover:opacity-100'
+                                }`}
+                                style={{ backgroundColor: c.uiHex }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <div className="flex flex-col gap-1">
                     <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">ARENA</span>
@@ -12968,21 +13346,21 @@ export default function App() {
             data-nav-scope="active"
             className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/90 px-4 z-[65]"
           >
-            <div className="bg-[#181c26] px-5 py-5 pixel-box max-w-[440px] w-full flex flex-col items-center text-center gap-3">
-              <div className="p-2.5 bg-[#1b3556] border-2 border-[#6ea8f0] text-[#dbeeff]">
+            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-5 py-5 max-w-[440px] w-full flex flex-col items-center text-center gap-3 -rotate-1">
+              <div className="comic-panel-sm p-2.5 bg-[#215999] text-[#f5fbff] rotate-2">
                 <PixelWifiIcon size={22} />
               </div>
-              <h2 className="font-pixel-display text-[13px] text-[#ffcf70]">
+              <h2 className="font-comic-display text-[26px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608]">
                 REQUER APLICATIVO PC OU ANDROID
               </h2>
-              <p className="font-pixel-ui text-[10px] text-[#ded6c3] leading-relaxed">
+              <p className="font-pixel-ui text-[10px] text-[#e8dcc2] leading-relaxed">
                 O Multiplayer LAN usa conexão direta pelo Wi-Fi ou Ponto de Acesso sem internet ou servidores externos. Para hospedar ou descobrir salas na rede local, abra a versão PC (.exe) ou Android (.apk) do jogo.
               </p>
               <button
                 type="button"
                 data-default-focus="true"
                 onClick={() => setLanBrowserNoticeOpen(false)}
-                className="ui-focusable w-full min-h-[44px] bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer"
+                className="ui-focusable w-full min-h-[44px] bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer"
               >
                 ENTENDI
               </button>
@@ -12994,14 +13372,14 @@ export default function App() {
         {lanClientMenuOpen && hud.lanRole === 'client' && (
           <div
             data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/65 px-4 z-[60]"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/68 px-4 z-[60]"
           >
-            <div className="bg-[#181c26] px-6 py-5 pixel-box flex flex-col items-center text-center min-w-[260px] gap-3">
-              <h2 className="font-pixel-display text-[14px] text-[#dbeeff]">
+            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-6 py-5 flex flex-col items-center text-center min-w-[270px] gap-3 -rotate-1">
+              <h2 className="font-comic-display text-[30px] leading-none text-[#dbeeff] drop-shadow-[2px_2px_0_#050608]">
                 {lanRoom?.transport === 'online' ? 'PARTIDA ONLINE' : 'PARTIDA LAN'}
               </h2>
               {lanPingMs !== null && (
-                <span className="font-pixel-ui text-[10px] text-[#7dd3fc] tabular-nums">
+                <span className="comic-caption !bg-[#5ce1ff] px-2 py-0.5 font-pixel-ui text-[9px] tabular-nums rotate-1">
                   {lanRoom?.transport === 'online' ? 'Sinal Online' : 'Sinal Wi-Fi'}: {lanPingMs} ms
                 </span>
               )}
@@ -13010,21 +13388,21 @@ export default function App() {
                   type="button"
                   data-default-focus="true"
                   onClick={() => setLanClientMenuOpen(false)}
-                  className="ui-focusable min-h-[44px] bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer"
+                  className="ui-focusable min-h-[44px] bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer"
                 >
                   VOLTAR AO JOGO
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowSettings(true)}
-                  className="ui-focusable min-h-[44px] bg-[#282e3d] border-2 border-[#3c4459] text-[#ded6c3] font-pixel-ui text-[11px] cursor-pointer"
+                  className="ui-focusable comic-btn min-h-[44px] bg-[#24293b] text-[#f7ebd0] font-pixel-ui text-[11px] cursor-pointer"
                 >
                   CONFIGURAÇÕES
                 </button>
                 <button
                   type="button"
                   onClick={() => void cleanupLanSession(true)}
-                  className="ui-focusable min-h-[44px] bg-[#36161b] border-2 border-[#7a2e38] text-[#ff9b9b] font-pixel-ui text-[11px] cursor-pointer"
+                  className="ui-focusable comic-btn min-h-[44px] bg-[#4a161c] text-[#ffb8be] font-pixel-ui text-[11px] cursor-pointer"
                 >
                   SAIR DA SALA
                 </button>
@@ -13037,20 +13415,23 @@ export default function App() {
         {lanGuestDroppedModal && (
           <div
             data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/90 px-4 z-[70]"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#050608]/90 px-4 z-[70]"
           >
-            <div className="bg-[#181c26] px-5 py-5 pixel-box max-w-[420px] w-full flex flex-col items-center text-center gap-3">
-              <h2 className="font-pixel-display text-[13px] text-[#ffb74d]">
+            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-5 py-5 max-w-[420px] w-full flex flex-col items-center text-center gap-3 -rotate-1">
+              <span className="comic-caption !bg-[#ffb74d] px-2 py-0.5 font-pixel-display text-[7.5px] rotate-2">
+                SINAL CAÍDO
+              </span>
+              <h2 className="font-comic-display text-[30px] leading-none text-[#ffb74d] drop-shadow-[2px_2px_0_#050608]">
                 CONEXÃO PERDIDA
               </h2>
-              <p className="font-pixel-ui text-[10px] text-[#ded6c3] leading-relaxed">
+              <p className="font-pixel-ui text-[10px] text-[#e8dcc2] leading-relaxed">
                 {lanGuestDroppedModal} Seu personagem permaneceu caído na arena aguardando sua volta.
               </p>
-              <div className="grid grid-cols-2 gap-2 w-full">
+              <div className="grid grid-cols-2 gap-2.5 w-full">
                 <button
                   type="button"
                   onClick={() => void cleanupLanSession(true)}
-                  className="ui-focusable min-h-[44px] bg-[#282e3d] border-2 border-[#3c4459] text-[#ded6c3] font-pixel-display text-[10px] cursor-pointer"
+                  className="ui-focusable comic-btn min-h-[44px] bg-[#24293b] text-[#f7ebd0] font-pixel-display text-[10px] cursor-pointer"
                 >
                   SAIR
                 </button>
@@ -13067,7 +13448,7 @@ export default function App() {
                       void handleJoinLanRoom(target.hostIp, target.wsPort, target.token);
                     }
                   }}
-                  className="ui-focusable min-h-[44px] bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer"
+                  className="ui-focusable min-h-[44px] bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer"
                 >
                   {lanConnecting ? 'VOLTANDO...' : 'RECONECTAR'}
                 </button>
@@ -13076,8 +13457,8 @@ export default function App() {
           </div>
         )}
         {mobileToggleToast && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-[120] bg-[#151923]/95 border-2 border-[#ffaa5e] px-3.5 py-2 shadow-[0_4px_0_#090b10]">
-            <span className="font-pixel-display text-[9px] sm:text-[10px] text-[#fff8e7] tracking-wider whitespace-nowrap">
+          <div className="pointer-events-none comic-caption comic-halftone-paper comic-toast-in absolute top-3 left-1/2 -translate-x-1/2 z-[120] px-3.5 py-1.5 -rotate-1">
+            <span className="font-pixel-display text-[9px] sm:text-[10px] tracking-wider whitespace-nowrap">
               {mobileToggleToast}
             </span>
           </div>

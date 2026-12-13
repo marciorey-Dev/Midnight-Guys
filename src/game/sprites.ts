@@ -6439,8 +6439,13 @@ export class PixelLightRenderer {
       halfFovRad: number;
       rangePx: number;
       intensity?: number;
-    }> = []
+    }> = [],
+    noDarkness = false,
+    discoMode = false
   ) {
+    if (noDarkness && !discoMode) {
+      return;
+    }
     const lw = Math.ceil(width / 2);
     const lh = Math.ceil(height / 2);
 
@@ -6642,8 +6647,10 @@ export class PixelLightRenderer {
     this.lightCtx.putImageData(imgData, 0, 0);
 
     mainCtx.save();
-    mainCtx.imageSmoothingEnabled = false;
-    mainCtx.drawImage(this.lightCanvas, 0, 0, width, height);
+    if (!noDarkness) {
+      mainCtx.imageSmoothingEnabled = false;
+      mainCtx.drawImage(this.lightCanvas, 0, 0, width, height);
+    }
 
     if (
       (hasMainFire && (fireFuel > 15 || blueFlame || (redFlame && fireFuel > 0))) ||
@@ -6655,7 +6662,14 @@ export class PixelLightRenderer {
       if (hasMainFire && (fireFuel > 15 || blueFlame || (redFlame && fireFuel > 0))) {
         const intensity = Math.ceil((fireFuel / 100) * 6);
         const warmAlpha = 0.03 + intensity * 0.012;
-        if (redFlame) {
+        if (discoMode) {
+          const hue = Math.round((time * 180) % 360);
+          mainCtx.fillStyle = `hsla(${hue}, 95%, 60%, ${(warmAlpha + 0.14).toFixed(3)})`;
+          const r = 46 + intensity * 16;
+          mainCtx.beginPath();
+          mainCtx.arc(Math.round(cx), Math.round(cy), r, 0, Math.PI * 2);
+          mainCtx.fill();
+        } else if (redFlame) {
           const r = 28 + intensity * 12;
           mainCtx.fillStyle = `rgba(255, 42, 42, ${warmAlpha + 0.06})`;
           mainCtx.beginPath();
@@ -6680,7 +6694,13 @@ export class PixelLightRenderer {
       for (const ef of extraFires) {
         if (ef.radius <= 0) continue;
         const alpha = 0.045 + (ef.intensity ?? 1) * 0.045;
-        if (redFlame) {
+        if (discoMode) {
+          const hue = Math.round((time * 210 + ef.x * 0.7 + ef.y * 0.5) % 360);
+          mainCtx.fillStyle = `hsla(${hue}, 95%, 62%, ${(alpha + 0.14).toFixed(3)})`;
+          mainCtx.beginPath();
+          mainCtx.arc(Math.round(ef.x), Math.round(ef.y), Math.round(ef.radius * 0.55), 0, Math.PI * 2);
+          mainCtx.fill();
+        } else if (redFlame) {
           mainCtx.fillStyle = `rgba(235, 36, 36, ${(alpha + 0.04).toFixed(3)})`;
           mainCtx.beginPath();
           mainCtx.arc(Math.round(ef.x), Math.round(ef.y), Math.round(ef.radius * 0.45), 0, Math.PI * 2);

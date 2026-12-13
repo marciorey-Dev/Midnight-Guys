@@ -1,5 +1,18 @@
 @import "tailwindcss";
 
+:root {
+  --comic-ink: #050608;
+  --comic-night: #121520;
+  --comic-night-2: #1c2030;
+  --comic-paper: #f7ebd0;
+  --comic-ember: #ff6b21;
+  --comic-ember-lit: #ffae42;
+  --comic-crimson: #e63946;
+  --comic-cyan: #5ce1ff;
+  --comic-cobalt: #2f6db8;
+  --comic-slate: #394159;
+}
+
 @layer base {
   html,
   body,
@@ -12,7 +25,7 @@
     background-color: #05070a;
     font-family: 'Silkscreen', 'Courier New', monospace;
     scrollbar-width: thin;
-    scrollbar-color: #3b445e #0d1017;
+    scrollbar-color: #ff6b21 #0d1017;
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
@@ -35,16 +48,21 @@
 
 ::-webkit-scrollbar-track {
   background: #0d1017;
-  border-left: 2px solid #1a202c;
+  border-left: 2px solid #050608;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #3b445e;
-  border: 1px solid #141822;
+  background: #ff6b21;
+  border: 2px solid #050608;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #ffaa5e;
+  background: #ffcf70;
+}
+
+.font-comic-display {
+  font-family: 'Bangers', 'Press Start 2P', sans-serif;
+  letter-spacing: 0.06em;
 }
 
 .font-pixel-display {
@@ -63,37 +81,244 @@
   image-rendering: crisp-edges;
 }
 
-.pixel-box {
-  box-shadow:
-    inset -2px -2px 0px 0px #12151f,
-    inset 2px 2px 0px 0px #3a4056,
-    0 4px 0 0 rgba(0, 0, 0, 0.75);
+/* Horror Comic halftone dot overlays */
+.comic-halftone-dark {
+  background-image: radial-gradient(rgba(255, 244, 214, 0.06) 1px, transparent 1px);
+  background-size: 8px 8px;
 }
 
-.pixel-btn {
+.comic-halftone-warm {
+  background-image: radial-gradient(rgba(255, 138, 43, 0.16) 1.2px, transparent 1.2px);
+  background-size: 7px 7px;
+}
+
+.comic-halftone-paper {
+  background-image: radial-gradient(rgba(5, 6, 8, 0.14) 1px, transparent 1px);
+  background-size: 6px 6px;
+}
+
+.comic-halftone-crimson {
+  background-image: radial-gradient(rgba(230, 57, 70, 0.18) 1.1px, transparent 1.1px);
+  background-size: 7px 7px;
+}
+
+/* Global ink-bordered comic panel (propagates cleanly to existing .pixel-box modals) */
+.pixel-box {
+  border: 3px solid var(--comic-ink);
   box-shadow:
-    inset -2px -2px 0px 0px #8f3410,
-    inset 2px 2px 0px 0px #ffaa5e,
-    0 4px 0 0 #260d04;
-  transition: transform 80ms ease, box-shadow 80ms ease;
+    inset 0 2px 0 0 rgba(255, 247, 230, 0.12),
+    6px 6px 0 0 var(--comic-ink);
+}
+
+.comic-panel {
+  border: 3px solid var(--comic-ink);
+  box-shadow:
+    inset 0 2px 0 0 rgba(255, 247, 230, 0.14),
+    5px 5px 0 0 var(--comic-ink);
+}
+
+.comic-panel-sm {
+  border: 2.5px solid var(--comic-ink);
+  box-shadow: 3px 3px 0 0 var(--comic-ink);
+}
+
+.comic-caption {
+  background-color: var(--comic-paper);
+  color: var(--comic-ink);
+  border: 2.5px solid var(--comic-ink);
+  box-shadow: 3px 3px 0 0 var(--comic-ink);
+}
+
+.comic-title-ink {
+  -webkit-text-stroke: 3px var(--comic-ink);
+  paint-order: stroke fill;
+  text-shadow:
+    4px 4px 0 var(--comic-crimson),
+    8px 8px 0 var(--comic-ink),
+    0 0 32px rgba(255, 107, 33, 0.42);
+}
+
+/* Tactile comic action button (propagates cleanly to existing .pixel-btn CTAs) */
+.pixel-btn {
+  border: 3px solid var(--comic-ink);
+  box-shadow:
+    inset 0 2px 0 0 rgba(255, 240, 200, 0.35),
+    4px 4px 0 0 var(--comic-ink);
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 90ms ease, filter 90ms ease;
 }
 
 .pixel-btn:hover {
-  filter: brightness(1.08);
+  transform: translate(-1.5px, -1.5px);
+  box-shadow:
+    inset 0 2px 0 0 rgba(255, 240, 200, 0.45),
+    6px 6px 0 0 var(--comic-ink);
+  filter: brightness(1.07);
 }
 
 .pixel-btn:active {
-  transform: translateY(2px);
+  transform: translate(3px, 3px);
   box-shadow:
-    inset -2px -2px 0px 0px #8f3410,
-    inset 2px 2px 0px 0px #ffaa5e,
-    0 2px 0 0 #260d04;
+    inset 0 1px 0 0 rgba(255, 240, 200, 0.25),
+    1px 1px 0 0 var(--comic-ink);
+}
+
+.comic-btn {
+  border: 3px solid var(--comic-ink);
+  box-shadow:
+    inset 0 2px 0 0 rgba(255, 255, 255, 0.2),
+    4px 4px 0 0 var(--comic-ink);
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 90ms ease, filter 90ms ease;
+}
+
+.comic-btn:hover:not(:disabled) {
+  transform: translate(3px, -1px);
+  box-shadow:
+    inset 0 2px 0 0 rgba(255, 255, 255, 0.28),
+    6px 6px 0 0 var(--comic-ink);
+  filter: brightness(1.08);
+}
+
+.comic-btn:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: 1px 1px 0 0 var(--comic-ink);
+}
+
+.comic-carousel-btn {
+  border: 3px solid var(--comic-ink);
+  box-shadow: 3px 3px 0 0 var(--comic-ink);
+  transition: transform 90ms ease, box-shadow 90ms ease, background-color 90ms ease;
+}
+
+.comic-carousel-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px) scale(1.04);
+  box-shadow: 4px 4px 0 0 var(--comic-ink);
+}
+
+.comic-carousel-btn:active:not(:disabled) {
+  transform: translate(2px, 2px) scale(0.96);
+  box-shadow: 1px 1px 0 0 var(--comic-ink);
+}
+
+.comic-hud-chip {
+  border: 2.5px solid var(--comic-ink);
+  box-shadow: 3px 3px 0 0 var(--comic-ink);
+}
+
+.comic-tilt-l {
+  transform: rotate(-1.2deg);
+}
+
+.comic-tilt-r {
+  transform: rotate(1.2deg);
+}
+
+.comic-menu-tilt {
+  transform: rotate(-0.8deg);
+}
+
+.comic-menu-tilt:hover:not(:disabled) {
+  transform: rotate(0deg) translateX(6px);
+}
+
+.comic-choice-card {
+  border: 3px solid var(--comic-ink);
+  box-shadow:
+    inset 0 2px 0 0 rgba(255, 247, 230, 0.14),
+    5px 5px 0 0 var(--comic-ink);
+  transition: transform 100ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 100ms ease, filter 100ms ease;
+}
+
+.comic-choice-card:hover:not(:disabled) {
+  transform: translate(-2px, -2px) rotate(-0.6deg);
+  box-shadow:
+    inset 0 2px 0 0 rgba(255, 247, 230, 0.22),
+    7px 7px 0 0 var(--comic-ink);
+  filter: brightness(1.08);
+}
+
+.comic-choice-card:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: 2px 2px 0 0 var(--comic-ink);
+}
+
+/* Unified Horror Comic styling for dense nested modal/editor controls */
+.comic-scope button:not(:disabled):not(.comic-no-auto):not(.comic-btn):not(.pixel-btn):not(.comic-carousel-btn):not(.comic-choice-card) {
+  border-color: var(--comic-ink);
+  box-shadow: 2px 2px 0 0 var(--comic-ink);
+  transition: transform 80ms ease, box-shadow 80ms ease, filter 80ms ease;
+}
+
+.comic-scope button:not(:disabled):not(.comic-no-auto):not(.comic-btn):not(.pixel-btn):not(.comic-carousel-btn):not(.comic-choice-card):hover {
+  filter: brightness(1.08);
+}
+
+.comic-scope button:not(:disabled):not(.comic-no-auto):not(.comic-btn):not(.pixel-btn):not(.comic-carousel-btn):not(.comic-choice-card):active {
+  transform: translate(1.5px, 1.5px);
+  box-shadow: 0.5px 0.5px 0 0 var(--comic-ink);
+}
+
+.comic-scope input[type="text"],
+.comic-scope input[type="number"],
+.comic-scope select,
+.comic-scope textarea {
+  border-color: var(--comic-ink);
+  border-width: 2.5px;
+  box-shadow: inset 2px 2px 0 0 rgba(0, 0, 0, 0.45);
+}
+
+.comic-scope input[type="text"]:focus,
+.comic-scope input[type="number"]:focus,
+.comic-scope select:focus,
+.comic-scope textarea:focus {
+  border-color: #ffd466;
+  outline: none;
+  box-shadow:
+    inset 2px 2px 0 0 rgba(0, 0, 0, 0.45),
+    0 0 0 2px rgba(255, 212, 102, 0.35);
+}
+
+.comic-scope input[type="range"] {
+  accent-color: #ff6b21;
+}
+
+.comic-scope .comic-card {
+  border: 2.5px solid var(--comic-ink);
+  box-shadow: 3px 3px 0 0 var(--comic-ink);
+}
+
+.comic-scope [class*="bg-[#12151e]"]:not(button):not(input),
+.comic-scope [class*="bg-[#0e1118]"]:not(button):not(input),
+.comic-scope [class*="bg-[#11191d]"]:not(button):not(input),
+.comic-scope [class*="bg-[#1b1218]"]:not(button):not(input),
+.comic-scope [class*="bg-[#171224]"]:not(button):not(input),
+.comic-scope [class*="bg-[#141822]"]:not(button):not(input),
+.comic-scope [class*="bg-[#0b0e15]"]:not(button):not(input),
+.comic-scope [class*="bg-[#10141c]"]:not(button):not(input) {
+  border-color: var(--comic-ink);
+  border-width: 2px;
+  box-shadow: 3px 3px 0 0 var(--comic-ink);
+}
+
+.comic-scope [class*="border-[#2a3040]"]:not(button):not(input),
+.comic-scope [class*="border-[#262c3d]"]:not(button):not(input),
+.comic-scope [class*="border-[#232938]"]:not(button):not(input),
+.comic-scope [class*="border-[#293042]"]:not(button):not(input),
+.comic-scope [class*="border-[#2e3548]"]:not(button):not(input),
+.comic-scope [class*="border-[#2e354a]"]:not(button):not(input) {
+  border-color: var(--comic-ink);
+}
+
+.comic-scope [class*="border-b-2 border-[#2a3040]"],
+.comic-scope [class*="border-b border-[#2a3040]"],
+.comic-scope [class*="border-b border-[#262c3d]"] {
+  border-bottom-color: var(--comic-ink);
+  border-bottom-width: 2.5px;
 }
 
 .ui-focusable:focus-visible,
 button:focus-visible,
 input:focus-visible {
-  outline: 2px solid #ffcf70;
+  outline: 3px solid #ffcf70;
   outline-offset: 2px;
 }
 
@@ -282,3 +507,323 @@ label:has(> input[type="checkbox"]:not(:disabled)),
   animation: dlcUnlockReveal 400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* =========================================================
+   HORROR COMIC FLUID HUB ANIMATIONS
+   GPU-composited (transform + opacity only), crisp <= 320ms
+   ========================================================= */
+
+@keyframes comicTitleEntrance {
+  0% {
+    opacity: 0;
+    transform: translate3d(-18px, 12px, 0) scale(0.92) rotate(-2.5deg);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(3px, -2px, 0) scale(1.02) rotate(-0.8deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(-1.2deg);
+  }
+}
+
+@keyframes comicCoverFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1.2deg);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) rotate(-0.6deg);
+  }
+}
+
+@keyframes comicStaggerIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(-22px, 4px, 0) scale(0.96) rotate(-1.5deg);
+  }
+  72% {
+    opacity: 1;
+    transform: translate3d(3px, 0, 0) scale(1.01) rotate(0.2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes comicModalPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.93) rotate(-0.8deg);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.012) rotate(0.15deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes comicTabEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes comicCarouselLeft {
+  0% {
+    opacity: 0.25;
+    transform: translate3d(26px, 0, 0) scale(0.92) rotate(2.5deg);
+  }
+  68% {
+    opacity: 1;
+    transform: translate3d(-3px, 0, 0) scale(1.03) rotate(-0.6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes comicCarouselRight {
+  0% {
+    opacity: 0.25;
+    transform: translate3d(-26px, 0, 0) scale(0.92) rotate(-2.5deg);
+  }
+  68% {
+    opacity: 1;
+    transform: translate3d(3px, 0, 0) scale(1.03) rotate(0.6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes comicWeaponPop {
+  0% {
+    opacity: 0.3;
+    transform: scale(0.84) rotate(-4deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06) rotate(1.5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes comicBadgePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) rotate(-6deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.09) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes comicDrawerIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(-28px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes comicToastIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.92);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, 2px, 0) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes comicHpHeartbeat {
+  0%, 100% {
+    transform: scale(1);
+  }
+  18% {
+    transform: scale(1.18);
+  }
+  34% {
+    transform: scale(0.96);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
+
+@keyframes comicCriticalPulse {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+  25% {
+    transform: scale(1.05) rotate(-1.5deg);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.08) rotate(1.5deg);
+    opacity: 1;
+  }
+  75% {
+    transform: scale(1.04) rotate(-1deg);
+    opacity: 0.94;
+  }
+}
+
+@keyframes comicWiggle {
+  0%, 100% {
+    transform: rotate(0deg) scale(1.04);
+  }
+  25% {
+    transform: rotate(-3deg) scale(1.06);
+  }
+  75% {
+    transform: rotate(3deg) scale(1.06);
+  }
+}
+
+.comic-title-pop {
+  animation: comicTitleEntrance 290ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.comic-cover-float {
+  animation: comicCoverFloat 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.comic-stagger-in {
+  animation: comicStaggerIn 250ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.comic-d-1 { animation-delay: 40ms; }
+.comic-d-2 { animation-delay: 85ms; }
+.comic-d-3 { animation-delay: 130ms; }
+.comic-d-4 { animation-delay: 175ms; }
+.comic-d-5 { animation-delay: 220ms; }
+.comic-d-6 { animation-delay: 265ms; }
+
+.comic-modal-pop {
+  animation: comicModalPop 220ms cubic-bezier(0.22, 1.32, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.comic-tab-enter {
+  animation: comicTabEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.comic-carousel-in-left {
+  animation: comicCarouselLeft 220ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.comic-carousel-in-right {
+  animation: comicCarouselRight 220ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.comic-weapon-pop {
+  animation: comicWeaponPop 200ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.comic-badge-pop {
+  animation: comicBadgePop 210ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.comic-drawer-in {
+  animation: comicDrawerIn 210ms cubic-bezier(0.22, 1.25, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.comic-toast-in {
+  animation: comicToastIn 210ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.comic-hp-pulse {
+  animation: comicHpHeartbeat 950ms ease-in-out infinite;
+  will-change: transform;
+}
+
+.comic-critical-pulse {
+  animation: comicCriticalPulse 720ms ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.comic-wiggle-hover {
+  transition: transform 160ms cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+.comic-wiggle-hover:hover {
+  animation: comicWiggle 300ms ease-in-out 1;
+}
+
+.comic-peek-card {
+  transition:
+    transform 170ms cubic-bezier(0.22, 1.32, 0.36, 1),
+    opacity 150ms ease,
+    border-color 150ms ease;
+  will-change: transform, opacity;
+}
+
+.comic-peek-card:hover {
+  transform: translate3d(0, -3px, 0) scale(1.06);
+  opacity: 0.96 !important;
+}
+
+.comic-card-reveal {
+  animation: comicTabEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comic-title-pop,
+  .comic-cover-float,
+  .comic-stagger-in,
+  .comic-modal-pop,
+  .comic-tab-enter,
+  .comic-carousel-in-left,
+  .comic-carousel-in-right,
+  .comic-weapon-pop,
+  .comic-badge-pop,
+  .comic-drawer-in,
+  .comic-toast-in,
+  .comic-hp-pulse,
+  .comic-critical-pulse,
+  .comic-card-reveal,
+  .comic-wiggle-hover:hover {
+    animation: none !important;
+    transition: none !important;
+  }
+}

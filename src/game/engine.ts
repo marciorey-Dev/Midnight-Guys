@@ -1,4 +1,5 @@
 import { soundEngine, StageMusicTrack } from './audio';
+import { DEFAULT_EXTRA_CHEATS, ExtraCheatId, ExtraCheatsState } from './cheats';
 import {
   createDefaultDlc1Ato23Scaffold,
   DLC2_LEGS,
@@ -593,6 +594,7 @@ export class GameEngine {
   private dlc1Act3MinHoldTimer = 0;
   private dlc1ChannelSoundCooldown = 0;
   private infiniteHealthCheat = false;
+  private extraCheats: ExtraCheatsState = { ...DEFAULT_EXTRA_CHEATS };
   private dlc1FinaleDirector: Dlc1FinaleDirector | null = null;
   private dlc1EpilogueBlackoutTimer = 0;
   private dlc2State: Dlc2State | null = null;
@@ -1386,6 +1388,19 @@ export class GameEngine {
 
   private isAutoClickCheatActive(): boolean {
     return this.autoClickCheat && !this.areCheatsDisabledForCurrentMatch();
+  }
+
+  public setExtraCheats(next: ExtraCheatsState) {
+    this.extraCheats = { ...DEFAULT_EXTRA_CHEATS, ...next };
+  }
+
+  private isExtraCheatActive(id: ExtraCheatId): boolean {
+    return Boolean(this.extraCheats[id]) && !this.areCheatsDisabledForCurrentMatch();
+  }
+
+  private awardScore(p: Player, points: number) {
+    const mult = this.isExtraCheatActive('ouro') && points > 0 ? 5 : 1;
+    p.score += Math.round(points * mult);
   }
 
   public areCheatsLockedForMatch(): boolean {
@@ -11169,7 +11184,8 @@ export class GameEngine {
 
     const infiniteFire =
       (this.activeMatchMode === 'custom' && this.activeSandboxRules.infiniteFire) ||
-      this.blueFlameNoDecayTimer > 0;
+      this.blueFlameNoDecayTimer > 0 ||
+      this.isExtraCheatActive('farol');
     const noDarknessDefeat =
       this.activeMatchMode === 'custom' && this.activeSandboxRules.noDarknessDefeat;
 
@@ -11456,7 +11472,9 @@ export class GameEngine {
       const owner = this.players.find((pl) => pl.id === bf.playerId);
       if (bf.lit && bf.fuel > 0) {
         const graceLeft = this.battleCampfireGraceTimers.get(bf.playerId) ?? 0;
-        if (graceLeft > 0) {
+        if (this.isExtraCheatActive('farol')) {
+          bf.fuel = bf.maxFuel;
+        } else if (graceLeft > 0) {
           this.battleCampfireGraceTimers.set(bf.playerId, Math.max(0, graceLeft - dt));
         } else {
           bf.fuel = Math.max(0, bf.fuel - 1.25 * dt);
@@ -11574,7 +11592,7 @@ export class GameEngine {
                 bf.bounceTimer = 0.38;
                 const added = Math.max(1, Math.round(bf.fuel - prev));
                 owner.fuelDelivered += fuelVal;
-                owner.score += Math.round(fuelVal * 2);
+                this.awardScore(owner, Math.round(fuelVal * 2));
                 soundEngine.playPickup(2);
                 this.floatingTexts.push({
                   x: bf.x,
@@ -13165,7 +13183,16 @@ export class GameEngine {
       if (p.meleeHitCooldown > 0) p.meleeHitCooldown = Math.max(0, p.meleeHitCooldown - dt);
       if (p.woodpileCooldown > 0) p.woodpileCooldown = Math.max(0, p.woodpileCooldown - dt);
       if ((p.rattleTimer ?? 0) > 0) p.rattleTimer = Math.max(0, (p.rattleTimer ?? 0) - dt);
-      if (p.reloadTimer > 0) {
+      if (this.isExtraCheatActive('brasa') && !p.isBot) {
+        p.pocketEmbers = Math.max(p.pocketEmbers, 1);
+      }
+      if (this.isExtraCheatActive('metralha') && !p.isBot) {
+        p.reloadTimer = 0;
+        p.reloadDuration = 0;
+        p.meleeHitCooldown = Math.min(p.meleeHitCooldown, 0.06);
+        p.chainsawOverheatTimer = 0;
+        p.chainsawHeatTimer = 0;
+      } else if (p.reloadTimer > 0) {
         p.reloadTimer = Math.max(0, p.reloadTimer - dt);
         if (p.reloadTimer === 0) soundEngine.playReloadReady();
       }
@@ -13335,7 +13362,8 @@ export class GameEngine {
             ? Math.max(0.32, 1 - (((p.rootMeter ?? 0) - 5) / 95) * 0.68)
             : 1.0;
       const jessicaSpeedMult = p.colorId === 'jessica' ? 1.16 : 1.0;
-      const speed = baseSpeed * carryFactor * customSpeedMult * rootFactor * jessicaSpeedMult;
+      const turboCheatMult = this.isExtraCheatActive('turbo') && !p.isBot ? 1.6 : 1.0;
+      const speed = baseSpeed * carryFactor * customSpeedMult * rootFactor * jessicaSpeedMult * turboCheatMult;
       const onSnow = this.isPointOnCitySnow(p.x, p.y);
       if (onSnow) {
         const targetVx = ix * speed * 1.12;
@@ -14023,16 +14051,24 @@ export class GameEngine {
     knockVy: number,
     sparkColor: string
   ) {
-    z.hp -= baseDamage;
+    const demolisherActive = this.isExtraCheatActive('demolidor');
+    const churrascoActive = this.isExtraCheatActive('churrasco');
+    const effectiveDamage = demolisherActive ? Math.max(baseDamage * 2, z.hp + 10) : baseDamage;
+    z.hp -= effectiveDamage;
+    if (churrascoActive) {
+      z.burnTimer = Math.max(z.burnTimer, 4.0);
+      z.burnTickTimer = Math.min(z.burnTickTimer || 0.5, 0.5);
+      z.burnDamage = Math.max(z.burnDamage || 0, 1);
+    }
     if (attackerPlayerId !== null) {
       z.lastHitByPlayerId = attackerPlayerId;
     }
     z.hitFlash = 0.09;
-    const knockScale = z.kind === 'brute' ? 0.35 : 1.0;
+    const knockScale = (z.kind === 'brute' ? 0.35 : 1.0) * (churrascoActive ? 1.6 : 1.0);
     z.knockX = knockVx * knockScale;
     z.knockY = knockVy * knockScale;
     soundEngine.playZombieHit();
-    this.spawnHitSparks(z.x, z.y - 12, sparkColor);
+    this.spawnHitSparks(z.x, z.y - 12, churrascoActive ? '#ff8c29' : sparkColor);
   }
 
   private swingAxeMelee(p: Player) {
@@ -14133,7 +14169,7 @@ export class GameEngine {
           downed.reviveProgress = 0;
           downed.sacrificeProgress = 0;
           helper.revives += 1;
-          helper.score += 50;
+          this.awardScore(helper, 50);
           soundEngine.playRevive();
           const theme = PLAYER_COLORS[downed.colorId];
           this.spawnFloatingText(downed.x, downed.y - 32, `P${downed.id} REVIVIDO`, theme?.uiHex ?? '#78e08f');
@@ -14261,7 +14297,7 @@ export class GameEngine {
       if (st.bounceTimer > 0) st.bounceTimer = Math.max(0, st.bounceTimer - dt);
 
       if (st.lit) {
-        if (!infiniteFire) {
+        if (!infiniteFire && !this.isExtraCheatActive('estatua')) {
           // Lifetime runs down independently regardless of how much fuel/light was fed
           st.remainingSeconds = Math.max(0, st.remainingSeconds - dt);
           if (st.remainingSeconds <= 0) {
@@ -14356,7 +14392,7 @@ export class GameEngine {
             maxRatio = 1;
             brightestStatue = st;
             igniter.rekindles += 1;
-            igniter.score += 150;
+            this.awardScore(igniter, 150);
             soundEngine.playFireLevelUp();
             this.spawnFloatingText(st.x, st.y - 36, 'ESTÁTUA ACESA!', '#ffcf70');
             for (let k = 0; k < 14; k++) {
@@ -14432,7 +14468,9 @@ export class GameEngine {
         ai.emberCooldownTimer = 4.5 + Math.random() * 2.5;
       }
     }
-    p.pocketEmbers -= 1;
+    if (!this.isExtraCheatActive('brasa') || p.isBot) {
+      p.pocketEmbers -= 1;
+    }
 
     if (this.isCityScenario() || this.cityStatues.length > 0) {
       const nearStatue = this.cityStatues.find(
@@ -14448,13 +14486,13 @@ export class GameEngine {
           nearStatue.igniteProgress = 0;
           nearStatue.bounceTimer = 0.45;
           p.rekindles += 1;
-          p.score += 150;
+          this.awardScore(p, 150);
           this.spawnFloatingText(nearStatue.x, nearStatue.y - 34, 'ACESA!', '#ffcf70');
         } else {
           nearStatue.lightFuel = Math.min(100, (nearStatue.lightFuel ?? 100) + 45);
           nearStatue.bounceTimer = 0.35;
           p.fuelDelivered += 25;
-          p.score += 45;
+          this.awardScore(p, 45);
           this.spawnFloatingText(nearStatue.x, nearStatue.y - 32, '+LUZ!', '#ff9c33');
         }
         this.extinguishedTimer = 0;
@@ -14479,7 +14517,7 @@ export class GameEngine {
         ownBf.darkDamageTimer = 0;
         ownBf.bounceTimer = 0.42;
         p.fuelDelivered += amount;
-        p.score += Math.round(amount * 2);
+        this.awardScore(p, Math.round(amount * 2));
         this.triggerEmberExplosion(ownBf.x, ownBf.y, 1, p.id);
       } else {
         this.triggerEmberExplosion(p.x, p.y, 1, p.id);
@@ -14820,7 +14858,11 @@ export class GameEngine {
     this.recordWeaponUsedInRun(p, weaponId);
     const def = getWeaponDefinition(weaponId);
 
-    if (weaponId === 'bow') {
+    if (
+      weaponId === 'bow' ||
+      this.isExtraCheatActive('metralha') ||
+      (weaponId === 'dynamite' && this.isExtraCheatActive('pavio'))
+    ) {
       p.reloadDuration = 0;
       p.reloadTimer = 0;
     } else {
@@ -15127,12 +15169,13 @@ export class GameEngine {
     const alive: Bullet[] = [];
     const ffActive = this.isFriendlyFireActive();
 
+    const projDt = this.isExtraCheatActive('camera_lenta') ? dt * 0.5 : dt;
     for (const b of this.bullets) {
       b.prevX = b.x;
       b.prevY = b.y;
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.life -= dt;
+      b.x += b.vx * projDt;
+      b.y += b.vy * projDt;
+      b.life -= projDt;
 
       const isFlare = b.weaponId === 'flaregun' || Boolean(b.isFlare);
       if (isFlare && (b.life <= 0 || b.x < 36 || b.x > this.width - 36 || b.y < 40 || b.y > this.height - 36)) {
@@ -15680,7 +15723,8 @@ export class GameEngine {
 
   private updateSnowstorm(dt: number) {
     const isCity = this.isCityScenario() || this.isBattleCityScenario();
-    if (isCity && this.status === 'PLAYING') {
+    const showAmbientSnow = isCity || this.isExtraCheatActive('nevasca');
+    if (showAmbientSnow && this.status === 'PLAYING') {
       if (this.cityAmbientSnowflakes.length === 0) {
         for (let i = 0; i < 64; i++) {
           this.cityAmbientSnowflakes.push({
@@ -15705,7 +15749,7 @@ export class GameEngine {
         if (f.x < -8) f.x = this.width + 8;
         if (f.x > this.width + 8) f.x = -8;
       }
-    } else if (!isCity && this.cityAmbientSnowflakes.length > 0) {
+    } else if (!showAmbientSnow && this.cityAmbientSnowflakes.length > 0) {
       this.cityAmbientSnowflakes = [];
     }
 
@@ -15901,7 +15945,10 @@ export class GameEngine {
         if (dx <= 32 + obs.radius * 0.55 && dy <= 16 + obs.radius * 0.55) {
           this.obstacles.splice(oi, 1);
           this.lanObstacleRev += 1;
-          if (obs.kind === 'car' || obs.kind === 'dlc3_car' || obs.kind === 'camp_van') {
+          if (
+            !this.isExtraCheatActive('blindado') &&
+            (obs.kind === 'car' || obs.kind === 'dlc3_car' || obs.kind === 'camp_van')
+          ) {
             impalaExploded = true;
             this.redImpalaDestroyedThisRun = true;
             smashedStaticObstacle = true;
@@ -16164,7 +16211,10 @@ export class GameEngine {
     }
 
     const def = getWeaponDefinition('dynamite');
-    const radius = (def.explosionRadiusDesignPx ?? 50) * ARENA_RENDER_SCALE;
+    const radius =
+      (def.explosionRadiusDesignPx ?? 50) *
+      ARENA_RENDER_SCALE *
+      (this.isExtraCheatActive('pavio') ? 1.75 : 1);
 
     this.triggerPreparedDynamiteExplosion(d.x, d.y, d.ownerPlayerId);
 
@@ -16458,7 +16508,8 @@ export class GameEngine {
     ownerPlayerId: number | null
   ): void {
     const def = getWeaponDefinition('dynamite');
-    const radius = (def.explosionRadiusDesignPx ?? 50) * ARENA_RENDER_SCALE;
+    const pavioActive = this.isExtraCheatActive('pavio');
+    const radius = (def.explosionRadiusDesignPx ?? 50) * ARENA_RENDER_SCALE * (pavioActive ? 1.75 : 1);
     const r2 = radius * radius;
     const pushForce = (def.knockbackDesignPx || 24) * ARENA_RENDER_SCALE * 9;
 
@@ -16491,7 +16542,11 @@ export class GameEngine {
         const dirY = rawDist > 0.5 ? dy / rawDist : Math.sin(pl.aimAngle + Math.PI);
         pl.knockVx += dirX * pushForce;
         pl.knockVy += dirY * pushForce;
-        if (pl.invulnTimer <= 0 && !(this.isInfiniteHealthCheatActive() && !pl.isBot)) {
+        if (
+          pl.invulnTimer <= 0 &&
+          !(this.isInfiniteHealthCheatActive() && !pl.isBot) &&
+          !(pavioActive && !pl.isBot)
+        ) {
           this.damagePlayerByAmount(pl, 1, ox, oy, ownerPlayerId);
         }
       }
@@ -16859,12 +16914,13 @@ export class GameEngine {
     const cx = this.editorCampfire.x;
     const cy = this.editorCampfire.y;
 
+    const spitDt = this.isExtraCheatActive('camera_lenta') ? dt * 0.5 : dt;
     for (const s of this.acidSpits) {
       s.prevX = s.x;
       s.prevY = s.y;
-      s.x += s.vx * dt;
-      s.y += s.vy * dt;
-      s.life -= dt;
+      s.x += s.vx * spitDt;
+      s.y += s.vy * spitDt;
+      s.life -= spitDt;
 
       if (s.life <= 0 || s.x < -24 || s.x > this.width + 24 || s.y < -24 || s.y > this.height + 24) {
         continue;
@@ -16973,7 +17029,8 @@ export class GameEngine {
     const baseCapScaled = this.isDlc1Active()
       ? Math.max(2, Math.round(totalCap * (isDlc1Act1 ? 0.45 : 0.5)))
       : totalCap;
-    return isDlc1Act3 ? baseCapScaled * 2 : baseCapScaled;
+    const apocScaled = this.isExtraCheatActive('apocalipse') ? Math.round(baseCapScaled * 2.2) : baseCapScaled;
+    return isDlc1Act3 ? apocScaled * 2 : apocScaled;
   }
 
   private startHordeForMilestone(milestone: NightMilestone, progress: number, hourIndex: number) {
@@ -16994,13 +17051,15 @@ export class GameEngine {
         Math.round(Math.max(2, Math.round(baseSize * coopScale)) * campaignMultiplier * spawnScale.hordeMult)
       ) + durationHordeExtra
     );
+    const apocHordeMult = this.isExtraCheatActive('apocalipse') ? 2.2 : 1;
+    const scaledRawHorde = Math.min(maxCap, Math.max(2, Math.round(rawHorde * apocHordeMult)));
     this.currentHordeRemainingToSpawn = this.isDlc1Active()
       ? isDlc1Act3
-        ? Math.min(maxCap, Math.max(2, Math.round(rawHorde)))
+        ? Math.min(maxCap, Math.max(2, Math.round(scaledRawHorde)))
         : isDlc1Act1
-          ? Math.max(1, Math.round(rawHorde * 0.45))
-          : Math.max(1, Math.round(rawHorde * 0.5))
-      : rawHorde;
+          ? Math.max(1, Math.round(scaledRawHorde * 0.45))
+          : Math.max(1, Math.round(scaledRawHorde * 0.5))
+      : scaledRawHorde;
     const maxSpecialsBase = this.isDlc1Active()
       ? hourIndex < 4
         ? 2
@@ -17812,7 +17871,10 @@ export class GameEngine {
                   : this.isForestOrCityCampaignMode()
                     ? 0.42 * this.getCampaignSpawnScale().rateMult
                     : 1;
-        this.spawnTimer = (fastRate + this.matchRng() * 0.45) * rateScale;
+        this.spawnTimer =
+          (fastRate + this.matchRng() * 0.45) *
+          rateScale *
+          (this.isExtraCheatActive('apocalipse') ? 0.35 : 1);
 
         if (this.zombies.length < maxCap) {
           this.spawnZombie(progress);
@@ -17858,7 +17920,9 @@ export class GameEngine {
       : 1;
     const sandboxMult =
       this.activeMatchMode === 'custom' ? this.activeSandboxRules.zombieSpeedMultiplier : 1;
-    return modMult * sandboxMult;
+    const apocMult = this.isExtraCheatActive('apocalipse') ? 1.45 : 1;
+    const slowMult = this.isExtraCheatActive('camera_lenta') ? 0.5 : 1;
+    return modMult * sandboxMult * apocMult * slowMult;
   }
 
   private createPreparedZombie(
@@ -18123,6 +18187,7 @@ export class GameEngine {
   }
 
   private findNearestLivingPlayer(zx: number, zy: number): Player | null {
+    if (this.isExtraCheatActive('fantasma')) return null;
     let best: Player | null = null;
     let bestD2 = Infinity;
     for (const p of this.players) {
@@ -18204,6 +18269,20 @@ export class GameEngine {
         z.alertTimer = Math.max(0, z.alertTimer - dt);
       }
 
+      if (this.isExtraCheatActive('estatua')) {
+        z.vx = 0;
+        z.vy = 0;
+        z.x += z.knockX * dt;
+        z.y += z.knockY * dt;
+        z.knockX *= Math.pow(0.01, dt);
+        z.knockY *= Math.pow(0.01, dt);
+        this.resolveSolidCollisions(z, z.kind === 'brute' ? 14 : 10, false);
+        z.x = Math.max(22, Math.min(this.width - 22, z.x));
+        z.y = Math.max(26, Math.min(this.height - 22, z.y));
+        survivors.push(z);
+        continue;
+      }
+
       if ((z.pinnedTimer ?? 0) > 0 || (z.interruptTimer ?? 0) > 0) {
         if ((z.interruptTimer ?? 0) > 0 && z.kind === 'spitter' && (z.specialTimer ?? 0) > 0) {
           z.specialTimer = 0;
@@ -18256,7 +18335,7 @@ export class GameEngine {
           return z.x < -28 || z.x > this.width + 28 || z.y < -28 || z.y > this.height + 28;
         };
 
-        if (z.stolenFuel > 0) {
+        if (z.stolenFuel > 0 || this.isExtraCheatActive('ratoeira')) {
           if (fleeToClosestBorder(1.12)) {
             continue;
           }
@@ -19061,6 +19140,7 @@ export class GameEngine {
         ? Math.max(1, z.damage ?? 0)
         : (z.damage ?? 0);
       if (
+        !this.isExtraCheatActive('fantasma') &&
         z.repelTimer <= 0 &&
         (z.pinnedTimer ?? 0) <= 0 &&
         (z.interruptTimer ?? 0) <= 0 &&
@@ -19288,7 +19368,10 @@ export class GameEngine {
       if (killer) {
         killer.kills += 1;
         const basePts = ZOMBIE_SCORE_VALUES[z.kind] ?? 10;
-        killer.score += z.isRed ? basePts * 2 : z.isGreenGlowing ? Math.round(basePts * 1.5) : basePts;
+        this.awardScore(
+          killer,
+          z.isRed ? basePts * 2 : z.isGreenGlowing ? Math.round(basePts * 1.5) : basePts
+        );
       }
     }
 
@@ -19971,7 +20054,7 @@ export class GameEngine {
         if (attacker) {
           if (this.activeMatchMode === 'battle') {
             attacker.pvpKills = (attacker.pvpKills ?? 0) + 1;
-            attacker.score += 100;
+            this.awardScore(attacker, 100);
           } else {
             attacker.friendlyFireKills += 1;
             attacker.score -= 50;
@@ -20630,6 +20713,29 @@ export class GameEngine {
         }
       }
 
+      if (this.isExtraCheatActive('ima')) {
+        let bestP: Player | null = null;
+        let bestD2 = 220 * 220;
+        for (const p of this.players) {
+          if (!p.alive || p.isBot) continue;
+          if (item.ignorePlayerId === p.id && item.ignoreTimer && item.ignoreTimer > 0) continue;
+          if (!this.canPlayerCarryKind(p, item.kind)) continue;
+          const dx = p.x - item.x;
+          const dy = p.y - item.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestP = p;
+          }
+        }
+        if (bestP && bestD2 > 1) {
+          const d = Math.sqrt(bestD2);
+          const step = Math.min(d, 280 * dt);
+          item.x += ((bestP.x - item.x) / d) * step;
+          item.y += ((bestP.y - item.y) / d) * step;
+        }
+      }
+
       let collector: Player | null = null;
       for (const p of this.players) {
         if (!p.alive) continue;
@@ -20885,7 +20991,7 @@ export class GameEngine {
             st.gas = Math.min(st.maxGas, st.gas + 25);
             const added = Math.max(0, Math.round(st.gas - prevGas));
             p.fuelDelivered += 25;
-            p.score += 50;
+            this.awardScore(p, 50);
             soundEngine.playPickup(2);
             this.spawnFloatingText(
               st.carX - 18,
@@ -20899,7 +21005,7 @@ export class GameEngine {
             st.battery = Math.min(st.maxBattery, st.battery + 32);
             const added = Math.max(0, Math.round(st.battery - prevBat));
             p.fuelDelivered += 32;
-            p.score += 65;
+            this.awardScore(p, 65);
             soundEngine.playFireLevelUp();
             this.spawnFloatingText(
               st.carX + 18,
@@ -20913,7 +21019,7 @@ export class GameEngine {
             st.battery = Math.min(st.maxBattery, st.battery + 16);
             const added = Math.max(0, Math.round(st.battery - prevBat));
             p.fuelDelivered += 16;
-            p.score += 35;
+            this.awardScore(p, 35);
             soundEngine.playPickup(2);
             this.spawnFloatingText(
               st.carX + 18,
@@ -21028,7 +21134,7 @@ export class GameEngine {
           const reachedMax = nearStatue.lightFuel >= 100;
           nearStatue.bounceTimer = 0.35;
           p.fuelDelivered += fuelVal;
-          p.score += Math.round(fuelVal * 2);
+          this.awardScore(p, Math.round(fuelVal * 2));
           soundEngine.playPickup(2);
           this.floatingTexts.push({
             x: nearStatue.x,
@@ -21138,10 +21244,10 @@ export class GameEngine {
       const actor = this.players.find((pl) => pl.id === actorPlayerId);
       if (actor) {
         actor.fuelDelivered += amount;
-        actor.score += Math.round(amount * 2);
+        this.awardScore(actor, Math.round(amount * 2));
         if (wasExtinguished && newFuel > 0) {
           actor.rekindles += 1;
-          actor.score += 150;
+          this.awardScore(actor, 150);
         }
       }
     }
@@ -22282,6 +22388,7 @@ export class GameEngine {
         !(this.isDlc1Active() && this.getActiveDlc1Phase() === 'epilogue')
       ) {
         const activeScaffold = this.isDlc1CabinInteriorPhase() ? this.getActiveDlc1Scaffold() : null;
+        const cabecaoActive = this.isExtraCheatActive('cabecao');
         for (const p of this.players) {
           if (this.isDlc2PlayerBoarded(p.id)) continue;
           const carried =
@@ -22292,7 +22399,16 @@ export class GameEngine {
           drawList.push({
             y: p.y,
             draw: () => {
+              if (cabecaoActive) {
+                ctx.save();
+                ctx.translate(p.x, p.y);
+                ctx.scale(1.38, 1.38);
+                ctx.translate(-p.x, -p.y);
+              }
               drawPlayer(ctx, p, this.time, isCoop, carried);
+              if (cabecaoActive) {
+                ctx.restore();
+              }
               if (this.isDlc1Active()) {
                 drawPlayerRootVines(ctx, p, this.time);
                 if (channel) {
@@ -22304,10 +22420,22 @@ export class GameEngine {
         }
       }
 
+      const cabecaoZombies = this.isExtraCheatActive('cabecao');
       for (const z of this.zombies) {
         drawList.push({
           y: z.y,
-          draw: () => drawZombie(ctx, z, this.time),
+          draw: () => {
+            if (cabecaoZombies) {
+              ctx.save();
+              ctx.translate(z.x, z.y);
+              ctx.scale(1.38, 1.38);
+              ctx.translate(-z.x, -z.y);
+            }
+            drawZombie(ctx, z, this.time);
+            if (cabecaoZombies) {
+              ctx.restore();
+            }
+          },
         });
       }
 
@@ -22470,7 +22598,7 @@ export class GameEngine {
                 return {
                   x: p.x - camX,
                   y: p.y - camY,
-                  radius: Math.max(16, baseR),
+                  radius: Math.max(16, baseR) * (this.isExtraCheatActive('vagalume') ? 2 : 1),
                 };
               }),
             ...this.zombies
@@ -22926,7 +23054,9 @@ export class GameEngine {
         : [...multiExtraFires, ...cityExtraFires, ...dlc1ExtraFires, ...dlc2ExtraFires, ...dlc3ExtraFires],
       zombieLights,
       isRedFlame,
-      [...dlc2Cones, ...dlc3Cones]
+      [...dlc2Cones, ...dlc3Cones],
+      this.isExtraCheatActive('manha'),
+      this.isExtraCheatActive('disco')
     );
 
     if (this.descendingStars.length > 0 && this.status !== 'EDITOR' && this.status !== 'TITLE') {
@@ -22959,7 +23089,7 @@ export class GameEngine {
 
     if (
       (this.status === 'TITLE' && this.titleBbCityLocked && this.titleSnowflakes.length > 0) ||
-      ((this.isCityScenario() || this.isBattleCityScenario()) &&
+      ((this.isCityScenario() || this.isBattleCityScenario() || this.isExtraCheatActive('nevasca')) &&
         this.status !== 'EDITOR' &&
         this.status !== 'TITLE' &&
         this.cityAmbientSnowflakes.length > 0)
