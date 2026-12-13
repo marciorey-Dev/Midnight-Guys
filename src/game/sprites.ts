@@ -871,9 +871,17 @@ export function buildCityGroundCanvas(
     ctx.fillRect(sx - 15, sy - 10, 30, 20);
   }
 
-  // Baked AO shadows under fixed large obstacles (cars, motos) — skip snowmen, barrels & chests
+  // Baked AO shadows under fixed large obstacles (cars, motos) — skip snowmen, barrels, chests & DLC 3 props
   for (const obs of obstacles) {
-    if (obs.kind === 'snowman' || obs.kind === 'barrel' || obs.kind === 'chest') continue;
+    if (
+      obs.kind === 'snowman' ||
+      obs.kind === 'barrel' ||
+      obs.kind === 'chest' ||
+      obs.kind === 'dlc3_lamp' ||
+      obs.kind === 'dlc3_car' ||
+      obs.kind === 'dlc3_border_sign' ||
+      obs.kind === 'dlc3_statue'
+    ) continue;
     const ox = Math.round(obs.x);
     const oy = Math.round(obs.y);
     const r = Math.round(obs.radius + 5);
@@ -1763,7 +1771,8 @@ export function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle) {
     drawDlc3StreetLamp(
       ctx,
       { x, y, lit: true, flickerSeed: (obs.variant ?? 0) * 1.37 },
-      0
+      0,
+      true
     );
   } else if (obs.kind === 'dlc3_border_sign') {
     drawDlc3BorderSign(ctx, x, y);
@@ -8678,16 +8687,23 @@ export function drawDlc3TrafficCar(
   }
 }
 
-export function drawDlc3StreetLamp(ctx: CanvasRenderingContext2D, lamp: Dlc3StreetLamp, time: number) {
+export function drawDlc3StreetLamp(
+  ctx: CanvasRenderingContext2D,
+  lamp: Dlc3StreetLamp,
+  time: number,
+  hideBase = false
+) {
   const rx = Math.round(lamp.x);
   const ry = Math.round(lamp.y);
   const flickerOn = lamp.lit && Math.sin(time * 13 + lamp.flickerSeed) > -0.55;
   ctx.save();
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
-  ctx.fillRect(rx - 8, ry - 2, 16, 6);
-  drawVoxel(ctx, rx - 4, ry - 4, 8, 6, 4, '#4d5566', '#2a2f3b', '#6d778c');
+  ctx.fillRect(rx - (hideBase ? 5 : 8), ry - 2, hideBase ? 10 : 16, hideBase ? 4 : 6);
+  if (!hideBase) {
+    drawVoxel(ctx, rx - 4, ry - 4, 8, 6, 4, '#4d5566', '#2a2f3b', '#6d778c');
+  }
   ctx.fillStyle = '#222733';
-  ctx.fillRect(rx - 2, ry - 44, 4, 40);
+  ctx.fillRect(rx - 2, ry - 44, 4, 44);
   ctx.fillStyle = '#404859';
   ctx.fillRect(rx - 2, ry - 46, 12, 3);
   if (flickerOn) {

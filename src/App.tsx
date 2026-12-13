@@ -521,6 +521,7 @@ type CheatId =
   | 'ampulheta'
   | 'filme'
   | 'arsenal'
+  | 'autoclick'
   | 'nao_sei';
 
 const CHEAT_CATALOG: Array<{
@@ -537,6 +538,7 @@ const CHEAT_CATALOG: Array<{
   { id: 'ampulheta', code: 'ampulheta', title: 'Tempo DLC', hasToggle: true },
   { id: 'filme', code: 'filme', title: 'Cutscenes', hasToggle: true },
   { id: 'arsenal', code: 'arsenal', title: 'Todas Armas', hasToggle: true },
+  { id: 'autoclick', code: 'autoclick', title: 'Auto Click', hasToggle: true },
   { id: 'nao_sei', code: 'não sei', title: 'Lista Cheats', hasToggle: false },
 ];
 
@@ -1827,6 +1829,13 @@ export default function App() {
       return false;
     }
   });
+  const [autoClickCheat, setAutoClickCheat] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('mg_cheat_autoclick') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [weaponUnlockRev, setWeaponUnlockRev] = useState(0);
 
   const toggleAllUnlockedCheat = useCallback(() => {
@@ -2005,8 +2014,32 @@ export default function App() {
     });
   }, [showCheatToast]);
 
+  const toggleAutoClickCheat = useCallback(() => {
+    setAutoClickCheat((prev) => {
+      const next = !prev;
+      engineRef.current?.setAutoClickCheat(next);
+      try {
+        window.localStorage.setItem('mg_cheat_autoclick', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      if (next) {
+        soundEngine.playFireLevelUp();
+        showCheatToast('Cheat Auto Click ativado!');
+      } else {
+        soundEngine.playUiClick();
+        showCheatToast('Cheat Auto Click desativado.');
+      }
+      return next;
+    });
+  }, [showCheatToast]);
+
   const toggleCheatById = useCallback(
     (id: CheatId, fromMenu = false) => {
+      if (engineRef.current?.areCheatsLockedForMatch()) {
+        showCheatToast('Cheats desabilitados em partidas com mais de 1 jogador.');
+        return;
+      }
       if (id === 'fogueira') toggleAllUnlockedCheat();
       else if (id === 'cardio') toggleInfiniteHealthCheat();
       else if (id === 'arquiteto') toggleEditorAllItemsCheat();
@@ -2015,10 +2048,13 @@ export default function App() {
       else if (id === 'ampulheta') toggleDlcTimeCheat();
       else if (id === 'filme') toggleFilmeCheat(!fromMenu);
       else if (id === 'arsenal') toggleAllWeaponsCheat();
+      else if (id === 'autoclick') toggleAutoClickCheat();
     },
     [
+      showCheatToast,
       toggleAllUnlockedCheat,
       toggleAllWeaponsCheat,
+      toggleAutoClickCheat,
       toggleCampaignBotsCheat,
       toggleDlcTimeCheat,
       toggleEditorAllItemsCheat,
@@ -2574,6 +2610,10 @@ export default function App() {
     engineRef.current?.setTitleBbCityLocked(snowmanMusicCheat);
   }, [snowmanMusicCheat]);
 
+  useEffect(() => {
+    engineRef.current?.setAutoClickCheat(autoClickCheat);
+  }, [autoClickCheat]);
+
   // Track connected controllers (Xbox, PlayStation, generic)
   useEffect(() => {
     const syncPads = () => setConnectedGamepads(getConnectedGamepads());
@@ -2763,6 +2803,7 @@ export default function App() {
     engine.activeEditorChestMode = editorChestMode;
     engine.activeEditorChestWeaponId = editorChestWeaponId;
     engine.setInfiniteHealthCheat(infiniteHealthCheat);
+    engine.setAutoClickCheat(autoClickCheat);
     engine.setTitleBbCityLocked(snowmanMusicCheat);
     engineRef.current = engine;
 
@@ -3194,6 +3235,11 @@ export default function App() {
           engineRef.current?.removeNearestHoveredEntity();
           return;
         }
+        if (!isTextInput && e.code === 'Space' && !e.repeat) {
+          e.preventDefault();
+          engineRef.current?.cycleEditorToolVariant();
+          return;
+        }
         if (e.code === 'Escape') {
           e.preventDefault();
           if (isTextInput) {
@@ -3258,6 +3304,9 @@ export default function App() {
         } else if (nextBuf.endsWith('arsenal')) {
           cheatBufferRef.current = '';
           toggleAllWeaponsCheat();
+        } else if (nextBuf.endsWith('autoclick')) {
+          cheatBufferRef.current = '';
+          toggleAutoClickCheat();
         } else if (nextBuf.endsWith('nao sei') || nextBuf.endsWith('naosei')) {
           cheatBufferRef.current = '';
           soundEngine.playUiClick();
@@ -3319,8 +3368,8 @@ export default function App() {
           setShowSettings(false);
         } else if (lanPickingMode === 'world_map') {
           setLanPickingMode('none');
-        } else if (lanModalOpen && lanTab === 'menu') {
-          if (lanMenuSection !== 'choose') {
+        } else if (lanModalOpen) {
+          if (lanTab === 'menu' && lanMenuSection !== 'choose') {
             setLanMenuSection('choose');
           } else {
             setLanPendingMap(null);
@@ -3333,6 +3382,19 @@ export default function App() {
             setSetupModalMode('level_map');
           } else {
             setSetupModalMode(null);
+          }
+        } else if ((hud.status === 'GAME_OVER' || hud.status === 'ROUND_CLEAR') && hud.showGameOverOverlay) {
+          if (hud.activeMatchMode === 'battle') {
+            engineRef.current?.returnToTitle();
+            setSoloBattleModalOpen(true);
+          } else if (hud.activeMatchMode === 'coop') {
+            engineRef.current?.returnToTitle();
+            openMatchSetup('coop');
+          } else if (hud.activeMatchMode === 'custom') {
+            engineRef.current?.returnToTitle();
+          } else {
+            engineRef.current?.returnToTitle();
+            openLevelMap(matchSetup.mode);
           }
         } else if (hud.status === 'PAUSED') {
           engineRef.current?.togglePause();
@@ -3912,17 +3974,28 @@ export default function App() {
       selectedDlcId: setupModalMode === 'custom' ? undefined : activeDlc,
       seedText: matchSetup.seedText.trim() || generateRandomSeed(),
     };
-    setMatchSetup(preparedSetup);
+    const isMultiPlayerStart =
+      preparedSetup.mode === 'coop' ||
+      (preparedSetup.coopBotCount ?? 0) > 0 ||
+      (setupModalMode === 'custom' && sandboxRules.gameMode === 'battle');
+    const safePreparedSetup: MatchSetupConfig =
+      isMultiPlayerStart && setupModalMode !== 'custom' && activeDlc
+        ? { ...preparedSetup, durationMinutes: activeDlc === 'pines_2_dlc_2' ? 9 : 7 }
+        : preparedSetup;
+    if (isMultiPlayerStart && (infiniteHealthCheat || autoClickCheat)) {
+      showCheatToast('Cheats desabilitados durante partidas com mais de 1 jogador.');
+    }
+    setMatchSetup(safePreparedSetup);
     setSetupModalMode(null);
     triggerMatchLoadingTransition();
     if (setupModalMode === 'custom') {
-      engine.startCustomMatch(preparedSetup);
+      engine.startCustomMatch(safePreparedSetup);
     } else if (activeDlc) {
-      engine.startDlcMatch(preparedSetup, activeDlc);
-    } else if (preparedSetup.selectedAreaId === 'clearing_1') {
-      engine.startGraveyardMatch(preparedSetup);
+      engine.startDlcMatch(safePreparedSetup, activeDlc);
+    } else if (safePreparedSetup.selectedAreaId === 'clearing_1') {
+      engine.startGraveyardMatch(safePreparedSetup);
     } else {
-      engine.startMatchFromSetup(preparedSetup);
+      engine.startMatchFromSetup(safePreparedSetup);
     }
   };
 
@@ -4423,6 +4496,9 @@ export default function App() {
     setLanModalOpen(false);
     setShowSavedArenas(false);
     setLanPickingMode('none');
+    if (infiniteHealthCheat || autoClickCheat) {
+      showCheatToast('Cheats desabilitados durante partidas multiplayer.');
+    }
     engine.startLanHostMatch(host.room);
     host.beginMatchBroadcast();
     const initialSnap = engine.exportLanSnapshot(true);
@@ -7081,6 +7157,9 @@ export default function App() {
                         >
                           #{idx + 1}
                         </span>
+                        <div className="w-10 h-10 sm:w-12 sm:h-12 overflow-hidden bg-[#12151e] border border-[#2e3548] flex items-end justify-center shrink-0">
+                          <CharacterPortrait colorId={entry.colorId} className="w-full h-full" />
+                        </div>
                         <span
                           className="font-pixel-display text-[10px] truncate"
                           style={{ color: theme.uiHex }}
@@ -7942,7 +8021,9 @@ export default function App() {
                                   ? filmeCheat
                                   : cheat.id === 'arsenal'
                                     ? allWeaponsCheat
-                                    : false;
+                                    : cheat.id === 'autoclick'
+                                      ? autoClickCheat
+                                      : false;
                   return (
                     <div
                       key={cheat.id}
@@ -8097,7 +8178,7 @@ export default function App() {
             allowCoopBots && coopBots > 0 && idx >= effectiveCoopCount - coopBots;
           const battleBotCount = Math.max(1, Math.min(3, sandboxRules.battleBotCount ?? 3)) as 1 | 2 | 3;
           const battleBotDiff: BotDifficulty = sandboxRules.botDifficulty ?? 'medium';
-          const hasDlcDurationCheat = dlcTimeCheat;
+          const hasDlcDurationCheat = dlcTimeCheat && !effectiveCoop;
           const durationChangeUnlocked = isDlcSetup
             ? hasDlcDurationCheat
             : setupModalMode === 'custom' || isDurationChangeUnlocked(editorStageProgress);
@@ -8125,14 +8206,14 @@ export default function App() {
           return (
           <div
             data-nav-scope="active"
-            className="pointer-events-auto fixed inset-0 w-screen h-screen flex flex-col bg-[#090c12] px-4 sm:px-8 py-3 sm:py-5 z-50 overflow-hidden"
+            className="pointer-events-auto fixed inset-0 flex items-center justify-center bg-[#06080d]/85 backdrop-blur-[2px] px-3 sm:px-5 py-3 sm:py-5 z-50 overflow-y-auto"
           >
-            <div className="w-full h-full max-w-[1440px] mx-auto flex flex-col gap-3 min-h-0">
+            <div className="w-full max-w-[780px] max-h-[calc(100dvh-24px)] sm:max-h-[calc(100dvh-40px)] bg-[#0d1119] border-2 border-[#3a435c] shadow-[0_14px_44px_rgba(0,0,0,0.72)] px-3.5 sm:px-5 py-3 sm:py-3.5 flex flex-col gap-2.5 min-h-0">
               {/* Clean Header */}
-              <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2.5 shrink-0">
+              <div className="flex items-center justify-between gap-2 border-b-2 border-[#2a3040] pb-2 shrink-0">
                 <div className="flex flex-col min-w-0">
                   <h2
-                    className={`font-pixel-display text-[12px] sm:text-[14px] ${
+                    className={`font-pixel-display text-[11px] sm:text-[13px] ${
                       isCustomBattle
                         ? 'text-[#ff7878]'
                         : effectiveCoop
@@ -8149,7 +8230,7 @@ export default function App() {
                           : 'SELEÇÃO DE PARTIDA'}
                   </h2>
                   {setupModalMode !== 'custom' && (
-                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2] truncate">
+                    <span className="font-pixel-ui text-[8.5px] text-[#b8b2a2] truncate">
                       {selectedAreaLabel}
                     </span>
                   )}
@@ -8161,7 +8242,7 @@ export default function App() {
                       setSandboxModalTab(isCustomBattle ? 'rules' : 'zombies');
                       setShowSandboxModal(true);
                     }}
-                    className="px-2.5 py-1.5 bg-[#361c38] border border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1"
+                    className="px-2.5 py-1.5 bg-[#361c38] border border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer flex items-center gap-1"
                   >
                     <PixelGearIcon size={11} />
                     <span>{isCustomBattle ? 'REGRAS & BOTS' : 'REGRAS & HORDAS'}</span>
@@ -8169,11 +8250,12 @@ export default function App() {
                 )}
               </div>
 
-              {/* Full-Screen Body */}
-              <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col gap-4 justify-between">
-              <div className="grid grid-cols-1 lg:grid-cols-[1.65fr_1fr] gap-4 sm:gap-6 flex-1 min-h-0 items-stretch">
+              {/* Compact Centered Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col">
+              <div className="w-full flex flex-col gap-3 py-0.5">
+              <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.55fr)_minmax(220px,1fr)] gap-3 sm:gap-4 items-end">
                 {/* Left Column: Team & Characters */}
-                <div className="flex flex-col gap-3 min-h-0">
+                <div className="flex flex-col gap-2.5 min-w-0">
                   {/* Custom Mode Sub-toggle */}
                   {setupModalMode === 'custom' && !isCustomBattle && (
                     <div className="grid grid-cols-2 gap-1.5">
@@ -8443,7 +8525,7 @@ export default function App() {
                   )}
 
                   {/* Character Selection */}
-                  <div className="flex flex-col gap-2 flex-1 min-h-0">
+                  <div className="flex flex-col gap-2">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
                         {effectiveCoop
@@ -8480,7 +8562,7 @@ export default function App() {
                       )}
                     </div>
 
-                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 sm:gap-3 flex-1 min-h-0">
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 sm:gap-3">
                       {CHARACTER_LIST.map((char) => {
                         const isDlc3LockedFlow =
                           matchSetup.selectedDlcId === 'pines_2_dlc_3' && setupModalMode !== 'custom';
@@ -8528,9 +8610,7 @@ export default function App() {
                                 handleSelectCharacter(char.id);
                               }
                             }}
-                            className={`ui-focusable relative pt-2 pb-2 px-1.5 border-2 flex flex-col items-center justify-between gap-1.5 h-full ${
-                              isMobile ? 'min-h-[150px]' : 'min-h-[240px] sm:min-h-[270px]'
-                            } transition-all overflow-hidden ${
+                            className={`ui-focusable relative p-1.5 sm:p-2 border-2 flex flex-col items-center gap-1 sm:gap-1.5 w-full transition-all overflow-hidden ${
                               soloSelected || isOwnedByActiveCoop
                                 ? 'bg-gradient-to-b from-[#23293a] to-[#141822] border-[#ffcf70] text-white cursor-pointer shadow-[0_0_0_2px_rgba(255,207,112,0.38)]'
                                 : isDisabled
@@ -8540,28 +8620,26 @@ export default function App() {
                                     : 'bg-[#151a26] border-[#32384b] text-[#ded6c3] hover:border-[#6e7ba0] cursor-pointer'
                             }`}
                           >
-                            <div className="h-4 flex items-center justify-center w-full shrink-0">
-                              {badgeLabel && (
-                                <span
-                                  className="px-1.5 py-0.5 font-pixel-display text-[7px] leading-none text-[#0b0d12] border border-black"
-                                  style={{
-                                    backgroundColor: displayChar.uiHex,
-                                  }}
-                                >
-                                  {badgeLabel}
-                                </span>
-                              )}
-                            </div>
+                            {badgeLabel && (
+                              <span
+                                className="absolute top-1 left-1 z-10 px-1 py-0.5 font-pixel-display text-[7px] leading-none text-[#0b0d12] border border-black"
+                                style={{
+                                  backgroundColor: displayChar.uiHex,
+                                }}
+                              >
+                                {badgeLabel}
+                              </span>
+                            )}
 
-                            <div className="flex-1 min-h-0 w-full flex items-end justify-center overflow-hidden">
+                            <div className="w-full max-w-[84px] sm:max-w-[96px] aspect-square flex items-end justify-center overflow-hidden bg-[#0c0f16]/50">
                               <CharacterPortrait
                                 colorId={displayChar.id}
-                                className="w-full h-full max-w-[160px] max-h-[210px]"
+                                className="w-full h-full"
                               />
                             </div>
 
                             <span
-                              className="font-pixel-display text-[9px] sm:text-[10px] truncate max-w-full shrink-0 pt-1"
+                              className="font-pixel-display text-[7.5px] sm:text-[8.5px] leading-tight truncate max-w-full shrink-0"
                               style={{
                                 color:
                                   soloSelected || coopOwnerIdx !== -1 ? displayChar.uiHex : '#9fa6b8',
@@ -8577,7 +8655,7 @@ export default function App() {
                 </div>
 
                 {/* Right Column: Weapons or Battle Rules + Duration & Seed */}
-                <div className="flex flex-col gap-2 min-h-0">
+                <div className="flex flex-col gap-2 min-w-0">
                   {isCustomBattle ? (
                     <>
                       <div className="flex flex-col gap-1">
@@ -8672,7 +8750,7 @@ export default function App() {
                     const def = getWeaponDefinition(safeWeaponId);
 
                     return (
-                      <div className="flex flex-col gap-2 flex-1 min-h-0">
+                      <div className="flex flex-col gap-2">
                         <div className="flex items-center justify-between gap-2 shrink-0">
                           <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
                             {effectiveCoop ? `ARMA · P${activeCoopSlot + 1}` : 'ARMA'}
@@ -8690,32 +8768,30 @@ export default function App() {
                             outline: `2px solid ${p1ColorHex}`,
                             outlineOffset: '-2px',
                           }}
-                          className={`bg-gradient-to-b from-[#171c29] to-[#0e121a] border-2 px-2 sm:px-3 py-4 flex items-center gap-2 sm:gap-3 flex-1 ${
-                            isMobile ? 'min-h-[150px]' : 'min-h-[240px] sm:min-h-[270px]'
-                          }`}
+                          className="bg-gradient-to-b from-[#171c29] to-[#0e121a] border-2 px-2 sm:px-3 py-2 sm:py-2.5 flex items-center gap-2 sm:gap-3"
                         >
                           <button
                             type="button"
                             disabled={isDlc3FixedWeapon}
                             onClick={() => handleCycleSlotWeapon(-1)}
                             aria-label="Arma anterior"
-                            className={`ui-focusable border-2 font-pixel-display text-[15px] leading-none shrink-0 flex items-center justify-center h-full max-h-[120px] ${
+                            className={`ui-focusable border-2 font-pixel-display text-[13px] leading-none shrink-0 flex items-center justify-center ${
                               isDlc3FixedWeapon
                                 ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
                                 : 'bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer'
-                            } ${isMobile ? 'min-w-[44px]' : 'w-11'}`}
+                            } ${isMobile ? 'min-w-[38px] min-h-[44px] h-[60px]' : 'w-8 h-[64px]'}`}
                           >
                             &lt;
                           </button>
 
-                          <div className="flex flex-col items-center justify-center flex-1 min-w-0 h-full gap-3">
-                            <div className="flex-1 w-full flex items-center justify-center">
+                          <div className="flex flex-col items-center justify-center flex-1 min-w-0 gap-1">
+                            <div className="w-full max-w-[112px] sm:max-w-[136px] aspect-[64/44] flex items-center justify-center">
                               <WeaponIconPreview
                                 weaponId={safeWeaponId}
-                                size={isMobile ? 128 : 196}
+                                className="w-full h-full object-contain"
                               />
                             </div>
-                            <span className="font-pixel-display text-[10px] sm:text-[12px] text-[#fff6df] truncate max-w-full tracking-wide">
+                            <span className="font-pixel-display text-[8.5px] sm:text-[9.5px] leading-tight text-[#fff6df] truncate max-w-full tracking-wide">
                               {def.name}
                             </span>
                           </div>
@@ -8725,11 +8801,11 @@ export default function App() {
                             disabled={isDlc3FixedWeapon}
                             onClick={() => handleCycleSlotWeapon(1)}
                             aria-label="Próxima arma"
-                            className={`ui-focusable border-2 font-pixel-display text-[15px] leading-none shrink-0 flex items-center justify-center h-full max-h-[120px] ${
+                            className={`ui-focusable border-2 font-pixel-display text-[13px] leading-none shrink-0 flex items-center justify-center ${
                               isDlc3FixedWeapon
                                 ? 'bg-[#12151e] border-[#262c3d] text-[#4b5368] cursor-not-allowed'
                                 : 'bg-[#1b202e] hover:bg-[#2a3247] border-[#3a435c] text-[#ffcf70] cursor-pointer'
-                            } ${isMobile ? 'min-w-[44px]' : 'w-11'}`}
+                            } ${isMobile ? 'min-w-[38px] min-h-[44px] h-[60px]' : 'w-8 h-[64px]'}`}
                           >
                             &gt;
                           </button>
@@ -8878,6 +8954,7 @@ export default function App() {
                   )}
                 </div>
               )}
+              </div>
               </div>
 
               {/* Fixed Bottom Footer for Thumb Access */}
@@ -10530,10 +10607,8 @@ export default function App() {
                             >
                               #{rankIdx + 1}
                             </span>
-                            <div className="w-8 h-9 overflow-hidden bg-[#12151e] border border-[#2e3548] flex items-center justify-center shrink-0">
-                              <div className="scale-[0.54] origin-center">
-                                <CharacterPortrait colorId={entry.colorId} />
-                              </div>
+                            <div className="w-14 h-14 sm:w-16 sm:h-16 overflow-hidden bg-[#12151e] border border-[#2e3548] flex items-end justify-center shrink-0">
+                              <CharacterPortrait colorId={entry.colorId} className="w-full h-full" />
                             </div>
                             <div className="flex flex-col min-w-0">
                               <div className="flex items-center gap-1.5">
@@ -10610,9 +10685,37 @@ export default function App() {
                 </div>
               )}
 
-              {/* 2 Compact Visual Stat Tiles (grid-cols-2) — Standard / Co-op Modes */}
+              {/* Large Character Portraits on Standard / Co-op Post-Game Screen */}
               {hud.activeMatchMode !== 'battle' && (
-              <div className="mt-3 w-full grid grid-cols-2 gap-2">
+              <>
+              <div className="mt-3 w-full flex items-center justify-center gap-2.5 flex-wrap">
+                {(hud.players.length > 0
+                  ? hud.players.map((p) => p.colorId)
+                  : [matchSetup.soloCharacter]
+                ).map((cId, idx) => {
+                  const theme = PLAYER_COLORS[cId] ?? PLAYER_COLORS.red;
+                  return (
+                    <div
+                      key={`${cId}-${idx}`}
+                      className="flex flex-col items-center gap-1"
+                    >
+                      <div
+                        style={{ borderColor: theme.uiHex }}
+                        className="w-14 h-14 sm:w-16 sm:h-16 bg-[#12151e] border-2 overflow-hidden flex items-end justify-center"
+                      >
+                        <CharacterPortrait colorId={cId} className="w-full h-full" />
+                      </div>
+                      <span
+                        className="font-pixel-display text-[8px] leading-none"
+                        style={{ color: theme.uiHex }}
+                      >
+                        P{idx + 1} · {theme.name}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-2.5 w-full grid grid-cols-2 gap-2">
                 <div className="bg-[#12151e] border-2 border-[#2a3040] px-2 py-2 flex flex-col items-center gap-0.5">
                   <PixelSkullIcon size={18} />
                   <span className="font-pixel-display text-[13px] sm:text-[17px] text-[#f5efe0] tabular-nums">
@@ -10638,6 +10741,7 @@ export default function App() {
                   </span>
                 </div>
               </div>
+              </>
               )}
 
               {/* Compact Seed Bar + Action Buttons */}
@@ -10698,7 +10802,7 @@ export default function App() {
                         onClick={handleReturnLanLobby}
                         className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
                       >
-                        {lanRoom?.transport === 'online' ? 'LOBBY ONLINE' : 'LOBBY LAN'}
+                        NOVA PARTIDA
                       </button>
                     </>
                   ) : (
@@ -10715,11 +10819,19 @@ export default function App() {
                         type="button"
                         onClick={() => {
                           engineRef.current?.returnToTitle();
-                          openLevelMap(matchSetup.mode);
+                          if (hud.activeMatchMode === 'battle') {
+                            setSoloBattleModalOpen(true);
+                          } else if (hud.activeMatchMode === 'coop') {
+                            openMatchSetup('coop');
+                          } else {
+                            openLevelMap(matchSetup.mode);
+                          }
                         }}
                         className="ui-focusable min-h-[44px] px-2 sm:px-3 py-2.5 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
                       >
-                        MAPA
+                        {hud.activeMatchMode === 'battle' || hud.activeMatchMode === 'coop'
+                          ? 'NOVA PARTIDA'
+                          : 'MAPA'}
                       </button>
                       <button
                         type="button"
@@ -12378,10 +12490,8 @@ export default function App() {
                             }`}
                           >
                             <div className="flex items-center gap-2 min-w-0">
-                              <div className="w-9 h-10 bg-[#0b0d14] border border-[#2a3040] flex items-center justify-center shrink-0 overflow-hidden">
-                                <div className="scale-[0.58] origin-center">
-                                  <CharacterPortrait colorId={slot.colorId} />
-                                </div>
+                              <div className="w-12 h-12 sm:w-14 sm:h-14 bg-[#0b0d14] border border-[#2a3040] flex items-end justify-center shrink-0 overflow-hidden">
+                                <CharacterPortrait colorId={slot.colorId} className="w-full h-full" />
                               </div>
                               <div className="flex flex-col min-w-0">
                                 <div className="flex items-center gap-1.5">

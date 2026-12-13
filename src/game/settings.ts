@@ -233,7 +233,7 @@ export function getDefaultSettings(): GameSettings {
     aimMode: 'nearest',
     fullscreen: false,
     sfxVolume: 0.8,
-    musicVolume: 0.55,
+    musicVolume: 1,
     muted: false,
     screenShake: true,
     showFps: false,

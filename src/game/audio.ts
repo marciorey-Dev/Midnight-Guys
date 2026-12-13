@@ -1,20 +1,49 @@
 const TITLE_MUSIC_SRC = './assets/aistudio/01_Title_Screen_OST_1f0b6fff.mp3';
+const FOGUEIRA_STAGE1_MUSIC_SRC = './assets/audio/estagio_01_fogueira.mp3';
+const FOGUEIRA_STAGE2_MUSIC_SRC = './assets/audio/estagio_02_fogueira.mp3';
 const FOGUEIRA_STAGE3_MUSIC_SRC = './assets/aistudio/01_Fogueira_Estagio_3_OST_41127565.mp3';
+const CEMITERIO_STAGE1_MUSIC_SRC = './assets/audio/estagio_01_cemiterio.mp3';
+const CEMITERIO_STAGE2_MUSIC_SRC = './assets/audio/estagio_02_cemiterio.mp3';
+const CEMITERIO_STAGE5_MUSIC_SRC = './assets/audio/estagio_05_cemiterio.mp3';
+const CIDADE_STAGE2_MUSIC_SRC = './assets/audio/estagio_02_cidade.mp3';
 const DLC1_FINALE_MUSIC_SRC = './assets/aistudio/BB_Sound_47a382a8.mp3';
 const UI_CLICK_SFX_SRC = './assets/aistudio/01_click_do_mouse_dc0e2400.mp3';
+
+/** Universal music gain cap so all OST tracks sit uniformly at 20% and never drown out SFX. */
+const UNIVERSAL_MUSIC_GAIN = 0.2;
+
+export type StageMusicTrack =
+  | 'none'
+  | 'fogueira_stage_1'
+  | 'fogueira_stage_2'
+  | 'fogueira_stage_3'
+  | 'cemiterio_stage_1'
+  | 'cemiterio_stage_2'
+  | 'cemiterio_stage_5'
+  | 'cidade_stage_2';
+
+const STAGE_MUSIC_SRCS: Record<Exclude<StageMusicTrack, 'none'>, string> = {
+  fogueira_stage_1: FOGUEIRA_STAGE1_MUSIC_SRC,
+  fogueira_stage_2: FOGUEIRA_STAGE2_MUSIC_SRC,
+  fogueira_stage_3: FOGUEIRA_STAGE3_MUSIC_SRC,
+  cemiterio_stage_1: CEMITERIO_STAGE1_MUSIC_SRC,
+  cemiterio_stage_2: CEMITERIO_STAGE2_MUSIC_SRC,
+  cemiterio_stage_5: CEMITERIO_STAGE5_MUSIC_SRC,
+  cidade_stage_2: CIDADE_STAGE2_MUSIC_SRC,
+};
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private sfxMasterGain: GainNode | null = null;
   public muted = false;
   public sfxVolume = 0.8;
-  public musicVolume = 0.55;
+  public musicVolume = 1;
 
   private titleAudio: HTMLAudioElement | null = null;
   private titleMusicWanted = false;
   private titleMusicUseBbSound = false;
-  private fogueira3Audio: HTMLAudioElement | null = null;
-  private stageMusicWanted: 'none' | 'fogueira_stage_3' = 'none';
+  private stageAudios = new Map<Exclude<StageMusicTrack, 'none'>, HTMLAudioElement>();
+  private stageMusicWanted: StageMusicTrack = 'none';
   private stageMusicPaused = false;
   private dlcFinaleAudio: HTMLAudioElement | null = null;
   private dlcFinaleMusicWanted = false;
@@ -75,7 +104,7 @@ class SoundEngine {
     const suspendNow = (resetPosition = false) => {
       this.appSuspended = true;
       this.pauseTrack(this.titleAudio, resetPosition);
-      this.pauseTrack(this.fogueira3Audio, resetPosition);
+      this.pauseAllStageTracks(resetPosition);
       this.pauseTrack(this.dlcFinaleAudio, resetPosition);
       this.stopDlcFinaleWebAudio(resetPosition);
       if (this.ctx && this.ctx.state === 'running') {
@@ -99,12 +128,12 @@ class SoundEngine {
       } else if (this.titleMusicWanted && !this.muted && this.musicVolume > 0.001) {
         this.tryPlayTrack(this.ensureTitleAudio());
       } else if (
-        this.stageMusicWanted === 'fogueira_stage_3' &&
+        this.stageMusicWanted !== 'none' &&
         !this.stageMusicPaused &&
         !this.muted &&
         this.musicVolume > 0.001
       ) {
-        this.tryPlayTrack(this.ensureFogueira3Audio());
+        this.tryPlayTrack(this.ensureStageAudio(this.stageMusicWanted));
       }
     };
 
@@ -133,7 +162,7 @@ class SoundEngine {
     this.appSuspended = suspended;
     if (suspended) {
       this.pauseTrack(this.titleAudio, true);
-      this.pauseTrack(this.fogueira3Audio, true);
+      this.pauseAllStageTracks(true);
       this.pauseTrack(this.dlcFinaleAudio, true);
       this.stopDlcFinaleWebAudio(true);
       this.stopDlcTvRadio();
@@ -278,11 +307,7 @@ class SoundEngine {
       this.sfxMasterGain.gain.setValueAtTime(this.muted ? 0 : this.sfxVolume, this.ctx.currentTime);
     }
     if (this.tvRadioGain && this.ctx) {
-      const tvVol =
-        this.muted || (this.sfxVolume <= 0.001 && this.musicVolume <= 0.001)
-          ? 0
-          : 0.6 * Math.min(1, Math.max(this.sfxVolume, this.musicVolume) / 0.8);
-      this.tvRadioGain.gain.setValueAtTime(tvVol, this.ctx.currentTime);
+      this.tvRadioGain.gain.setValueAtTime(this.getEffectiveMusicVolume(), this.ctx.currentTime);
     }
     this.syncMusicVolumes();
     if (!this.muted && this.musicVolume > 0.001 && !this.appSuspended) {
@@ -290,8 +315,8 @@ class SoundEngine {
         this.playDlcFinaleMusic();
       } else if (this.titleMusicWanted) {
         this.tryPlayTrack(this.ensureTitleAudio());
-      } else if (this.stageMusicWanted === 'fogueira_stage_3' && !this.stageMusicPaused) {
-        this.tryPlayTrack(this.ensureFogueira3Audio());
+      } else if (this.stageMusicWanted !== 'none' && !this.stageMusicPaused) {
+        this.tryPlayTrack(this.ensureStageAudio(this.stageMusicWanted));
       }
     }
   }
@@ -336,16 +361,32 @@ class SoundEngine {
     }
   }
 
-  private ensureFogueira3Audio(): HTMLAudioElement | null {
+  private getEffectiveMusicVolume(): number {
+    if (this.muted) return 0;
+    return Math.max(0, Math.min(1, this.musicVolume * UNIVERSAL_MUSIC_GAIN));
+  }
+
+  private pauseAllStageTracks(resetPosition: boolean, exceptTrack?: Exclude<StageMusicTrack, 'none'>) {
+    for (const [track, el] of this.stageAudios.entries()) {
+      if (exceptTrack && track === exceptTrack) continue;
+      this.pauseTrack(el, resetPosition);
+    }
+  }
+
+  private ensureStageAudio(track: Exclude<StageMusicTrack, 'none'>): HTMLAudioElement | null {
     if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
-    if (!this.fogueira3Audio) {
-      const el = new Audio(FOGUEIRA_STAGE3_MUSIC_SRC);
+    let el = this.stageAudios.get(track);
+    if (!el) {
+      el = new Audio(STAGE_MUSIC_SRCS[track]);
       el.loop = true;
       el.preload = 'auto';
+      el.volume = this.getEffectiveMusicVolume();
+      el.muted = this.muted;
       el.addEventListener('canplay', () => {
         if (
-          this.stageMusicWanted === 'fogueira_stage_3' &&
+          this.stageMusicWanted === track &&
           !this.stageMusicPaused &&
+          el &&
           el.paused &&
           !this.appSuspended
         ) {
@@ -353,9 +394,9 @@ class SoundEngine {
         }
       });
       el.load();
-      this.fogueira3Audio = el;
+      this.stageAudios.set(track, el);
     }
-    return this.fogueira3Audio;
+    return el;
   }
 
   private ensureDlcFinaleAudio(): HTMLAudioElement | null {
@@ -455,7 +496,7 @@ class SoundEngine {
     src.loop = false;
 
     const gain = ctx.createGain();
-    const vol = this.muted ? 0 : Math.max(0, Math.min(1, this.musicVolume * this.dlcFinaleFadeGain));
+    const vol = this.getEffectiveMusicVolume() * this.dlcFinaleFadeGain;
     gain.gain.setValueAtTime(vol, ctx.currentTime);
 
     src.connect(gain);
@@ -572,14 +613,14 @@ class SoundEngine {
   }
 
   private syncMusicVolumes() {
-    const vol = this.muted ? 0 : Math.max(0, Math.min(1, this.musicVolume));
+    const vol = this.getEffectiveMusicVolume();
     if (this.titleAudio) {
       this.titleAudio.muted = this.muted;
       this.titleAudio.volume = vol;
     }
-    if (this.fogueira3Audio) {
-      this.fogueira3Audio.muted = this.muted;
-      this.fogueira3Audio.volume = Math.max(0, Math.min(1, vol * 0.36));
+    for (const el of this.stageAudios.values()) {
+      el.muted = this.muted;
+      el.volume = vol;
     }
     const dlcVol = Math.max(0, Math.min(1, vol * this.dlcFinaleFadeGain));
     if (this.dlcFinaleAudio) {
@@ -588,6 +629,9 @@ class SoundEngine {
     }
     if (this.dlcFinaleWebGain && this.ctx) {
       this.dlcFinaleWebGain.gain.setValueAtTime(dlcVol, this.ctx.currentTime);
+    }
+    if (this.tvRadioGain && this.ctx) {
+      this.tvRadioGain.gain.setValueAtTime(vol, this.ctx.currentTime);
     }
   }
 
@@ -616,8 +660,8 @@ class SoundEngine {
         this.playDlcFinaleMusic();
       } else if (this.titleMusicWanted) {
         this.tryPlayTrack(this.ensureTitleAudio());
-      } else if (this.stageMusicWanted === 'fogueira_stage_3' && !this.stageMusicPaused) {
-        this.tryPlayTrack(this.ensureFogueira3Audio());
+      } else if (this.stageMusicWanted !== 'none' && !this.stageMusicPaused) {
+        this.tryPlayTrack(this.ensureStageAudio(this.stageMusicWanted));
       }
     };
     this.boundHandler = tryStart;
@@ -636,14 +680,14 @@ class SoundEngine {
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise
           .then(() => {
+            const activeStageEl =
+              this.stageMusicWanted !== 'none' ? this.stageAudios.get(this.stageMusicWanted) : undefined;
             const stillWanted =
               (el === this.dlcFinaleAudio &&
                 this.dlcFinaleMusicWanted &&
                 !this.dlcFinaleMusicPaused) ||
               (el === this.titleAudio && this.titleMusicWanted) ||
-              (el === this.fogueira3Audio &&
-                this.stageMusicWanted === 'fogueira_stage_3' &&
-                !this.stageMusicPaused);
+              (activeStageEl === el && !this.stageMusicPaused);
             if (
               !stillWanted ||
               this.appSuspended ||
@@ -675,7 +719,7 @@ class SoundEngine {
     const el = this.ensureTitleAudio();
     if (!el) return;
     if (active) {
-      this.pauseTrack(this.fogueira3Audio, true);
+      this.pauseAllStageTracks(true);
       this.pauseTrack(this.dlcFinaleAudio, true);
       this.stopDlcTvRadio();
       if (!this.appSuspended && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
@@ -686,18 +730,19 @@ class SoundEngine {
     }
   }
 
-  public setStageMusic(track: 'none' | 'fogueira_stage_3', paused = false) {
+  public setStageMusic(track: StageMusicTrack, paused = false) {
     this.stageMusicWanted = track;
     this.stageMusicPaused = paused;
     if (track === 'none') {
-      this.pauseTrack(this.fogueira3Audio, true);
+      this.pauseAllStageTracks(true);
       return;
     }
+    this.pauseAllStageTracks(true, track);
     if (this.dlcFinaleMusicWanted) {
-      this.pauseTrack(this.fogueira3Audio, true);
+      this.pauseAllStageTracks(true);
       return;
     }
-    const el = this.ensureFogueira3Audio();
+    const el = this.ensureStageAudio(track);
     if (!el) return;
     if (paused) {
       this.pauseTrack(el, false);
@@ -722,7 +767,7 @@ class SoundEngine {
     this.titleMusicWanted = false;
     this.stageMusicWanted = 'none';
     this.pauseTrack(this.titleAudio, true);
-    this.pauseTrack(this.fogueira3Audio, true);
+    this.pauseAllStageTracks(true);
     this.ensureDlcFinaleAudio();
     if (paused) {
       this.pauseTrack(this.dlcFinaleAudio, false);
@@ -742,7 +787,7 @@ class SoundEngine {
     this.titleMusicWanted = false;
     this.stageMusicWanted = 'none';
     this.pauseTrack(this.titleAudio, true);
-    this.pauseTrack(this.fogueira3Audio, true);
+    this.pauseAllStageTracks(true);
     this.stopDlcFinaleWebAudio(true);
     const el = this.ensureDlcFinaleAudio();
     if (el) {
@@ -793,8 +838,8 @@ class SoundEngine {
       this.playDlcFinaleMusic();
     } else if (this.titleMusicWanted) {
       this.tryPlayTrack(this.ensureTitleAudio());
-    } else if (this.stageMusicWanted === 'fogueira_stage_3' && !this.stageMusicPaused) {
-      this.tryPlayTrack(this.ensureFogueira3Audio());
+    } else if (this.stageMusicWanted !== 'none' && !this.stageMusicPaused) {
+      this.tryPlayTrack(this.ensureStageAudio(this.stageMusicWanted));
     }
   }
 
@@ -2175,11 +2220,7 @@ class SoundEngine {
     lp.Q.setValueAtTime(0.9, ctx.currentTime);
 
     const gain = ctx.createGain();
-    const tvVol =
-      this.muted || (this.sfxVolume <= 0.001 && this.musicVolume <= 0.001)
-        ? 0
-        : 0.6 * Math.min(1, Math.max(this.sfxVolume, this.musicVolume) / 0.8);
-    gain.gain.setValueAtTime(tvVol, ctx.currentTime);
+    gain.gain.setValueAtTime(this.getEffectiveMusicVolume(), ctx.currentTime);
 
     src.connect(hp);
     hp.connect(peak);
@@ -2457,7 +2498,7 @@ class SoundEngine {
     this.cutsceneSilenced = active;
     if (active) {
       this.pauseTrack(this.titleAudio, false);
-      this.pauseTrack(this.fogueira3Audio, false);
+      this.pauseAllStageTracks(false);
       this.pauseTrack(this.dlcFinaleAudio, false);
       this.stopDlcFinaleWebAudio(false);
       this.stopDlcTvRadio();

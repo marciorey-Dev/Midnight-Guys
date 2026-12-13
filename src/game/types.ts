@@ -776,6 +776,8 @@ export interface Zombie {
   repelOriginX: number;
   repelOriginY: number;
   stolenFuel: number;
+  stolenItemKind?: DropKind;
+  stolenWeaponId?: WeaponId;
   emergeTimer: number;
   lastHitByPlayerId: number | null;
   attackCooldown?: number;

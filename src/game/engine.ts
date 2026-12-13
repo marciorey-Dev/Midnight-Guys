@@ -1,4 +1,4 @@
-import { soundEngine } from './audio';
+import { soundEngine, StageMusicTrack } from './audio';
 import {
   createDefaultDlc1Ato23Scaffold,
   DLC2_LEGS,
@@ -447,6 +447,21 @@ export class GameEngine {
   private battlePlayerNames = new Map<number, string>();
   private battleZombieSpawnTimer = 2.6;
   private titleBbCityLocked = false;
+  private titleBbSnapshot: {
+    editorScenario: EditorScenario;
+    editorLightSourceKind: LightSourceKind;
+    seedText: string;
+    mapSeed: number;
+    editorObstacles: Obstacle[];
+    editorLightSources: Array<{ x: number; y: number; kind: LightSourceKind }>;
+    editorWoodpiles: Array<{ x: number; y: number }>;
+    editorSnowPatches: CitySnowPatch[];
+    editorCityBones: CityBoneDecal[];
+    graves: Obstacle[];
+    cityStatues: CityStatueState[];
+    citySnowPatches: CitySnowPatch[];
+    cityBones: CityBoneDecal[];
+  } | null = null;
   private titleSnowflakes: Array<{
     x: number;
     y: number;
@@ -456,7 +471,19 @@ export class GameEngine {
     alpha: number;
     swayPhase: number;
   }> = [];
+  private cityAmbientSnowflakes: Array<{
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    size: number;
+    alpha: number;
+    swayPhase: number;
+  }> = [];
   private titleZombieWander = new Map<number, { timer: number; vx: number; vy: number }>();
+  private autoClickCheat = false;
+  private autoClickPulse = false;
+  public editorToolVariant: Partial<Record<EditorTool, number>> = {};
   private lanClientBattleLeaderboard: BattleLeaderboardEntry[] = [];
   private activeSandboxRules: CustomSandboxRules = getDefaultSandboxRules();
   private customHordeNumber = 0;
@@ -476,6 +503,7 @@ export class GameEngine {
   private activeImpalaSpawns: Array<{ y: number }> = [];
   private redImpalas: RedImpala[] = [];
   private redImpalaCooldownTimer = 32.0;
+  private redImpalaDestroyedThisRun = false;
   private snowstormTimer = 0;
   private snowstormCooldownTimer = 90.0;
   private snowstormIntensity = 0;
@@ -586,6 +614,31 @@ export class GameEngine {
     onMidpoint?: () => void;
     onComplete?: () => void;
   } | null = null;
+  private dlc3Checkpoint: {
+    seedText: string;
+    phase: Dlc3State['phase'];
+    segment: Dlc3State['segment'];
+    roundElapsed: number;
+    breathSeconds: number;
+    battery: number;
+    dlc3BorderTriggered: boolean;
+    kills: number;
+    itemsCollected: number;
+    players: Array<{
+      id: number;
+      colorId: PlayerColorId;
+      x: number;
+      y: number;
+      hp: number;
+      maxHp: number;
+      secondaryWeapon: WeaponId | null;
+      score: number;
+      kills: number;
+      fuelDelivered: number;
+    }>;
+    cars: Dlc3TrafficCar[];
+  } | null = null;
+  private readonly dlc3CheckpointKey = 'mg_dlc3_checkpoint_v1';
   private isStandaloneCutscenePlayback = false;
   private activeCutscene: {
     seq: DlcCutsceneSequence;
@@ -895,6 +948,23 @@ export class GameEngine {
   }
 
   private buildTitleBbCityScene() {
+    if (!this.titleBbSnapshot) {
+      this.titleBbSnapshot = {
+        editorScenario: this.editorScenario,
+        editorLightSourceKind: this.editorLightSourceKind,
+        seedText: this.seedText,
+        mapSeed: this.mapSeed,
+        editorObstacles: this.editorObstacles.map((o) => ({ ...o })),
+        editorLightSources: this.editorLightSources.map((ls) => ({ ...ls })),
+        editorWoodpiles: this.editorWoodpiles.map((w) => ({ ...w })),
+        editorSnowPatches: this.editorSnowPatches.map((sp) => ({ ...sp })),
+        editorCityBones: this.editorCityBones.map((b) => ({ ...b })),
+        graves: this.graves.map((g) => ({ ...g })),
+        cityStatues: this.cityStatues.map((st) => ({ ...st })),
+        citySnowPatches: this.citySnowPatches.map((sp) => ({ ...sp })),
+        cityBones: this.cityBones.map((b) => ({ ...b })),
+      };
+    }
     this.editorScenario = 'city';
     this.editorLightSourceKind = 'campfire';
     this.seedText = 'BB-SNOW';
@@ -950,16 +1020,16 @@ export class GameEngine {
       });
     }
 
-    // Multiple DLC 3 street lamps lining the streets
+    // Multiple DLC 3 street lamps lining the sidewalk curbs (outside the asphalt road)
     const lampSlots = [
-      { x: 185, y: 146 },
-      { x: 385, y: 144 },
-      { x: 590, y: 146 },
-      { x: 785, y: 146 },
-      { x: 210, y: 312 },
-      { x: 435, y: 312 },
-      { x: 655, y: 312 },
-      { x: 830, y: 312 },
+      { x: 185, y: 76 },
+      { x: 385, y: 76 },
+      { x: 590, y: 76 },
+      { x: 785, y: 76 },
+      { x: 210, y: this.height - 76 },
+      { x: 435, y: this.height - 76 },
+      { x: 655, y: this.height - 76 },
+      { x: 830, y: this.height - 76 },
     ];
     lampSlots.forEach((lp, i) => {
       obs.push({
@@ -1055,6 +1125,28 @@ export class GameEngine {
     }
   }
 
+  private leaveTitleBbCityScene() {
+    this.titleSnowflakes = [];
+    this.titleZombieWander.clear();
+    if (!this.titleBbSnapshot) return;
+    const snap = this.titleBbSnapshot;
+    this.titleBbSnapshot = null;
+    this.editorScenario = snap.editorScenario;
+    this.editorLightSourceKind = snap.editorLightSourceKind;
+    this.seedText = snap.seedText;
+    this.mapSeed = snap.mapSeed;
+    this.editorObstacles = snap.editorObstacles.map((o) => ({ ...o }));
+    this.editorLightSources = snap.editorLightSources.map((ls) => ({ ...ls }));
+    this.editorWoodpiles = snap.editorWoodpiles.map((w) => ({ ...w }));
+    this.editorSnowPatches = snap.editorSnowPatches.map((sp) => ({ ...sp }));
+    this.editorCityBones = snap.editorCityBones.map((b) => ({ ...b }));
+    this.graves = snap.graves.map((g) => ({ ...g }));
+    this.cityStatues = snap.cityStatues.map((st) => ({ ...st }));
+    this.citySnowPatches = snap.citySnowPatches.map((sp) => ({ ...sp }));
+    this.cityBones = snap.cityBones.map((b) => ({ ...b }));
+    this.zombies = [];
+  }
+
   public setTitleBbCityLocked(active: boolean) {
     if (this.titleBbCityLocked === active && (!active || this.status !== 'TITLE')) return;
     this.titleBbCityLocked = active;
@@ -1062,9 +1154,8 @@ export class GameEngine {
       if (active) {
         this.buildTitleBbCityScene();
       } else {
+        this.leaveTitleBbCityScene();
         this.zombies = [];
-        this.titleZombieWander.clear();
-        this.titleSnowflakes = [];
         this.restoreLastTitleArena();
       }
       this.pushHud(true);
@@ -1279,6 +1370,28 @@ export class GameEngine {
     return this.activePlayerCount > 1;
   }
 
+  private areCheatsDisabledForCurrentMatch(): boolean {
+    if (this.status === 'TITLE' || this.status === 'EDITOR') return false;
+    return (
+      this.activePlayerCount > 1 ||
+      this.players.length > 1 ||
+      this.activeMatchMode === 'coop' ||
+      this.lanRole !== 'none'
+    );
+  }
+
+  private isInfiniteHealthCheatActive(): boolean {
+    return this.infiniteHealthCheat && !this.areCheatsDisabledForCurrentMatch();
+  }
+
+  private isAutoClickCheatActive(): boolean {
+    return this.autoClickCheat && !this.areCheatsDisabledForCurrentMatch();
+  }
+
+  public areCheatsLockedForMatch(): boolean {
+    return this.areCheatsDisabledForCurrentMatch();
+  }
+
   public getCurrentSeed(): string {
     return this.seedText;
   }
@@ -1421,6 +1534,7 @@ export class GameEngine {
   }
 
   public enterEditorMode(preset?: ArenaPreset, freshSeed?: string) {
+    this.leaveTitleBbCityScene();
     this.resetDlcAndCutsceneState(true);
     this.resetArenaViewportDimensions();
     this.activeMatchMode = 'solo';
@@ -2736,7 +2850,7 @@ export class GameEngine {
         y: ny,
         radius: 15,
         kind: 'tombstone',
-        variant: Math.floor(Math.random() * 4),
+        variant: this.getEditorToolVariant(tool),
         isGraveSpawner: true,
         allowedKinds:
           this.activeEditorSpawnKinds.length > 0 ? [...this.activeEditorSpawnKinds] : undefined,
@@ -2748,7 +2862,7 @@ export class GameEngine {
         y: ny,
         radius: 15,
         kind: 'tombstone',
-        variant: Math.floor(Math.random() * 4),
+        variant: this.getEditorToolVariant(tool),
         isGraveSpawner: false,
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
@@ -2769,7 +2883,7 @@ export class GameEngine {
         y: ny,
         radius: 18,
         kind: 'pine',
-        variant: Math.floor(Math.random() * 50),
+        variant: this.getEditorToolVariant(tool),
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'rock') {
@@ -2778,7 +2892,7 @@ export class GameEngine {
         y: ny,
         radius: 14,
         kind: 'rock',
-        variant: Math.floor(Math.random() * 50),
+        variant: this.getEditorToolVariant(tool),
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'stump') {
@@ -2787,7 +2901,7 @@ export class GameEngine {
         y: ny,
         radius: 10,
         kind: 'stump',
-        variant: Math.floor(Math.random() * 50),
+        variant: this.getEditorToolVariant(tool),
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'bush') {
@@ -2796,7 +2910,7 @@ export class GameEngine {
         y: ny,
         radius: 12,
         kind: 'bush',
-        variant: Math.floor(Math.random() * 50),
+        variant: this.getEditorToolVariant(tool),
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'barrel') {
@@ -2870,7 +2984,7 @@ export class GameEngine {
         y: ny,
         radius: 22,
         kind: 'car',
-        variant: Math.floor(Math.random() * 4),
+        variant: this.getEditorToolVariant(tool),
         isWreck: tool === 'car_wreck',
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
@@ -2880,7 +2994,7 @@ export class GameEngine {
         y: ny,
         radius: 13,
         kind: 'moto',
-        variant: Math.floor(Math.random() * 4),
+        variant: this.getEditorToolVariant(tool),
         isWreck: tool === 'moto_wreck',
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
@@ -2890,7 +3004,7 @@ export class GameEngine {
         y: ny,
         radius: 14,
         kind: 'snowman',
-        variant: Math.floor(Math.random() * 4),
+        variant: this.getEditorToolVariant(tool),
         hp: 3,
         hitFlash: 0,
       });
@@ -2920,7 +3034,7 @@ export class GameEngine {
         halfW: 30,
         halfH: 15,
         kind: 'camp_van',
-        variant: Math.floor(Math.random() * 4),
+        variant: this.getEditorToolVariant(tool),
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'camp_tent') {
@@ -2929,7 +3043,7 @@ export class GameEngine {
         y: ny,
         radius: 17,
         kind: 'camp_tent',
-        variant: Math.floor(Math.random() * 4),
+        variant: this.getEditorToolVariant(tool),
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'camp_table') {
@@ -2940,7 +3054,7 @@ export class GameEngine {
         halfW: 20,
         halfH: 10,
         kind: 'camp_table',
-        variant: Math.floor(Math.random() * 4),
+        variant: this.getEditorToolVariant(tool),
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'camp_cooler') {
@@ -2949,7 +3063,7 @@ export class GameEngine {
         y: ny,
         radius: 10,
         kind: 'camp_cooler',
-        variant: Math.floor(Math.random() * 4),
+        variant: this.getEditorToolVariant(tool),
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'dlc3_car') {
@@ -2960,7 +3074,7 @@ export class GameEngine {
         halfW: 34,
         halfH: 15,
         kind: 'dlc3_car',
-        variant: Math.floor(Math.random() * 6),
+        variant: this.getEditorToolVariant(tool),
         angle: this.editorOrientation === 'vertical' ? Math.PI / 2 : 0,
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
@@ -2970,7 +3084,7 @@ export class GameEngine {
         y: ny,
         radius: 10,
         kind: 'dlc3_lamp',
-        variant: Math.floor(Math.random() * 8),
+        variant: this.getEditorToolVariant(tool),
       });
       this.selectedEditorEntity = { type: 'obstacle', index: this.editorObstacles.length - 1 };
     } else if (tool === 'dlc3_border_sign') {
@@ -3835,6 +3949,7 @@ export class GameEngine {
       this.dlc2State = null;
       this.dlc3State = null;
       this.dlc3GroundChunks = [];
+      this.dlc3Checkpoint = null;
     }
   }
 
@@ -4275,6 +4390,7 @@ export class GameEngine {
     this.dlc1ChannelSoundCooldown = 0;
 
     this.zombies = [];
+    this.customSpawnQueue = [];
     this.bullets = [];
     this.acidSpits = [];
     this.items = [];
@@ -4282,6 +4398,11 @@ export class GameEngine {
     this.groundFireHazards = [];
     this.thrownDynamites = [];
     this.boneDebris = [];
+    this.lightPulses = [];
+    this.cityStatues = [];
+    this.redImpalas = [];
+    this.dlc1Act3GraceTimer = 0;
+    this.dlc1Act3MinHoldTimer = 0;
 
     // Solid perimeter walls leaving the 5 barrier openings
     this.obstacles = [
@@ -4351,6 +4472,7 @@ export class GameEngine {
       : Math.max(this.roundElapsed, this.roundDurationSeconds * 0.5);
     this.waveBreakTimer = 0.6;
     this.hordeGapTimer = 0;
+    this.wavePostSpawnWait = 0;
     this.currentWaveHordeIndex = 0;
     this.currentWaveTotalHordes = 3;
     this.currentHordeRemainingToSpawn = 0;
@@ -4547,7 +4669,7 @@ export class GameEngine {
   private damageDlc2Impala(amount: number, srcX: number, srcY: number, sparkColor = '#ffcf70') {
     const st = this.dlc2State;
     if (!st || this.dlc2CutsceneDirector || this.status !== 'PLAYING') return;
-    if (this.infiniteHealthCheat) {
+    if (this.isInfiniteHealthCheatActive()) {
       st.carHitFlash = 0.14;
       return;
     }
@@ -5106,6 +5228,155 @@ export class GameEngine {
     this.prevActionDown.clear();
     this.prevShootDown.clear();
     this.buildDlc3CorridorScene(rebuildGround);
+  }
+
+  private saveDlc3Checkpoint() {
+    const st = this.dlc3State;
+    if (!st || !this.isDlc3Active()) return;
+    const cp = {
+      seedText: this.seedText,
+      phase: st.phase,
+      segment: st.segment,
+      roundElapsed: this.roundElapsed,
+      breathSeconds: st.breathSeconds,
+      battery: st.battery,
+      dlc3BorderTriggered: this.dlc3BorderTriggered,
+      kills: this.kills,
+      itemsCollected: this.itemsCollected,
+      players: this.players.map((p) => ({
+        id: p.id,
+        colorId: p.colorId,
+        x: p.x,
+        y: p.y,
+        hp: p.hp,
+        maxHp: p.maxHp,
+        secondaryWeapon: p.secondaryWeapon,
+        score: p.score,
+        kills: p.kills,
+        fuelDelivered: p.fuelDelivered,
+      })),
+      cars: st.cars.map((c) => ({ ...c })),
+    };
+    this.dlc3Checkpoint = cp;
+    try {
+      window.localStorage.setItem(this.dlc3CheckpointKey, JSON.stringify(cp));
+    } catch {
+      // ignore storage quota errors
+    }
+    const lead = this.players[0];
+    if (lead) {
+      this.spawnFloatingText(lead.x, lead.y - 34, 'CHECKPOINT SALVO', '#7ee8fa');
+    }
+  }
+
+  private clearDlc3Checkpoint() {
+    this.dlc3Checkpoint = null;
+    try {
+      window.localStorage.removeItem(this.dlc3CheckpointKey);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  private restoreDlc3Checkpoint(): boolean {
+    if (!this.isDlc3Active() || !this.dlc3State) return false;
+    let cp = this.dlc3Checkpoint;
+    if (!cp) {
+      try {
+        const raw = window.localStorage.getItem(this.dlc3CheckpointKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.seedText === this.seedText && Array.isArray(parsed.players)) {
+            cp = parsed;
+          }
+        }
+      } catch {
+        // ignore invalid saved state
+      }
+    }
+    if (!cp) return false;
+
+    const st = this.dlc3State;
+    this.status = 'PLAYING';
+    this.showGameOverOverlay = false;
+    this.gameOverReason = null;
+    this.defeatDelayTimer = 0;
+    this.dlc3CutsceneDirector = null;
+    this.dlc3CutsceneOnComplete = null;
+    this.dlc3Transition = null;
+    this.dlc3EndTriggered = false;
+    this.dlc3BorderTriggered = cp.dlc3BorderTriggered;
+    this.roundElapsed = cp.roundElapsed;
+    this.kills = cp.kills;
+    this.itemsCollected = cp.itemsCollected;
+    this.clearInputs();
+    this.prevActionDown.clear();
+    this.prevShootDown.clear();
+
+    st.phase = cp.phase;
+    st.segment = cp.segment;
+    st.breathSeconds = Math.max(18, cp.breathSeconds);
+    st.battery = Math.max(35, cp.battery);
+    st.cars = cp.cars.map((c) => ({ ...c }));
+    st.activeAlarmLabel = null;
+    st.activeAlarmTimer = 0;
+    st.hordeSideBias = null;
+    st.hordeSideBiasTimer = 0;
+    st.defeatDetail = null;
+    if (this.dlcRuntime) {
+      this.dlcRuntime.phase = cp.phase;
+    }
+
+    this.zombies = [];
+    this.bullets = [];
+    this.acidSpits = [];
+    this.particles = [];
+    this.boneDebris = [];
+    this.floatingTexts = [];
+    this.lightPulses = [];
+    this.groundWeapons = [];
+    this.thrownDynamites = [];
+    this.groundFireHazards = [];
+    this.screenShake = 0;
+    this.spawnTimer = 1.6;
+
+    this.players.forEach((p, idx) => {
+      const saved = cp!.players.find((sp) => sp.id === p.id) ?? cp!.players[idx];
+      p.alive = true;
+      p.downed = false;
+      p.eliminated = false;
+      p.carriedByPlayerId = null;
+      p.carryingPlayerId = null;
+      if (saved) {
+        p.x = saved.x;
+        p.y = saved.y;
+        p.maxHp = saved.maxHp;
+        p.hp = saved.hp > 0 ? saved.hp : Math.max(1, Math.ceil(saved.maxHp * 0.5));
+        p.secondaryWeapon = saved.secondaryWeapon;
+        p.score = saved.score;
+        p.kills = saved.kills;
+        p.fuelDelivered = saved.fuelDelivered;
+      } else {
+        p.hp = p.maxHp;
+      }
+      p.vx = 0;
+      p.vy = 0;
+      p.knockVx = 0;
+      p.knockVy = 0;
+      p.reloadTimer = 0;
+      p.weaponChargeTimer = 0;
+      p.stunTimer = 0;
+      p.invulnTimer = 1.6;
+    });
+
+    if (this.dlc3GroundChunks.length === 0) {
+      this.buildDlc3CorridorScene(true);
+      st.cars = cp.cars.map((c) => ({ ...c }));
+    }
+    this.updateCamera(0, true);
+    this.startDlc3FadeTransition({ startInFadeIn: true, inDuration: 0.45 });
+    this.pushHud(true);
+    return true;
   }
 
   private positionDlc3PlayersAt(baseX: number, baseY: number) {
@@ -5690,7 +5961,7 @@ export class GameEngine {
       const dx = p.x - car.x;
       const dy = p.y - car.y;
       if (dx * dx + dy * dy <= 82 * 82) {
-        if (!this.infiniteHealthCheat && !p.isBot) {
+        if (!this.isInfiniteHealthCheatActive() && !p.isBot) {
           p.hp = 0;
           p.alive = false;
           p.eliminated = true;
@@ -5741,7 +6012,7 @@ export class GameEngine {
     if (!st || this.dlc3CutsceneDirector || this.dlc3Transition) return;
 
     // 1. Breath countdown (starts at 30s, <=10s panic pulse, 0s asthma defeat)
-    if (!this.infiniteHealthCheat) {
+    if (!this.isInfiniteHealthCheatActive()) {
       st.breathSeconds = Math.max(0, st.breathSeconds - dt);
     }
     this.dlc3BreathGaspCooldown = Math.max(0, this.dlc3BreathGaspCooldown - dt);
@@ -5749,7 +6020,7 @@ export class GameEngine {
       this.dlc3BreathGaspCooldown = Math.max(0.7, 0.5 + (st.breathSeconds / 10) * 0.9);
       soundEngine.playDlc3BreathGasp(st.breathSeconds <= 5);
     }
-    if (st.breathSeconds <= 0 && !this.infiniteHealthCheat) {
+    if (st.breathSeconds <= 0 && !this.isInfiniteHealthCheatActive()) {
       st.defeatDetail = 'asthma_attack';
       soundEngine.playDlc3BreathGasp(true);
       this.triggerGameOver('asthma_attack');
@@ -5837,6 +6108,7 @@ export class GameEngine {
                 this.positionDlc3PlayersAt(this.dlc3State.borderSignX + 72, 286);
               }
               if (this.dlcRuntime) this.dlcRuntime.phase = 'segment_3_city';
+              this.saveDlc3Checkpoint();
               this.startDlc3FadeTransition({
                 startInFadeIn: true,
                 inDuration: 0.45,
@@ -6356,6 +6628,8 @@ export class GameEngine {
   }
 
   public startDlcMatch(setup: MatchSetupConfig, dlcId: DlcId) {
+    this.leaveTitleBbCityScene();
+    this.redImpalaDestroyedThisRun = false;
     const def = getDlcDefinition(dlcId);
     recordCampaignDlcPlayed(def.areaId, def.slot);
     const dlcSetup: MatchSetupConfig = {
@@ -6367,6 +6641,7 @@ export class GameEngine {
       seedText: setup.seedText.trim() || generateRandomSeed(),
     };
     if (dlcId === 'pines_2_dlc_3') {
+      this.clearDlc3Checkpoint();
       this.activeDlcId = dlcId;
       this.startDlc3CorridorMatch(dlcSetup);
       this.activeArenaName =
@@ -6389,6 +6664,7 @@ export class GameEngine {
         if (this.dlcRuntime) {
           this.dlcRuntime.phase = 'segment_1_forest';
         }
+        this.saveDlc3Checkpoint();
         this.startDlc3FadeTransition({
           startInFadeIn: true,
           inDuration: 0.45,
@@ -6467,6 +6743,8 @@ export class GameEngine {
   }
 
   public startMatchFromSetup(setup: MatchSetupConfig) {
+    this.leaveTitleBbCityScene();
+    this.redImpalaDestroyedThisRun = false;
     this.resetDlcAndCutsceneState(true);
     if (setup.selectedAreaId === 'clearing_1') {
       this.startGraveyardMatch(setup);
@@ -6551,6 +6829,8 @@ export class GameEngine {
   }
 
   public startCityMatch(setup: MatchSetupConfig) {
+    this.leaveTitleBbCityScene();
+    this.redImpalaDestroyedThisRun = false;
     this.resetDlcAndCutsceneState(true);
     this.resetArenaViewportDimensions();
     const stage = Math.max(1, Math.min(6, Math.floor(setup.selectedStage ?? 1)));
@@ -6741,6 +7021,8 @@ export class GameEngine {
   }
 
   public startGraveyardMatch(setup: MatchSetupConfig) {
+    this.leaveTitleBbCityScene();
+    this.redImpalaDestroyedThisRun = false;
     this.resetDlcAndCutsceneState(true);
     this.resetArenaViewportDimensions();
     const stage = Math.max(1, Math.min(6, Math.floor(setup.selectedStage ?? 1)));
@@ -6993,6 +7275,8 @@ export class GameEngine {
     botDifficulty: BotDifficulty;
     seedText?: string;
   }) {
+    this.leaveTitleBbCityScene();
+    this.redImpalaDestroyedThisRun = false;
     this.resetDlcAndCutsceneState(true);
     this.stopLanSession();
     const cleanSeed = opts.seedText?.trim() || generateRandomSeed();
@@ -7329,6 +7613,8 @@ export class GameEngine {
     presetId: string | null = this.activePresetId,
     arenaName: string | null = this.activeArenaName
   ) {
+    this.leaveTitleBbCityScene();
+    this.redImpalaDestroyedThisRun = false;
     this.resetDlcAndCutsceneState(true);
     this.lastSoloBattleConfig = null;
     this.isCustomBattleActive = false;
@@ -7382,6 +7668,10 @@ export class GameEngine {
   }
 
   public restartCurrentMode() {
+    this.redImpalaDestroyedThisRun = false;
+    if (this.activeDlcId === 'pines_2_dlc_3' && this.restoreDlc3Checkpoint()) {
+      return;
+    }
     if (this.activeDlcId) {
       this.startDlcMatch(this.lastMatchSetup, this.activeDlcId);
       return;
@@ -7951,6 +8241,8 @@ export class GameEngine {
   }
 
   public startLanHostMatch(room: LanRoomState) {
+    this.leaveTitleBbCityScene();
+    this.redImpalaDestroyedThisRun = false;
     this.stopLanSession();
     const hasMobilePlayer = room.slots.some((s) => s.occupied && Boolean(s.isMobile));
     this.lanRole = 'host';
@@ -7997,6 +8289,8 @@ export class GameEngine {
   }
 
   public startLanClientMatch(room: LanRoomState, assignedPlayerId: number) {
+    this.leaveTitleBbCityScene();
+    this.redImpalaDestroyedThisRun = false;
     this.stopLanSession();
     this.lanRole = 'client';
     this.lanLocalPlayerId = assignedPlayerId;
@@ -9066,7 +9360,7 @@ export class GameEngine {
 
   public setInfiniteHealthCheat(enabled: boolean) {
     this.infiniteHealthCheat = enabled;
-    if (enabled) {
+    if (enabled && !this.areCheatsDisabledForCurrentMatch()) {
       for (const p of this.players) {
         if (!p.isBot && !p.eliminated) {
           p.hp = p.maxHp;
@@ -9074,6 +9368,59 @@ export class GameEngine {
       }
     }
     this.pushHud(true);
+  }
+
+  public setAutoClickCheat(enabled: boolean) {
+    this.autoClickCheat = enabled;
+    this.autoClickPulse = false;
+    this.pushHud(true);
+  }
+
+  private getEditorToolVariantMax(tool: EditorTool): number {
+    switch (tool) {
+      case 'dlc3_car':
+        return 6;
+      case 'dlc3_lamp':
+        return 8;
+      case 'pine':
+      case 'rock':
+      case 'stump':
+      case 'bush':
+        return 5;
+      case 'tombstone':
+      case 'grave_spawn':
+      case 'car':
+      case 'car_wreck':
+      case 'moto':
+      case 'moto_wreck':
+      case 'snowman':
+      case 'camp_van':
+      case 'camp_tent':
+      case 'camp_table':
+      case 'camp_cooler':
+      case 'barrel':
+      case 'fallen_trunk':
+        return 4;
+      default:
+        return 1;
+    }
+  }
+
+  public getEditorToolVariant(tool: EditorTool): number {
+    const max = this.getEditorToolVariantMax(tool);
+    if (max <= 1) return 0;
+    const raw = this.editorToolVariant[tool] ?? 0;
+    return ((raw % max) + max) % max;
+  }
+
+  public cycleEditorToolVariant(): number | null {
+    const tool = this.activeEditorTool;
+    const max = this.getEditorToolVariantMax(tool);
+    if (max <= 1) return null;
+    const next = (this.getEditorToolVariant(tool) + 1) % max;
+    this.editorToolVariant[tool] = next;
+    soundEngine.playUiClick();
+    return next;
   }
 
   public startControlsPreview(setup?: MatchSetupConfig) {
@@ -9791,15 +10138,22 @@ export class GameEngine {
     soundEngine.setTitleMusicActive(
       this.status === 'TITLE' && !this.controlsPreviewActive && !isDlcEpilogueAudio
     );
-    const playFogueiraStage3Ost =
+    let stageMusicTrack: StageMusicTrack = 'none';
+    if (
       (this.status === 'PLAYING' || this.status === 'PAUSED') &&
       !this.controlsPreviewActive &&
-      (this.activeMatchMode === 'solo' || this.activeMatchMode === 'coop') &&
-      this.isForestStage(3);
-    soundEngine.setStageMusic(
-      playFogueiraStage3Ost ? 'fogueira_stage_3' : 'none',
-      this.status === 'PAUSED'
-    );
+      !this.activeDlcId &&
+      !isDlcEpilogueAudio
+    ) {
+      if (this.isForestStage(1)) stageMusicTrack = 'fogueira_stage_1';
+      else if (this.isForestStage(2)) stageMusicTrack = 'fogueira_stage_2';
+      else if (this.isForestStage(3)) stageMusicTrack = 'fogueira_stage_3';
+      else if (this.isGraveyardStage(1)) stageMusicTrack = 'cemiterio_stage_1';
+      else if (this.isGraveyardStage(2)) stageMusicTrack = 'cemiterio_stage_2';
+      else if (this.isGraveyardStage(5)) stageMusicTrack = 'cemiterio_stage_5';
+      else if (this.isCityStage(2)) stageMusicTrack = 'cidade_stage_2';
+    }
+    soundEngine.setStageMusic(stageMusicTrack, this.status === 'PAUSED');
     const stage = getFireStage(this.fireFuel);
     const hourIdx = this.getCurrentHourIndex();
     const isEndlessClock = this.isEndlessMatch();
@@ -10501,24 +10855,43 @@ export class GameEngine {
           w.timer -= clampedDt;
           if (w.timer <= 0) {
             const ang = Math.random() * Math.PI * 2;
-            const spd = Math.random() < 0.2 ? 0 : 12 + Math.random() * 14;
+            const spd = 14 + Math.random() * 14;
             w.vx = Math.cos(ang) * spd;
             w.vy = Math.sin(ang) * spd;
-            w.timer = 1.6 + Math.random() * 3.0;
+            w.timer = 1.6 + Math.random() * 2.8;
           }
           const nx = z.x + w.vx * clampedDt;
           const ny = z.y + w.vy * clampedDt;
           const hitWall = nx < 44 || nx > this.width - 44 || ny < 48 || ny > this.height - 44;
           const hitObs = this.obstacles.some((o) => Math.hypot(nx - o.x, ny - o.y) < o.radius + 16);
           if (hitWall || hitObs) {
-            w.vx = -w.vx;
-            w.vy = -w.vy;
-            w.timer = Math.min(w.timer, 0.8);
+            const spd = Math.max(14, Math.hypot(w.vx, w.vy));
+            let escaped = false;
+            for (let t = 0; t < 8; t++) {
+              const candAng = Math.atan2(w.vy, w.vx) + Math.PI * 0.5 + (t * Math.PI) / 4;
+              const tx = z.x + Math.cos(candAng) * 18;
+              const ty = z.y + Math.sin(candAng) * 18;
+              const tWall = tx < 44 || tx > this.width - 44 || ty < 48 || ty > this.height - 44;
+              const tObs = this.obstacles.some((o) => Math.hypot(tx - o.x, ty - o.y) < o.radius + 16);
+              if (!tWall && !tObs) {
+                w.vx = Math.cos(candAng) * spd;
+                w.vy = Math.sin(candAng) * spd;
+                z.x += Math.cos(candAng) * spd * clampedDt;
+                z.y += Math.sin(candAng) * spd * clampedDt;
+                escaped = true;
+                break;
+              }
+            }
+            if (!escaped) {
+              w.vx = -w.vx || spd;
+              w.vy = -w.vy;
+            }
+            w.timer = Math.min(w.timer, 0.9);
           } else {
             z.x = nx;
             z.y = ny;
           }
-          if (Math.hypot(w.vx, w.vy) > 1) {
+          if (Math.hypot(w.vx, w.vy) > 0.5) {
             z.facingAngle = Math.atan2(w.vy, w.vx);
             z.walkPhase += clampedDt * 5.2;
           }
@@ -11703,6 +12076,9 @@ export class GameEngine {
     if (!this.runRecorded) {
       this.runRecorded = true;
       if (this.activeDlcId) {
+        if (this.activeDlcId === 'pines_2_dlc_3') {
+          this.clearDlc3Checkpoint();
+        }
         const dlcDef = getDlcDefinition(this.activeDlcId);
         recordCampaignDlcClear(dlcDef.areaId, dlcDef.slot);
       } else if (this.activeMatchMode === 'solo' || this.activeMatchMode === 'coop') {
@@ -12760,6 +13136,11 @@ export class GameEngine {
   }
 
   private updatePlayers(dt: number) {
+    if (this.isAutoClickCheatActive()) {
+      this.autoClickPulse = !this.autoClickPulse;
+    } else if (this.autoClickPulse) {
+      this.autoClickPulse = false;
+    }
     const isCoop = this.isCoopSession();
     const baseSpeed = PLAYER_BASE_SPEED_DESIGN_PX * ARENA_RENDER_SCALE;
     const margin = 36;
@@ -13318,12 +13699,8 @@ export class GameEngine {
 
       if (wantAction && !isCarryingHeavy && !didDlc3CarInteract) {
         const pine = this.findNearestChoppablePine(p.x, p.y);
-        const nearbyEnemy =
-          p.torchActive ? this.findNearestZombieInRange(p.x, p.y - 8, 48) : null;
 
-        if (nearbyEnemy && p.torchAttackCooldown <= 0) {
-          this.swingTorchAttack(p);
-        } else if (pine) {
+        if (pine) {
           p.aimAngle = Math.atan2(pine.y - p.y, pine.x - p.x);
           p.axeSwingTimer = 0.18;
           p.chopTickTimer -= dt;
@@ -13331,9 +13708,7 @@ export class GameEngine {
             p.chopTickTimer = CHOP_HIT_INTERVAL;
             this.chopPineHit(pine, p);
           }
-        } else if (p.torchActive && p.torchAttackCooldown <= 0) {
-          this.swingTorchAttack(p);
-        } else if (actionJustPressed && p.meleeHitCooldown <= 0) {
+        } else if (actionJustPressed && p.meleeHitCooldown <= 0 && !p.torchActive) {
           this.swingAxeMelee(p);
         } else {
           p.chopTickTimer = 0.08;
@@ -13343,13 +13718,23 @@ export class GameEngine {
       }
 
       const gpShootDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.shoot]);
+      const autoClickActive =
+        this.isAutoClickCheatActive() &&
+        i === 0 &&
+        this.status === 'PLAYING' &&
+        !cutsceneLocked &&
+        !isRemoteLanGuest;
+      const autoClickFireNow =
+        autoClickActive &&
+        (p.secondaryWeapon === 'bow' || p.secondaryWeapon === 'chainsaw' || this.autoClickPulse);
       const rawWantShoot = cutsceneLocked
         ? false
         : botCtrl
           ? botCtrl.wantShoot
           : isRemoteLanGuest
             ? Boolean(!remoteInputStale && remoteFrame?.shooting)
-            : gpShootDown ||
+            : autoClickFireNow ||
+              gpShootDown ||
               (allowKeyboard && this.keys.has(keysCfg.shoot)) ||
               (i === 0 && allowKeyboard && this.mouseDown && (!isCoop || !otherPlayersNeedKeyboard || this.isTouchMode || this.lanRole === 'host'));
       const wantShoot = rawWantShoot;
@@ -13718,49 +14103,9 @@ export class GameEngine {
     this.applyMeleeHitToTeammates(p, false);
   }
 
-  private swingTorchAttack(p: Player) {
-    p.torchAttackCooldown = 0.48;
-    p.torchSwingTimer = 0.22;
-    soundEngine.playChop();
-
-    for (const z of this.zombies) {
-      if (z.hp <= 0 || z.emergeTimer > 0) continue;
-      const dx = z.x - p.x;
-      const dy = z.y - p.y;
-      const hitRadiusExtra = z.kind === 'brute' ? 6 : 0;
-      if (dx * dx + dy * dy <= (52 + hitRadiusExtra) * (52 + hitRadiusExtra)) {
-        z.burnTimer = 3.0;
-        z.burnTickTimer = 1.0;
-        z.burnDamage = 1;
-        const dist = Math.hypot(dx, dy) || 1;
-        this.hitZombie(
-          z,
-          1,
-          p.x,
-          p.y,
-          p.id,
-          (dx / dist) * 210,
-          (dy / dist) * 210,
-          '#ff9c33'
-        );
-      }
-    }
-
-    for (let oi = this.obstacles.length - 1; oi >= 0; oi--) {
-      const obs = this.obstacles[oi];
-      if (obs.kind !== 'snowman' && obs.kind !== 'barrel') continue;
-      const dx = obs.x - p.x;
-      const dy = obs.y - p.y;
-      if (dx * dx + dy * dy <= (52 + obs.radius) * (52 + obs.radius)) {
-        if (obs.kind === 'barrel') {
-          this.damageBarrel(oi, p.id);
-        } else {
-          this.damageSnowman(oi, p.x, p.y);
-        }
-      }
-    }
-
-    this.applyMeleeHitToTeammates(p, true);
+  private swingTorchAttack(_p: Player) {
+    // Torch is now strictly a passive light source (no melee attack).
+    return;
   }
 
   private updateDownedAndRevive(dt: number) {
@@ -14246,6 +14591,25 @@ export class GameEngine {
         z.knockY = (dy / dist) * 250 * multiplier * impactScale;
       }
     }
+
+    // Affect opposing players or bots (Battle mode or friendly fire)
+    if (actorPlayerId !== null && (this.activeMatchMode === 'battle' || this.lastMatchSetup.friendlyFire)) {
+      const dmg = multiplier === 2 ? 2 : 1;
+      for (const other of this.players) {
+        if (other.id === actorPlayerId || !other.alive || other.downed || other.eliminated) continue;
+        if (this.isInfiniteHealthCheatActive() && !other.isBot) continue;
+        const dx = other.x - ox;
+        const dy = other.y - oy;
+        if (dx * dx + dy * dy <= r2) {
+          const dist = Math.hypot(dx, dy) || 1;
+          other.knockVx = (dx / dist) * 260 * multiplier;
+          other.knockVy = (dy / dist) * 260 * multiplier;
+          other.stunTimer = Math.max(other.stunTimer, 0.35);
+          this.damagePlayerByAmount(other, dmg, ox, oy, actorPlayerId);
+          this.spawnHitSparks(other.x, other.y - 12, isBlue ? '#7dd3fc' : '#ff9c33');
+        }
+      }
+    }
   }
 
   private sacrificePlayerToFire(
@@ -14456,8 +14820,13 @@ export class GameEngine {
     this.recordWeaponUsedInRun(p, weaponId);
     const def = getWeaponDefinition(weaponId);
 
-    p.reloadDuration = def.reloadSeconds;
-    p.reloadTimer = def.reloadSeconds;
+    if (weaponId === 'bow') {
+      p.reloadDuration = 0;
+      p.reloadTimer = 0;
+    } else {
+      p.reloadDuration = def.reloadSeconds;
+      p.reloadTimer = def.reloadSeconds;
+    }
     const pSlotIdx = this.players.indexOf(p);
 
     const gunOriginY = p.y - 14;
@@ -14907,7 +15276,7 @@ export class GameEngine {
           const dy = b.y - (pl.y - 12);
           if (dx * dx + dy * dy <= 15 * 15) {
             hitTeammate = true;
-            const immuneCheat = this.infiniteHealthCheat && !pl.isBot;
+            const immuneCheat = this.isInfiniteHealthCheatActive() && !pl.isBot;
             if (isWeaponRuleProjectile) {
               if (!immuneCheat) {
                 const attacker = this.players.find((att) => att.id === b.ownerPlayerId);
@@ -15310,14 +15679,43 @@ export class GameEngine {
   }
 
   private updateSnowstorm(dt: number) {
+    const isCity = this.isCityScenario() || this.isBattleCityScenario();
+    if (isCity && this.status === 'PLAYING') {
+      if (this.cityAmbientSnowflakes.length === 0) {
+        for (let i = 0; i < 64; i++) {
+          this.cityAmbientSnowflakes.push({
+            x: Math.random() * this.width,
+            y: Math.random() * this.height,
+            vx: -10 + Math.random() * 20,
+            vy: 18 + Math.random() * 24,
+            size: Math.random() < 0.7 ? 2 : 3,
+            alpha: 0.42 + Math.random() * 0.45,
+            swayPhase: Math.random() * Math.PI * 2,
+          });
+        }
+      }
+      for (const f of this.cityAmbientSnowflakes) {
+        f.swayPhase += dt * 1.45;
+        f.x += (f.vx + Math.sin(f.swayPhase) * 10) * dt;
+        f.y += f.vy * dt;
+        if (f.y > this.height + 6) {
+          f.y = -6;
+          f.x = Math.random() * this.width;
+        }
+        if (f.x < -8) f.x = this.width + 8;
+        if (f.x > this.width + 8) f.x = -8;
+      }
+    } else if (!isCity && this.cityAmbientSnowflakes.length > 0) {
+      this.cityAmbientSnowflakes = [];
+    }
+
     if (this.isCityStage(1)) {
       this.snowstormTimer = 0;
       this.snowstormIntensity = 0;
       return;
     }
     const enabled =
-      this.isCityScenario() ||
-      this.isBattleCityScenario() ||
+      isCity ||
       (this.activeMatchMode === 'custom' && Boolean(this.activeSandboxRules.allowSnowstorm));
     if (!enabled) {
       this.snowstormTimer = 0;
@@ -15404,7 +15802,7 @@ export class GameEngine {
       isCity ||
       (this.activeMatchMode === 'custom' && Boolean(this.activeSandboxRules.allowRedImpala)) ||
       this.activeImpalaSpawns.length > 0;
-    if (enabled) {
+    if (enabled && !this.redImpalaDestroyedThisRun) {
       this.redImpalaCooldownTimer -= dt;
       if (this.redImpalaCooldownTimer <= 0) {
         if (this.redImpalas.length === 0 && (this.activeImpalaSpawns.length > 0 || this.matchRng() < 0.48)) {
@@ -15494,6 +15892,7 @@ export class GameEngine {
       }
 
       // Smash snowmen & any road obstacles in the Impala's lane (keep indestructible chests)
+      let impalaExploded = false;
       for (let oi = this.obstacles.length - 1; oi >= 0; oi--) {
         const obs = this.obstacles[oi];
         if (obs.kind === 'chest') continue;
@@ -15502,7 +15901,61 @@ export class GameEngine {
         if (dx <= 32 + obs.radius * 0.55 && dy <= 16 + obs.radius * 0.55) {
           this.obstacles.splice(oi, 1);
           this.lanObstacleRev += 1;
-          if (obs.kind === 'snowman') {
+          if (obs.kind === 'car' || obs.kind === 'dlc3_car' || obs.kind === 'camp_van') {
+            impalaExploded = true;
+            this.redImpalaDestroyedThisRun = true;
+            smashedStaticObstacle = true;
+            const ex = Math.round((car.x + obs.x) * 0.5);
+            const ey = Math.round((car.y + obs.y) * 0.5);
+            soundEngine.playDynamiteExplode();
+            if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
+              this.screenShake = Math.max(this.screenShake, 20);
+            }
+            this.spawnFloatingText(ex, ey - 32, 'IMPALA EXPLODIU!', '#ff6b4a');
+            this.lightPulses.push({
+              x: ex,
+              y: ey,
+              radius: 24,
+              maxRadius: 135,
+              life: 0.72,
+              maxLife: 0.72,
+              blue: false,
+            });
+            for (let k = 0; k < 32; k++) {
+              const ang = Math.random() * Math.PI * 2;
+              const spd = 65 + Math.random() * 195;
+              this.particles.push({
+                x: ex + (Math.random() - 0.5) * 18,
+                y: ey + (Math.random() - 0.5) * 14,
+                z: 8 + Math.random() * 14,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd,
+                vz: 50 + Math.random() * 85,
+                color: k % 3 === 0 ? '#fff08a' : k % 3 === 1 ? '#ff7b24' : '#3a3f4b',
+                size: k % 4 === 0 ? 5 : 3,
+                life: 0.55 + Math.random() * 0.35,
+                maxLife: 0.9,
+                kind: k % 3 === 2 ? 'smoke' : 'ember',
+              });
+            }
+            for (const z of this.zombies) {
+              if (z.hp <= 0 || z.emergeTimer > 0) continue;
+              const zd = Math.hypot(z.x - ex, z.y - ey);
+              if (zd <= 96) {
+                z.burnTimer = 3.0;
+                z.burnDamage = 1;
+                this.hitZombie(z, 6, ex, ey, null, ((z.x - ex) / (zd || 1)) * 280, ((z.y - ey) / (zd || 1)) * 280, '#ff8c33');
+              }
+            }
+            for (const p of this.players) {
+              if (!p.alive || p.downed || p.eliminated) continue;
+              const pd = Math.hypot(p.x - ex, p.y - ey);
+              if (pd <= 86) {
+                this.damagePlayerByAmount(p, 2, ex, ey, null);
+              }
+            }
+            break;
+          } else if (obs.kind === 'snowman') {
             this.shatterSnowman(obs.x, obs.y);
           } else if (obs.kind === 'barrel') {
             this.breakBarrel(obs.x, obs.y, null);
@@ -15532,7 +15985,7 @@ export class GameEngine {
         }
       }
 
-      if ((car.dir === 1 && car.x <= this.width + 95) || (car.dir === -1 && car.x >= -95)) {
+      if (!impalaExploded && ((car.dir === 1 && car.x <= this.width + 95) || (car.dir === -1 && car.x >= -95))) {
         remaining.push(car);
       }
     }
@@ -15594,7 +16047,7 @@ export class GameEngine {
         const r2 = h.radius * h.radius;
         for (const p of this.players) {
           if (!p.alive || p.downed || p.eliminated || p.invulnTimer > 0) continue;
-          if (this.infiniteHealthCheat && !p.isBot) continue;
+          if (this.isInfiniteHealthCheatActive() && !p.isBot) continue;
           const dx = p.x - h.x;
           const dy = p.y - h.y;
           if (dx * dx + dy * dy <= r2) {
@@ -15960,7 +16413,7 @@ export class GameEngine {
     isFireOrExplosion = false
   ): void {
     if (target.id === attacker.id || !target.alive || target.downed || target.eliminated) return;
-    if (this.infiniteHealthCheat && !target.isBot) return;
+    if (this.isInfiniteHealthCheatActive() && !target.isBot) return;
     const dx = target.x - attacker.x;
     const dy = target.y - attacker.y;
     const dist = Math.hypot(dx, dy) || 1;
@@ -16038,7 +16491,7 @@ export class GameEngine {
         const dirY = rawDist > 0.5 ? dy / rawDist : Math.sin(pl.aimAngle + Math.PI);
         pl.knockVx += dirX * pushForce;
         pl.knockVy += dirY * pushForce;
-        if (pl.invulnTimer <= 0 && !(this.infiniteHealthCheat && !pl.isBot)) {
+        if (pl.invulnTimer <= 0 && !(this.isInfiniteHealthCheatActive() && !pl.isBot)) {
           this.damagePlayerByAmount(pl, 1, ox, oy, ownerPlayerId);
         }
       }
@@ -17859,52 +18312,93 @@ export class GameEngine {
             }
           }
         } else {
-          let targetWoodpile: { x: number; y: number; fuel: number } | null = null;
-          let bestWoodDist = Infinity;
-          for (const wp of this.matchWoodpiles) {
-            if (wp.fuel <= 0) continue;
-            const wd = Math.hypot(wp.x - z.x, wp.y - z.y);
-            if (wd < bestWoodDist) {
-              bestWoodDist = wd;
-              targetWoodpile = wp;
+          // Steal ANY item lying on the ground first (drop items or ground weapons)
+          let bestItemIdx = -1;
+          let bestItemDist = Infinity;
+          for (let ii = 0; ii < this.items.length; ii++) {
+            const d = Math.hypot(this.items[ii].x - z.x, this.items[ii].y - z.y);
+            if (d < bestItemDist) {
+              bestItemDist = d;
+              bestItemIdx = ii;
             }
           }
-          if (targetWoodpile) {
-            const dx = targetWoodpile.x - z.x;
-            const dy = targetWoodpile.y - z.y;
+          let bestWepIdx = -1;
+          let bestWepDist = Infinity;
+          for (let wi = 0; wi < this.groundWeapons.length; wi++) {
+            const d = Math.hypot(this.groundWeapons[wi].x - z.x, this.groundWeapons[wi].y - z.y);
+            if (d < bestWepDist) {
+              bestWepDist = d;
+              bestWepIdx = wi;
+            }
+          }
+
+          if (bestItemIdx >= 0 && bestItemDist <= bestWepDist) {
+            const targetItem = this.items[bestItemIdx];
+            const dx = targetItem.x - z.x;
+            const dy = targetItem.y - z.y;
             const d = Math.hypot(dx, dy) || 1;
-            if (d <= 30) {
-              const branchCount = 3 + Math.floor(this.matchRng() * 3);
-              const take = Math.min(targetWoodpile.fuel, branchCount * BRANCH_FUEL);
-              targetWoodpile.fuel -= take;
-              z.stolenFuel = Math.max(1, take);
-              z.specialTimer = branchCount;
-              this.spawnFloatingText(z.x, z.y - 22, 'ROUBOU LENHA!', '#ff9f43');
+            if (d <= 24) {
+              this.items.splice(bestItemIdx, 1);
+              z.stolenItemKind = targetItem.kind;
+              z.stolenFuel =
+                targetItem.kind === 'trunk'
+                  ? TRUNK_FUEL
+                  : targetItem.kind === 'branch'
+                    ? BRANCH_FUEL
+                    : 15;
+              z.specialTimer = 1;
+              this.spawnFloatingText(z.x, z.y - 22, 'ROUBOU ITEM!', '#ff9f43');
               soundEngine.playPickup(0);
-              this.pushHud(true);
+            } else {
+              z.vx = (dx / d) * z.speed;
+              z.vy = (dy / d) * z.speed;
+            }
+          } else if (bestWepIdx >= 0) {
+            const targetWep = this.groundWeapons[bestWepIdx];
+            const dx = targetWep.x - z.x;
+            const dy = targetWep.y - z.y;
+            const d = Math.hypot(dx, dy) || 1;
+            if (d <= 24) {
+              this.groundWeapons.splice(bestWepIdx, 1);
+              z.stolenWeaponId = targetWep.weaponId;
+              z.stolenFuel = 15;
+              z.specialTimer = 1;
+              this.spawnFloatingText(z.x, z.y - 22, 'ROUBOU ARMA!', '#ff9f43');
+              soundEngine.playPickup(0);
             } else {
               z.vx = (dx / d) * z.speed;
               z.vy = (dy / d) * z.speed;
             }
           } else {
-            const fuelIdx = this.items.findIndex((it) => it.kind === 'branch' || it.kind === 'trunk');
-            if (fuelIdx >= 0) {
-              const targetItem = this.items[fuelIdx];
-              const dx = targetItem.x - z.x;
-              const dy = targetItem.y - z.y;
+            let targetWoodpile: { x: number; y: number; fuel: number } | null = null;
+            let bestWoodDist = Infinity;
+            for (const wp of this.matchWoodpiles) {
+              if (wp.fuel <= 0) continue;
+              const wd = Math.hypot(wp.x - z.x, wp.y - z.y);
+              if (wd < bestWoodDist) {
+                bestWoodDist = wd;
+                targetWoodpile = wp;
+              }
+            }
+            if (targetWoodpile) {
+              const dx = targetWoodpile.x - z.x;
+              const dy = targetWoodpile.y - z.y;
               const d = Math.hypot(dx, dy) || 1;
-              if (d <= 24) {
-                this.items.splice(fuelIdx, 1);
-                z.stolenFuel = targetItem.kind === 'trunk' ? TRUNK_FUEL : BRANCH_FUEL;
-                z.specialTimer = 3 + Math.floor(this.matchRng() * 3);
+              if (d <= 30) {
+                const branchCount = 3 + Math.floor(this.matchRng() * 3);
+                const take = Math.min(targetWoodpile.fuel, branchCount * BRANCH_FUEL);
+                targetWoodpile.fuel -= take;
+                z.stolenFuel = Math.max(1, take);
+                z.specialTimer = branchCount;
                 this.spawnFloatingText(z.x, z.y - 22, 'ROUBOU LENHA!', '#ff9f43');
                 soundEngine.playPickup(0);
+                this.pushHud(true);
               } else {
                 z.vx = (dx / d) * z.speed;
                 z.vy = (dy / d) * z.speed;
               }
             } else {
-              // Sem lenha disponível na pilha ou no chão: muda para atacar o jogador como atividade principal
+              // Sem itens ou lenha disponível: muda para atacar o jogador
               attackPlayerFallback = true;
               const target = this.findNearestLivingPlayer(z.x, z.y);
               if (target) {
@@ -18997,7 +19491,25 @@ export class GameEngine {
     const iy = Math.max(48, Math.min(this.height - 44, z.y));
 
     if (z.kind === 'gnawer') {
-      if (z.stolenFuel > 0) {
+      if (z.stolenWeaponId) {
+        this.groundWeapons.push({
+          id: this.nextEntityId++,
+          weaponId: z.stolenWeaponId,
+          x: ix,
+          y: iy,
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: null,
+        });
+      } else if (z.stolenItemKind) {
+        this.items.push({
+          id: this.nextEntityId++,
+          x: ix,
+          y: iy,
+          kind: z.stolenItemKind,
+          bobPhase: this.matchRng() * Math.PI * 2,
+          life: rollItemDespawnSeconds(this.matchRng),
+        });
+      } else if (z.stolenFuel > 0) {
         const dropCount =
           z.specialTimer && z.specialTimer >= 3
             ? Math.min(5, Math.max(3, Math.round(z.specialTimer)))
@@ -19358,7 +19870,7 @@ export class GameEngine {
       return;
     }
     const isAct3Breach = this.isDlc1Active() && this.getActiveDlc1Phase() === 'act3_breach';
-    if (this.infiniteHealthCheat && !p.isBot && !isAct3Breach) {
+    if (this.isInfiniteHealthCheatActive() && !p.isBot && !isAct3Breach) {
       p.hp = p.maxHp;
       p.invulnTimer = 0.25;
       return;
@@ -21932,8 +22444,18 @@ export class GameEngine {
                 const ownerFuel = isBattle
                   ? (this.battleCampfires.find((bf) => bf.playerId === p.id)?.fuel ?? 0)
                   : this.fireFuel;
+                const nearDlc1Barricade =
+                  this.isDlc1Active() &&
+                  this.isDlc1CabinInteriorPhase() &&
+                  Boolean(
+                    this.dlcRuntime?.ato23Scaffold?.cabinBarriers?.some(
+                      (b) => Math.hypot(p.x - b.x, p.y - b.y) <= 86
+                    )
+                  );
                 const baseR = this.isDlc1Active()
-                  ? 32
+                  ? nearDlc1Barricade
+                    ? 64
+                    : 32
                   : this.isDlc3Active() || p.colorId === 'jessica'
                     ? 192
                     : this.isDlc2Active()
@@ -22435,9 +22957,19 @@ export class GameEngine {
       drawSnowstormOverlay(ctx, viewW, viewH, this.snowstormIntensity, this.time);
     }
 
-    if (this.status === 'TITLE' && this.titleBbCityLocked && this.titleSnowflakes.length > 0) {
+    if (
+      (this.status === 'TITLE' && this.titleBbCityLocked && this.titleSnowflakes.length > 0) ||
+      ((this.isCityScenario() || this.isBattleCityScenario()) &&
+        this.status !== 'EDITOR' &&
+        this.status !== 'TITLE' &&
+        this.cityAmbientSnowflakes.length > 0)
+    ) {
+      const flakes =
+        this.status === 'TITLE' && this.titleBbCityLocked
+          ? this.titleSnowflakes
+          : this.cityAmbientSnowflakes;
       ctx.save();
-      for (const f of this.titleSnowflakes) {
+      for (const f of flakes) {
         ctx.fillStyle = `rgba(235, 245, 255, ${f.alpha.toFixed(2)})`;
         ctx.fillRect(Math.round(f.x - camX), Math.round(f.y - camY), f.size, f.size);
       }
@@ -23143,7 +23675,7 @@ export class GameEngine {
                 ? 11
                 : undefined,
         kind: obsKind,
-        variant: 0,
+        variant: this.getEditorToolVariant(tool),
         hp: obsKind === 'barrel' ? 2 : 3,
         isWreck: tool === 'car_wreck' || tool === 'moto_wreck',
         angle: obsKind === 'dlc3_car' && this.editorOrientation === 'vertical' ? Math.PI / 2 : 0,

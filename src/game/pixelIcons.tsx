@@ -447,9 +447,11 @@ export function CharacterPortrait({
 export function WeaponIconPreview({
   weaponId,
   size = 32,
+  className,
 }: {
   weaponId: WeaponId;
   size?: number;
+  className?: string;
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   const [remasterRev, setRemasterRev] = useState(0);
@@ -471,8 +473,12 @@ export function WeaponIconPreview({
       ref={ref}
       width={128}
       height={88}
-      style={{ width: size, height: Math.round((size * 44) / 64) }}
-      className="pixel-canvas shrink-0"
+      style={
+        className
+          ? undefined
+          : { width: size, height: Math.round((size * 44) / 64) }
+      }
+      className={className ? `pixel-canvas shrink-0 ${className}` : 'pixel-canvas shrink-0'}
       aria-hidden="true"
     />
   );
