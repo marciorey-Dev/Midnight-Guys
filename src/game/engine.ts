@@ -19,9 +19,15 @@ import {
 import { Dlc1FinaleDirector } from './dlc1Finale';
 import { Dlc2CutsceneDirector, Dlc2CutsceneMode, Dlc2CutsceneOptions } from './dlc2Cutscenes';
 import { Dlc3CutsceneDirector, Dlc3CutsceneMode } from './dlc3Cutscenes';
-import { NormalizedGamepadState, readNormalizedGamepad, triggerGamepadRumble } from './gamepad';
+import {
+  getGamepadButtonLabel,
+  NormalizedGamepadState,
+  readNormalizedGamepad,
+  triggerGamepadRumble,
+} from './gamepad';
 import { buildLanRoomToMatchSetup } from './lan';
 import {
+  formatKeyCode,
   generateRandomSeed,
   getDefaultMatchSetup,
   getDefaultSandboxRules,
@@ -164,6 +170,11 @@ import {
   PlayerMatchSummary,
   RedImpala,
   ThrownDynamite,
+  TutorialClockIntroPhase,
+  TutorialHudState,
+  TutorialInputAction,
+  TutorialInputDevice,
+  TutorialPhase,
   WeaponId,
   Zombie,
   ZombieSpawnNode,
@@ -402,6 +413,7 @@ export class GameEngine {
         | 'collect'
         | 'seek_weapon'
         | 'tend_fire'
+        | 'chop_tree'
         | 'attack_player'
         | 'clear_zombie'
         | 'evade_zombie'
@@ -412,6 +424,8 @@ export class GameEngine {
       decisionCooldown: number;
       weaponPickupLockTimer: number;
       emberCooldownTimer: number;
+      chopCooldownTimer: number;
+      targetTree: Obstacle | null;
       burstTimer: number;
       shootPauseTimer: number;
       specialty: 'scavenger' | 'defender' | 'hunter' | 'evader' | 'balanced';
@@ -448,6 +462,7 @@ export class GameEngine {
   private battlePlayerNames = new Map<number, string>();
   private battleZombieSpawnTimer = 2.6;
   private titleBbCityLocked = false;
+  private titleBbSceneActive = false;
   private titleBbSnapshot: {
     editorScenario: EditorScenario;
     editorLightSourceKind: LightSourceKind;
@@ -581,6 +596,40 @@ export class GameEngine {
   private activeStage = 1;
   private runRecorded = false;
   private usedWeaponsInCurrentRun = new Set<WeaponId>();
+
+  // Diegetic first-run tutorial state (Fogueira Stage 01, solo only)
+  private pendingTutorialStart = false;
+  private tutorialActive = false;
+  private tutorialPhase: TutorialPhase = 'done';
+  private tutorialPhaseTimer = 0;
+  private tutorialFadeAlpha = 0;
+  private tutorialCheckpointFlash = 0;
+  private tutorialCheckpoint: 'combat' | 'ember' | null = null;
+  private tutorialActiveDevice: TutorialInputDevice = 'keyboard';
+  private tutorialUsedInputs: {
+    move: boolean;
+    shoot: boolean;
+    action: boolean;
+    ember: boolean;
+  } = { move: false, shoot: false, action: false, ember: false };
+  private tutorialShowItems = false;
+  private tutorialShowHearts = false;
+  private tutorialShowWeapon = false;
+  private tutorialShowFireFuel = false;
+  private tutorialShowClock = false;
+  private tutorialShowControlsCard = false;
+  private tutorialHeartsRevealAge = 0;
+  private tutorialHeartsLastTickCount = 0;
+  private tutorialBranchIds: number[] = [];
+  private tutorialTreeRefs: Obstacle[] = [];
+  private tutorialCombatZombieIds: number[] = [];
+  private tutorialEmberPickedUp = false;
+  private tutorialEmberZombiesSpawned = false;
+  private tutorialEmberRespawnTimer = 0;
+  private tutorialEmberPromptActive = false;
+  private tutorialEmberPromptZombieId: number | null = null;
+  private tutorialClockIntroPhase: TutorialClockIntroPhase = 'hidden';
+  private tutorialClockIntroProgress = 0;
 
   // Cinematic DLC & zero-dialogue Cutscene Director state
   private activeDlcId: DlcId | null = null;
@@ -950,6 +999,7 @@ export class GameEngine {
   }
 
   private buildTitleBbCityScene() {
+    this.titleBbSceneActive = true;
     if (!this.titleBbSnapshot) {
       this.titleBbSnapshot = {
         editorScenario: this.editorScenario,
@@ -999,15 +1049,15 @@ export class GameEngine {
     ];
 
     const obs: Obstacle[] = [];
-    // Stopped DLC 3 cars parked along the city roads
+    // Stopped DLC 3 cars parked along the outer lanes, leaving the center road clear for the Impala
     const carSlots = [
-      { x: 265, y: 168, v: 0 },
-      { x: 475, y: 168, v: 2 },
-      { x: 685, y: 172, v: 4 },
-      { x: 335, y: 338, v: 1 },
-      { x: 565, y: 342, v: 3 },
-      { x: 760, y: 338, v: 5 },
-      { x: 215, y: 262, v: 2 },
+      { x: 265, y: 156, v: 0 },
+      { x: 475, y: 158, v: 2 },
+      { x: 685, y: 160, v: 4 },
+      { x: 335, y: 382, v: 1 },
+      { x: 565, y: 386, v: 3 },
+      { x: 760, y: 382, v: 5 },
+      { x: 195, y: 386, v: 2 },
     ];
     for (const c of carSlots) {
       obs.push({
@@ -1043,14 +1093,14 @@ export class GameEngine {
       });
     });
 
-    // Multiple snowmen scattered across the snowy city
+    // Multiple snowmen scattered across the snowy city (outside the central Impala lane)
     const snowmanSlots = [
-      { x: 152, y: 204 },
+      { x: 152, y: 172 },
       { x: 318, y: 84 },
       { x: 558, y: 78 },
-      { x: 742, y: 224 },
-      { x: 422, y: 248 },
-      { x: 615, y: 256 },
+      { x: 742, y: 184 },
+      { x: 422, y: 112 },
+      { x: 615, y: 424 },
       { x: 274, y: 454 },
       { x: 512, y: 462 },
       { x: 718, y: 448 },
@@ -1127,26 +1177,48 @@ export class GameEngine {
     }
   }
 
-  private leaveTitleBbCityScene() {
+  private persistLastTitleArena(arena: Parameters<typeof saveLastTitleArena>[0]) {
+    if (this.titleBbCityLocked) return;
+    saveLastTitleArena(arena);
+  }
+
+  private leaveTitleBbCityScene(forRunStart = false) {
     this.titleSnowflakes = [];
     this.titleZombieWander.clear();
-    if (!this.titleBbSnapshot) return;
+    if (!this.titleBbSceneActive && !this.titleBbSnapshot) return;
     const snap = this.titleBbSnapshot;
     this.titleBbSnapshot = null;
-    this.editorScenario = snap.editorScenario;
-    this.editorLightSourceKind = snap.editorLightSourceKind;
-    this.seedText = snap.seedText;
-    this.mapSeed = snap.mapSeed;
-    this.editorObstacles = snap.editorObstacles.map((o) => ({ ...o }));
-    this.editorLightSources = snap.editorLightSources.map((ls) => ({ ...ls }));
-    this.editorWoodpiles = snap.editorWoodpiles.map((w) => ({ ...w }));
-    this.editorSnowPatches = snap.editorSnowPatches.map((sp) => ({ ...sp }));
-    this.editorCityBones = snap.editorCityBones.map((b) => ({ ...b }));
-    this.graves = snap.graves.map((g) => ({ ...g }));
-    this.cityStatues = snap.cityStatues.map((st) => ({ ...st }));
-    this.citySnowPatches = snap.citySnowPatches.map((sp) => ({ ...sp }));
-    this.cityBones = snap.cityBones.map((b) => ({ ...b }));
+    this.titleBbSceneActive = false;
     this.zombies = [];
+    this.cityStatues = [];
+    this.citySnowPatches = [];
+    this.cityBones = [];
+    this.editorSnowPatches = [];
+    this.editorCityBones = [];
+    this.graves = [];
+    this.cityAmbientSnowflakes = [];
+    this.obstacles = [];
+    if (!forRunStart && snap) {
+      this.editorScenario = snap.editorScenario;
+      this.editorLightSourceKind = snap.editorLightSourceKind;
+      this.seedText = snap.seedText;
+      this.mapSeed = snap.mapSeed;
+      this.editorObstacles = snap.editorObstacles.map((o) => ({ ...o }));
+      this.editorLightSources = snap.editorLightSources.map((ls) => ({ ...ls }));
+      this.editorWoodpiles = snap.editorWoodpiles.map((w) => ({ ...w }));
+      this.editorSnowPatches = snap.editorSnowPatches.map((sp) => ({ ...sp }));
+      this.editorCityBones = snap.editorCityBones.map((b) => ({ ...b }));
+      this.graves = snap.graves.map((g) => ({ ...g }));
+      this.cityStatues = snap.cityStatues.map((st) => ({ ...st }));
+      this.citySnowPatches = snap.citySnowPatches.map((sp) => ({ ...sp }));
+      this.cityBones = snap.cityBones.map((b) => ({ ...b }));
+    } else if (forRunStart) {
+      this.editorObstacles = [];
+      this.editorLightSources = [];
+      this.editorWoodpiles = [];
+      this.editorScenario = 'forest';
+      this.editorLightSourceKind = 'campfire';
+    }
   }
 
   public setTitleBbCityLocked(active: boolean) {
@@ -1156,7 +1228,7 @@ export class GameEngine {
       if (active) {
         this.buildTitleBbCityScene();
       } else {
-        this.leaveTitleBbCityScene();
+        this.leaveTitleBbCityScene(false);
         this.zombies = [];
         this.restoreLastTitleArena();
       }
@@ -1374,12 +1446,7 @@ export class GameEngine {
 
   private areCheatsDisabledForCurrentMatch(): boolean {
     if (this.status === 'TITLE' || this.status === 'EDITOR') return false;
-    return (
-      this.activePlayerCount > 1 ||
-      this.players.length > 1 ||
-      this.activeMatchMode === 'coop' ||
-      this.lanRole !== 'none'
-    );
+    return this.lanRole !== 'none';
   }
 
   private isInfiniteHealthCheatActive(): boolean {
@@ -2322,7 +2389,7 @@ export class GameEngine {
       this.editorScenario === 'graveyard'
         ? 'Cemitério Procedural'
         : this.editorScenario === 'city'
-          ? 'Cidade Nevada'
+          ? 'Cidade'
           : 'Mapa Procedural';
     const cleanSeed = customSeed && customSeed.trim().length > 0 ? customSeed.trim() : generateRandomSeed();
     this.seedText = cleanSeed;
@@ -3753,22 +3820,37 @@ export class GameEngine {
       return !obs.some((o) => Math.hypot(px - o.x, py - o.y) < o.radius + r + 52);
     };
 
+    const impalaCenterY = Math.round(this.height / 2);
+    const impalaSafeHalfBand = 62;
+    const isInsideImpalaSafeLane = (py: number, halfHeight: number) =>
+      Math.abs(py - impalaCenterY) < impalaSafeHalfBand + halfHeight;
+
+    // Cars are strictly placed on the upper and lower lanes so the Impala passes freely down the center
+    const upperLaneY = impalaCenterY - 114;
+    const lowerLaneY = impalaCenterY + 114;
     const dlc3CarSlots = [
-      { x: 280, y: 175 },
-      { x: 495, y: 205 },
-      { x: 640, y: 315 },
-      { x: 345, y: 355 },
-      { x: 225, y: 295 },
-      { x: 410, y: 130 },
-      { x: 580, y: 148 },
-      { x: 470, y: 385 },
-      { x: 745, y: 340 },
+      { x: 260, y: upperLaneY },
+      { x: 410, y: upperLaneY - 16 },
+      { x: 575, y: upperLaneY },
+      { x: 730, y: upperLaneY - 8 },
+      { x: 225, y: lowerLaneY - 4 },
+      { x: 375, y: lowerLaneY + 10 },
+      { x: 525, y: lowerLaneY },
+      { x: 685, y: lowerLaneY - 8 },
+      { x: 775, y: lowerLaneY + 12 },
     ];
     for (let i = 0; i < dlc3CarSlots.length; i++) {
       const slot = dlc3CarSlots[i];
-      const px = Math.round(slot.x + (rng() - 0.5) * 32);
-      const py = Math.round(slot.y + (rng() - 0.5) * 24);
-      if (isClear(px, py, 24)) {
+      const px = Math.round(slot.x + (rng() - 0.5) * 28);
+      let py = Math.round(slot.y + (rng() - 0.5) * 18);
+      // Guarantee car bounds never encroach on the central Impala corridor
+      if (isInsideImpalaSafeLane(py, 16)) {
+        py =
+          py < impalaCenterY
+            ? Math.max(122, impalaCenterY - impalaSafeHalfBand - 18)
+            : Math.min(this.height - 122, impalaCenterY + impalaSafeHalfBand + 18);
+      }
+      if (!isInsideImpalaSafeLane(py, 15) && isClear(px, py, 24)) {
         obs.push({
           x: px,
           y: py,
@@ -3782,19 +3864,19 @@ export class GameEngine {
       }
     }
 
-    // Destructible snowmen (3 hits from any weapon -> flee 1s each hit -> drop random weapon)
+    // Destructible snowmen (kept outside the central Impala lane)
     const snowmanSlots = [
       { x: 265, y: 66 },
       { x: 560, y: 64 },
       { x: 280, y: 472 },
       { x: 625, y: 472 },
-      { x: 455, y: 270 },
+      { x: 455, y: 70 },
     ];
     for (let i = 0; i < snowmanSlots.length; i++) {
       const slot = snowmanSlots[i];
       const px = Math.round(slot.x + (rng() - 0.5) * 24);
       const py = Math.round(slot.y + (rng() - 0.5) * 14);
-      if (isClear(px, py, 14)) {
+      if (!isInsideImpalaSafeLane(py, 14) && isClear(px, py, 14)) {
         obs.push({
           x: px,
           y: py,
@@ -5063,7 +5145,7 @@ export class GameEngine {
     this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
 
     const cleanSeed = setup.seedText.trim() || generateRandomSeed();
-    saveLastTitleArena({ kind: 'forest', seedText: cleanSeed });
+    this.persistLastTitleArena({ kind: 'forest', seedText: cleanSeed });
     this.seedText = cleanSeed;
     this.mapSeed = hashSeedString(cleanSeed);
     this.matchRng = createSeededRng(this.mapSeed ^ 0x4b1d9c3f);
@@ -5671,7 +5753,7 @@ export class GameEngine {
     this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
 
     const cleanSeed = setup.seedText.trim() || generateRandomSeed();
-    saveLastTitleArena({ kind: 'forest', seedText: cleanSeed });
+    this.persistLastTitleArena({ kind: 'forest', seedText: cleanSeed });
     this.seedText = cleanSeed;
     this.mapSeed = hashSeedString(cleanSeed);
     this.matchRng = createSeededRng(this.mapSeed ^ 0x7a9c2e13);
@@ -6261,7 +6343,7 @@ export class GameEngine {
     this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
 
     const cleanSeed = setup.seedText.trim() || generateRandomSeed();
-    saveLastTitleArena({ kind: 'forest', seedText: cleanSeed });
+    this.persistLastTitleArena({ kind: 'forest', seedText: cleanSeed });
     this.seedText = cleanSeed;
     this.mapSeed = hashSeedString(cleanSeed);
     this.matchRng = createSeededRng(this.mapSeed ^ 0x6d2b79f5);
@@ -6643,7 +6725,7 @@ export class GameEngine {
   }
 
   public startDlcMatch(setup: MatchSetupConfig, dlcId: DlcId) {
-    this.leaveTitleBbCityScene();
+    this.leaveTitleBbCityScene(true);
     this.redImpalaDestroyedThisRun = false;
     const def = getDlcDefinition(dlcId);
     recordCampaignDlcPlayed(def.areaId, def.slot);
@@ -6758,7 +6840,7 @@ export class GameEngine {
   }
 
   public startMatchFromSetup(setup: MatchSetupConfig) {
-    this.leaveTitleBbCityScene();
+    this.leaveTitleBbCityScene(true);
     this.redImpalaDestroyedThisRun = false;
     this.resetDlcAndCutsceneState(true);
     if (setup.selectedAreaId === 'clearing_1') {
@@ -6787,7 +6869,7 @@ export class GameEngine {
     this.editorScenario = 'forest';
     this.editorLightSourceKind = 'campfire';
     const cleanSeed = setup.seedText.trim() || generateRandomSeed();
-    saveLastTitleArena({ kind: 'forest', seedText: cleanSeed });
+    this.persistLastTitleArena({ kind: 'forest', seedText: cleanSeed });
     this.generateProceduralEditorMap(cleanSeed, false, stage);
 
     const areaTitle = `Fogueira · Nível ${stage}`;
@@ -6818,6 +6900,11 @@ export class GameEngine {
           cleanSeed
         );
       } else {
+        this.pendingTutorialStart =
+          stage === 1 &&
+          !setup.selectedDlcId &&
+          this.lanRole === 'none' &&
+          !loadStageProgress().clearedStages.pines_2.includes(1);
         this.startMatchInternal(
           null,
           areaTitle,
@@ -6844,7 +6931,7 @@ export class GameEngine {
   }
 
   public startCityMatch(setup: MatchSetupConfig) {
-    this.leaveTitleBbCityScene();
+    this.leaveTitleBbCityScene(true);
     this.redImpalaDestroyedThisRun = false;
     this.resetDlcAndCutsceneState(true);
     this.resetArenaViewportDimensions();
@@ -6887,7 +6974,7 @@ export class GameEngine {
     this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
 
     const cleanSeed = setup.seedText.trim() || generateRandomSeed();
-    saveLastTitleArena({ kind: 'city', seedText: cleanSeed });
+    this.persistLastTitleArena({ kind: 'city', seedText: cleanSeed });
     this.seedText = cleanSeed;
     this.mapSeed = hashSeedString(cleanSeed);
     this.matchRng = createSeededRng(this.mapSeed ^ 0x517cc1b7);
@@ -7036,7 +7123,7 @@ export class GameEngine {
   }
 
   public startGraveyardMatch(setup: MatchSetupConfig) {
-    this.leaveTitleBbCityScene();
+    this.leaveTitleBbCityScene(true);
     this.redImpalaDestroyedThisRun = false;
     this.resetDlcAndCutsceneState(true);
     this.resetArenaViewportDimensions();
@@ -7073,7 +7160,7 @@ export class GameEngine {
     this.activePlayerCount = graveTotalPlayers;
     this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
     const cleanSeed = setup.seedText.trim() || generateRandomSeed();
-    saveLastTitleArena({ kind: 'graveyard', seedText: cleanSeed });
+    this.persistLastTitleArena({ kind: 'graveyard', seedText: cleanSeed });
     this.seedText = cleanSeed;
     this.mapSeed = hashSeedString(cleanSeed);
     this.matchRng = createSeededRng(this.mapSeed ^ 0x9e3779b9);
@@ -7290,7 +7377,7 @@ export class GameEngine {
     botDifficulty: BotDifficulty;
     seedText?: string;
   }) {
-    this.leaveTitleBbCityScene();
+    this.leaveTitleBbCityScene(true);
     this.redImpalaDestroyedThisRun = false;
     this.resetDlcAndCutsceneState(true);
     this.stopLanSession();
@@ -7628,7 +7715,7 @@ export class GameEngine {
     presetId: string | null = this.activePresetId,
     arenaName: string | null = this.activeArenaName
   ) {
-    this.leaveTitleBbCityScene();
+    this.leaveTitleBbCityScene(true);
     this.redImpalaDestroyedThisRun = false;
     this.resetDlcAndCutsceneState(true);
     this.lastSoloBattleConfig = null;
@@ -7646,7 +7733,7 @@ export class GameEngine {
       },
       this.editorScenario
     );
-    saveLastTitleArena({
+    this.persistLastTitleArena({
       kind: 'custom',
       seedText: this.seedText,
       layout: this.exportPresetLayout(),
@@ -7846,6 +7933,13 @@ export class GameEngine {
     this.hordeGapTimer = 1.6;
     this.wavePostSpawnWait = 0;
     this.spawnTimer = 0.2;
+
+    if (this.pendingTutorialStart) {
+      this.pendingTutorialStart = false;
+      this.initTutorialRun();
+    } else {
+      this.resetTutorialState();
+    }
     this.branchSpawnTimer = 8.0;
     this.rareEmberTimer = 36.0;
     this.screenShake = 0;
@@ -8256,7 +8350,7 @@ export class GameEngine {
   }
 
   public startLanHostMatch(room: LanRoomState) {
-    this.leaveTitleBbCityScene();
+    this.leaveTitleBbCityScene(true);
     this.redImpalaDestroyedThisRun = false;
     this.stopLanSession();
     const hasMobilePlayer = room.slots.some((s) => s.occupied && Boolean(s.isMobile));
@@ -8304,7 +8398,7 @@ export class GameEngine {
   }
 
   public startLanClientMatch(room: LanRoomState, assignedPlayerId: number) {
-    this.leaveTitleBbCityScene();
+    this.leaveTitleBbCityScene(true);
     this.redImpalaDestroyedThisRun = false;
     this.stopLanSession();
     this.lanRole = 'client';
@@ -9208,7 +9302,743 @@ export class GameEngine {
     };
   }
 
+  private resetTutorialState() {
+    this.tutorialActive = false;
+    this.tutorialPhase = 'done';
+    this.tutorialPhaseTimer = 0;
+    this.tutorialFadeAlpha = 0;
+    this.tutorialCheckpointFlash = 0;
+    this.tutorialCheckpoint = null;
+    this.tutorialUsedInputs = { move: false, shoot: false, action: false, ember: false };
+    this.tutorialShowItems = false;
+    this.tutorialShowHearts = false;
+    this.tutorialShowWeapon = false;
+    this.tutorialShowFireFuel = false;
+    this.tutorialShowClock = false;
+    this.tutorialShowControlsCard = false;
+    this.tutorialHeartsRevealAge = 0;
+    this.tutorialHeartsLastTickCount = 0;
+    this.tutorialBranchIds = [];
+    this.tutorialTreeRefs = [];
+    this.tutorialCombatZombieIds = [];
+    this.tutorialEmberPickedUp = false;
+    this.tutorialEmberZombiesSpawned = false;
+    this.tutorialEmberRespawnTimer = 0;
+    this.tutorialEmberPromptActive = false;
+    this.tutorialEmberPromptZombieId = null;
+    this.tutorialClockIntroPhase = 'hidden';
+    this.tutorialClockIntroProgress = 0;
+  }
+
+  private initTutorialRun() {
+    this.resetTutorialState();
+    this.tutorialActive = true;
+    this.tutorialPhase = 'awake';
+    this.tutorialPhaseTimer = 0;
+    this.tutorialFadeAlpha = 1;
+    this.tutorialActiveDevice = this.isTouchMode ? 'touch' : 'keyboard';
+    this.tutorialShowControlsCard = true;
+    this.items = [];
+    this.zombies = [];
+    this.groundWeapons = [];
+    this.fireFuel = MAX_FIRE_FUEL;
+    if (this.matchLightSources[0]) {
+      this.matchLightSources[0].fuel = MAX_FIRE_FUEL;
+      this.matchLightSources[0].prevStageId = 'large';
+    }
+    this.roundElapsed = 0;
+    this.pushHud(true);
+  }
+
+  private markTutorialInputUsed(action: TutorialInputAction) {
+    if (!this.tutorialActive) return;
+    if (this.tutorialUsedInputs[action]) return;
+    this.tutorialUsedInputs[action] = true;
+    this.pushHud(true);
+  }
+
+  private formatTutorialActionButtonLabel(): string {
+    if (this.tutorialActiveDevice === 'touch') return 'MACHADO';
+    if (this.tutorialActiveDevice === 'gamepad') {
+      const gp = this.activeGamepadStates[0];
+      const bind = this.settings.gamepadBindings[0];
+      return getGamepadButtonLabel(
+        bind?.action ?? 2,
+        gp?.family ?? 'xbox',
+        this.settings.gamepadProfile
+      );
+    }
+    const keys = this.settings.playerKeys[0];
+    return formatKeyCode(keys?.action ?? 'KeyE');
+  }
+
+  private formatTutorialEmberButtonLabel(): string {
+    if (this.tutorialActiveDevice === 'touch') return 'BRASA';
+    if (this.tutorialActiveDevice === 'gamepad') {
+      const gp = this.activeGamepadStates[0];
+      const bind = this.settings.gamepadBindings[0];
+      return getGamepadButtonLabel(
+        bind?.useEmber ?? 3,
+        gp?.family ?? 'xbox',
+        this.settings.gamepadProfile
+      );
+    }
+    const keys = this.settings.playerKeys[0];
+    return formatKeyCode(keys?.useEmber ?? 'KeyQ');
+  }
+
+  private getTutorialHudState(): TutorialHudState | null {
+    if (!this.tutorialActive) return null;
+    return {
+      active: true,
+      phase: this.tutorialPhase,
+      showItems: this.tutorialShowItems,
+      showHearts: this.tutorialShowHearts,
+      showWeapon: this.tutorialShowWeapon,
+      showFireFuel: this.tutorialShowFireFuel,
+      showClock: this.tutorialShowClock,
+      showControlsCard: this.tutorialShowControlsCard,
+      usedInputs: { ...this.tutorialUsedInputs },
+      activeInputDevice: this.tutorialActiveDevice,
+      heartsRevealAge: this.tutorialHeartsRevealAge,
+      clockIntroPhase: this.tutorialClockIntroPhase,
+      clockIntroProgress: this.tutorialClockIntroProgress,
+      emberPromptActive: this.tutorialEmberPromptActive,
+      actionButtonLabel: this.formatTutorialActionButtonLabel(),
+      emberButtonLabel: this.formatTutorialEmberButtonLabel(),
+    };
+  }
+
+  private findSafeTutorialSpot(originX: number, originY: number, angle: number, radius: number): { x: number; y: number } {
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const a = angle + attempt * 0.42;
+      const r = radius + (attempt % 3) * 18;
+      const tx = Math.max(64, Math.min(this.width - 64, originX + Math.cos(a) * r));
+      const ty = Math.max(76, Math.min(this.height - 64, originY + Math.sin(a) * r));
+      const blocked = this.obstacles.some((obs) => {
+        if (obs.kind === 'stump') return false;
+        const minD = (obs.radius ?? 16) + 22;
+        return Math.hypot(tx - obs.x, ty - obs.y) < minD;
+      });
+      if (!blocked && Math.hypot(tx - this.editorCampfire.x, ty - this.editorCampfire.y) >= 62) {
+        return { x: tx, y: ty };
+      }
+    }
+    return {
+      x: Math.max(64, Math.min(this.width - 64, originX + Math.cos(angle) * radius)),
+      y: Math.max(76, Math.min(this.height - 64, originY + Math.sin(angle) * radius)),
+    };
+  }
+
+  private spawnTutorialBranches() {
+    this.tutorialBranchIds = [];
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
+    const angles = [-0.55, 2.05, 3.65];
+    for (let i = 0; i < 3; i++) {
+      const spot = this.findSafeTutorialSpot(cx, cy, angles[i], 112 + i * 10);
+      const id = this.nextEntityId++;
+      this.items.push({
+        id,
+        x: spot.x,
+        y: spot.y,
+        kind: 'branch',
+        bobPhase: i * 1.3,
+        life: 9999,
+      });
+      this.tutorialBranchIds.push(id);
+    }
+  }
+
+  private spawnTutorialZombies(count: number, distBase: number) {
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
+    this.tutorialCombatZombieIds = [];
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + 0.35;
+      const spot = this.findSafeTutorialSpot(cx, cy, angle, distBase);
+      const z = this.createPreparedZombie('normal', spot.x, spot.y, false, 0);
+      this.zombies.push(z);
+      this.tutorialCombatZombieIds.push(z.id);
+    }
+  }
+
+  private ensureTutorialTrees() {
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
+    const livingPines = this.obstacles
+      .filter((o) => o.kind === 'pine')
+      .map((o) => ({ obs: o, d: Math.hypot(o.x - cx, o.y - cy) }))
+      .sort((a, b) => a.d - b.d);
+
+    const picked = livingPines.slice(0, 4).map((e) => e.obs);
+    if (picked.length < 3) {
+      const needed = 3 - picked.length;
+      for (let i = 0; i < needed; i++) {
+        const angle = (Math.PI * 2 * i) / needed + 0.85;
+        const spot = this.findSafeTutorialSpot(cx, cy, angle, 165);
+        const newPine: Obstacle = {
+          x: spot.x,
+          y: spot.y,
+          radius: 17,
+          kind: 'pine',
+          variant: i % 3,
+          chopProgress: 0,
+        };
+        this.obstacles.push(newPine);
+        picked.push(newPine);
+      }
+      this.rebuildActiveGroundCanvas();
+    }
+    this.tutorialTreeRefs = picked;
+  }
+
+  private spawnTutorialEmber() {
+    const p = this.players[0];
+    const cx = this.editorCampfire.x;
+    const cy = this.editorCampfire.y;
+    const baseAngle = p ? Math.atan2(p.y - cy, p.x - cx) + Math.PI * 0.65 : 0.4;
+    const spot = this.findSafeTutorialSpot(cx, cy, baseAngle, 86);
+    this.items.push({
+      id: this.nextEntityId++,
+      x: spot.x,
+      y: spot.y,
+      kind: 'ember',
+      bobPhase: 0,
+      life: 9999,
+    });
+  }
+
+  private restartTutorialCheckpoint() {
+    const p = this.players[0];
+    if (!p || !this.tutorialCheckpoint) return;
+    this.tutorialCheckpointFlash = 0.55;
+    this.keys.clear();
+    this.mouseDown = false;
+    this.rightMouseDown = false;
+    this.bullets = [];
+    this.acidSpits = [];
+    this.zombies = [];
+    this.groundFireHazards = [];
+    this.thrownDynamites = [];
+
+    const spawn = this.findSafeTutorialSpot(this.editorCampfire.x, this.editorCampfire.y, -Math.PI / 2, 62);
+    p.x = spawn.x;
+    p.y = spawn.y;
+    p.hp = p.maxHp;
+    p.alive = true;
+    p.downed = false;
+    p.eliminated = false;
+    p.invulnTimer = 1.2;
+    p.stunTimer = 0;
+
+    this.fireFuel = MAX_FIRE_FUEL;
+    if (this.matchLightSources[0]) {
+      this.matchLightSources[0].fuel = MAX_FIRE_FUEL;
+      this.matchLightSources[0].prevStageId = 'large';
+    }
+    this.extinguishedTimer = 0;
+    this.darknessDefeatTimer = 0;
+
+    if (this.tutorialCheckpoint === 'combat') {
+      this.tutorialPhase = 'combat';
+      this.tutorialPhaseTimer = 0;
+      this.spawnTutorialZombies(3, 215);
+    } else if (this.tutorialCheckpoint === 'ember') {
+      this.tutorialPhase = 'ember';
+      this.tutorialPhaseTimer = 0;
+      this.tutorialEmberPickedUp = false;
+      this.tutorialEmberZombiesSpawned = false;
+      this.tutorialEmberRespawnTimer = 0;
+      this.tutorialEmberPromptActive = false;
+      this.tutorialEmberPromptZombieId = null;
+      p.pocketEmbers = 0;
+      this.items = this.items.filter((it) => it.kind !== 'ember');
+      this.spawnTutorialEmber();
+    }
+    this.pushHud(true);
+  }
+
+  private updateTutorial(dt: number) {
+    this.tutorialPhaseTimer += dt;
+    if (this.tutorialFadeAlpha > 0) {
+      this.tutorialFadeAlpha = Math.max(0, this.tutorialFadeAlpha - dt / 1.75);
+    }
+    if (this.tutorialCheckpointFlash > 0) {
+      this.tutorialCheckpointFlash = Math.max(0, this.tutorialCheckpointFlash - dt);
+    }
+
+    const p = this.players[0];
+    if (!p) return;
+
+    if (this.tutorialPhase === 'awake') {
+      const waitGoal = this.tutorialUsedInputs.move ? 2.1 : 3.4;
+      if (this.tutorialPhaseTimer >= waitGoal) {
+        this.tutorialPhase = 'branches';
+        this.tutorialPhaseTimer = 0;
+        this.spawnTutorialBranches();
+        soundEngine.playPickup(0);
+        this.pushHud(true);
+      }
+      return;
+    }
+
+    if (this.tutorialPhase === 'branches') {
+      const remainingBranches = this.items.filter((it) =>
+        this.tutorialBranchIds.includes(it.id)
+      ).length;
+      if (remainingBranches === 0 || p.carriedBranches >= 3) {
+        this.tutorialShowItems = true;
+        this.tutorialPhase = 'refuel';
+        this.tutorialPhaseTimer = 0;
+        this.pushHud(true);
+      }
+      return;
+    }
+
+    if (this.tutorialPhase === 'refuel') {
+      const remainingBranches = this.items.filter((it) =>
+        this.tutorialBranchIds.includes(it.id)
+      ).length;
+      if (this.fireFuel > 46) {
+        this.fireFuel = Math.max(46, this.fireFuel - 17 * dt);
+        if (this.matchLightSources[0]) {
+          this.matchLightSources[0].fuel = this.fireFuel;
+        }
+      }
+      if (remainingBranches === 0 && p.carriedBranches === 0) {
+        this.fireFuel = MAX_FIRE_FUEL;
+        if (this.matchLightSources[0]) {
+          this.matchLightSources[0].fuel = MAX_FIRE_FUEL;
+          this.matchLightSources[0].prevStageId = 'large';
+        }
+        this.fireBounceTimer = 0.45;
+        this.lightPulses.push({
+          x: this.editorCampfire.x,
+          y: this.editorCampfire.y,
+          radius: 14,
+          maxRadius: 230,
+          life: 0.6,
+          maxLife: 0.6,
+        });
+        soundEngine.playFireLevelUp();
+        this.tutorialCheckpoint = 'combat';
+        this.tutorialPhase = 'combat';
+        this.tutorialPhaseTimer = 0;
+        this.tutorialShowHearts = true;
+        this.tutorialShowWeapon = true;
+        this.tutorialHeartsRevealAge = 0;
+        this.tutorialHeartsLastTickCount = 0;
+        this.tutorialShowControlsCard = false;
+        p.hp = p.maxHp;
+        this.spawnTutorialZombies(3, 215);
+        this.pushHud(true);
+      }
+      return;
+    }
+
+    if (this.tutorialPhase === 'combat') {
+      this.tutorialHeartsRevealAge += dt;
+      const revealedCount = Math.min(
+        p.maxHp,
+        Math.floor(this.tutorialHeartsRevealAge / 0.3) + 1
+      );
+      if (revealedCount > this.tutorialHeartsLastTickCount) {
+        this.tutorialHeartsLastTickCount = revealedCount;
+        soundEngine.playUiClick();
+      }
+      if (this.zombies.length === 0 && this.tutorialPhaseTimer > 0.35) {
+        this.tutorialPhase = 'chop';
+        this.tutorialPhaseTimer = 0;
+        this.fireFuel = 0;
+        if (this.matchLightSources[0]) {
+          this.matchLightSources[0].fuel = 0;
+          this.matchLightSources[0].prevStageId = getFireStage(0).id;
+        }
+        this.ensureTutorialTrees();
+        soundEngine.playFireDecay();
+        this.pushHud(true);
+      }
+      return;
+    }
+
+    if (this.tutorialPhase === 'chop') {
+      const aliveHighlighted = this.tutorialTreeRefs.filter(
+        (obs) => obs.kind === 'pine' && this.obstacles.includes(obs)
+      );
+      const hasGroundTrunk = this.items.some((it) => it.kind === 'trunk');
+      if (aliveHighlighted.length < 2 && this.fireFuel < MAX_FIRE_FUEL && !hasGroundTrunk && p.carriedTrunks === 0) {
+        this.ensureTutorialTrees();
+      }
+      if (this.fireFuel >= MAX_FIRE_FUEL) {
+        this.fireFuel = MAX_FIRE_FUEL;
+        if (this.matchLightSources[0]) {
+          this.matchLightSources[0].fuel = MAX_FIRE_FUEL;
+          this.matchLightSources[0].prevStageId = 'large';
+        }
+        this.tutorialShowFireFuel = true;
+        this.tutorialCheckpoint = 'ember';
+        this.tutorialPhase = 'ember';
+        this.tutorialPhaseTimer = 0;
+        this.tutorialEmberPickedUp = false;
+        this.tutorialEmberZombiesSpawned = false;
+        this.tutorialEmberRespawnTimer = 0;
+        this.tutorialEmberPromptActive = false;
+        this.tutorialEmberPromptZombieId = null;
+        this.fireBounceTimer = 0.5;
+        this.lightPulses.push({
+          x: this.editorCampfire.x,
+          y: this.editorCampfire.y,
+          radius: 16,
+          maxRadius: 245,
+          life: 0.65,
+          maxLife: 0.65,
+        });
+        soundEngine.playFireLevelUp();
+        this.spawnTutorialEmber();
+        this.pushHud(true);
+      }
+      return;
+    }
+
+    if (this.tutorialPhase === 'ember') {
+      if (!this.tutorialEmberPickedUp) {
+        if (p.pocketEmbers > 0) {
+          this.tutorialEmberPickedUp = true;
+          this.tutorialEmberZombiesSpawned = true;
+          this.tutorialPhaseTimer = 0;
+          this.spawnTutorialZombies(5, 245);
+          this.pushHud(true);
+        }
+        return;
+      }
+
+      if (this.zombies.length === 0) {
+        this.tutorialEmberPromptActive = false;
+        this.tutorialEmberPromptZombieId = null;
+        this.tutorialPhase = 'clock_intro';
+        this.tutorialPhaseTimer = 0;
+        this.tutorialClockIntroPhase = 'center';
+        this.tutorialClockIntroProgress = 0;
+        soundEngine.playFireLevelUp();
+        this.pushHud(true);
+        return;
+      }
+
+      let closestZ: Zombie | null = null;
+      let closestD = Infinity;
+      for (const z of this.zombies) {
+        if (z.hp <= 0) continue;
+        const d = Math.hypot(z.x - p.x, z.y - p.y);
+        if (d < closestD) {
+          closestD = d;
+          closestZ = z;
+        }
+      }
+      const prevPrompt = this.tutorialEmberPromptActive;
+      if (closestZ && closestD <= 128 && p.pocketEmbers > 0) {
+        this.tutorialEmberPromptActive = true;
+        this.tutorialEmberPromptZombieId = closestZ.id;
+      } else {
+        this.tutorialEmberPromptActive = false;
+        this.tutorialEmberPromptZombieId = null;
+      }
+      if (prevPrompt !== this.tutorialEmberPromptActive) {
+        this.pushHud(true);
+      }
+
+      if (p.pocketEmbers <= 0 && !this.items.some((it) => it.kind === 'ember')) {
+        this.tutorialEmberRespawnTimer += dt;
+        if (this.tutorialEmberRespawnTimer >= 3.5) {
+          this.tutorialEmberRespawnTimer = 0;
+          this.spawnTutorialEmber();
+        }
+      } else {
+        this.tutorialEmberRespawnTimer = 0;
+      }
+      return;
+    }
+
+    if (this.tutorialPhase === 'clock_intro') {
+      const centerHold = 1.15;
+      const flyDur = 0.7;
+      if (this.tutorialPhaseTimer < centerHold) {
+        this.tutorialClockIntroPhase = 'center';
+        this.tutorialClockIntroProgress = Math.max(0, Math.min(1, this.tutorialPhaseTimer / centerHold));
+      } else if (this.tutorialPhaseTimer < centerHold + flyDur) {
+        this.tutorialClockIntroPhase = 'flying';
+        this.tutorialClockIntroProgress = Math.max(
+          0,
+          Math.min(1, (this.tutorialPhaseTimer - centerHold) / flyDur)
+        );
+      } else {
+        this.tutorialClockIntroPhase = 'docked';
+        this.tutorialClockIntroProgress = 1;
+        this.tutorialShowClock = true;
+        this.tutorialActive = false;
+        this.tutorialPhase = 'done';
+        this.roundElapsed = 0;
+        this.branchSpawnTimer = 6.5;
+        this.rareEmberTimer = 28.0;
+        this.hordeGapTimer = 2.0;
+        this.pushHud(true);
+      }
+    }
+  }
+
+  private drawTutorialBadge(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    label: string,
+    accentHex: string,
+    strong = false,
+    icon?: 'axe' | 'ember'
+  ) {
+    ctx.save();
+    ctx.font = strong
+      ? 'bold 11px "Press Start 2P", monospace'
+      : 'bold 9.5px "Press Start 2P", monospace';
+    const textW = ctx.measureText(label).width;
+    const iconW = icon ? 16 : 0;
+    const iconGap = icon ? 6 : 0;
+    const padX = strong ? 9 : 7;
+    const h = strong ? 24 : 20;
+    const w = Math.round(iconW + iconGap + textW + padX * 2);
+    const rx = Math.round(x - w / 2);
+    const ry = Math.round(y - h / 2);
+
+    ctx.fillStyle = '#050608';
+    ctx.fillRect(rx + 3, ry + 3, w, h);
+
+    ctx.fillStyle = strong ? accentHex : '#f7ebd0';
+    ctx.fillRect(rx, ry, w, h);
+
+    ctx.strokeStyle = '#050608';
+    ctx.lineWidth = strong ? 3 : 2;
+    ctx.strokeRect(rx, ry, w, h);
+
+    if (icon === 'axe') {
+      const ix = rx + padX + 6;
+      const iy = Math.round(y);
+      // Handle
+      ctx.fillStyle = '#5c3317';
+      ctx.fillRect(ix - 1, iy - 4, 3, 11);
+      // Blade
+      ctx.fillStyle = '#dce4f2';
+      ctx.fillRect(ix + 1, iy - 6, 6, 5);
+      ctx.fillStyle = '#050608';
+      ctx.fillRect(ix + 6, iy - 5, 1, 4);
+    } else if (icon === 'ember') {
+      const ix = rx + padX + 7;
+      const iy = Math.round(y);
+      ctx.fillStyle = '#050608';
+      ctx.fillRect(ix - 5, iy - 4, 10, 9);
+      ctx.fillStyle = '#fff1a8';
+      ctx.fillRect(ix - 3, iy - 2, 6, 5);
+      ctx.fillStyle = '#ff3d00';
+      ctx.fillRect(ix - 2, iy - 6, 4, 3);
+      ctx.fillRect(ix - 4, iy - 1, 2, 4);
+      ctx.fillRect(ix + 2, iy - 1, 2, 4);
+    }
+
+    ctx.fillStyle = '#050608';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, rx + padX + iconW + iconGap, Math.round(y + 1));
+    ctx.restore();
+  }
+
+  private drawTutorialWorldOverlays(
+    ctx: CanvasRenderingContext2D,
+    camX: number,
+    camY: number,
+    viewW: number,
+    viewH: number
+  ) {
+    const bob = Math.sin(this.time * 6.5) * 4;
+    const p = this.players[0];
+
+    // Branches / ember / trunk pickup beacons
+    if (
+      this.tutorialPhase === 'branches' ||
+      this.tutorialPhase === 'refuel' ||
+      this.tutorialPhase === 'chop' ||
+      this.tutorialPhase === 'ember'
+    ) {
+      for (const it of this.items) {
+        const shouldHighlight =
+          (this.tutorialPhase === 'branches' && it.kind === 'branch') ||
+          (this.tutorialPhase === 'refuel' && it.kind === 'branch') ||
+          (this.tutorialPhase === 'chop' && it.kind === 'trunk') ||
+          (this.tutorialPhase === 'ember' && it.kind === 'ember');
+        if (!shouldHighlight) continue;
+        const ix = Math.round(it.x - camX);
+        const iy = Math.round(it.y - camY);
+        const color =
+          it.kind === 'ember' ? '#ff9f1c' : it.kind === 'trunk' ? '#ffbe55' : '#ffd466';
+
+        ctx.save();
+        // Ground target ring
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(ix, iy + 3, 14 + Math.sin(this.time * 5 + it.id) * 3, 8, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Downward HQ chevron arrow above item
+        const ay = iy - 22 + bob;
+        ctx.fillStyle = '#050608';
+        ctx.beginPath();
+        ctx.moveTo(ix + 2, ay + 12);
+        ctx.lineTo(ix - 7, ay + 1);
+        ctx.lineTo(ix + 11, ay + 1);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(ix, ay + 10);
+        ctx.lineTo(ix - 8, ay);
+        ctx.lineTo(ix + 8, ay);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#050608';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Campfire deposit beacon during refuel or while carrying trunks in chop
+    if (
+      p &&
+      ((this.tutorialPhase === 'refuel' && p.carriedBranches > 0) ||
+        (this.tutorialPhase === 'chop' && p.carriedTrunks > 0))
+    ) {
+      const fx = Math.round(this.editorCampfire.x - camX);
+      const fy = Math.round(this.editorCampfire.y - camY);
+      ctx.save();
+      ctx.strokeStyle = '#ff6b21';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.ellipse(fx, fy + 6, 36 + Math.sin(this.time * 6) * 4, 21, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const ay = fy - 42 + bob;
+      ctx.fillStyle = '#ff6b21';
+      ctx.beginPath();
+      ctx.moveTo(fx, ay + 12);
+      ctx.lineTo(fx - 10, ay);
+      ctx.lineTo(fx + 10, ay);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#050608';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Highlighted trees in darkness + floating axe button above nearby tree
+    if (this.tutorialPhase === 'chop' && p) {
+      const nearbyPine = this.findNearestChoppablePine(p.x, p.y);
+      const carryingTrunk = p.carriedTrunks > 0;
+      for (let tIdx = 0; tIdx < this.tutorialTreeRefs.length; tIdx++) {
+        const obs = this.tutorialTreeRefs[tIdx];
+        if (obs.kind !== 'pine' || !this.obstacles.includes(obs)) continue;
+        const tx = Math.round(obs.x - camX);
+        const ty = Math.round(obs.y - camY);
+        const pulse = 0.5 + 0.5 * Math.sin(this.time * 5 + tIdx * 1.4);
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 212, 102, ${(0.45 + pulse * 0.45).toFixed(2)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(tx, ty + 4, 22 + pulse * 4, 12 + pulse * 2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        if (!carryingTrunk && nearbyPine && nearbyPine === obs) {
+          this.drawTutorialBadge(
+            ctx,
+            tx,
+            ty - 48 + Math.sin(this.time * 8) * 3,
+            this.formatTutorialActionButtonLabel(),
+            '#ffd466',
+            true,
+            'axe'
+          );
+        } else if (!carryingTrunk) {
+          ctx.save();
+          const ay = ty - 46 + bob * 0.7;
+          ctx.fillStyle = '#ffd466';
+          ctx.beginPath();
+          ctx.moveTo(tx, ay + 9);
+          ctx.lineTo(tx - 7, ay);
+          ctx.lineTo(tx + 7, ay);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#050608';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    // Real-time strong ember button prompt over approaching zombie
+    if (
+      this.tutorialPhase === 'ember' &&
+      this.tutorialEmberPromptActive &&
+      this.tutorialEmberPromptZombieId !== null
+    ) {
+      const z = this.zombies.find((zz) => zz.id === this.tutorialEmberPromptZombieId && zz.hp > 0);
+      if (z) {
+        const zx = Math.max(58, Math.min(viewW - 58, z.x - camX));
+        const zy = Math.max(52, Math.min(viewH - 42, z.y - camY - 38));
+        const pulseScale = 1 + Math.sin(this.time * 14) * 0.14;
+        ctx.save();
+        ctx.translate(zx, zy);
+        ctx.scale(pulseScale, pulseScale);
+        // Impact ring behind prompt
+        ctx.strokeStyle = '#ff6b21';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 44 + Math.sin(this.time * 12) * 8, 22 + Math.sin(this.time * 12) * 4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        this.drawTutorialBadge(
+          ctx,
+          zx,
+          zy,
+          this.formatTutorialEmberButtonLabel(),
+          '#ff6b21',
+          true,
+          'ember'
+        );
+      }
+    }
+
+    // Slow reveal from pitch black at the start of the run
+    if (this.tutorialFadeAlpha > 0.004) {
+      ctx.save();
+      ctx.fillStyle = `rgba(3, 4, 7, ${Math.max(0, Math.min(1, this.tutorialFadeAlpha)).toFixed(3)})`;
+      ctx.fillRect(0, 0, viewW, viewH);
+      ctx.restore();
+    }
+
+    // Brief dark flash when resetting to a combat/ember checkpoint
+    if (this.tutorialCheckpointFlash > 0.004) {
+      const a = Math.min(1, this.tutorialCheckpointFlash / 0.55);
+      ctx.save();
+      ctx.fillStyle = `rgba(18, 6, 8, ${(a * 0.78).toFixed(3)})`;
+      ctx.fillRect(0, 0, viewW, viewH);
+      ctx.restore();
+    }
+  }
+
   public returnToTitle() {
+    this.resetTutorialState();
     this.resetDlcAndCutsceneState(true);
     this.stopLanSession();
     this.lastMatchSetup = {
@@ -9258,7 +10088,7 @@ export class GameEngine {
       return;
     }
     if (this.status === 'EDITOR') {
-      saveLastTitleArena({
+      this.persistLastTitleArena({
         kind: 'custom',
         seedText: this.seedText,
         layout: this.exportPresetLayout(),
@@ -9282,7 +10112,11 @@ export class GameEngine {
       this.blueFlameTimer = 0;
       this.blueFlameNoDecayTimer = 0;
       this.resetGraveyardEscalationState();
-      this.buildArenaFromEditor();
+      if (this.titleBbCityLocked) {
+        this.buildTitleBbCityScene();
+      } else {
+        this.buildArenaFromEditor();
+      }
       this.players = this.createInitialPlayers([this.lastMatchSetup.soloCharacter]);
       this.clearInputs();
       this.pushHud(true);
@@ -9773,6 +10607,10 @@ export class GameEngine {
             this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
           if (localPlayer && localPlayer.alive && localPlayer.stunTimer <= 0 && keysCfg) {
             if (keysCfg.useEmber === code && localPlayer.pocketEmbers > 0) {
+              if (this.tutorialActive) {
+                this.tutorialActiveDevice = 'keyboard';
+                this.markTutorialInputUsed('ember');
+              }
               this.lanLocalEmberSeq += 1;
             }
           }
@@ -9936,6 +10774,10 @@ export class GameEngine {
               this.players.find((pl) => pl.id === this.lanLocalPlayerId) ?? this.players[0];
             if (localPlayer && localPlayer.alive && localPlayer.stunTimer <= 0) {
               if (justPressed(gpBind.useEmber) && localPlayer.pocketEmbers > 0) {
+                if (this.tutorialActive) {
+                  this.tutorialActiveDevice = 'gamepad';
+                  this.markTutorialInputUsed('ember');
+                }
                 this.lanLocalEmberSeq += 1;
               }
             }
@@ -10341,6 +11183,7 @@ export class GameEngine {
           : undefined,
       battleWinnerPlayerId:
         this.activeMatchMode === 'battle' ? this.battleWinnerPlayerId : undefined,
+      tutorial: this.getTutorialHudState(),
       battleCampfires:
         this.activeMatchMode === 'battle'
           ? this.battleCampfires.map((bf) => ({ ...bf }))
@@ -11114,6 +11957,10 @@ export class GameEngine {
         for (const p of this.players) {
           p.torchActive = p.alive && !hasNoTorches && !this.isDlc2PlayerBoarded(p.id);
         }
+      } else if (this.tutorialActive && this.tutorialPhase === 'chop') {
+        for (const p of this.players) {
+          p.torchActive = false;
+        }
       } else {
         const flameLevel = this.fireFuel <= 0 ? 0 : Math.ceil((this.fireFuel / 100) * 6);
         const autoTorch = flameLevel < 3;
@@ -11127,7 +11974,11 @@ export class GameEngine {
       }
     }
 
-    this.roundElapsed += clampedDt;
+    if (this.tutorialActive) {
+      this.roundElapsed = 0;
+    } else {
+      this.roundElapsed += clampedDt;
+    }
     const isEndless = this.isEndlessMatch();
     if (this.activeMatchMode === 'battle') {
       if (this.battleWinRule === 'timed' && this.roundElapsed >= this.roundDurationSeconds) {
@@ -11286,7 +12137,20 @@ export class GameEngine {
       if (this.cityStatues.length > 0) {
         this.updateBonusCityStatues(clampedDt, infiniteFire);
       }
-      if (infiniteFire) {
+      if (this.tutorialActive) {
+        this.extinguishedTimer = 0;
+        this.darknessDefeatTimer = 0;
+        if (
+          this.tutorialPhase === 'awake' ||
+          this.tutorialPhase === 'branches' ||
+          this.tutorialPhase === 'combat' ||
+          this.tutorialPhase === 'ember' ||
+          this.tutorialPhase === 'clock_intro'
+        ) {
+          this.fireFuel = MAX_FIRE_FUEL;
+          if (this.matchLightSources[0]) this.matchLightSources[0].fuel = MAX_FIRE_FUEL;
+        }
+      } else if (infiniteFire) {
         this.fireFuel = MAX_FIRE_FUEL;
         if (this.matchLightSources[0]) this.matchLightSources[0].fuel = MAX_FIRE_FUEL;
         this.extinguishedTimer = 0;
@@ -11368,6 +12232,7 @@ export class GameEngine {
     }
 
     this.updatePlayers(clampedDt);
+    this.clampPlayersToWorldBounds();
     this.updateDownedAndRevive(clampedDt);
     if (!this.isDlc1Active()) {
       this.updateCampfireAndWoodpile(clampedDt);
@@ -11375,6 +12240,7 @@ export class GameEngine {
     this.updateSnowstorm(clampedDt);
     this.updateSnowmen(clampedDt);
     this.updateRedImpalas(clampedDt);
+    this.clampPlayersToWorldBounds();
     this.updateBullets(clampedDt);
     this.updateThrownDynamites(clampedDt);
     this.updateGroundFireHazards(clampedDt);
@@ -11388,8 +12254,13 @@ export class GameEngine {
     ) {
       return;
     }
-    this.updateSpawner(clampedDt);
+    if (this.tutorialActive) {
+      this.updateTutorial(clampedDt);
+    } else {
+      this.updateSpawner(clampedDt);
+    }
     this.updateZombies(clampedDt);
+    this.clampPlayersToWorldBounds();
     if (
       this.dlc1FinaleDirector ||
       this.dlc2CutsceneDirector ||
@@ -11406,8 +12277,50 @@ export class GameEngine {
     this.updateBoneDebris(clampedDt);
     this.updateFloatingTexts(clampedDt);
 
+    this.clampPlayersToWorldBounds();
     this.updateCamera(clampedDt);
     this.pushHud(false);
+  }
+
+  /**
+   * Universal safeguard keeping all players inside the playable arena boundaries
+   * regardless of active cheats, knockback, vehicles, explosions, or collisions.
+   */
+  private clampPlayersToWorldBounds() {
+    if (
+      this.dlc1FinaleDirector ||
+      this.dlc2CutsceneDirector ||
+      this.dlc3CutsceneDirector ||
+      (this.activeDlcId && (this.dlcRuntime?.phase as Dlc1Phase) === 'epilogue')
+    ) {
+      return;
+    }
+    const minX = 24;
+    const maxX = Math.max(minX, this.width - 24);
+    const minY = 28;
+    const maxY = Math.max(minY, this.height - 22);
+    for (const p of this.players) {
+      if (!Number.isFinite(p.x)) p.x = Math.round(this.width * 0.5);
+      if (!Number.isFinite(p.y)) p.y = Math.round(this.height * 0.5);
+      if (p.x < minX) {
+        p.x = minX;
+        if (p.vx < 0) p.vx = 0;
+        if (p.knockVx < 0) p.knockVx = 0;
+      } else if (p.x > maxX) {
+        p.x = maxX;
+        if (p.vx > 0) p.vx = 0;
+        if (p.knockVx > 0) p.knockVx = 0;
+      }
+      if (p.y < minY) {
+        p.y = minY;
+        if (p.vy < 0) p.vy = 0;
+        if (p.knockVy < 0) p.knockVy = 0;
+      } else if (p.y > maxY) {
+        p.y = maxY;
+        if (p.vy > 0) p.vy = 0;
+        if (p.knockVy > 0) p.knockVy = 0;
+      }
+    }
   }
 
   private updateBattleMode(dt: number) {
@@ -12044,6 +12957,10 @@ export class GameEngine {
   }
 
   private triggerGameOver(reason: 'fallen' | 'darkness' | 'asthma_attack' | 'car_explosion') {
+    if (this.tutorialActive && this.tutorialCheckpoint) {
+      this.restartTutorialCheckpoint();
+      return;
+    }
     if (this.isDlc1Active()) {
       const ph = this.getActiveDlc1Phase();
       if (ph === 'act2_cabin') {
@@ -12209,6 +13126,29 @@ export class GameEngine {
     return best;
   }
 
+  private findBestChoppablePineForBot(
+    px: number,
+    py: number,
+    fireX: number,
+    fireY: number,
+    maxDist = 420
+  ): Obstacle | null {
+    let best: Obstacle | null = null;
+    let bestScore = Infinity;
+    for (const obs of this.obstacles) {
+      if (obs.kind !== 'pine') continue;
+      const dSelf = Math.hypot(obs.x - px, obs.y - py);
+      if (dSelf > maxDist) continue;
+      const dFire = Math.hypot(obs.x - fireX, obs.y - fireY);
+      const score = dSelf + dFire * 0.25;
+      if (score < bestScore) {
+        bestScore = score;
+        best = obs;
+      }
+    }
+    return best;
+  }
+
   private findNearestDownedTeammate(carrier: Player): Player | null {
     let best: Player | null = null;
     let bestD2 = 44 * 44;
@@ -12348,6 +13288,8 @@ export class GameEngine {
         decisionCooldown: 0,
         weaponPickupLockTimer: 0,
         emberCooldownTimer: 0,
+        chopCooldownTimer: 2.0 + Math.random() * 4.0,
+        targetTree: null,
         burstTimer: prof.burstDur,
         shootPauseTimer: 0,
         specialty: assignSpecialty(),
@@ -12371,6 +13313,7 @@ export class GameEngine {
     state.decisionCooldown = Math.max(0, state.decisionCooldown - dt);
     state.weaponPickupLockTimer = Math.max(0, state.weaponPickupLockTimer - dt);
     state.emberCooldownTimer = Math.max(0, state.emberCooldownTimer - dt);
+    state.chopCooldownTimer = Math.max(0, state.chopCooldownTimer - dt);
     if (state.shootPauseTimer > 0) {
       state.shootPauseTimer = Math.max(0, state.shootPauseTimer - dt);
     } else if (state.cachedShoot) {
@@ -12634,36 +13577,75 @@ export class GameEngine {
           ? nearestOppD < 340
           : (p.hp <= 1 || (secWeapon === 'starter' && p.hp <= 2)) && nearestOppD < 260);
 
+      const tryEnterChopTree = (candidate: Obstacle | null): boolean => {
+        if (!candidate || state.chopCooldownTimer > 0) return false;
+        state.chopCooldownTimer = 5.0 + Math.random() * 4.5;
+        // Bots chop trees occasionally (4/10 chance) to feed campfires
+        if (Math.random() < 0.4) {
+          state.targetTree = candidate;
+          setBotMode('chop_tree');
+          state.modeTimer = Math.max(state.modeTimer, 5.5);
+          return true;
+        }
+        return false;
+      };
+
+      const battleTreeValid =
+        state.mode === 'chop_tree' &&
+        state.targetTree !== null &&
+        state.targetTree.kind === 'pine' &&
+        this.obstacles.includes(state.targetTree);
+
       if (fireOut && state.specialty !== 'hunter') {
-        setBotMode('tend_fire');
+        if (totalCarriedFuel <= 0 && !wantedFuel) {
+          const tree = this.findBestChoppablePineForBot(p.x, p.y, homeFireX, homeFireY);
+          if (!battleTreeValid && !tryEnterChopTree(tree)) {
+            setBotMode('tend_fire');
+          }
+        } else {
+          setBotMode('tend_fire');
+        }
       } else if (urgentZombieDanger) {
+        state.targetTree = null;
         setBotMode('evade_zombie');
       } else if (p.carriedTrunks > 0 && ownBf) {
+        state.targetTree = null;
         setBotMode('tend_fire');
       } else if (playerIntrudingFire && state.specialty !== 'evader' && p.hp > 1) {
+        state.targetTree = null;
         setBotMode('attack_player');
+      } else if (battleTreeValid && !playerPressingSelf && p.carriedTrunks === 0) {
+        // Keep chopping chosen tree until it falls or danger interrupts
       } else if (state.modeTimer <= 0) {
+        state.targetTree = null;
+        const chopCandidate =
+          totalCarriedFuel < 2 && ownBf && (fireLow || Math.random() < 0.45)
+            ? this.findBestChoppablePineForBot(p.x, p.y, ownBf.x, ownBf.y)
+            : null;
         // Choose next behavior state based on specialty & world context (prevents endless non-stop gunfights!)
-        const roll = Math.random();
+        const roll2 = Math.random();
         if (state.specialty === 'scavenger') {
           if (fireLow && (totalCarriedFuel > 0 || wantedFuel)) setBotMode('tend_fire');
-          else if (wantedHeart || (wantedFuel && roll < 0.72)) setBotMode('collect');
-          else if ((wantedWeapon || nearestBarrel) && roll < 0.85) setBotMode('seek_weapon');
+          else if (chopCandidate && fireLow && tryEnterChopTree(chopCandidate)) { /* entered chop_tree */ }
+          else if (wantedHeart || (wantedFuel && roll2 < 0.72)) setBotMode('collect');
+          else if ((wantedWeapon || nearestBarrel) && roll2 < 0.85) setBotMode('seek_weapon');
           else if (shouldAvoidOpp || (nearestOpp && nearestOppD < 250)) setBotMode('avoid_player');
           else if (closestZombie && closestZombieD < 180) setBotMode('clear_zombie');
+          else if (chopCandidate && tryEnterChopTree(chopCandidate)) { /* entered chop_tree */ }
           else setBotMode('patrol');
         } else if (state.specialty === 'evader') {
           if (closestZombie && closestZombieD < 150) setBotMode('evade_zombie');
           else if (nearestOpp && nearestOppD < 320) setBotMode('avoid_player');
           else if (fireLow && (totalCarriedFuel > 0 || wantedFuel)) setBotMode('tend_fire');
           else if (wantedHeart || wantedFuel) setBotMode('collect');
+          else if (chopCandidate && tryEnterChopTree(chopCandidate)) { /* entered chop_tree */ }
           else if (wantedWeapon) setBotMode('seek_weapon');
           else setBotMode('patrol');
         } else if (state.specialty === 'hunter') {
-          if (fireOut && totalCarriedFuel > 0 && roll < 0.5) setBotMode('tend_fire');
+          if (fireOut && totalCarriedFuel > 0 && roll2 < 0.5) setBotMode('tend_fire');
           else if (wantedWeapon && secWeapon === 'starter' && wantedWeaponD < 200)
             setBotMode('seek_weapon');
-          else if (priorityOpp && (playerPressingSelf || roll < 0.75)) setBotMode('attack_player');
+          else if (priorityOpp && (playerPressingSelf || roll2 < 0.75)) setBotMode('attack_player');
           else if (closestZombie && closestZombieD < 240) setBotMode('clear_zombie');
           else if (wantedHeart || wantedFuel) setBotMode('collect');
           else setBotMode('patrol');
@@ -12671,6 +13653,8 @@ export class GameEngine {
           // 'defender' or 'balanced' (medium/hard/extreme)
           if (ownBf && fireLow && (totalCarriedFuel > 0 || (wantedFuel && wantedFuelD < 340))) {
             setBotMode('tend_fire');
+          } else if (ownBf && fireLow && chopCandidate && tryEnterChopTree(chopCandidate)) {
+            /* entered chop_tree */
           } else if (wantedHeart && (p.hp <= 2 || wantedHeartD < 210)) {
             setBotMode('collect');
           } else if (shouldAvoidOpp) {
@@ -12684,9 +13668,9 @@ export class GameEngine {
             priorityOpp &&
             (playerIntrudingFire ||
               playerPressingSelf ||
-              (diff === 'extreme' && roll < 0.65) ||
-              (diff === 'hard' && roll < 0.5) ||
-              roll < 0.35)
+              (diff === 'extreme' && roll2 < 0.65) ||
+              (diff === 'hard' && roll2 < 0.5) ||
+              roll2 < 0.35)
           ) {
             setBotMode('attack_player');
           } else if (
@@ -12694,9 +13678,11 @@ export class GameEngine {
             (fireThreatZombieScore < 220 || (closestZombie && closestZombieD < 190))
           ) {
             setBotMode('clear_zombie');
-          } else if (wantedFuel && (totalCarriedFuel < 3 || roll < 0.55)) {
+          } else if (wantedFuel && (totalCarriedFuel < 3 || roll2 < 0.55)) {
             setBotMode('collect');
-          } else if (nearestOpp && nearestOppD < 280 && roll < 0.45) {
+          } else if (chopCandidate && tryEnterChopTree(chopCandidate)) {
+            /* entered chop_tree */
+          } else if (nearestOpp && nearestOppD < 280 && roll2 < 0.45) {
             setBotMode('avoid_player');
           } else {
             setBotMode('patrol');
@@ -12705,7 +13691,17 @@ export class GameEngine {
       }
 
       // Execute chosen state
-      if (state.mode === 'tend_fire' && ownBf) {
+      if (state.mode === 'chop_tree' && state.targetTree && state.targetTree.kind === 'pine') {
+        const treeD = Math.hypot(state.targetTree.x - p.x, state.targetTree.y - p.y);
+        suppressCombatShots = !closestZombie || closestZombieD > 95;
+        if (treeD <= 49) {
+          holdStillAtFire = true;
+          wantAction = true;
+        } else {
+          moveToX = state.targetTree.x;
+          moveToY = state.targetTree.y;
+        }
+      } else if (state.mode === 'tend_fire' && ownBf) {
         suppressCombatShots =
           p.carriedTrunks > 0 ||
           (state.specialty !== 'hunter' && (!closestZombie || closestZombieD > 105));
@@ -12977,21 +13973,50 @@ export class GameEngine {
         }
       }
 
+      const coopTreeValid =
+        state.mode === 'chop_tree' &&
+        state.targetTree !== null &&
+        state.targetTree.kind === 'pine' &&
+        this.obstacles.includes(state.targetTree);
+
+      const tryCoopChopTree = (): boolean => {
+        if (state.chopCooldownTimer > 0 || totalCarriedFuel >= 2) return false;
+        const tree = this.findBestChoppablePineForBot(p.x, p.y, fireX, fireY);
+        if (!tree) return false;
+        state.chopCooldownTimer = 5.0 + Math.random() * 4.5;
+        // Occasional tree chopping (4/10 chance) to feed campfires
+        if (Math.random() < 0.4) {
+          state.targetTree = tree;
+          setBotMode('chop_tree');
+          state.modeTimer = Math.max(state.modeTimer, 5.5);
+          return true;
+        }
+        return false;
+      };
+
       if (p.carryingPlayerId !== null || (fireOut && (totalCarriedFuel > 0 || p.pocketEmbers > 0))) {
+        state.targetTree = null;
         setBotMode('tend_fire');
       } else if (urgentCoopZombieDanger) {
+        state.targetTree = null;
         setBotMode('evade_zombie');
       } else if (p.carriedTrunks > 0) {
+        state.targetTree = null;
         if (downedAlly && Math.hypot(downedAlly.x - p.x, downedAlly.y - p.y) <= 130) {
           setBotMode('rescue_ally');
         } else {
           setBotMode('tend_fire');
         }
+      } else if (coopTreeValid && (!downedAlly || Math.hypot(downedAlly.x - p.x, downedAlly.y - p.y) > 150)) {
+        // Continue chopping the selected pine until it drops fuel
       } else if (state.modeTimer <= 0) {
+        state.targetTree = null;
         if (downedAlly) setBotMode('rescue_ally');
         else if ((needsFuel || fireOut) && totalCarriedFuel > 0 && state.specialty !== 'hunter')
           setBotMode('tend_fire');
-        else if (
+        else if ((needsFuel || fireOut) && !bestItem && tryCoopChopTree()) {
+          /* entered chop_tree */
+        } else if (
           bestItem &&
           (state.specialty === 'scavenger' || !closestZombie || closestZombieD > 110)
         )
@@ -13002,12 +14027,24 @@ export class GameEngine {
         )
           setBotMode('clear_zombie');
         else if (bestItem) setBotMode('collect');
-        else setBotMode('patrol');
+        else if (needsFuel && tryCoopChopTree()) {
+          /* entered chop_tree */
+        } else setBotMode('patrol');
       }
 
       if (p.carryingPlayerId !== null) {
         moveToX = fireX;
         moveToY = fireY;
+      } else if (state.mode === 'chop_tree' && state.targetTree && state.targetTree.kind === 'pine') {
+        const treeD = Math.hypot(state.targetTree.x - p.x, state.targetTree.y - p.y);
+        suppressCombatShots = !closestZombie || closestZombieD > 95;
+        if (treeD <= 49) {
+          holdStillAtFire = true;
+          wantAction = true;
+        } else {
+          moveToX = state.targetTree.x;
+          moveToY = state.targetTree.y;
+        }
       } else if (state.mode === 'rescue_ally' && downedAlly) {
         suppressCombatShots = !closestZombie || closestZombieD > 100;
         moveToX = downedAlly.x;
@@ -13725,12 +14762,21 @@ export class GameEngine {
         }
       }
 
-      if (wantAction && !isCarryingHeavy && !didDlc3CarInteract) {
+      const tutorialChopTap =
+        this.tutorialActive &&
+        this.tutorialPhase === 'chop' &&
+        i === 0 &&
+        (this.mouseDown || this.rightMouseDown);
+
+      if ((wantAction || tutorialChopTap) && !isCarryingHeavy && !didDlc3CarInteract) {
         const pine = this.findNearestChoppablePine(p.x, p.y);
 
         if (pine) {
           p.aimAngle = Math.atan2(pine.y - p.y, pine.x - p.x);
           p.axeSwingTimer = 0.18;
+          if (this.tutorialActive && i === 0) {
+            this.markTutorialInputUsed('action');
+          }
           p.chopTickTimer -= dt;
           if (p.chopTickTimer <= 0) {
             p.chopTickTimer = CHOP_HIT_INTERVAL;
@@ -13748,7 +14794,7 @@ export class GameEngine {
       const gpShootDown = Boolean(gpState && gpBind && gpState.buttons[gpBind.shoot]);
       const autoClickActive =
         this.isAutoClickCheatActive() &&
-        i === 0 &&
+        !p.isBot &&
         this.status === 'PLAYING' &&
         !cutsceneLocked &&
         !isRemoteLanGuest;
@@ -13769,6 +14815,29 @@ export class GameEngine {
       const wasShoot = this.prevShootDown.get(p.id) ?? false;
       const shootJustPressed = wantShoot && !wasShoot;
       this.prevShootDown.set(p.id, wantShoot);
+
+      if (this.tutorialActive && i === 0 && !botCtrl && !isRemoteLanGuest) {
+        if (this.isTouchMode) {
+          this.tutorialActiveDevice = 'touch';
+        } else if (
+          gpState &&
+          (Math.abs(gpState.moveX) > 0.25 ||
+            Math.abs(gpState.moveY) > 0.25 ||
+            gpShootDown ||
+            gpActionDown)
+        ) {
+          this.tutorialActiveDevice = 'gamepad';
+        } else if (
+          (allowKeyboard && (this.keys.size > 0 || this.mouseDown || this.rightMouseDown))
+        ) {
+          this.tutorialActiveDevice = 'keyboard';
+        }
+        if (inputMag > 0.15) this.markTutorialInputUsed('move');
+        if (shootJustPressed || (wantShoot && this.tutorialPhase !== 'chop')) {
+          this.markTutorialInputUsed('shoot');
+        }
+        if (actionJustPressed) this.markTutorialInputUsed('action');
+      }
 
       const hasNoTorches = this.lastMatchSetup.modifiers?.includes('no_torches');
       void allowKeyboard;
@@ -14215,11 +15284,12 @@ export class GameEngine {
       this.rebuildActiveGroundCanvas();
 
       const allowTreeDrop =
-        !this.isForestStage(6) &&
-        !this.isDlc1Active() &&
-        (this.activeMatchMode === 'custom'
-          ? this.activeSandboxRules.itemGeneration && this.activeSandboxRules.spawnTreeDrops
-          : this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops);
+        (this.tutorialActive && this.tutorialPhase === 'chop') ||
+        (!this.isForestStage(6) &&
+          !this.isDlc1Active() &&
+          (this.activeMatchMode === 'custom'
+            ? this.activeSandboxRules.itemGeneration && this.activeSandboxRules.spawnTreeDrops
+            : this.lastMatchSetup.itemGeneration && this.lastMatchSetup.spawnTreeDrops));
       if (allowTreeDrop) {
         this.items.push({
           id: this.nextEntityId++,
@@ -14227,7 +15297,7 @@ export class GameEngine {
           y: Math.max(48, Math.min(this.height - 48, pine.y + 16)),
           kind: 'trunk',
           bobPhase: this.matchRng() * Math.PI * 2,
-          life: rollItemDespawnSeconds(this.matchRng),
+          life: this.tutorialActive ? 9999 : rollItemDespawnSeconds(this.matchRng),
         });
       }
     }
@@ -14470,6 +15540,9 @@ export class GameEngine {
     }
     if (!this.isExtraCheatActive('brasa') || p.isBot) {
       p.pocketEmbers -= 1;
+    }
+    if (this.tutorialActive && !p.isBot) {
+      this.markTutorialInputUsed('ember');
     }
 
     if (this.isCityScenario() || this.cityStatues.length > 0) {
@@ -15804,6 +16877,9 @@ export class GameEngine {
       if (this.activeImpalaSpawns.length > 0) {
         const pick = this.activeImpalaSpawns[Math.floor(this.matchRng() * this.activeImpalaSpawns.length)];
         laneY = pick.y;
+      } else if (this.isCityScenario() || this.isBattleCityScenario()) {
+        // City maps reserve the center street divider as a guaranteed safe driving corridor for the Impala
+        laneY = Math.round(this.height / 2);
       } else {
         laneY = 148 + this.matchRng() * (this.height - 296);
         for (let attempt = 0; attempt < 8; attempt++) {
@@ -20652,6 +21728,7 @@ export class GameEngine {
         }
       }
     } else if (
+      !this.tutorialActive &&
       this.activeMatchMode !== 'battle' &&
       this.lastMatchSetup.itemGeneration &&
       !this.isDlc1Active() &&
@@ -20686,8 +21763,10 @@ export class GameEngine {
     const remaining: DropItem[] = [];
 
     for (const item of this.items) {
-      item.life -= dt;
-      if (item.life <= 0) continue;
+      if (!this.tutorialActive) {
+        item.life -= dt;
+        if (item.life <= 0) continue;
+      }
 
       if (item.ignoreTimer && item.ignoreTimer > 0) {
         item.ignoreTimer = Math.max(0, item.ignoreTimer - dt);
@@ -21215,7 +22294,11 @@ export class GameEngine {
     const prevFuel = ls ? ls.fuel : this.fireFuel;
     const prevStage = getFireStage(prevFuel);
     const wasExtinguished = prevFuel <= 0;
-    const newFuel = Math.min(MAX_FIRE_FUEL, prevFuel + amount);
+    const effectiveAmount =
+      this.tutorialActive && this.tutorialPhase === 'chop' && amount >= TRUNK_FUEL - 1
+        ? 36
+        : amount;
+    const newFuel = Math.min(MAX_FIRE_FUEL, prevFuel + effectiveAmount);
     if (ls) {
       ls.fuel = newFuel;
       ls.prevStageId = getFireStage(newFuel).id;
@@ -21434,7 +22517,6 @@ export class GameEngine {
         if (entity.y < 86 + radius) entity.y = 86 + radius;
         if (entity.y > this.height - 86 - radius) entity.y = this.height - 86 - radius;
       }
-      this.pushCircleOutOfRect(entity, radius, st.foreshadowStatue.x, st.foreshadowStatue.y, 16, 11);
       for (const car of st.cars) {
         if (car.state === 'wrecked') continue;
         if (Math.abs(car.angle) <= 0.02) {
@@ -22061,23 +23143,6 @@ export class GameEngine {
           drawList.push({
             y: 118,
             draw: () => drawDlc3BorderSign(ctx, d3.borderSignX, 118),
-          });
-        }
-        if (d3.foreshadowStatue.x >= camX - 100 && d3.foreshadowStatue.x <= camX + viewW + 100) {
-          const fs = d3.foreshadowStatue;
-          drawList.push({
-            y: fs.y,
-            draw: () =>
-              drawDlc3JessicaStatue(
-                ctx,
-                fs.x,
-                fs.y,
-                fs.flashlightX,
-                fs.flashlightY,
-                true,
-                this.time,
-                true
-              ),
           });
         }
         for (const car of d3.cars) {
@@ -22960,23 +24025,6 @@ export class GameEngine {
           });
         }
       }
-      if (d3.foreshadowStatue.x >= camX - 180 && d3.foreshadowStatue.x <= camX + viewW + 180) {
-        const fs = d3.foreshadowStatue;
-        dlc3ExtraFires.push({
-          x: fs.x - camX,
-          y: fs.y - camY - 8,
-          radius: 74,
-          intensity: 0.45,
-        });
-        dlc3Cones.push({
-          x: fs.flashlightX - camX + 4,
-          y: fs.flashlightY - camY - 2,
-          angle: Math.atan2(fs.y - fs.flashlightY, fs.x - fs.flashlightX),
-          halfFovRad: (24 * Math.PI) / 180,
-          rangePx: 125,
-          intensity: 0.68,
-        });
-      }
       for (const p of this.players) {
         if (!p.alive || p.eliminated) continue;
         if (batRatio > 0) {
@@ -23036,6 +24084,30 @@ export class GameEngine {
       }
     }
 
+    const tutorialExtraFires: Array<{ x: number; y: number; radius: number; intensity?: number }> = [];
+    if (this.tutorialActive && this.tutorialPhase === 'chop' && this.status === 'PLAYING') {
+      for (let tIdx = 0; tIdx < this.tutorialTreeRefs.length; tIdx++) {
+        const obs = this.tutorialTreeRefs[tIdx];
+        if (obs.kind !== 'pine' || !this.obstacles.includes(obs)) continue;
+        tutorialExtraFires.push({
+          x: obs.x - camX,
+          y: obs.y - camY - 12,
+          radius: 56 + Math.sin(this.time * 4 + tIdx * 1.4) * 6,
+          intensity: 0.52,
+        });
+      }
+      for (const it of this.items) {
+        if (it.kind === 'trunk') {
+          tutorialExtraFires.push({
+            x: it.x - camX,
+            y: it.y - camY,
+            radius: 44 + Math.sin(this.time * 6) * 5,
+            intensity: 0.58,
+          });
+        }
+      }
+    }
+
     this.lightRenderer.render(
       ctx,
       viewW,
@@ -23051,7 +24123,14 @@ export class GameEngine {
       isBlueFlame,
       isBattle
         ? [...battleExtraFires, ...cityExtraFires, ...dlc1ExtraFires]
-        : [...multiExtraFires, ...cityExtraFires, ...dlc1ExtraFires, ...dlc2ExtraFires, ...dlc3ExtraFires],
+        : [
+            ...multiExtraFires,
+            ...cityExtraFires,
+            ...dlc1ExtraFires,
+            ...dlc2ExtraFires,
+            ...dlc3ExtraFires,
+            ...tutorialExtraFires,
+          ],
       zombieLights,
       isRedFlame,
       [...dlc2Cones, ...dlc3Cones],
@@ -23551,6 +24630,10 @@ export class GameEngine {
       }
       ctx.textBaseline = 'alphabetic';
       ctx.restore();
+    }
+
+    if (this.tutorialActive && this.status === 'PLAYING') {
+      this.drawTutorialWorldOverlays(ctx, camX, camY, viewW, viewH);
     }
 
     if (this.cutsceneFadeAlpha > 0.005) {

@@ -1244,6 +1244,45 @@ export interface HudSnapshot {
     fadeAlpha: number;
     skippable: boolean;
   } | null;
+  tutorial?: TutorialHudState | null;
+}
+
+export type TutorialPhase =
+  | 'awake'
+  | 'branches'
+  | 'refuel'
+  | 'combat'
+  | 'chop'
+  | 'ember'
+  | 'clock_intro'
+  | 'done';
+
+export type TutorialInputAction = 'move' | 'shoot' | 'action' | 'ember';
+export type TutorialInputDevice = 'keyboard' | 'gamepad' | 'touch';
+export type TutorialClockIntroPhase = 'hidden' | 'center' | 'flying' | 'docked';
+
+export interface TutorialHudState {
+  active: boolean;
+  phase: TutorialPhase;
+  showItems: boolean;
+  showHearts: boolean;
+  showWeapon: boolean;
+  showFireFuel: boolean;
+  showClock: boolean;
+  showControlsCard: boolean;
+  usedInputs: {
+    move: boolean;
+    shoot: boolean;
+    action: boolean;
+    ember: boolean;
+  };
+  activeInputDevice: TutorialInputDevice;
+  heartsRevealAge: number;
+  clockIntroPhase: TutorialClockIntroPhase;
+  clockIntroProgress: number;
+  emberPromptActive: boolean;
+  actionButtonLabel: string;
+  emberButtonLabel: string;
 }
 
 export type LanRole = 'none' | 'host' | 'client';

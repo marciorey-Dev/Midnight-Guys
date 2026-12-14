@@ -13,27 +13,47 @@ import {
   PixelEmberIcon,
   PixelFlame,
   PixelFolderIcon,
+  PixelFpsIcon,
   PixelFuseIcon,
+  PixelGamepadIcon,
   PixelGasCanIcon,
   PixelGearIcon,
   PixelHeadlightIcon,
   PixelHeart,
   PixelInhalerIcon,
+  PixelKeyboardIcon,
   PixelLogIcon,
   PixelMatchIcon,
   PixelMotoPartIcon,
+  PixelMouseIcon,
   PixelMoveIcon,
+  PixelMusicNoteIcon,
   PixelPauseIcon,
   PixelPlayIcon,
   PixelRedoIcon,
+  PixelResetIcon,
   PixelSaveIcon,
+  PixelScaleIcon,
+  PixelScreenFrameIcon,
+  PixelSfxBoltIcon,
+  PixelShakeIcon,
   PixelSkullIcon,
+  PixelSpeakerIcon,
   PixelStarIcon,
   PixelTorchIcon,
+  PixelTouchIcon,
   PixelTrashIcon,
   PixelUndoIcon,
+  PixelVibrateIcon,
   WeaponIconPreview,
 } from './game/pixelIcons';
+import {
+  ComicMeterBar,
+  ComicScalePreview,
+  ComicSwitchCard,
+} from './components/ComicSettingsControls';
+import { HalftoneWipeOverlay } from './components/HalftoneWipeOverlay';
+import { TutorialOverlay } from './components/TutorialOverlay';
 import {
   ConnectedGamepadInfo,
   GAMEPAD_ACTION_FIELDS,
@@ -77,6 +97,8 @@ import {
   CEMETERY_MAX_STARS,
   CEMETERY_UNLOCK_STARS_REQUIRED,
   deleteArenaPreset,
+  exportArenaPresetsJson,
+  importArenaPresetsFromJson,
   isAreaUnlocked,
   isCampaignStageUnlocked,
   isDurationChangeUnlocked,
@@ -86,9 +108,12 @@ import {
   loadWorldMapLitAreas,
   markDlcsSeenUnlocked,
   markWorldMapAreaLit,
+  openArenasFolder,
   saveArenaPreset,
   setAllCampaignStagesUnlocked,
+  syncArenasFromFolder,
 } from './game/storage';
+import emConstrucaoImg from './assets/images/em_construcao_loja_1797247808113.jpg';
 import {
   areAreaDlcsVisible,
   CUTSCENE_CATALOG,
@@ -411,7 +436,7 @@ const EDITOR_AREA_GROUPS: Array<{
   {
     areaId: 'pines_2',
     scenario: 'forest',
-    title: 'Fogueira Pinhal',
+    title: 'Fogueira',
     accentBorder: 'border-[#3b664d]',
     accentText: 'text-[#9ef0b6]',
     tools: [
@@ -439,7 +464,7 @@ const EDITOR_AREA_GROUPS: Array<{
   {
     areaId: 'heart_3',
     scenario: 'city',
-    title: 'Cidade Nevada',
+    title: 'Cidade',
     accentBorder: 'border-[#3a618c]',
     accentText: 'text-[#89c9ff]',
     tools: [
@@ -585,8 +610,8 @@ function PresetThumbnail({ preset }: { preset: ArenaPreset }) {
 
 const WORLD_MAP_NODES = [
   { id: 'clearing_1' as const, type: 'graveyard' as const, x: 335, y: 270, name: 'Cemitério', enabled: true },
-  { id: 'pines_2' as const, type: 'campfire' as const, x: 585, y: 195, name: 'Fogueira Pinhal', enabled: true },
-  { id: 'heart_3' as const, type: 'city' as const, x: 585, y: 345, name: 'Cidade Nevada', enabled: true },
+  { id: 'pines_2' as const, type: 'campfire' as const, x: 585, y: 195, name: 'Fogueira', enabled: true },
+  { id: 'heart_3' as const, type: 'city' as const, x: 585, y: 345, name: 'Cidade', enabled: true },
 ];
 
 function worldMapHash(ix: number, iy: number, salt: number): number {
@@ -718,8 +743,10 @@ function StageNodeButton({
             : `Nível ${stageNum}`
           : `Nível ${stageNum} trancado`
       }
-      className={`ui-focusable group relative flex flex-col items-center justify-center cursor-pointer transition-transform duration-150 ${
-        unlocked ? 'hover:scale-110 focus:scale-110 active:scale-95' : 'hover:scale-105 opacity-85'
+      className={`ui-focusable group relative flex flex-col items-center justify-center cursor-pointer transition-all duration-300 ease-out ${
+        unlocked
+          ? 'brightness-90 hover:brightness-115 hover:scale-110 focus:scale-110 active:scale-95'
+          : 'hover:scale-105 opacity-85'
       }`}
     >
       <div
@@ -1033,16 +1060,20 @@ function DlcStageNodeButton({
   return (
     <button
       type="button"
-      onClick={onClick}
-      aria-label={implemented ? title : `${title} (em breve)`}
-      className={`ui-focusable group relative flex flex-col items-center justify-center cursor-pointer transition-transform duration-150 ${
-        unlocked ? 'hover:scale-105' : 'opacity-50 grayscale-[0.5]'
+      disabled={!unlocked}
+      aria-disabled={!unlocked}
+      onClick={unlocked ? onClick : undefined}
+      aria-label={unlocked ? (implemented ? title : `${title} (em breve)`) : `${title} (bloqueado)`}
+      className={`group relative flex flex-col items-center justify-center transition-all duration-300 ease-out ${
+        unlocked
+          ? 'ui-focusable cursor-pointer hover:scale-105'
+          : 'cursor-not-allowed opacity-45 grayscale'
       }`}
     >
       <div
-        className={`relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center brightness-90 group-hover:brightness-105 ${
-          animateUnlock ? 'animate-dlc-unlock' : ''
-        }`}
+        className={`relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center transition-all duration-300 ease-out ${
+          unlocked ? 'brightness-90 group-hover:brightness-120' : 'brightness-75'
+        } ${animateUnlock ? 'animate-dlc-unlock' : ''}`}
       >
         {kind === 'skull' ? <PixelSkullDlcIcon /> : <PixelBookDlcIcon bookTheme={bookTheme} />}
       </div>
@@ -1051,6 +1082,37 @@ function DlcStageNodeButton({
 }
 
 const WORLD_MAP_INTRO_SEEN_KEY = 'midnight_guys_world_map_intro_seen_v1';
+
+function useAnimatedMount<T>(value: T, exitMs = 175): {
+  rendered: boolean;
+  closing: boolean;
+  lastValue: T;
+} {
+  const isOpen = Boolean(value);
+  const [rendered, setRendered] = useState<boolean>(isOpen);
+  const [closing, setClosing] = useState<boolean>(false);
+  const lastValueRef = useRef<T>(value);
+  if (isOpen) {
+    lastValueRef.current = value;
+  }
+
+  useEffect(() => {
+    if (isOpen) {
+      setRendered(true);
+      setClosing(false);
+      return;
+    }
+    if (!rendered) return;
+    setClosing(true);
+    const t = window.setTimeout(() => {
+      setRendered(false);
+      setClosing(false);
+    }, exitMs);
+    return () => window.clearTimeout(t);
+  }, [isOpen, rendered, exitMs]);
+
+  return { rendered, closing, lastValue: isOpen ? value : lastValueRef.current };
+}
 
 function DirectArenaLevelSelector({
   matchSetup,
@@ -1092,8 +1154,19 @@ function DirectArenaLevelSelector({
   );
 
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
+  const hoveredNodeRef = useRef<string | null>(null);
+  const hoverBlendRef = useRef<Map<string, number>>(new Map());
+  const showKeyboardBracketRef = useRef<boolean>(false);
   const selectionInputModeRef = useRef<'pointer' | 'keyboard'>('pointer');
   const [showKeyboardBracket, setShowKeyboardBracket] = useState(false);
+
+  useEffect(() => {
+    hoveredNodeRef.current = hoveredNode;
+  }, [hoveredNode]);
+
+  useEffect(() => {
+    showKeyboardBracketRef.current = showKeyboardBracket;
+  }, [showKeyboardBracket]);
 
   const [introDone, setIntroDone] = useState<boolean>(() => {
     try {
@@ -1103,6 +1176,7 @@ function DirectArenaLevelSelector({
     }
   });
   const introStartMsRef = useRef<number | null>(null);
+  const lastFrameMsRef = useRef<number | null>(null);
   const timeRef = useRef<number>(0);
   const litAreasRef = useRef<Set<CampaignAreaId>>(new Set(loadWorldMapLitAreas()));
   const areaLightAnimRef = useRef<Map<CampaignAreaId, { startMs: number; done: boolean }>>(
@@ -1128,6 +1202,15 @@ function DirectArenaLevelSelector({
     name: string;
     enabled: boolean;
   } | null>(null);
+  const stageModalAnim = useAnimatedMount(selectedNodeForStages, 175);
+  const stageModalNode = stageModalAnim.lastValue;
+  const selectedNodeForStagesRef = useRef(selectedNodeForStages);
+  useEffect(() => {
+    selectedNodeForStagesRef.current = selectedNodeForStages;
+    selectionInputModeRef.current = 'pointer';
+    setShowKeyboardBracket(false);
+    document.documentElement.dataset.kbdNav = 'false';
+  }, [selectedNodeForStages]);
   const [seenUnlockedDlcs, setSeenUnlockedDlcs] = useState<Set<DlcId>>(
     () => new Set(loadSeenUnlockedDlcs())
   );
@@ -1194,9 +1277,7 @@ function DirectArenaLevelSelector({
       }
       if (
         !isMobile &&
-        ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(
-          e.code
-        )
+        ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)
       ) {
         selectionInputModeRef.current = 'keyboard';
         setShowKeyboardBracket(true);
@@ -1323,8 +1404,24 @@ function DirectArenaLevelSelector({
         areaRevealByNodeId.set(node.id, getAreaRevealT(node));
       }
 
+      const prevMs = lastFrameMsRef.current ?? nowMs;
+      const frameDt = Math.min(0.1, Math.max(0.001, (nowMs - prevMs) / 1000));
+      lastFrameMsRef.current = nowMs;
+      const hoverStep = frameDt / 0.3;
+
+      const hoverBlendByNodeId = new Map<string, number>();
       for (const node of levelNodes) {
-        const isHover = introDone && !isMobile && hoveredNode === node.id;
+        const target = introDone && !isMobile && hoveredNodeRef.current === node.id ? 1 : 0;
+        const cur = hoverBlendRef.current.get(node.id) ?? 0;
+        const next =
+          target > cur ? Math.min(1, cur + hoverStep) : Math.max(0, cur - hoverStep);
+        hoverBlendRef.current.set(node.id, next);
+        hoverBlendByNodeId.set(node.id, smooth01(next));
+      }
+
+      for (const node of levelNodes) {
+        const hT = hoverBlendByNodeId.get(node.id) ?? 0;
+        const isHover = hT > 0.35;
         const { ox, oy } = getAreaShake(node.id);
         const areaReveal = areaRevealByNodeId.get(node.id) ?? 0;
         if (node.type === 'graveyard') {
@@ -1366,7 +1463,7 @@ function DirectArenaLevelSelector({
                 fuel,
                 time,
                 false,
-                isHover ? 0.3 : 0
+                0.3 * hT
               );
             },
           });
@@ -1393,21 +1490,24 @@ function DirectArenaLevelSelector({
       for (const node of levelNodes) {
         const sx = (node.x - 480) * 2.0 + 480;
         const sy = (node.y - 270) * 2.0 + 270;
-        const isHover = introDone && !isMobile && hoveredNode === node.id;
+        const hT = hoverBlendByNodeId.get(node.id) ?? 0;
         const areaReveal = areaRevealByNodeId.get(node.id) ?? 0;
         if (node.type === 'graveyard') {
           if (revealRestT <= 0.01) continue;
           const tLit = node.enabled ? areaReveal : 0;
           const bloom = tLit > 0 && tLit < 1 ? Math.sin(tLit * Math.PI) * 18 : 0;
-          const lockedRadius = isHover ? 168 : 112;
-          const unlockedRadius = isHover ? 214 : 158;
-          const lockedGlowA = isHover ? 0.08 : 0;
-          const unlockedGlowA = isHover ? 0.2 : 0.09;
-          const lockedGlowR = isHover ? 86 : 56;
-          const unlockedGlowR = isHover ? 116 : 78;
-          const lockedMax = isHover ? 0.68 : 0.34;
+          const lockedRadius = lerpVal(112, 168, hT);
+          const unlockedRadius = lerpVal(158, 214, hT);
+          const lockedGlowA = lerpVal(0, 0.08, hT);
+          const unlockedGlowA = lerpVal(0.09, 0.2, hT);
+          const lockedGlowR = lerpVal(56, 86, hT);
+          const unlockedGlowR = lerpVal(78, 116, hT);
+          const lockedMax = lerpVal(0.34, 0.68, hT);
           const unlockedMax = 1.0;
-          const tintAlpha = tLit > 0.15 ? lerpVal(0.02, isHover ? 0.14 : 0.09, tLit) : isHover ? 0.05 : 0.01;
+          const tintAlpha = tLit > 0.15 ? lerpVal(0.02, lerpVal(0.09, 0.14, hT), tLit) : lerpVal(0.01, 0.05, hT);
+          const rCol = Math.round(lerpVal(90, 110, hT));
+          const gCol = Math.round(lerpVal(125, 170, hT));
+          const bCol = Math.round(lerpVal(115, 155, hT));
           lights.push({
             x: sx,
             y: sy - 16,
@@ -1415,9 +1515,7 @@ function DirectArenaLevelSelector({
             tint:
               tLit > 0.15
                 ? `rgba(135, 240, 200, ${tintAlpha.toFixed(3)})`
-                : isHover
-                  ? 'rgba(110, 170, 155, 0.05)'
-                  : 'rgba(90, 125, 115, 0.01)',
+                : `rgba(${rCol}, ${gCol}, ${bCol}, ${lerpVal(0.01, 0.05, hT).toFixed(3)})`,
             glowAlpha: lerpVal(lockedGlowA, unlockedGlowA, tLit) * revealRestT,
             glowRadius: (lerpVal(lockedGlowR, unlockedGlowR, tLit) + bloom * 0.5) * (0.4 + 0.6 * revealRestT),
             maxIntensity: lerpVal(lockedMax, unlockedMax, tLit) * revealRestT,
@@ -1426,15 +1524,18 @@ function DirectArenaLevelSelector({
           if (revealRestT <= 0.01) continue;
           const tLit = node.enabled ? areaReveal : 0;
           const bloom = tLit > 0 && tLit < 1 ? Math.sin(tLit * Math.PI) * 18 : 0;
-          const lockedRadius = isHover ? 196 : 144;
-          const unlockedRadius = isHover ? 222 : 166;
-          const lockedGlowA = isHover ? 0.09 : 0.015;
-          const unlockedGlowA = isHover ? 0.21 : 0.11;
-          const lockedGlowR = isHover ? 96 : 68;
-          const unlockedGlowR = isHover ? 118 : 82;
-          const lockedMax = isHover ? 0.88 : 0.62;
+          const lockedRadius = lerpVal(144, 196, hT);
+          const unlockedRadius = lerpVal(166, 222, hT);
+          const lockedGlowA = lerpVal(0.015, 0.09, hT);
+          const unlockedGlowA = lerpVal(0.11, 0.21, hT);
+          const lockedGlowR = lerpVal(68, 96, hT);
+          const unlockedGlowR = lerpVal(82, 118, hT);
+          const lockedMax = lerpVal(0.62, 0.88, hT);
           const unlockedMax = 1.0;
-          const tintAlpha = tLit > 0.15 ? lerpVal(0.03, isHover ? 0.16 : 0.11, tLit) : isHover ? 0.07 : 0.02;
+          const tintAlpha = tLit > 0.15 ? lerpVal(0.03, lerpVal(0.11, 0.16, hT), tLit) : lerpVal(0.02, 0.07, hT);
+          const rCol = Math.round(lerpVal(130, 135, hT));
+          const gCol = Math.round(lerpVal(175, 190, hT));
+          const bCol = Math.round(lerpVal(230, 245, hT));
           lights.push({
             x: sx - 10,
             y: sy - 10,
@@ -1442,9 +1543,7 @@ function DirectArenaLevelSelector({
             tint:
               tLit > 0.15
                 ? `rgba(135, 200, 255, ${tintAlpha.toFixed(3)})`
-                : isHover
-                  ? 'rgba(135, 190, 245, 0.07)'
-                  : 'rgba(130, 175, 230, 0.02)',
+                : `rgba(${rCol}, ${gCol}, ${bCol}, ${lerpVal(0.02, 0.07, hT).toFixed(3)})`,
             glowAlpha: lerpVal(lockedGlowA, unlockedGlowA, tLit) * revealRestT,
             glowRadius: (lerpVal(lockedGlowR, unlockedGlowR, tLit) + bloom * 0.5) * (0.4 + 0.6 * revealRestT),
             maxIntensity: lerpVal(lockedMax, unlockedMax, tLit) * revealRestT,
@@ -1454,10 +1553,10 @@ function DirectArenaLevelSelector({
           lights.push({
             x: sx,
             y: sy - 8,
-            radius: (isHover ? 216 : 162) * (0.28 + 0.72 * campfireT),
-            tint: isHover ? 'rgba(255, 165, 65, 0.17)' : 'rgba(255, 145, 45, 0.11)',
-            glowAlpha: (isHover ? 0.21 : 0.11) * campfireT,
-            glowRadius: (isHover ? 118 : 80) * (0.35 + 0.65 * campfireT),
+            radius: lerpVal(162, 216, hT) * (0.28 + 0.72 * campfireT),
+            tint: `rgba(255, ${Math.round(lerpVal(145, 165, hT))}, ${Math.round(lerpVal(45, 65, hT))}, ${lerpVal(0.11, 0.17, hT).toFixed(3)})`,
+            glowAlpha: lerpVal(0.11, 0.21, hT) * campfireT,
+            glowRadius: lerpVal(80, 118, hT) * (0.35 + 0.65 * campfireT),
             maxIntensity: campfireT,
           });
         }
@@ -1466,11 +1565,11 @@ function DirectArenaLevelSelector({
       const ambientAlpha = 255 - Math.round(4 * campfireT);
       mapScene.lightRenderer.renderMultiLights(ctx, 960, 540, lights, time, ambientAlpha);
 
-      // Show keyboard corner selector brackets ONLY when navigating via keyboard on desktop
-      if (introDone && !isMobile && showKeyboardBracket && !selectedNodeForStages) {
+      // Show keyboard corner selector brackets ONLY when navigating via arrows/Tab on desktop
+      if (introDone && !isMobile && showKeyboardBracketRef.current && !selectedNodeForStagesRef.current) {
         ctx.save();
         for (const node of levelNodes) {
-          if (hoveredNode !== node.id) continue;
+          if (hoveredNodeRef.current !== node.id) continue;
           const { ox, oy } = getAreaShake(node.id);
           const sx = Math.round((node.x + ox - 480) * 2.0 + 480);
           const sy = Math.round((node.y + oy - 270) * 2.0 + 270);
@@ -1497,7 +1596,7 @@ function DirectArenaLevelSelector({
 
     render();
     return () => cancelAnimationFrame(animId);
-  }, [levelNodes, hoveredNode, mapScene, selectedNodeForStages, introDone, isMobile, showKeyboardBracket]);
+  }, [levelNodes, mapScene, introDone, isMobile]);
 
   const getCanvasWorldCoords = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
@@ -1589,27 +1688,31 @@ function DirectArenaLevelSelector({
       )}
 
       {/* Inline Floating Stage Icon Grid (Tombstones / Cut Logs / Buildings + 3 DLC nodes) */}
-      {selectedNodeForStages && (
+      {stageModalAnim.rendered && stageModalNode && (
         <div
-          data-nav-scope="active"
+          data-nav-scope={!stageModalAnim.closing ? 'active' : undefined}
           onClick={() => setSelectedNodeForStages(null)}
-          className="absolute inset-0 flex flex-col items-center justify-center bg-[#050608]/68 z-50 p-4 overflow-y-auto"
+          className={`absolute inset-0 flex flex-col items-center justify-center bg-[#050608]/68 z-50 p-4 overflow-y-auto ${
+            stageModalAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+          }`}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="comic-panel comic-halftone-dark bg-[#141722]/95 px-6 py-5 flex flex-col items-center gap-4 animate-slide-up"
+            className={`px-4 py-3 flex flex-col items-center gap-5 ${
+              stageModalAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+            }`}
           >
             <span className="comic-caption px-3 py-1 font-comic-display text-[26px] sm:text-[30px] leading-none tracking-wider uppercase -rotate-1">
-              {selectedNodeForStages.name}
+              {stageModalNode.name}
             </span>
 
             <div className="grid grid-cols-3 gap-x-5 gap-y-4 sm:gap-x-7 sm:gap-y-5">
               {Array.from({ length: 6 }, (_, i) => i + 1).map((stageNum) => {
                 const isStageUnlocked =
-                  selectedNodeForStages.enabled &&
-                  isCampaignStageUnlocked(selectedNodeForStages.id, stageNum, stageProgress);
+                  stageModalNode.enabled &&
+                  isCampaignStageUnlocked(stageModalNode.id, stageNum, stageProgress);
                 const graveyardStars =
-                  selectedNodeForStages.id === 'clearing_1'
+                  stageModalNode.id === 'clearing_1'
                     ? {
                         earned: stageProgress.graveyardBestStars[stageNum] ?? 0,
                         total: CEMETERY_MAX_STARS,
@@ -1618,14 +1721,14 @@ function DirectArenaLevelSelector({
                     : undefined;
                 const bestSec = stageProgress.graveyardBestTimeSeconds?.[stageNum] ?? 0;
                 const graveyardBestTimeText =
-                  selectedNodeForStages.id === 'clearing_1' && bestSec > 0
+                  stageModalNode.id === 'clearing_1' && bestSec > 0
                     ? `REC ${String(Math.floor(bestSec / 60)).padStart(2, '0')}:${String(Math.floor(bestSec % 60)).padStart(2, '0')}`
                     : null;
                 return (
                   <StageNodeButton
                     key={stageNum}
                     stageNum={stageNum}
-                    areaType={selectedNodeForStages.type}
+                    areaType={stageModalNode.type}
                     unlocked={isStageUnlocked}
                     defaultFocus={stageNum === (matchSetup.selectedStage || 1)}
                     shaking={shakingStage?.num === stageNum}
@@ -1633,7 +1736,7 @@ function DirectArenaLevelSelector({
                     starProgress={graveyardStars}
                     bestTimeText={graveyardBestTimeText}
                     onClick={() => {
-                      if (!selectedNodeForStages.enabled || !isStageUnlocked) {
+                      if (!stageModalNode.enabled || !isStageUnlocked) {
                         soundEngine.playLockedRattle();
                         setShakingStage((prev) => ({
                           num: stageNum,
@@ -1647,7 +1750,7 @@ function DirectArenaLevelSelector({
                         }, 440);
                         return;
                       }
-                      const chosenId = selectedNodeForStages.id;
+                      const chosenId = stageModalNode.id;
                       setSelectedNodeForStages(null);
                       onSelectStage(chosenId, stageNum);
                     }}
@@ -1655,12 +1758,12 @@ function DirectArenaLevelSelector({
                 );
               })}
 
-              {areAreaDlcsVisible(selectedNodeForStages.id, stageProgress) &&
+              {areAreaDlcsVisible(stageModalNode.id, stageProgress) &&
                 ([1, 2, 3] as DlcSlotNumber[]).map((dlcSlot) => {
-                  const dlcId = getDlcId(selectedNodeForStages.id, dlcSlot);
+                  const dlcId = getDlcId(stageModalNode.id, dlcSlot);
                   const dlcDef = getDlcDefinition(dlcId);
                   const dlcUnlocked =
-                    selectedNodeForStages.enabled && isDlcUnlocked(dlcId, stageProgress);
+                    stageModalNode.enabled && isDlcUnlocked(dlcId, stageProgress);
                   return (
                     <DlcStageNodeButton
                       key={`dlc-${dlcSlot}`}
@@ -1669,15 +1772,9 @@ function DirectArenaLevelSelector({
                       unlocked={dlcUnlocked}
                       implemented={dlcDef.implemented}
                       animateUnlock={animatingDlcIds.has(dlcId)}
-                      kind={selectedNodeForStages.type === 'graveyard' ? 'skull' : 'book'}
+                      kind={stageModalNode.type === 'graveyard' ? 'skull' : 'book'}
                       onClick={() => {
                         if (!dlcUnlocked) {
-                          soundEngine.playLockedRattle();
-                          setAlertMsg('Libere esta área na campanha para acessar esta DLC!');
-                          if (alertTimerRef.current !== null) {
-                            window.clearTimeout(alertTimerRef.current);
-                          }
-                          alertTimerRef.current = window.setTimeout(() => setAlertMsg(null), 2600);
                           return;
                         }
                         if (!dlcDef.implemented || !onSelectDlc) {
@@ -1690,7 +1787,7 @@ function DirectArenaLevelSelector({
                           alertTimerRef.current = window.setTimeout(() => setAlertMsg(null), 2800);
                           return;
                         }
-                        const chosenArea = selectedNodeForStages.id;
+                        const chosenArea = stageModalNode.id;
                         setSelectedNodeForStages(null);
                         onSelectDlc(chosenArea, dlcId);
                       }}
@@ -2075,7 +2172,7 @@ export default function App() {
   const toggleCheatById = useCallback(
     (id: CheatId, fromMenu = false) => {
       if (engineRef.current?.areCheatsLockedForMatch()) {
-        showCheatToast('Cheats desabilitados em partidas com mais de 1 jogador.');
+        showCheatToast('Cheats desabilitados em partidas LAN / multiplayer online.');
         return;
       }
       if (id === 'fogueira') toggleAllUnlockedCheat();
@@ -2150,6 +2247,9 @@ export default function App() {
     right: boolean;
   }>({ up: false, down: false, left: false, right: false });
   const [showSavedArenas, setShowSavedArenas] = useState(false);
+  const [savedArenasNotice, setSavedArenasNotice] = useState<string | null>(null);
+  const [storeNotice, setStoreNotice] = useState<'steam' | 'itch' | null>(null);
+  const importArenaInputRef = useRef<HTMLInputElement | null>(null);
   const [showSandboxModal, setShowSandboxModal] = useState(false);
   const [sandboxModalTab, setSandboxModalTab] = useState<'zombies' | 'rules'>('zombies');
   const [sandboxRules, setSandboxRules] = useState<CustomSandboxRules>(() =>
@@ -2252,6 +2352,9 @@ export default function App() {
   const [bootLoading, setBootLoading] = useState(true);
   const [matchLoading, setMatchLoading] = useState(false);
   const matchLoadingTimerRef = useRef<number | null>(null);
+  const [halftoneWipe, setHalftoneWipe] = useState<'idle' | 'covering' | 'revealing'>('idle');
+  const halftoneCoverTimerRef = useRef<number | null>(null);
+  const halftoneRevealTimerRef = useRef<number | null>(null);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() =>
     typeof window !== 'undefined'
       ? { width: window.innerWidth, height: window.innerHeight }
@@ -2505,19 +2608,59 @@ export default function App() {
       if (matchLoadingTimerRef.current !== null) {
         window.clearTimeout(matchLoadingTimerRef.current);
       }
+      if (halftoneCoverTimerRef.current !== null) {
+        window.clearTimeout(halftoneCoverTimerRef.current);
+      }
+      if (halftoneRevealTimerRef.current !== null) {
+        window.clearTimeout(halftoneRevealTimerRef.current);
+      }
     };
   }, []);
 
-  const triggerMatchLoadingTransition = useCallback((durationMs = 460) => {
-    setMatchLoading(true);
-    if (matchLoadingTimerRef.current !== null) {
-      window.clearTimeout(matchLoadingTimerRef.current);
-    }
-    matchLoadingTimerRef.current = window.setTimeout(() => {
+  const runHalftoneTransition = useCallback(
+    (onMidpoint?: () => void, coverMs = 380, revealMs = 420) => {
+      if (halftoneCoverTimerRef.current !== null) {
+        window.clearTimeout(halftoneCoverTimerRef.current);
+        halftoneCoverTimerRef.current = null;
+      }
+      if (halftoneRevealTimerRef.current !== null) {
+        window.clearTimeout(halftoneRevealTimerRef.current);
+        halftoneRevealTimerRef.current = null;
+      }
+      if (
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ) {
+        onMidpoint?.();
+        setHalftoneWipe('idle');
+        return;
+      }
+      setHalftoneWipe('covering');
+      halftoneCoverTimerRef.current = window.setTimeout(() => {
+        halftoneCoverTimerRef.current = null;
+        onMidpoint?.();
+        setHalftoneWipe('revealing');
+        halftoneRevealTimerRef.current = window.setTimeout(() => {
+          halftoneRevealTimerRef.current = null;
+          setHalftoneWipe('idle');
+        }, revealMs + 40);
+      }, coverMs);
+    },
+    []
+  );
+
+  const triggerMatchLoadingTransition = useCallback(
+    (durationMs = 460) => {
+      if (matchLoadingTimerRef.current !== null) {
+        window.clearTimeout(matchLoadingTimerRef.current);
+        matchLoadingTimerRef.current = null;
+      }
       setMatchLoading(false);
-      matchLoadingTimerRef.current = null;
-    }, durationMs);
-  }, []);
+      const half = Math.max(240, Math.round(durationMs * 0.65));
+      runHalftoneTransition(undefined, half, half + 40);
+    },
+    [runHalftoneTransition]
+  );
 
   useEffect(() => {
     const preventContextMenu = (e: Event) => {
@@ -3030,9 +3173,21 @@ export default function App() {
       setPresetNameInput(saved.name);
       engine.loadPresetLayout(saved);
     }
-    setPresetNotice('Arena salva no dispositivo!');
+    setPresetNotice('Arena salva!');
     window.setTimeout(() => setPresetNotice(null), 2200);
   }, [editingPresetId, presetNameInput, presets.length]);
+
+  useEffect(() => {
+    let active = true;
+    void syncArenasFromFolder().then((res) => {
+      if (active) {
+        setPresets(res.presets);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [showSavedArenas]);
 
   const activeScopeKey = useMemo(() => {
     if (mobileArenaPreviewOpen || mobileLayoutEditorOpen) return 'none';
@@ -3076,12 +3231,32 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    document.documentElement.dataset.kbdNav = 'false';
     if (activeScopeKey === 'none') return;
     const timer = window.setTimeout(() => {
       focusDefaultInActiveScope();
     }, 30);
     return () => window.clearTimeout(timer);
   }, [activeScopeKey]);
+
+  // Show keyboard focus outline ONLY after Arrow keys or Tab are pressed on the current screen
+  useEffect(() => {
+    document.documentElement.dataset.kbdNav = 'false';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) {
+        document.documentElement.dataset.kbdNav = 'true';
+      }
+    };
+    const onPointerDown = () => {
+      document.documentElement.dataset.kbdNav = 'false';
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, []);
 
   // Gamepad UI Navigation when menus/modals/pause are open
   useEffect(() => {
@@ -3093,6 +3268,8 @@ export default function App() {
     let prevConfirm = false;
     let prevBack = false;
     let prevStart = false;
+    let prevLb = false;
+    let prevRb = false;
     let initialized = false;
 
     const step = (now: number) => {
@@ -3103,14 +3280,23 @@ export default function App() {
         const state = readNormalizedGamepad(gp, 0.28, 'auto');
         const confirmDown = Boolean(state.buttons[0]);
         const backDown = Boolean(state.buttons[1]);
+        const lbDown = Boolean(state.buttons[4]);
+        const rbDown = Boolean(state.buttons[5]);
         const startDown = Boolean(state.buttons[9]);
 
         if (!initialized) {
           prevConfirm = confirmDown;
           prevBack = backDown;
           prevStart = startDown;
+          prevLb = lbDown;
+          prevRb = rbDown;
           initialized = true;
         } else {
+          if (showSettings && ((lbDown && !prevLb) || (rbDown && !prevRb))) {
+            setSettingsTab((prev) => (prev === 'game_audio' ? 'controls' : 'game_audio'));
+            lastNavAt = now;
+          }
+
           if (now - lastNavAt > 180) {
             let moved = false;
             if (state.moveY < -0.55 || state.buttons[12]) moved = moveSpatialFocus('up');
@@ -3154,6 +3340,8 @@ export default function App() {
           prevConfirm = confirmDown;
           prevBack = backDown;
           prevStart = startDown;
+          prevLb = lbDown;
+          prevRb = rbDown;
         }
       } else {
         initialized = false;
@@ -3352,7 +3540,11 @@ export default function App() {
         } else if (nextBuf.endsWith('autoclick')) {
           cheatBufferRef.current = '';
           toggleAutoClickCheat();
-        } else if (nextBuf.endsWith('nao sei') || nextBuf.endsWith('naosei')) {
+        } else if (
+          nextBuf.endsWith('nao sei') ||
+          nextBuf.endsWith('naosei') ||
+          nextBuf.endsWith('cheat')
+        ) {
           cheatBufferRef.current = '';
           soundEngine.playUiClick();
           setCheatsListOpen(true);
@@ -3379,6 +3571,13 @@ export default function App() {
       if (e.code === 'Escape' && hud.lanRole === 'client' && hud.status === 'PLAYING' && !showSettings) {
         e.preventDefault();
         setLanClientMenuOpen((prev) => !prev);
+        return;
+      }
+
+      // Close Steam / itch.io coming-soon modal on Escape
+      if (e.code === 'Escape' && storeNotice) {
+        e.preventDefault();
+        setStoreNotice(null);
         return;
       }
 
@@ -3489,6 +3688,7 @@ export default function App() {
     hud.lanRole,
     hud.status,
     isMobile,
+    storeNotice,
     lanBrowserNoticeOpen,
     lanClientMenuOpen,
     lanModalOpen,
@@ -3512,6 +3712,64 @@ export default function App() {
     toggleInfiniteHealthCheat,
     toggleSnowmanMusicCheat,
   ]);
+
+  const shiftHeldRef = useRef(false);
+  const lastShiftMouseRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        shiftHeldRef.current = true;
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        shiftHeldRef.current = false;
+        lastShiftMouseRef.current = null;
+      }
+    };
+    const onBlur = () => {
+      shiftHeldRef.current = false;
+      lastShiftMouseRef.current = null;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      const engine = engineRef.current;
+      if (!engine || engine.getStatus() !== 'EDITOR') return;
+      if (!engine.isEditorExpandedWorld()) return;
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const scale = Math.max(
+        0.01,
+        Math.min(rect.width / canvas.width, rect.height / canvas.height)
+      );
+      const unitScale =
+        e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? Math.max(1, rect.height) : 1;
+      let dx = e.deltaX * unitScale;
+      let dy = e.deltaY * unitScale;
+      if (e.shiftKey && dx === 0 && dy !== 0) {
+        dx = dy;
+        dy = 0;
+      }
+      engine.panEditorCamera(dx / scale, dy / scale);
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      canvas.removeEventListener('wheel', onWheel);
+    };
+  }, []);
 
   const editorPanRef = useRef<{
     active: boolean;
@@ -3551,9 +3809,62 @@ export default function App() {
     return { x, y };
   };
 
-  const updatePointerPos = (clientX: number, clientY: number, pointerId?: number) => {
+  const updatePointerPos = (
+    clientX: number,
+    clientY: number,
+    pointerId?: number,
+    shiftKeyHint?: boolean
+  ) => {
     const engine = engineRef.current;
     if (!engine) return;
+    if (shiftKeyHint !== undefined) {
+      shiftHeldRef.current = shiftKeyHint;
+      if (!shiftKeyHint) {
+        lastShiftMouseRef.current = null;
+      }
+    }
+    const now = performance.now();
+    const isEditorExpanded = engine.getStatus() === 'EDITOR' && engine.isEditorExpandedWorld();
+    if (isEditorExpanded && shiftHeldRef.current) {
+      const canvas = canvasRef.current;
+      const prev = lastShiftMouseRef.current;
+      lastShiftMouseRef.current = { x: clientX, y: clientY };
+      if (prev && canvas) {
+        const dxClient = clientX - prev.x;
+        const dyClient = clientY - prev.y;
+        const rect = canvas.getBoundingClientRect();
+        const scale = Math.max(
+          0.01,
+          Math.min(rect.width / canvas.width, rect.height / canvas.height)
+        );
+        engine.panEditorCamera(-dxClient / scale, -dyClient / scale);
+      }
+      return;
+    }
+    if (!shiftHeldRef.current) {
+      lastShiftMouseRef.current = null;
+    }
+    const isHoverArmedPan =
+      isEditorExpanded &&
+      !editorPanRef.current.active &&
+      !editorPadPanModeRef.current &&
+      now <= editorPanRef.current.armedUntil;
+    if (isHoverArmedPan) {
+      const canvas = canvasRef.current;
+      const dxClient = clientX - editorPanRef.current.lastClientX;
+      const dyClient = clientY - editorPanRef.current.lastClientY;
+      editorPanRef.current.lastClientX = clientX;
+      editorPanRef.current.lastClientY = clientY;
+      if (canvas) {
+        const rect = canvas.getBoundingClientRect();
+        const scale = Math.max(
+          0.01,
+          Math.min(rect.width / canvas.width, rect.height / canvas.height)
+        );
+        engine.panEditorCamera(-dxClient / scale, -dyClient / scale);
+      }
+      return;
+    }
     if (
       engine.getStatus() === 'EDITOR' &&
       editorPanRef.current.active &&
@@ -3604,13 +3915,33 @@ export default function App() {
       const canPanBattleWorld = engine.isEditorExpandedWorld();
       const now = performance.now();
       const pan = editorPanRef.current;
+      if (canPanBattleWorld && e.shiftKey) {
+        shiftHeldRef.current = true;
+        lastShiftMouseRef.current = { x: e.clientX, y: e.clientY };
+        engine.releaseEditorEntity();
+        pan.active = true;
+        pan.movedDuringPan = true;
+        pan.pointerId = e.pointerId;
+        pan.lastClientX = e.clientX;
+        pan.lastClientY = e.clientY;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {}
+        return;
+      }
+      // If user clicked again after double-click hover-pan, exit armed pan and resume normal editing
+      if (canPanBattleWorld && !editorPadPanModeRef.current && now <= pan.armedUntil) {
+        pan.armedUntil = 0;
+        pan.lastTapAt = 0;
+        return;
+      }
       const isDoubleTap =
         canPanBattleWorld &&
         now - pan.lastTapAt <= 600 &&
         Math.hypot(e.clientX - pan.lastTapX, e.clientY - pan.lastTapY) <= 64;
-      const isArmedPan = canPanBattleWorld && (editorPadPanModeRef.current || now <= pan.armedUntil);
+      const isPadPan = canPanBattleWorld && editorPadPanModeRef.current;
 
-      if (isDoubleTap || isArmedPan) {
+      if (isDoubleTap || isPadPan) {
         if (isDoubleTap && pan.tap1PlacedEntity) {
           engine.undoEditor();
           pan.tap1PlacedEntity = false;
@@ -3654,9 +3985,13 @@ export default function App() {
             }
           } catch {}
         }
-        // If the user completed a double-tap without dragging, keep pan armed briefly so sliding immediately works
+        // Double-click without dragging immediately arms hover-pan so moving slides the map (2 clicks total)
         if (!pan.movedDuringPan && !editorPadPanModeRef.current) {
-          pan.armedUntil = performance.now() + 3000;
+          if (e) {
+            pan.lastClientX = e.clientX;
+            pan.lastClientY = e.clientY;
+          }
+          pan.armedUntil = performance.now() + 4500;
         }
         pan.active = false;
         pan.pointerId = null;
@@ -4025,24 +4360,23 @@ export default function App() {
       (preparedSetup.coopBotCount ?? 0) > 0 ||
       (setupModalMode === 'custom' && sandboxRules.gameMode === 'battle');
     const safePreparedSetup: MatchSetupConfig =
-      isMultiPlayerStart && setupModalMode !== 'custom' && activeDlc
+      isMultiPlayerStart && setupModalMode !== 'custom' && activeDlc && !hasDlcDurationCheat
         ? { ...preparedSetup, durationMinutes: activeDlc === 'pines_2_dlc_2' ? 9 : 7 }
         : preparedSetup;
-    if (isMultiPlayerStart && (infiniteHealthCheat || autoClickCheat)) {
-      showCheatToast('Cheats desabilitados durante partidas com mais de 1 jogador.');
-    }
     setMatchSetup(safePreparedSetup);
-    setSetupModalMode(null);
-    triggerMatchLoadingTransition();
-    if (setupModalMode === 'custom') {
-      engine.startCustomMatch(safePreparedSetup);
-    } else if (activeDlc) {
-      engine.startDlcMatch(safePreparedSetup, activeDlc);
-    } else if (safePreparedSetup.selectedAreaId === 'clearing_1') {
-      engine.startGraveyardMatch(safePreparedSetup);
-    } else {
-      engine.startMatchFromSetup(safePreparedSetup);
-    }
+    const launchMode = setupModalMode;
+    runHalftoneTransition(() => {
+      setSetupModalMode(null);
+      if (launchMode === 'custom') {
+        engine.startCustomMatch(safePreparedSetup);
+      } else if (activeDlc) {
+        engine.startDlcMatch(safePreparedSetup, activeDlc);
+      } else if (safePreparedSetup.selectedAreaId === 'clearing_1') {
+        engine.startGraveyardMatch(safePreparedSetup);
+      } else {
+        engine.startMatchFromSetup(safePreparedSetup);
+      }
+    });
   };
 
   const handleSelectStageForSetup = (
@@ -4176,8 +4510,9 @@ export default function App() {
         )
       );
     }
-    triggerMatchLoadingTransition();
-    engineRef.current?.startPresetMatch(preset, matchSetup);
+    runHalftoneTransition(() => {
+      engineRef.current?.startPresetMatch(preset, matchSetup);
+    });
   };
 
   const handlePlayLevelClick = () => {
@@ -4238,8 +4573,8 @@ export default function App() {
         areaId === 'clearing_1'
           ? 'Cemitério'
           : areaId === 'heart_3'
-            ? 'Cidade Nevada'
-            : 'Pinheirais Sombrios';
+            ? 'Cidade'
+            : 'Fogueira';
       return {
         source: 'campaign',
         areaId,
@@ -4542,14 +4877,18 @@ export default function App() {
     setLanModalOpen(false);
     setShowSavedArenas(false);
     setLanPickingMode('none');
-    if (infiniteHealthCheat || autoClickCheat) {
-      showCheatToast('Cheats desabilitados durante partidas multiplayer.');
+    if (
+      infiniteHealthCheat ||
+      autoClickCheat ||
+      Object.values(extraCheats).some(Boolean)
+    ) {
+      showCheatToast('Cheats desabilitados durante partidas LAN / multiplayer online.');
     }
     engine.startLanHostMatch(host.room);
     host.beginMatchBroadcast();
     const initialSnap = engine.exportLanSnapshot(true);
     host.broadcastWorldSnapshot(initialSnap);
-  }, []);
+  }, [autoClickCheat, extraCheats, infiniteHealthCheat, showCheatToast]);
 
   const handleReturnLanLobby = useCallback(() => {
     const host = lanHostRef.current;
@@ -4708,6 +5047,40 @@ export default function App() {
   const activePlayerKeys = settings.playerKeys[selectedConfigPlayer] ?? settings.playerKeys[0];
   const showEndOverlay =
     (hud.status === 'ROUND_CLEAR' || hud.status === 'GAME_OVER') && hud.showGameOverOverlay;
+  const isLevelMapOpen =
+    (setupModalMode === 'level_map' || lanPickingMode === 'world_map') &&
+    !showSettings &&
+    !showSavedArenas;
+  const levelMapAnim = useAnimatedMount(isLevelMapOpen, 220);
+  const desktopSidebarAnim = useAnimatedMount(isEditor && !isMobile && desktopEditorSidebarOpen, 180);
+  const mobileDrawerAnim = useAnimatedMount(isEditor && isMobile && mobileEditorDrawerOpen, 180);
+  const storeNoticeAnim = useAnimatedMount(hud.status === 'TITLE' ? storeNotice : null, 170);
+  const secretCheatAnim = useAnimatedMount(secretCheatOpen && hud.status === 'TITLE', 170);
+  const cheatsListAnim = useAnimatedMount(cheatsListOpen && hud.status === 'TITLE', 170);
+  const cutsceneGalleryAnim = useAnimatedMount(cutsceneGalleryOpen && hud.status === 'TITLE', 170);
+  const activeSetupModalMode =
+    setupModalMode && setupModalMode !== 'level_map' && !showSettings && !showSavedArenas
+      ? setupModalMode
+      : null;
+  const setupModalAnim = useAnimatedMount(activeSetupModalMode, 170);
+  const savedArenasAnim = useAnimatedMount(showSavedArenas, 170);
+  const settingsAnim = useAnimatedMount(
+    showSettings && !mobileLayoutEditorOpen && !mobileArenaPreviewOpen,
+    170
+  );
+  const pauseAnim = useAnimatedMount(
+    hud.status === 'PAUSED' && !showSettings && !mobileLayoutEditorOpen && !mobileArenaPreviewOpen,
+    170
+  );
+  const sandboxAnim = useAnimatedMount(showSandboxModal, 170);
+  const lanModalAnim = useAnimatedMount(
+    lanModalOpen && lanPickingMode === 'none' && !showSavedArenas && !showSettings,
+    170
+  );
+  const soloBattleAnim = useAnimatedMount(soloBattleModalOpen, 170);
+  const lanBrowserNoticeAnim = useAnimatedMount(lanBrowserNoticeOpen, 170);
+  const lanClientMenuAnim = useAnimatedMount(lanClientMenuOpen && hud.lanRole === 'client', 170);
+  const lanGuestDroppedAnim = useAnimatedMount(lanGuestDroppedModal, 170);
   const uiScaleBounds = getUiScaleBounds(isMobile);
   const autoUiScale = computeAutoUiScale(viewportSize.width, viewportSize.height, isMobile);
   const effectiveUiScale =
@@ -4739,10 +5112,12 @@ export default function App() {
       className="relative w-screen h-screen overflow-hidden bg-[#05070a] touch-none select-none flex"
     >
       {/* Level Editor Left Sidebar (Desktop — Collapsible) */}
-      {isEditor && !isMobile && desktopEditorSidebarOpen && (
+      {desktopSidebarAnim.rendered && (
         <aside
           style={{ width: `${Math.round(desktopSidebarBaseWidth * effectiveUiScale)}px` }}
-          className="comic-scope comic-halftone-dark comic-drawer-in relative bg-[#141722] border-r-[3px] border-[#050608] z-20 shrink-0 overflow-hidden shadow-[4px_0_0_#050608]"
+          className={`comic-scope comic-halftone-dark ${
+            desktopSidebarAnim.closing ? 'comic-drawer-out' : 'comic-drawer-in'
+          } relative bg-[#141722] border-r-[3px] border-[#050608] z-20 shrink-0 overflow-hidden shadow-[4px_0_0_#050608]`}
         >
           <div
             style={{
@@ -4755,7 +5130,7 @@ export default function App() {
           >
             <div className="p-2.5 border-b-[3px] border-[#050608] bg-[#1a1f2e] flex items-center justify-between gap-1.5">
               <span className="font-comic-display text-[20px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608] truncate">
-                CONSTRUTOR
+                BUILD
               </span>
               <div className="flex items-center gap-1 shrink-0">
                 <button
@@ -5338,7 +5713,7 @@ export default function App() {
           width={ARENA_WIDTH}
           height={ARENA_HEIGHT}
           onPointerDown={(e) => {
-            updatePointerPos(e.clientX, e.clientY, e.pointerId);
+            updatePointerPos(e.clientX, e.clientY, e.pointerId, e.shiftKey);
             if (isEditor) {
               handleCanvasMouseDown(e);
             } else if (e.pointerType === 'touch' && engineRef.current) {
@@ -5365,7 +5740,7 @@ export default function App() {
           }}
           onPointerEnter={(e) => {
             if (e.pointerType !== 'touch') {
-              updatePointerPos(e.clientX, e.clientY, e.pointerId);
+              updatePointerPos(e.clientX, e.clientY, e.pointerId, e.shiftKey);
             }
           }}
           onPointerMove={(e) => {
@@ -5374,10 +5749,11 @@ export default function App() {
                 updatePointerPos(e.clientX, e.clientY, e.pointerId);
               }
             } else {
-              updatePointerPos(e.clientX, e.clientY, e.pointerId);
+              updatePointerPos(e.clientX, e.clientY, e.pointerId, e.shiftKey);
             }
           }}
           onPointerLeave={() => {
+            lastShiftMouseRef.current = null;
             if (engineRef.current) {
               engineRef.current.editorPointerOver = false;
             }
@@ -5601,7 +5977,7 @@ export default function App() {
                       editorPadPanModeRef.current = next;
                       setEditorPadPanMode(next);
                     }}
-                    title="Alternar modo mover câmera (R3 no controle ou 2 toques na tela)"
+                    title="Alternar modo mover câmera (R3 no controle, scroll/2 dedos, 2 cliques ou SHIFT + mouse)"
                     className={`mt-0.5 px-1 py-0.5 border font-pixel-ui text-[7px] cursor-pointer flex items-center justify-center gap-1 ${
                       editorPadPanMode
                         ? 'bg-[#381d14] border-[#ffcf70] text-[#ffcf70]'
@@ -5615,41 +5991,45 @@ export default function App() {
             );
           })()}
 
-        {/* World Map Level Selector (Kept separate & untouched at native scale) */}
-        {(setupModalMode === 'level_map' || lanPickingMode === 'world_map') &&
-          !showSettings &&
-          !showSavedArenas && (
-            <DirectArenaLevelSelector
-              matchSetup={matchSetup}
-              progressRev={campaignProgressRev}
-              isMobile={isMobile}
-              onSelectStage={(areaId, stageNum) => {
-                if (lanPickingMode === 'world_map') {
-                  const nextMap = buildDefaultCampaignMapSelection(areaId, stageNum);
-                  lanHostRef.current?.updateHostLobbyConfig({
-                    map: nextMap,
-                    durationMinutes: areaId === 'heart_3' ? 6 : 3,
-                  });
-                  setLanPickingMode('none');
-                  setLanModalOpen(true);
-                  setLanTab('host');
-                } else {
-                  handleSelectStageForSetup(areaId, stageNum);
+        {/* World Map Level Selector (Fade in / out transition from Title) */}
+        {levelMapAnim.rendered && (
+            <div
+              className={`pointer-events-auto absolute inset-0 z-50 ${
+                levelMapAnim.closing ? 'comic-fade-out' : 'comic-fade-in'
+              }`}
+            >
+              <DirectArenaLevelSelector
+                matchSetup={matchSetup}
+                progressRev={campaignProgressRev}
+                isMobile={isMobile}
+                onSelectStage={(areaId, stageNum) => {
+                  if (lanPickingMode === 'world_map') {
+                    const nextMap = buildDefaultCampaignMapSelection(areaId, stageNum);
+                    lanHostRef.current?.updateHostLobbyConfig({
+                      map: nextMap,
+                      durationMinutes: areaId === 'heart_3' ? 6 : 3,
+                    });
+                    setLanPickingMode('none');
+                    setLanModalOpen(true);
+                    setLanTab('host');
+                  } else {
+                    handleSelectStageForSetup(areaId, stageNum);
+                  }
+                }}
+                onSelectDlc={
+                  lanPickingMode === 'world_map'
+                    ? undefined
+                    : (areaId, dlcId) => handleSelectDlcForSetup(areaId, dlcId)
                 }
-              }}
-              onSelectDlc={
-                lanPickingMode === 'world_map'
-                  ? undefined
-                  : (areaId, dlcId) => handleSelectDlcForSetup(areaId, dlcId)
-              }
-              onBack={() => {
-                if (lanPickingMode === 'world_map') {
-                  setLanPickingMode('none');
-                } else {
-                  setSetupModalMode(null);
-                }
-              }}
-            />
+                onBack={() => {
+                  if (lanPickingMode === 'world_map') {
+                    setLanPickingMode('none');
+                  } else {
+                    setSetupModalMode(null);
+                  }
+                }}
+              />
+            </div>
           )}
 
         {/* Scaled UI & HUD Layer */}
@@ -5711,14 +6091,18 @@ export default function App() {
               </button>
             )}
 
-            {mobileEditorDrawerOpen && (
+            {mobileDrawerAnim.rendered && (
               <div
                 onClick={() => setMobileEditorDrawerOpen(false)}
-                className="pointer-events-auto absolute inset-0 bg-black/45 z-35 flex"
+                className={`pointer-events-auto absolute inset-0 bg-black/45 z-35 flex ${
+                  mobileDrawerAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+                }`}
               >
                 <aside
                   onClick={(e) => e.stopPropagation()}
-                  className="comic-scope comic-halftone-dark comic-drawer-in w-[236px] max-w-[78%] h-full bg-[#141722]/98 border-r-[3px] border-[#050608] flex flex-col overflow-y-auto p-2 gap-2 shadow-[6px_0_0_#050608]"
+                  className={`comic-scope comic-halftone-dark ${
+                    mobileDrawerAnim.closing ? 'comic-drawer-out' : 'comic-drawer-in'
+                  } w-[236px] max-w-[78%] h-full bg-[#141722]/98 border-r-[3px] border-[#050608] flex flex-col overflow-y-auto p-2 gap-2 shadow-[6px_0_0_#050608]`}
                 >
                   <div className="flex items-center justify-between gap-1 border-b border-[#262c3d] pb-1.5">
                     <button
@@ -6781,58 +7165,84 @@ export default function App() {
                 </div>
               )
             ) : (
-              <div
-                className={`comic-hud-chip flex items-center gap-1.5 bg-[#0f131d]/92 px-2 py-0.5 w-max -rotate-1 ${
-                  hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
-                    ? '!border-[#ff4757] bg-[#2e1015]/95 comic-critical-pulse'
-                    : hud.fireFuel <= 22
-                      ? 'comic-critical-pulse'
-                      : ''
-                }`}
-              >
-                <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} size={16} />
-                <span
-                  className={`font-pixel-ui text-[10px] tabular-nums ${
+              (!hud.tutorial?.active || hud.tutorial.showFireFuel) && (
+                <div
+                  className={`comic-hud-chip flex items-center gap-1.5 bg-[#0f131d]/92 px-2 py-0.5 w-max -rotate-1 transition-all duration-300 ${
                     hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
-                      ? 'text-[#ff7878]'
-                      : 'text-[#ffd466]'
+                      ? '!border-[#ff4757] bg-[#2e1015]/95 comic-critical-pulse'
+                      : hud.fireFuel <= 22
+                        ? 'comic-critical-pulse'
+                        : ''
                   }`}
                 >
-                  {hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
-                    ? 'APAGADA!'
-                    : `${Math.round(hud.fireFuel)}%`}
-                </span>
-              </div>
+                  <PixelFlame level={hud.fireFuel <= 0 ? 0 : Math.ceil((hud.fireFuel / 100) * 6)} size={16} />
+                  <span
+                    className={`font-pixel-ui text-[10px] tabular-nums ${
+                      hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
+                        ? 'text-[#ff7878]'
+                        : 'text-[#ffd466]'
+                    }`}
+                  >
+                    {hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
+                      ? 'APAGADA!'
+                      : `${Math.round(hud.fireFuel)}%`}
+                  </span>
+                </div>
+              )
             )}
 
             {/* Solo Player HUD — Compact Corner Cluster */}
             {!isCoop && hud.players[0] && (
               <div className="flex flex-col gap-1 items-start">
-                <div
-                  className="comic-hud-chip bg-[#0f131d]/92 px-1.5 py-1 flex items-center gap-1"
-                  aria-label={`Vida ${hud.players[0].hp} de ${hud.players[0].maxHp}`}
-                >
-                  <div className="flex items-center gap-0.5">
-                    {Array.from({ length: hud.players[0].maxHp }).map((_, i) => (
-                      <span
-                        key={i}
-                        className={
-                          i < hud.players[0].hp && hud.players[0].hp === 1
-                            ? 'inline-flex comic-hp-pulse'
-                            : 'inline-flex'
-                        }
-                      >
-                        <PixelHeart filled={i < hud.players[0].hp} colorId={hud.players[0].colorId} />
-                      </span>
-                    ))}
-                  </div>
+                {(!hud.tutorial?.active || hud.tutorial.showHearts || hud.tutorial.showWeapon) && (
                   <div
-                    className="ml-1 pl-1.5 border-l-2 border-[#050608] flex items-center justify-center"
-                    title={getWeaponDefinition(hud.players[0].activeWeaponId).name}
+                    className="comic-hud-chip bg-[#0f131d]/92 px-1.5 py-1 flex items-center gap-1"
+                    aria-label={`Vida ${hud.players[0].hp} de ${hud.players[0].maxHp}`}
                   >
-                    <WeaponIconPreview weaponId={hud.players[0].activeWeaponId} size={22} />
+                    {(!hud.tutorial?.active || hud.tutorial.showHearts) && (
+                      <div className="flex items-center gap-0.5">
+                        {Array.from({ length: hud.players[0].maxHp }).map((_, i) => {
+                          const heartVisible =
+                            !hud.tutorial?.active || hud.tutorial.heartsRevealAge >= i * 0.3;
+                          const heartFresh =
+                            Boolean(hud.tutorial?.active) &&
+                            hud.tutorial!.heartsRevealAge >= i * 0.3 &&
+                            hud.tutorial!.heartsRevealAge < i * 0.3 + 0.22;
+                          return (
+                            <span
+                              key={i}
+                              style={{
+                                opacity: heartVisible ? 1 : 0,
+                                transform: heartVisible
+                                  ? heartFresh
+                                    ? 'scale(1.28)'
+                                    : 'scale(1)'
+                                  : 'scale(0.35)',
+                                transition: 'opacity 180ms ease-out, transform 200ms cubic-bezier(0.16, 1, 0.3, 1)',
+                              }}
+                              className={
+                                i < hud.players[0].hp && hud.players[0].hp === 1
+                                  ? 'inline-flex comic-hp-pulse'
+                                  : 'inline-flex'
+                              }
+                            >
+                              <PixelHeart filled={i < hud.players[0].hp} colorId={hud.players[0].colorId} />
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {(!hud.tutorial?.active || hud.tutorial.showWeapon) && (
+                      <div
+                        className="ml-1 pl-1.5 border-l-2 border-[#050608] flex items-center justify-center"
+                        title={getWeaponDefinition(hud.players[0].activeWeaponId).name}
+                      >
+                        <WeaponIconPreview weaponId={hud.players[0].activeWeaponId} size={22} />
+                      </div>
+                    )}
                   </div>
-                </div>
+                )}
+                {(!hud.tutorial?.active || hud.tutorial.showItems) && (
                 <div className="flex items-center gap-2 font-pixel-ui text-[9.5px] text-[#f7ebd0] drop-shadow-[1px_1px_0_#050608] flex-wrap">
                   {hud.players[0].pocketEmbers > 0 && (
                     <div className="flex items-center gap-1 text-[#ffae42]">
@@ -6889,6 +7299,7 @@ export default function App() {
                     </div>
                   )}
                 </div>
+                )}
               </div>
             )}
 
@@ -7057,7 +7468,9 @@ export default function App() {
               </span>
             )}
 
-            {hud.status !== 'TITLE' && hud.status !== 'EDITOR' && (
+            {hud.status !== 'TITLE' &&
+              hud.status !== 'EDITOR' &&
+              (!hud.tutorial?.active || hud.tutorial.showClock) && (
               <div
                 className={`comic-hud-chip px-2.5 py-0.5 rotate-1 font-comic-display text-[20px] sm:text-[23px] leading-none tracking-wider ${
                   hud.dlc3Hud?.active
@@ -7832,13 +8245,15 @@ export default function App() {
           !showSettings &&
           !mobileLayoutEditorOpen &&
           !mobileArenaPreviewOpen &&
-          !setupModalMode &&
+          (!setupModalMode || setupModalMode === 'level_map') &&
           !showSavedArenas &&
           !lanModalOpen &&
           !lanBrowserNoticeOpen && (
           <div
-            data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-start bg-gradient-to-r from-[#050608]/82 via-[#050608]/28 to-transparent z-25 overflow-y-auto py-4"
+            data-nav-scope={!isLevelMapOpen ? 'active' : undefined}
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-start bg-gradient-to-r from-[#050608]/82 via-[#050608]/28 to-transparent z-25 overflow-y-auto py-4 transition-opacity duration-200 ${
+              isLevelMapOpen ? 'opacity-0 pointer-events-none' : 'opacity-100 comic-fade-in'
+            }`}
           >
             <div
               style={isMobile ? { paddingLeft: mobileLeftSafe } : undefined}
@@ -7846,21 +8261,16 @@ export default function App() {
                 isMobile ? 'pl-5 pr-4' : 'pl-10 sm:pl-14 md:pl-20 pr-6'
               }`}
             >
-              <span className="comic-caption comic-halftone-paper comic-badge-pop inline-block px-2.5 py-0.5 font-pixel-display text-[8px] sm:text-[9px] tracking-widest -rotate-2 mb-2">
-                NOITE #01
-              </span>
-
               <div className="comic-title-pop">
                 <h1
-                  className={`font-comic-display comic-title-ink comic-cover-float leading-[0.88] text-[#ffd466] -rotate-2 select-none ${
+                  className={`font-comic-display comic-title-ink comic-cover-float flex flex-col gap-1.5 sm:gap-2.5 leading-[0.98] text-[#ffd466] -rotate-2 select-none ${
                     isMobile
                       ? 'text-[clamp(3.1rem,11vw,4.3rem)]'
                       : 'text-[66px] sm:text-[78px] md:text-[92px]'
                   }`}
                 >
-                  MIDNIGHT
-                  <br />
-                  GUYS
+                  <span>MIDNIGHT</span>
+                  <span>GUYS</span>
                 </h1>
               </div>
 
@@ -7948,18 +8358,59 @@ export default function App() {
               </div>
             )}
 
-            {/* Bottom-left creator credit & version (secret cheat dialog button) */}
-            <button
-              type="button"
-              onClick={() => {
-                setSecretCheatInput('');
-                setSecretCheatOpen(true);
-              }}
+            {/* Bottom-left creator credit & version (secret cheat dialog button) + dev links */}
+            <div
               style={isMobile ? { bottom: mobileBottomSafe, left: mobileLeftSafe } : undefined}
-              className="pointer-events-auto absolute bottom-4 left-4 text-left font-pixel-ui text-[9.5px] text-[#9aa5bf]/80 hover:text-[#f7ebd0] cursor-pointer bg-[#050608]/55 px-2 py-1 border border-transparent hover:border-[#f7ebd0]/30 transition-colors"
+              className="pointer-events-auto absolute bottom-4 left-4 flex items-center gap-1.5 flex-wrap max-w-[70vw]"
             >
-              V1.2.0 &bull; Márcio Rey &copy; 2026
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSecretCheatInput('');
+                  setSecretCheatOpen(true);
+                }}
+                className="text-left font-pixel-ui text-[9.5px] text-[#9aa5bf]/85 hover:text-[#f7ebd0] cursor-pointer bg-[#050608]/65 px-2 py-1 border border-transparent hover:border-[#f7ebd0]/30 transition-colors"
+              >
+                V1.2.0 &bull; Márcio Rey &copy; 2026
+              </button>
+              <a
+                href="https://github.com/marciorey-Dev/Midnight-Guys"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="GitHub do Midnight Guys"
+                aria-label="Abrir GitHub do Midnight Guys"
+                className="ui-focusable comic-panel-sm px-2 py-1 bg-[#161b24] hover:bg-[#242c3c] text-[#f7ebd0] hover:text-white font-pixel-ui text-[8.5px] flex items-center gap-1 cursor-pointer transition-transform duration-150 hover:-translate-y-0.5"
+              >
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 005.47 7.59c.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.6 7.6 0 018 3.87c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z" />
+                </svg>
+                <span>GitHub</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setStoreNotice('steam')}
+                title="Steam (em breve)"
+                aria-label="Steam em construção"
+                className="ui-focusable comic-panel-sm px-2 py-1 bg-[#142038] hover:bg-[#1e3154] text-[#c7dcff] hover:text-white font-pixel-ui text-[8.5px] flex items-center gap-1 cursor-pointer transition-transform duration-150 hover:-translate-y-0.5"
+              >
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 0a8 8 0 00-7.95 7.12l4.28 1.77a2.24 2.24 0 011.27-.39l1.92-2.78v-.04A3.01 3.01 0 1110.53 8.7h-.07l-2.74 1.96c0 .05.01.1.01.15a2.26 2.26 0 01-4.47.46L.17 9.99A8 8 0 108 0zm-2.4 12.1a1.7 1.7 0 002.27-.86 1.7 1.7 0 00-.85-2.25l-.95-.39a1.28 1.28 0 01.91 2.38 1.27 1.27 0 01-.99-.06l-.39.18zm4.93-5.41a2.01 2.01 0 100-4.02 2.01 2.01 0 000 4.02zm0-.5a1.51 1.51 0 110-3.02 1.51 1.51 0 010 3.02z" />
+                </svg>
+                <span>Steam</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStoreNotice('itch')}
+                title="itch.io (em breve)"
+                aria-label="itch.io em construção"
+                className="ui-focusable comic-panel-sm px-2 py-1 bg-[#3a161b] hover:bg-[#522027] text-[#ffb8be] hover:text-white font-pixel-ui text-[8.5px] flex items-center gap-1 cursor-pointer transition-transform duration-150 hover:-translate-y-0.5"
+              >
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M2.2 2L1 4.4v1.1c0 .9.7 1.6 1.6 1.6.7 0 1.4-.5 1.5-1.2.2.7.8 1.2 1.5 1.2s1.3-.5 1.5-1.2c.2.7.8 1.2 1.5 1.2s1.3-.5 1.5-1.2c.2.7.8 1.2 1.5 1.2.9 0 1.6-.7 1.6-1.6V4.4L13.8 2H2.2zm.7 6.3V14h10.2V8.3c-.4.2-.8.3-1.2.3-.7 0-1.3-.3-1.8-.8-.4.5-1 .8-1.8.8-.7 0-1.4-.3-1.8-.8-.4.5-1.1.8-1.8.8-.4 0-.8-.1-1.2-.3z" />
+                </svg>
+                <span>itch.io</span>
+              </button>
+            </div>
 
             {/* Bottom-right Editor button styled as a crisp comic corner badge */}
             <button
@@ -7989,15 +8440,61 @@ export default function App() {
           </div>
         )}
 
-        {/* Secret Cheat Input Dialog on Title Screen */}
-        {secretCheatOpen && hud.status === 'TITLE' && (
+        {/* Steam / itch.io Coming-Soon Comic Image Modal */}
+        {storeNoticeAnim.rendered && storeNoticeAnim.lastValue && hud.status === 'TITLE' && (
           <div
-            data-nav-scope="active"
+            data-nav-scope={!storeNoticeAnim.closing ? 'active' : undefined}
+            onClick={() => setStoreNotice(null)}
+            className={`pointer-events-auto absolute inset-0 z-[82] flex items-center justify-center bg-[#04060a]/88 px-4 py-4 ${
+              storeNoticeAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`comic-panel comic-halftone-dark ${
+                storeNoticeAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-4 sm:px-5 py-4 w-full max-w-[560px] flex flex-col items-center gap-3 -rotate-1`}
+            >
+              <div className="w-full flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2">
+                <span className="font-comic-display text-[24px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608]">
+                  {storeNoticeAnim.lastValue === 'steam' ? 'STEAM · EM BREVE' : 'ITCH.IO · EM BREVE'}
+                </span>
+                <button
+                  type="button"
+                  data-default-focus="true"
+                  onClick={() => setStoreNotice(null)}
+                  className="ui-focusable comic-carousel-btn px-2.5 py-1 bg-[#e63946] text-[#fff8e7] font-pixel-display text-[10px] cursor-pointer"
+                >
+                  X
+                </button>
+              </div>
+              <div className="w-full overflow-hidden border-[3px] border-[#050608] shadow-[4px_4px_0_#050608] bg-[#090b10]">
+                <img
+                  src={emConstrucaoImg}
+                  alt="Ainda estamos trabalhando nesta página"
+                  className="w-full h-auto block object-cover"
+                />
+              </div>
+              <span className="comic-caption px-3 py-1 font-pixel-ui text-[9px] text-center rotate-1">
+                {storeNoticeAnim.lastValue === 'steam'
+                  ? 'Página da Steam em desenvolvimento!'
+                  : 'Página do itch.io em desenvolvimento!'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Secret Cheat Input Dialog on Title Screen */}
+        {secretCheatAnim.rendered && hud.status === 'TITLE' && (
+          <div
+            data-nav-scope={!secretCheatAnim.closing ? 'active' : undefined}
             onClick={() => {
               setSecretCheatOpen(false);
               setSecretCheatInput('');
             }}
-            className="pointer-events-auto absolute inset-0 z-[80] flex items-center justify-center bg-[#04060a]/85 px-4"
+            className={`pointer-events-auto absolute inset-0 z-[80] flex items-center justify-center bg-[#04060a]/85 px-4 ${
+              secretCheatAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
             <form
               onClick={(e) => e.stopPropagation()}
@@ -8022,7 +8519,11 @@ export default function App() {
                   toggleAllWeaponsCheat();
                 } else if (normalized === 'autoclick' || normalized === 'auto click') {
                   toggleAutoClickCheat();
-                } else if (normalized === 'nao sei' || normalized === 'naosei') {
+                } else if (
+                  normalized === 'nao sei' ||
+                  normalized === 'naosei' ||
+                  normalized === 'cheat'
+                ) {
                   soundEngine.playUiClick();
                   setCheatsListOpen(true);
                 } else {
@@ -8038,7 +8539,9 @@ export default function App() {
                 setSecretCheatInput('');
                 setSecretCheatOpen(false);
               }}
-              className="comic-panel comic-halftone-dark comic-modal-pop bg-[#141722] px-5 py-4 w-full max-w-[360px] flex flex-col gap-3 -rotate-1"
+              className={`comic-panel comic-halftone-dark ${
+                secretCheatAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-5 py-4 w-full max-w-[360px] flex flex-col gap-3 -rotate-1`}
             >
               <span className="font-comic-display text-[22px] text-[#ffd466] text-center drop-shadow-[2px_2px_0_#050608]">
                 O QUE VOCÊ TEM A DIZER?
@@ -8067,15 +8570,19 @@ export default function App() {
         )}
 
         {/* Full Cheats Directory Modal (opened by typing "não sei" / "nao sei") */}
-        {cheatsListOpen && hud.status === 'TITLE' && (
+        {cheatsListAnim.rendered && hud.status === 'TITLE' && (
           <div
-            data-nav-scope="active"
+            data-nav-scope={!cheatsListAnim.closing ? 'active' : undefined}
             onClick={() => setCheatsListOpen(false)}
-            className="pointer-events-auto absolute inset-0 z-[82] flex items-center justify-center bg-[#04060a]/88 px-4"
+            className={`pointer-events-auto absolute inset-0 z-[82] flex items-center justify-center bg-[#04060a]/88 px-4 ${
+              cheatsListAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="comic-panel comic-halftone-dark comic-modal-pop bg-[#141722] px-4 py-4 w-full max-w-[680px] flex flex-col gap-3"
+              className={`comic-panel comic-halftone-dark ${
+                cheatsListAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-4 py-4 w-full max-w-[680px] flex flex-col gap-3`}
             >
               <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2">
                 <span className="font-comic-display text-[24px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608]">
@@ -8163,15 +8670,19 @@ export default function App() {
         )}
 
         {/* Cutscene Gallery Modal (unlocked by "filme" cheat) */}
-        {cutsceneGalleryOpen && hud.status === 'TITLE' && (
+        {cutsceneGalleryAnim.rendered && hud.status === 'TITLE' && (
           <div
-            data-nav-scope="active"
+            data-nav-scope={!cutsceneGalleryAnim.closing ? 'active' : undefined}
             onClick={() => setCutsceneGalleryOpen(false)}
-            className="pointer-events-auto absolute inset-0 z-[84] flex items-center justify-center bg-[#04060a]/88 px-4"
+            className={`pointer-events-auto absolute inset-0 z-[84] flex items-center justify-center bg-[#04060a]/88 px-4 ${
+              cutsceneGalleryAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-5 py-4 w-full max-w-[560px] flex flex-col gap-3"
+              className={`comic-panel comic-scope comic-halftone-dark ${
+                cutsceneGalleryAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-5 py-4 w-full max-w-[560px] flex flex-col gap-3`}
             >
               <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2">
                 <div className="flex items-center gap-2">
@@ -8249,7 +8760,8 @@ export default function App() {
         )}
 
         {/* Unified Match Setup Modal (Solo, Co-op & Custom Level — World Map remains separate) */}
-        {setupModalMode && setupModalMode !== 'level_map' && !showSettings && !showSavedArenas && (() => {
+        {setupModalAnim.rendered && (() => {
+          const setupModalMode = setupModalAnim.lastValue;
           const isCustomBattle =
             setupModalMode === 'custom' && sandboxRules.gameMode === 'battle';
           const effectiveCoop = !isCustomBattle && matchSetup.mode === 'coop';
@@ -8275,11 +8787,15 @@ export default function App() {
             allowCoopBots && coopBots > 0 && idx >= effectiveCoopCount - coopBots;
           const battleBotCount = Math.max(1, Math.min(3, sandboxRules.battleBotCount ?? 3)) as 1 | 2 | 3;
           const battleBotDiff: BotDifficulty = sandboxRules.botDifficulty ?? 'medium';
-          const hasDlcDurationCheat = dlcTimeCheat && !effectiveCoop;
+          const hasDlcDurationCheat = dlcTimeCheat;
           const durationChangeUnlocked = isDlcSetup
             ? hasDlcDurationCheat
             : setupModalMode === 'custom' || isDurationChangeUnlocked(editorStageProgress);
-          const showDurationButtons = !isDlcSetup || hasDlcDurationCheat;
+          const isGraveyardSetup =
+            !isDlcSetup &&
+            setupModalMode !== 'custom' &&
+            matchSetup.selectedAreaId === 'clearing_1';
+          const showDurationButtons = !isGraveyardSetup && (!isDlcSetup || hasDlcDurationCheat);
           const modalDurationOptions = isDlcSetup ? [3, 6, 7, 9, 12, 15] : DURATION_OPTIONS;
           const selectedAreaLabel = selectedDlcDef
             ? selectedDlcDef.title
@@ -8302,10 +8818,16 @@ export default function App() {
 
           return (
           <div
-            data-nav-scope="active"
-            className="pointer-events-auto fixed inset-0 flex items-center justify-center bg-[#050608]/86 backdrop-blur-[2px] px-3 sm:px-5 py-3 sm:py-5 z-50 overflow-y-auto"
+            data-nav-scope={!setupModalAnim.closing ? 'active' : undefined}
+            className={`pointer-events-auto fixed inset-0 flex items-center justify-center bg-[#050608]/86 backdrop-blur-[2px] px-3 sm:px-5 py-3 sm:py-5 z-50 overflow-y-auto ${
+              setupModalAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
-            <div className="comic-panel comic-halftone-dark comic-modal-pop w-full max-w-[780px] max-h-[calc(100dvh-24px)] sm:max-h-[calc(100dvh-40px)] bg-[#141722] px-3.5 sm:px-5 py-3 sm:py-3.5 flex flex-col gap-2.5 min-h-0">
+            <div
+              className={`comic-panel comic-halftone-dark ${
+                setupModalAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } w-full max-w-[780px] max-h-[calc(100dvh-24px)] sm:max-h-[calc(100dvh-40px)] bg-[#141722] px-3.5 sm:px-5 py-3 sm:py-3.5 flex flex-col gap-2.5 min-h-0`}
+            >
               {/* Clean Comic Header */}
               <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -9280,12 +9802,18 @@ export default function App() {
         })()}
 
         {/* Saved Arenas Modal inside Level Builder (Icon-Based Counts & Touch Targets) */}
-        {showSavedArenas && (
+        {savedArenasAnim.rendered && (
           <div
-            data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-4 py-3 sm:py-5 z-50"
+            data-nav-scope={!savedArenasAnim.closing ? 'active' : undefined}
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-4 py-3 sm:py-5 z-50 ${
+              savedArenasAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
-            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-6 py-4 w-full max-w-[840px] max-h-[92%] flex flex-col gap-3">
+            <div
+              className={`comic-panel comic-scope comic-halftone-dark ${
+                savedArenasAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-4 sm:px-6 py-4 w-full max-w-[840px] max-h-[92%] flex flex-col gap-3`}
+            >
               <div className="flex items-center justify-between border-b-[3px] border-[#050608] pb-2.5 gap-2">
                 <div className="flex items-center gap-2.5">
                   <span className="comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-2">
@@ -9300,6 +9828,7 @@ export default function App() {
                   data-default-focus={presets.length === 0 ? 'true' : undefined}
                   onClick={() => {
                     setShowSavedArenas(false);
+                    setSavedArenasNotice(null);
                     if (lanPickingMode === 'saved_arenas') setLanPickingMode('none');
                   }}
                   className={`ui-focusable comic-btn px-3 bg-[#24293b] font-pixel-ui text-[10px] text-[#f7ebd0] hover:text-white cursor-pointer ${
@@ -9308,6 +9837,92 @@ export default function App() {
                 >
                   VOLTAR
                 </button>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void openArenasFolder(presets).then((res) => {
+                        if (res.presets) setPresets(res.presets);
+                        if (res.message) {
+                          setSavedArenasNotice(res.message);
+                          window.setTimeout(() => setSavedArenasNotice(null), 3200);
+                        }
+                      });
+                    }}
+                    className={`ui-focusable px-3 border-2 border-[#050608] shadow-[2px_2px_0_#050608] font-pixel-ui text-[9px] bg-[#2a3146] hover:bg-[#36405c] text-[#ffd466] cursor-pointer ${
+                      isMobile ? 'min-h-[40px]' : 'py-1.5'
+                    }`}
+                  >
+                    ABRIR PASTA
+                  </button>
+                  <button
+                    type="button"
+                    disabled={presets.length === 0}
+                    onClick={() => {
+                      const json = exportArenaPresetsJson(presets);
+                      const blob = new Blob([json], { type: 'application/json' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `midnight-guys-arenas-${presets.length}.json`;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      URL.revokeObjectURL(url);
+                      setSavedArenasNotice(`Exportado ${presets.length} arena(s)!`);
+                      window.setTimeout(() => setSavedArenasNotice(null), 2600);
+                    }}
+                    className={`ui-focusable px-3 border-2 border-[#050608] shadow-[2px_2px_0_#050608] font-pixel-ui text-[9px] ${
+                      isMobile ? 'min-h-[40px]' : 'py-1.5'
+                    } ${
+                      presets.length === 0
+                        ? 'bg-[#171a24] text-[#5c6478] cursor-not-allowed'
+                        : 'bg-[#1b4d35] hover:bg-[#236646] text-[#a7f7c2] cursor-pointer'
+                    }`}
+                  >
+                    EXPORTAR .JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => importArenaInputRef.current?.click()}
+                    className={`ui-focusable px-3 bg-[#214570] hover:bg-[#2c5c94] border-2 border-[#050608] shadow-[2px_2px_0_#050608] font-pixel-ui text-[9px] text-[#d6eeff] cursor-pointer ${
+                      isMobile ? 'min-h-[40px]' : 'py-1.5'
+                    }`}
+                  >
+                    IMPORTAR .JSON
+                  </button>
+                  <input
+                    ref={importArenaInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        try {
+                          const res = importArenaPresetsFromJson(String(reader.result ?? ''));
+                          setPresets(res.presets);
+                          setSavedArenasNotice(`${res.added} arena(s) importada(s)!`);
+                        } catch {
+                          setSavedArenasNotice('Arquivo de arena inválido.');
+                        }
+                        window.setTimeout(() => setSavedArenasNotice(null), 2800);
+                      };
+                      reader.readAsText(file);
+                    }}
+                  />
+                </div>
+                {savedArenasNotice && (
+                  <span className="font-pixel-ui text-[8.5px] text-[#86d49c]">
+                    {savedArenasNotice}
+                  </span>
+                )}
               </div>
 
               <div className="flex-1 overflow-y-auto flex flex-col gap-2 pr-1">
@@ -9441,424 +10056,492 @@ export default function App() {
         )}
 
         {/* Settings Screen Modal (2 Tabs on both Desktop & Mobile: Jogo & Áudio + Controles) */}
-        {showSettings && !mobileLayoutEditorOpen && !mobileArenaPreviewOpen && (
+        {settingsAnim.rendered && (
           <div
-            data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/80 px-3 sm:px-4 py-2 sm:py-3 overflow-y-auto z-50"
+            data-nav-scope={!settingsAnim.closing ? 'active' : undefined}
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#040509]/82 px-3 sm:px-4 py-2 sm:py-3 overflow-y-auto z-50 ${
+              settingsAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
             <div
-              className={`comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-6 py-3.5 sm:py-4 w-full max-h-[95%] flex flex-col gap-2.5 ${
-                isMobile ? 'max-w-[600px]' : 'max-w-[760px]'
+              className={`comic-panel comic-scope comic-halftone-dark ${
+                settingsAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-3.5 sm:px-5 py-3 sm:py-3.5 w-full max-h-[96%] flex flex-col gap-2.5 ${
+                isMobile ? 'max-w-[620px]' : 'max-w-[880px]'
               }`}
             >
-              {/* Top Header */}
+              {/* HQ Issue Header */}
               <div className="flex items-center justify-between border-b-[3px] border-[#050608] pb-2 shrink-0 gap-2">
-                <div className="flex items-center gap-2.5">
-                  <span className="comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-2">
-                    AJUSTES
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="comic-caption comic-halftone-paper px-2 py-0.5 font-pixel-display text-[7px] -rotate-2 shrink-0">
+                    MANUAL
                   </span>
-                  <h2 className="font-comic-display text-[26px] sm:text-[30px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608]">
+                  <h2 className="font-comic-display text-[26px] sm:text-[32px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608] truncate">
                     CONFIGURAÇÕES
                   </h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleResetDefaults}
-                  className={`ui-focusable comic-btn px-2.5 bg-[#24293b] font-pixel-ui text-[9.5px] text-[#f7ebd0] hover:text-white cursor-pointer whitespace-nowrap ${
-                    isMobile ? 'min-h-[40px]' : 'py-1.5'
-                  }`}
-                >
-                  RESTAURAR PADRÃO
-                </button>
-              </div>
-
-              {/* 2 Main Tabs (Both Desktop & Mobile) */}
-              <div className="grid grid-cols-2 gap-2 shrink-0">
-                {(
-                  [
-                    { id: 'game_audio', label: 'JOGO & ÁUDIO' },
-                    { id: 'controls', label: 'CONTROLES' },
-                  ] as const
-                ).map((tab) => {
-                  const active = settingsTab === tab.id;
-                  return (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {settingsTab === 'controls' && controlsSubTab !== 'mobile' && (
                     <button
-                      key={tab.id}
                       type="button"
-                      onClick={() => {
-                        setListeningKey(null);
-                        setKeyConflictMsg(null);
-                        setListeningGamepad(null);
-                        setGamepadConflictMsg(null);
-                        setSettingsTab(tab.id);
-                      }}
-                      className={`ui-focusable comic-btn ${
-                        isMobile ? 'min-h-[42px]' : 'py-2'
-                      } px-2 font-pixel-display text-[9.5px] sm:text-[10px] cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-[#ff6b21] text-[#fff8e7]'
-                          : 'bg-[#1c2131] text-[#b8bfd4] hover:text-white'
+                      title="Restaurar apenas os controles padrão"
+                      onClick={handleResetControlsDefaults}
+                      className={`ui-focusable comic-btn px-2.5 bg-[#36171d] font-pixel-ui text-[9px] text-[#ffb0b0] hover:text-white cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap ${
+                        isMobile ? 'min-h-[40px]' : 'py-1.5'
                       }`}
                     >
-                      {tab.label}
+                      <PixelResetIcon size={12} />
+                      <span>RESTAURAR CONTROLES</span>
                     </button>
-                  );
-                })}
+                  )}
+                  <button
+                    type="button"
+                    title="Restaurar todas as configurações padrão"
+                    onClick={handleResetDefaults}
+                    className={`ui-focusable comic-btn px-2.5 bg-[#24293b] font-pixel-ui text-[9px] text-[#f7ebd0] hover:text-white cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                      isMobile ? 'min-h-[40px]' : 'py-1.5'
+                    }`}
+                  >
+                    <PixelResetIcon size={12} />
+                    <span>PADRÃO</span>
+                  </button>
+                </div>
               </div>
 
-              {/* Body */}
-              <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col gap-2.5">
-                {/* TAB 1: JOGO & ÁUDIO */}
+              {/* Folder Bookmark Tabs + Gamepad LB/RB Hint */}
+              <div className="flex items-end justify-between gap-2 shrink-0 -mb-2.5 z-10 px-1">
+                <div className="flex items-end gap-1.5">
+                  {(
+                    [
+                      {
+                        id: 'game_audio',
+                        label: 'JOGO & ÁUDIO',
+                        icon: <PixelSpeakerIcon muted={settings.muted} size={13} />,
+                      },
+                      {
+                        id: 'controls',
+                        label: 'CONTROLES',
+                        icon: <PixelGamepadIcon size={13} />,
+                      },
+                    ] as const
+                  ).map((tab) => {
+                    const active = settingsTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setListeningKey(null);
+                          setKeyConflictMsg(null);
+                          setListeningGamepad(null);
+                          setGamepadConflictMsg(null);
+                          setSettingsTab(tab.id);
+                        }}
+                        className={`ui-focusable comic-bookmark-tab flex items-center gap-1.5 px-3 sm:px-4 ${
+                          isMobile ? 'min-h-[40px]' : 'py-2'
+                        } font-pixel-display text-[9px] sm:text-[9.5px] cursor-pointer ${
+                          active
+                            ? 'comic-bookmark-tab-active bg-[#ff6b21] text-[#fff8e7]'
+                            : 'bg-[#1b2030] text-[#9fa8be] hover:text-white'
+                        }`}
+                      >
+                        {tab.icon}
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {!isMobile && connectedGamepads.length > 0 && (
+                  <span className="pb-1 font-pixel-ui text-[7.5px] text-[#9fa8be] whitespace-nowrap">
+                    LB / RB
+                  </span>
+                )}
+              </div>
+
+              {/* Comic Page Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto border-[3px] border-[#050608] bg-[#0c0f18]/85 p-2.5 sm:p-3 flex flex-col gap-2.5">
+                {/* TAB 1: JOGO & ÁUDIO — Asymmetrical 2×2 Comic Page */}
                 {settingsTab === 'game_audio' && (
                   <div key="settings-game-audio" className="comic-tab-enter flex flex-col gap-2.5">
-                    {/* Desktop-Only Aim Mode */}
-                    {!isMobile && (
-                      <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-1.5">
-                        <span className="font-pixel-ui text-[10px] text-[#ffcf70]">MIRA</span>
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleAimModeChange('mouse')}
-                            className={`ui-focusable py-2 px-3 font-pixel-display text-[10px] border-2 cursor-pointer ${
-                              settings.aimMode === 'mouse'
-                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                            }`}
-                          >
-                            MOUSE
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleAimModeChange('nearest')}
-                            className={`ui-focusable py-2 px-3 font-pixel-display text-[10px] border-2 cursor-pointer ${
-                              settings.aimMode === 'nearest'
-                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                            }`}
-                          >
-                            ALVO PRÓXIMO
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Interface Scale / Resolution (Desktop & Mobile, with Auto mode) */}
-                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 sm:p-3 flex flex-col gap-2">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="font-pixel-ui text-[10px] text-[#ffcf70]">
-                          ESCALA DA INTERFACE / RESOLUÇÃO
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSettings((prev) => ({
-                              ...prev,
-                              uiScaleMode: prev.uiScaleMode === 'auto' ? 'manual' : 'auto',
-                              uiScale:
-                                prev.uiScaleMode === 'auto'
-                                  ? autoUiScale
-                                  : prev.uiScale,
-                            }))
-                          }
-                          className={`ui-focusable px-3 border-2 font-pixel-display text-[9px] cursor-pointer tabular-nums ${
-                            isMobile ? 'min-h-[44px]' : 'py-1.5'
-                          } ${
-                            (settings.uiScaleMode ?? 'auto') === 'auto'
-                              ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                              : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                          }`}
-                        >
-                          {(settings.uiScaleMode ?? 'auto') === 'auto'
-                            ? `AUTO (${Math.round(autoUiScale * 100)}%)`
-                            : 'AUTOMÁTICO: OFF'}
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-2 bg-[#161a26] border border-[#283044] p-2">
-                        <button
-                          type="button"
-                          aria-label="Diminuir interface"
-                          onClick={() =>
-                            setSettings((prev) => ({
-                              ...prev,
-                              uiScaleMode: 'manual',
-                              uiScale: clampUiScale(effectiveUiScale - 0.05, isMobile),
-                            }))
-                          }
-                          className={`ui-focusable ${
-                            isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-3 py-1.5'
-                          } bg-[#1e2433] border border-[#3c4459] text-[#f5efe0] hover:border-[#ffaa5e] font-pixel-display text-[11px] cursor-pointer`}
-                        >
-                          -
-                        </button>
-
-                        <input
-                          type="range"
-                          min={Math.round(uiScaleBounds.min * 100)}
-                          max={Math.round(uiScaleBounds.max * 100)}
-                          step={5}
-                          value={Math.round(effectiveUiScale * 100)}
-                          onChange={(e) =>
-                            setSettings((prev) => ({
-                              ...prev,
-                              uiScaleMode: 'manual',
-                              uiScale: clampUiScale(Number(e.target.value) / 100, isMobile),
-                            }))
-                          }
-                          className={`ui-focusable flex-1 accent-[#d9531e] cursor-pointer ${
-                            isMobile ? 'h-8' : ''
-                          }`}
-                        />
-
-                        <button
-                          type="button"
-                          aria-label="Aumentar interface"
-                          onClick={() =>
-                            setSettings((prev) => ({
-                              ...prev,
-                              uiScaleMode: 'manual',
-                              uiScale: clampUiScale(effectiveUiScale + 0.05, isMobile),
-                            }))
-                          }
-                          className={`ui-focusable ${
-                            isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-3 py-1.5'
-                          } bg-[#1e2433] border border-[#3c4459] text-[#f5efe0] hover:border-[#ffaa5e] font-pixel-display text-[11px] cursor-pointer`}
-                        >
-                          +
-                        </button>
-
-                        <span className="font-pixel-display text-[10px] text-[#ffcf70] tabular-nums min-w-[48px] text-right">
-                          {Math.round(effectiveUiScale * 100)}%
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Audio Controls */}
-                    <div className="bg-[#12151e] border border-[#2a3040] p-2.5 sm:p-3 flex flex-col gap-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-pixel-ui text-[10px] text-[#ffcf70]">ÁUDIO</span>
-                        <button
-                          type="button"
-                          onClick={() => setSettings((prev) => ({ ...prev, muted: !prev.muted }))}
-                          className={`ui-focusable px-3 border-2 font-pixel-display text-[9px] cursor-pointer ${
-                            isMobile ? 'min-h-[44px]' : 'py-1.5'
-                          } ${
-                            settings.muted
-                              ? 'bg-[#9c2a2a] border-[#ff6b6b] text-white'
-                              : 'bg-[#18261e] border-[#2b4737] text-[#86d49c]'
-                          }`}
-                        >
-                          {settings.muted ? 'SOM: MUDO' : 'SOM: ATIVO'}
-                        </button>
-                      </div>
-
-                      <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'} gap-2`}>
-                        <div className="flex flex-col gap-1 bg-[#161a26] border border-[#283044] p-2.5">
-                          <div className="flex items-center justify-between">
-                            <span className="font-pixel-ui text-[10px] text-[#ded6c3]">MÚSICA</span>
-                            <span className="font-pixel-display text-[10px] text-[#ffcf70] tabular-nums">
-                              {Math.round(settings.musicVolume * 100)}%
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={100}
-                            value={Math.round(settings.musicVolume * 100)}
-                            onChange={(e) =>
-                              setSettings((prev) => ({
-                                ...prev,
-                                musicVolume: Number(e.target.value) / 100,
-                                muted: false,
-                              }))
-                            }
-                            className={`ui-focusable w-full accent-[#d9531e] cursor-pointer ${
-                              isMobile ? 'h-8' : ''
-                            }`}
-                          />
-                        </div>
-
-                        <div className="flex flex-col gap-1 bg-[#161a26] border border-[#283044] p-2.5">
-                          <div className="flex items-center justify-between">
-                            <span className="font-pixel-ui text-[10px] text-[#ded6c3]">EFEITOS</span>
-                            <span className="font-pixel-display text-[10px] text-[#ffcf70] tabular-nums">
-                              {Math.round(settings.sfxVolume * 100)}%
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={100}
-                            value={Math.round(settings.sfxVolume * 100)}
-                            onChange={(e) =>
-                              setSettings((prev) => ({
-                                ...prev,
-                                sfxVolume: Number(e.target.value) / 100,
-                                muted: false,
-                              }))
-                            }
-                            className={`ui-focusable w-full accent-[#d9531e] cursor-pointer ${
-                              isMobile ? 'h-8' : ''
-                            }`}
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Display & Feedback Toggles (No Fullscreen on Mobile; No Experimental "Em breve" items anywhere) */}
-                    <div
-                      className={`grid gap-2 ${
-                        isMobile ? 'grid-cols-3' : 'grid-cols-2'
-                      }`}
-                    >
-                      {!isMobile && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextVal = !settings.fullscreen;
-                            setSettings((prev) => ({ ...prev, fullscreen: nextVal }));
-                            applyFullscreenSetting(nextVal);
-                          }}
-                          className={`ui-focusable py-2.5 px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-between ${
-                            settings.fullscreen
-                              ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                              : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                          }`}
-                        >
-                          <span>TELA CHEIA</span>
-                          <span className="font-pixel-display text-[9px]">
-                            {settings.fullscreen ? 'ON' : 'OFF'}
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                      {/* Panel A: Rádio & Som (Dark Halftone) */}
+                      <section className="comic-ink-panel p-3 flex flex-col justify-between gap-2.5 md:col-span-6">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-1 inline-flex items-center gap-1.5">
+                            <PixelSpeakerIcon muted={settings.muted} size={11} />
+                            <span>RÁDIO & SOM</span>
                           </span>
-                        </button>
-                      )}
+                          <button
+                            type="button"
+                            onClick={() => setSettings((prev) => ({ ...prev, muted: !prev.muted }))}
+                            className={`ui-focusable px-2.5 border-2 border-[#050608] shadow-[2px_2px_0_#050608] font-pixel-display text-[8px] cursor-pointer flex items-center gap-1.5 ${
+                              isMobile ? 'min-h-[38px]' : 'py-1'
+                            } ${
+                              settings.muted
+                                ? 'bg-[#b3262e] text-[#ffe5e5] -rotate-2'
+                                : 'bg-[#1a3a28] text-[#9ef0bc]'
+                            }`}
+                          >
+                            <PixelSpeakerIcon muted={settings.muted} size={11} />
+                            <span>{settings.muted ? 'MUDO!' : 'ATIVO'}</span>
+                          </button>
+                        </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setSettings((prev) => ({ ...prev, showFps: !prev.showFps }))}
-                        className={`ui-focusable px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex ${
-                          isMobile
-                            ? 'min-h-[48px] flex-col items-center justify-center gap-0.5'
-                            : 'py-2.5 items-center justify-between'
-                        } ${
-                          settings.showFps
-                            ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                            : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                        }`}
-                      >
-                        <span>CONTADOR FPS</span>
-                        <span className="font-pixel-display text-[9px]">
-                          {settings.showFps ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
+                        <div className="flex flex-col gap-2">
+                          <div className="flex flex-col gap-1">
+                            <div className="flex items-center justify-between text-[#f7ebd0]">
+                              <span className="font-pixel-ui text-[9px] flex items-center gap-1.5">
+                                <PixelMusicNoteIcon size={12} />
+                                <span>MÚSICA</span>
+                              </span>
+                              <span className="font-pixel-display text-[9px] text-[#ffd466] tabular-nums">
+                                {settings.muted ? '--' : `${Math.round(settings.musicVolume * 100)}%`}
+                              </span>
+                            </div>
+                            <ComicMeterBar
+                              ariaLabel="Volume da música"
+                              value={Math.round(settings.musicVolume * 100)}
+                              min={0}
+                              max={100}
+                              step={5}
+                              segments={12}
+                              muted={settings.muted}
+                              onChange={(val) =>
+                                setSettings((prev) => ({
+                                  ...prev,
+                                  musicVolume: val / 100,
+                                  muted: false,
+                                }))
+                              }
+                            />
+                          </div>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSettings((prev) => ({ ...prev, screenShake: !prev.screenShake }))
-                        }
-                        className={`ui-focusable px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex ${
-                          isMobile
-                            ? 'min-h-[48px] flex-col items-center justify-center gap-0.5'
-                            : 'py-2.5 items-center justify-between'
-                        } ${
-                          settings.screenShake
-                            ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                            : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                        }`}
-                      >
-                        <span>TREMOR DE TELA</span>
-                        <span className="font-pixel-display text-[9px]">
-                          {settings.screenShake ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
+                          <div className="flex flex-col gap-1">
+                            <div className="flex items-center justify-between text-[#f7ebd0]">
+                              <span className="font-pixel-ui text-[9px] flex items-center gap-1.5">
+                                <PixelSfxBoltIcon size={12} />
+                                <span>EFEITOS</span>
+                              </span>
+                              <span className="font-pixel-display text-[9px] text-[#ffd466] tabular-nums">
+                                {settings.muted ? '--' : `${Math.round(settings.sfxVolume * 100)}%`}
+                              </span>
+                            </div>
+                            <ComicMeterBar
+                              ariaLabel="Volume dos efeitos"
+                              value={Math.round(settings.sfxVolume * 100)}
+                              min={0}
+                              max={100}
+                              step={5}
+                              segments={12}
+                              muted={settings.muted}
+                              onChange={(val) =>
+                                setSettings((prev) => ({
+                                  ...prev,
+                                  sfxVolume: val / 100,
+                                  muted: false,
+                                }))
+                              }
+                            />
+                          </div>
+                        </div>
+                      </section>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSettings((prev) => ({ ...prev, vibration: !prev.vibration }))
-                        }
-                        className={`ui-focusable px-3 border-2 font-pixel-ui text-[10px] cursor-pointer flex ${
-                          isMobile
-                            ? 'min-h-[48px] flex-col items-center justify-center gap-0.5'
-                            : 'py-2.5 items-center justify-between'
-                        } ${
-                          settings.vibration
-                            ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
-                            : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                        }`}
-                      >
-                        <span>VIBRAÇÃO</span>
-                        <span className="font-pixel-display text-[9px]">
-                          {settings.vibration ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
+                      {/* Panel B: Escala & Mira (Matching Dark Halftone Tone) */}
+                      <section className="comic-ink-panel p-3 flex flex-col justify-between gap-2.5 md:col-span-6">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-1 inline-flex items-center gap-1.5">
+                            <PixelScaleIcon size={11} />
+                            <span>ESCALA & HUD</span>
+                          </span>
+                          <span className="font-pixel-display text-[10px] text-[#ffd466] tabular-nums">
+                            {Math.round(effectiveUiScale * 100)}%
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <ComicScalePreview scale={effectiveUiScale} />
+                          <div className="flex-1 flex flex-col gap-1.5">
+                            <div className="grid grid-cols-4 gap-1">
+                              {(
+                                [
+                                  { id: 'auto', label: 'AUTO', val: autoUiScale },
+                                  { id: 'p', label: 'P', val: clampUiScale(isMobile ? 0.8 : 0.85, isMobile) },
+                                  { id: 'm', label: 'M', val: clampUiScale(1.0, isMobile) },
+                                  { id: 'g', label: 'G', val: clampUiScale(isMobile ? 1.2 : 1.15, isMobile) },
+                                ] as const
+                              ).map((preset) => {
+                                const isAuto = (settings.uiScaleMode ?? 'auto') === 'auto';
+                                const isSel =
+                                  preset.id === 'auto'
+                                    ? isAuto
+                                    : !isAuto && Math.abs(effectiveUiScale - preset.val) < 0.03;
+                                return (
+                                  <button
+                                    key={preset.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setSettings((prev) => ({
+                                        ...prev,
+                                        uiScaleMode: preset.id === 'auto' ? 'auto' : 'manual',
+                                        uiScale: preset.val,
+                                      }))
+                                    }
+                                    className={`ui-focusable border-2 border-[#050608] font-pixel-display text-[7.5px] cursor-pointer ${
+                                      isMobile ? 'min-h-[34px]' : 'py-1'
+                                    } ${
+                                      isSel
+                                        ? 'bg-[#ff6b21] text-[#fff8e7] shadow-[2px_2px_0_#050608]'
+                                        : 'bg-[#1b2030] text-[#b8bfd4] hover:bg-[#272e45] hover:text-white'
+                                    }`}
+                                  >
+                                    {preset.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                aria-label="Diminuir interface"
+                                onClick={() =>
+                                  setSettings((prev) => ({
+                                    ...prev,
+                                    uiScaleMode: 'manual',
+                                    uiScale: clampUiScale(effectiveUiScale - 0.05, isMobile),
+                                  }))
+                                }
+                                className={`ui-focusable ${
+                                  isMobile ? 'min-w-[38px] min-h-[34px]' : 'px-2.5 py-0.5'
+                                } bg-[#1b2030] border-2 border-[#050608] text-[#ffd466] hover:bg-[#272e45] font-pixel-display text-[10px] cursor-pointer`}
+                              >
+                                -
+                              </button>
+                              <div className="flex-1">
+                                <ComicMeterBar
+                                  ariaLabel="Escala da interface"
+                                  value={Math.round(effectiveUiScale * 100)}
+                                  min={Math.round(uiScaleBounds.min * 100)}
+                                  max={Math.round(uiScaleBounds.max * 100)}
+                                  step={5}
+                                  segments={10}
+                                  onChange={(val) =>
+                                    setSettings((prev) => ({
+                                      ...prev,
+                                      uiScaleMode: 'manual',
+                                      uiScale: clampUiScale(val / 100, isMobile),
+                                    }))
+                                  }
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                aria-label="Aumentar interface"
+                                onClick={() =>
+                                  setSettings((prev) => ({
+                                    ...prev,
+                                    uiScaleMode: 'manual',
+                                    uiScale: clampUiScale(effectiveUiScale + 0.05, isMobile),
+                                  }))
+                                }
+                                className={`ui-focusable ${
+                                  isMobile ? 'min-w-[38px] min-h-[34px]' : 'px-2.5 py-0.5'
+                                } bg-[#1b2030] border-2 border-[#050608] text-[#ffd466] hover:bg-[#272e45] font-pixel-display text-[10px] cursor-pointer`}
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Desktop Aim Cards */}
+                        {!isMobile && (
+                          <div className="pt-2 border-t-2 border-dashed border-[#262c3d] flex items-center gap-2">
+                            <span className="font-pixel-ui text-[8.5px] text-[#f7ebd0] shrink-0">
+                              MIRA:
+                            </span>
+                            <div className="grid grid-cols-2 gap-1.5 flex-1">
+                              <button
+                                type="button"
+                                onClick={() => handleAimModeChange('mouse')}
+                                className={`ui-focusable py-1.5 px-2 border-2 border-[#050608] font-pixel-display text-[8px] cursor-pointer flex items-center justify-center gap-1.5 ${
+                                  settings.aimMode === 'mouse'
+                                    ? 'bg-[#ff6b21] text-[#fff8e7] shadow-[2px_2px_0_#050608]'
+                                    : 'bg-[#1b2030] text-[#b8bfd4] hover:bg-[#272e45] hover:text-white'
+                                }`}
+                              >
+                                <PixelMouseIcon size={12} />
+                                <span>MOUSE</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleAimModeChange('nearest')}
+                                className={`ui-focusable py-1.5 px-2 border-2 border-[#050608] font-pixel-display text-[8px] cursor-pointer flex items-center justify-center gap-1.5 ${
+                                  settings.aimMode === 'nearest'
+                                    ? 'bg-[#ff6b21] text-[#fff8e7] shadow-[2px_2px_0_#050608]'
+                                    : 'bg-[#1b2030] text-[#b8bfd4] hover:bg-[#272e45] hover:text-white'
+                                }`}
+                              >
+                                <PixelCrosshairIcon size={12} />
+                                <span>AUTO</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </section>
                     </div>
+
+                    {/* Panel C: Interruptores de Campo (Tactile Stamp Cards) */}
+                    <section className="comic-ink-panel p-2.5 sm:p-3 flex flex-col gap-2">
+                      <span className="self-start comic-caption px-2 py-0.5 font-pixel-display text-[7px] rotate-1">
+                        EFEITOS & TELA
+                      </span>
+                      <div className={`grid gap-2 ${isMobile ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}>
+                        {!isMobile && (
+                          <ComicSwitchCard
+                            compact
+                            label="TELA CHEIA"
+                            active={settings.fullscreen}
+                            accentHex="#ffd466"
+                            icon={<PixelScreenFrameIcon active={settings.fullscreen} size={18} />}
+                            onToggle={() => {
+                              const nextVal = !settings.fullscreen;
+                              setSettings((prev) => ({ ...prev, fullscreen: nextVal }));
+                              applyFullscreenSetting(nextVal);
+                            }}
+                          />
+                        )}
+                        <ComicSwitchCard
+                          compact
+                          label="FPS"
+                          active={settings.showFps}
+                          accentHex="#7ef0a8"
+                          effect="fps"
+                          icon={<PixelFpsIcon size={18} />}
+                          onToggle={() => setSettings((prev) => ({ ...prev, showFps: !prev.showFps }))}
+                        />
+                        <ComicSwitchCard
+                          compact
+                          label="TREMOR"
+                          active={settings.screenShake}
+                          accentHex="#ff9f43"
+                          effect="shake"
+                          icon={<PixelShakeIcon size={18} />}
+                          onToggle={() =>
+                            setSettings((prev) => ({ ...prev, screenShake: !prev.screenShake }))
+                          }
+                        />
+                        <ComicSwitchCard
+                          compact
+                          label="VIBRAÇÃO"
+                          active={settings.vibration}
+                          accentHex="#5ce1ff"
+                          effect="pulse"
+                          icon={<PixelVibrateIcon size={18} />}
+                          onToggle={() =>
+                            setSettings((prev) => ({ ...prev, vibration: !prev.vibration }))
+                          }
+                        />
+                      </div>
+                    </section>
                   </div>
                 )}
 
-                {/* TAB 2: CONTROLES (Keyboard / Gamepad / Mobile Touch Controls) */}
+                {/* TAB 2: CONTROLES — "MANUAL DE SOBREVIVÊNCIA" */}
                 {settingsTab === 'controls' && (
                   <div key="settings-controls" className="comic-tab-enter flex flex-col gap-2.5">
-                    {/* Sub-tabs: Mobile Touch (Mobile Only), Gamepad, and Keyboard (Desktop) */}
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {!isMobile && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setListeningGamepad(null);
-                            setGamepadConflictMsg(null);
-                            setControlsSubTab('keyboard');
-                          }}
-                          className={`ui-focusable py-2 font-pixel-display text-[9px] border-2 cursor-pointer ${
-                            controlsSubTab === 'keyboard'
-                              ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
-                              : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white'
-                          }`}
-                        >
-                          TECLAS (TECLADO)
-                        </button>
-                      )}
-                      {isMobile && (
+                    {/* Sub-tabs with Pixel Icons + Connected Status */}
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5">
+                        {!isMobile && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setListeningGamepad(null);
+                              setGamepadConflictMsg(null);
+                              setControlsSubTab('keyboard');
+                            }}
+                            className={`ui-focusable px-3 py-1.5 font-pixel-display text-[8.5px] border-2 border-[#050608] cursor-pointer flex items-center gap-1.5 ${
+                              controlsSubTab === 'keyboard'
+                                ? 'bg-[#ffd466] text-[#050608] shadow-[2px_2px_0_#050608]'
+                                : 'bg-[#171c29] text-[#9fa8be] hover:text-white'
+                            }`}
+                          >
+                            <PixelKeyboardIcon size={13} />
+                            <span>TECLADO</span>
+                          </button>
+                        )}
+                        {isMobile && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setListeningKey(null);
+                              setKeyConflictMsg(null);
+                              setListeningGamepad(null);
+                              setGamepadConflictMsg(null);
+                              setControlsSubTab('mobile');
+                            }}
+                            className={`ui-focusable min-h-[40px] px-3 font-pixel-display text-[8.5px] border-2 border-[#050608] cursor-pointer flex items-center gap-1.5 ${
+                              controlsSubTab === 'mobile'
+                                ? 'bg-[#ffd466] text-[#050608] shadow-[2px_2px_0_#050608]'
+                                : 'bg-[#171c29] text-[#9fa8be] hover:text-white'
+                            }`}
+                          >
+                            <PixelTouchIcon size={13} />
+                            <span>TOQUE</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
                             setListeningKey(null);
                             setKeyConflictMsg(null);
-                            setListeningGamepad(null);
-                            setGamepadConflictMsg(null);
-                            setControlsSubTab('mobile');
+                            setControlsSubTab('gamepad');
                           }}
-                          className={`ui-focusable min-h-[42px] font-pixel-display text-[9px] border-2 cursor-pointer ${
-                            controlsSubTab === 'mobile'
-                              ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
-                              : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white'
+                          className={`ui-focusable ${
+                            isMobile ? 'min-h-[40px]' : 'py-1.5'
+                          } px-3 font-pixel-display text-[8.5px] border-2 border-[#050608] cursor-pointer flex items-center gap-1.5 ${
+                            controlsSubTab === 'gamepad'
+                              ? 'bg-[#ffd466] text-[#050608] shadow-[2px_2px_0_#050608]'
+                              : 'bg-[#171c29] text-[#9fa8be] hover:text-white'
                           }`}
                         >
-                          TOQUE (CELULAR)
+                          <PixelGamepadIcon size={13} />
+                          <span>CONTROLE</span>
                         </button>
+                      </div>
+
+                      {controlsSubTab !== 'mobile' && (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`px-2 py-0.5 border-2 border-[#050608] font-pixel-ui text-[7.5px] inline-flex items-center gap-1 ${
+                              connectedGamepads.length > 0
+                                ? 'bg-[#1a3a28] text-[#9ef0bc]'
+                                : 'bg-[#171c29] text-[#8d96aa]'
+                            }`}
+                          >
+                            <PixelGamepadIcon size={11} />
+                            <span>
+                              {connectedGamepads.length > 0
+                                ? `${connectedGamepads.length} ATIVO(S)`
+                                : 'SEM CONTROLE'}
+                            </span>
+                          </span>
+                          {connectedGamepads.map((gp) => (
+                            <span
+                              key={gp.index}
+                              className="px-1.5 py-0.5 bg-[#0e131e] border border-[#2b4737] font-pixel-ui text-[7.5px] text-[#9ef0bc]"
+                            >
+                              C{gp.index + 1}
+                            </span>
+                          ))}
+                        </div>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setListeningKey(null);
-                          setKeyConflictMsg(null);
-                          setControlsSubTab('gamepad');
-                        }}
-                        className={`ui-focusable ${
-                          isMobile ? 'min-h-[42px]' : 'py-2'
-                        } font-pixel-display text-[9px] border-2 cursor-pointer ${
-                          controlsSubTab === 'gamepad'
-                            ? 'bg-[#262c3d] border-[#ffcf70] text-[#fff8e7]'
-                            : 'bg-[#12151e] border-[#2d3346] text-[#9fa6b8] hover:text-white'
-                        }`}
-                      >
-                        {isMobile ? 'GAMEPAD' : 'BOTÕES (CONTROLE)'}
-                      </button>
                     </div>
 
-                    {/* SUB-TAB: MOBILE TOUCH CONTROLS + PHONE PREVIEW DIAGRAM */}
+                    {/* SUB-TAB: MOBILE TOUCH MANUAL */}
                     {controlsSubTab === 'mobile' && (
-                      <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2.5">
+                      <div className="comic-ink-panel p-2.5 flex flex-col gap-2.5">
                         <MobileScreenDiagram
                           config={mobileControlsCfg}
                           selectedControl={selectedMobileControl}
@@ -9866,11 +10549,10 @@ export default function App() {
                           playerColorId={matchSetup.soloCharacter}
                         />
 
-                        {/* Quick Movement Style + Selected Control Readout + Opacity */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <div className="bg-[#161a26] border border-[#283044] p-2 flex flex-col gap-1.5">
-                            <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                              ESTILO DE MOVIMENTO
+                          <div className="bg-[#151a27] border-2 border-[#050608] p-2 flex flex-col gap-1.5">
+                            <span className="font-pixel-ui text-[8.5px] text-[#ffd466]">
+                              MOVIMENTO
                             </span>
                             <div className="grid grid-cols-2 gap-1.5">
                               <button
@@ -9878,12 +10560,10 @@ export default function App() {
                                 onClick={() =>
                                   updateMobileControls((prev) => ({ ...prev, moveStyle: 'joystick' }))
                                 }
-                                className={`ui-focusable ${
-                                  isMobile ? 'min-h-[40px]' : 'py-1.5'
-                                } font-pixel-ui text-[9px] border-2 cursor-pointer ${
+                                className={`ui-focusable comic-keycap min-h-[38px] font-pixel-display text-[8px] cursor-pointer ${
                                   mobileControlsCfg.moveStyle === 'joystick'
-                                    ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                    : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                    ? 'bg-[#ff6b21] text-white'
+                                    : 'bg-[#1b2030] text-[#9fa6b8] hover:text-white'
                                 }`}
                               >
                                 ANALÓGICO
@@ -9893,157 +10573,130 @@ export default function App() {
                                 onClick={() =>
                                   updateMobileControls((prev) => ({ ...prev, moveStyle: 'dpad' }))
                                 }
-                                className={`ui-focusable ${
-                                  isMobile ? 'min-h-[40px]' : 'py-1.5'
-                                } font-pixel-ui text-[9px] border-2 cursor-pointer ${
+                                className={`ui-focusable comic-keycap min-h-[38px] font-pixel-display text-[8px] cursor-pointer ${
                                   mobileControlsCfg.moveStyle === 'dpad'
-                                    ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                    : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
+                                    ? 'bg-[#ff6b21] text-white'
+                                    : 'bg-[#1b2030] text-[#9fa6b8] hover:text-white'
                                 }`}
                               >
-                                SETAS (D-PAD)
+                                D-PAD
                               </button>
                             </div>
                           </div>
 
-                          <div className="bg-[#161a26] border border-[#283044] p-2 flex flex-col gap-1.5 justify-center">
+                          <div className="bg-[#151a27] border-2 border-[#050608] p-2 flex flex-col gap-1.5 justify-center">
                             <div className="flex items-center justify-between">
-                              <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                                OPACIDADE DOS BOTÕES
+                              <span className="font-pixel-ui text-[8.5px] text-[#ffd466]">
+                                OPACIDADE
                               </span>
-                              <span className="font-pixel-display text-[9px] text-[#ffcf70] tabular-nums">
+                              <span className="font-pixel-display text-[8.5px] text-[#fff8e7] tabular-nums">
                                 {Math.round(mobileControlsCfg.opacity * 100)}%
                               </span>
                             </div>
-                            <input
-                              type="range"
+                            <ComicMeterBar
+                              ariaLabel="Opacidade dos botões"
+                              value={Math.round(mobileControlsCfg.opacity * 100)}
                               min={40}
                               max={100}
                               step={5}
-                              value={Math.round(mobileControlsCfg.opacity * 100)}
-                              onChange={(e) =>
+                              segments={10}
+                              onChange={(val) =>
                                 updateMobileControls((prev) => ({
                                   ...prev,
-                                  opacity: Number(e.target.value) / 100,
+                                  opacity: val / 100,
                                 }))
                               }
-                              className={`ui-focusable w-full accent-[#d9531e] cursor-pointer ${
-                                isMobile ? 'h-8' : ''
-                              }`}
                             />
                           </div>
                         </div>
 
-                        {/* Tap Anywhere to Shoot & Aim Toggle */}
-                        <div className="bg-[#161a26] border border-[#283044] p-2 flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex flex-col">
-                            <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                              TOCAR NA TELA PARA ATIRAR
-                            </span>
-                            <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">
-                              {mobileControlsCfg.tapAnywhereShoot
-                                ? 'Toque em qualquer área aberta para atirar'
-                                : 'Botão dedicado de Atirar visível na tela'}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <ComicSwitchCard
+                            label="TOCAR P/ ATIRAR"
+                            active={Boolean(mobileControlsCfg.tapAnywhereShoot)}
+                            accentHex="#ff9f43"
+                            icon={<PixelTouchIcon size={16} />}
+                            onToggle={() =>
                               updateMobileControls((prev) => ({
                                 ...prev,
                                 tapAnywhereShoot: !prev.tapAnywhereShoot,
                               }))
                             }
-                            className={`ui-focusable ${
-                              isMobile ? 'min-h-[40px]' : 'py-1.5'
-                            } px-3 font-pixel-display text-[8.5px] border-2 cursor-pointer shrink-0 ${
-                              mobileControlsCfg.tapAnywhereShoot
-                                ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
-                                : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] hover:text-white'
-                            }`}
-                          >
-                            {mobileControlsCfg.tapAnywhereShoot ? 'ATIVADO' : 'DESATIVADO'}
-                          </button>
+                          />
+
+                          {(() => {
+                            const selSlot = mobileControlsCfg.controls[selectedMobileControl];
+                            return (
+                              <div className="bg-[#151a27] border-2 border-[#050608] px-2.5 py-2 flex items-center justify-between gap-2">
+                                <div className="flex flex-col min-w-0">
+                                  <span className="font-pixel-ui text-[8px] text-[#ffd466] truncate">
+                                    {MOBILE_CONTROL_LABELS[selectedMobileControl].toUpperCase()}
+                                  </span>
+                                  <span className="font-pixel-display text-[8px] text-[#cbd5e1] tabular-nums">
+                                    {Math.round(selSlot.scale * 100)}%
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    aria-label="Diminuir botão selecionado"
+                                    onClick={() =>
+                                      updateMobileControls((prev) => ({
+                                        ...prev,
+                                        controls: {
+                                          ...prev.controls,
+                                          [selectedMobileControl]: {
+                                            ...prev.controls[selectedMobileControl],
+                                            scale: prev.controls[selectedMobileControl].scale - 0.1,
+                                          },
+                                        },
+                                      }))
+                                    }
+                                    className="ui-focusable comic-keycap min-w-[36px] min-h-[34px] bg-[#1e2433] text-[#f5efe0] font-pixel-display text-[11px] cursor-pointer"
+                                  >
+                                    -
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label="Aumentar botão selecionado"
+                                    onClick={() =>
+                                      updateMobileControls((prev) => ({
+                                        ...prev,
+                                        controls: {
+                                          ...prev.controls,
+                                          [selectedMobileControl]: {
+                                            ...prev.controls[selectedMobileControl],
+                                            scale: prev.controls[selectedMobileControl].scale + 0.1,
+                                          },
+                                        },
+                                      }))
+                                    }
+                                    className="ui-focusable comic-keycap min-w-[36px] min-h-[34px] bg-[#1e2433] text-[#f5efe0] font-pixel-display text-[11px] cursor-pointer"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
 
-                        {/* Selected Control Quick Scale Bar */}
-                        {(() => {
-                          const selSlot = mobileControlsCfg.controls[selectedMobileControl];
-                          return (
-                            <div className="bg-[#161a26] border border-[#283044] p-2 flex items-center justify-between gap-2 flex-wrap">
-                              <div className="flex flex-col">
-                                <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                                  SELECIONADO: {MOBILE_CONTROL_LABELS[selectedMobileControl].toUpperCase()}
-                                </span>
-                                <span className="font-pixel-ui text-[8px] text-[#9fa6b8] tabular-nums">
-                                  Posição {Math.round(selSlot.x)}%, {Math.round(selSlot.y)}% · Tamanho{' '}
-                                  {Math.round(selSlot.scale * 100)}%
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  aria-label="Diminuir botão selecionado"
-                                  onClick={() =>
-                                    updateMobileControls((prev) => ({
-                                      ...prev,
-                                      controls: {
-                                        ...prev.controls,
-                                        [selectedMobileControl]: {
-                                          ...prev.controls[selectedMobileControl],
-                                          scale: prev.controls[selectedMobileControl].scale - 0.1,
-                                        },
-                                      },
-                                    }))
-                                  }
-                                  className="ui-focusable min-w-[38px] min-h-[36px] bg-[#1e2433] border border-[#3c4459] text-[#f5efe0] hover:border-[#ffaa5e] font-pixel-display text-[11px] cursor-pointer"
-                                >
-                                  -
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label="Aumentar botão selecionado"
-                                  onClick={() =>
-                                    updateMobileControls((prev) => ({
-                                      ...prev,
-                                      controls: {
-                                        ...prev.controls,
-                                        [selectedMobileControl]: {
-                                          ...prev.controls[selectedMobileControl],
-                                          scale: prev.controls[selectedMobileControl].scale + 0.1,
-                                        },
-                                      },
-                                    }))
-                                  }
-                                  className="ui-focusable min-w-[38px] min-h-[36px] bg-[#1e2433] border border-[#3c4459] text-[#f5efe0] hover:border-[#ffaa5e] font-pixel-display text-[11px] cursor-pointer"
-                                >
-                                  +
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })()}
-
-                        {/* Primary Touch Actions: Fullscreen Layout Editor + Fullscreen Live Arena Preview + Reset */}
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div className="grid grid-cols-3 gap-2">
                           <button
                             type="button"
                             onClick={() => setMobileLayoutEditorOpen(true)}
-                            className={`ui-focusable ${
-                              isMobile ? 'min-h-[44px]' : 'py-2.5'
-                            } px-3 bg-[#1b3556] border-2 border-[#6ea8f0] text-[#fff8e7] hover:bg-[#23456e] font-pixel-display text-[9px] cursor-pointer`}
+                            className="ui-focusable comic-keycap min-h-[42px] px-2 bg-[#1b3a61] text-[#fff8e7] hover:bg-[#234a7a] font-pixel-display text-[8px] cursor-pointer flex items-center justify-center gap-1"
                           >
-                            EDITAR NA TELA
+                            <PixelMoveIcon size={12} />
+                            <span>EDITAR</span>
                           </button>
                           <button
                             type="button"
                             onClick={openMobileArenaPreview}
-                            className={`ui-focusable ${
-                              isMobile ? 'min-h-[44px]' : 'py-2.5'
-                            } px-3 bg-[#183825] border-2 border-[#52b878] text-[#e9fff1] hover:bg-[#204a31] font-pixel-display text-[9px] cursor-pointer flex items-center justify-center gap-1.5`}
+                            className="ui-focusable comic-keycap min-h-[42px] px-2 bg-[#183825] text-[#e9fff1] hover:bg-[#204a31] font-pixel-display text-[8px] cursor-pointer flex items-center justify-center gap-1"
                           >
                             <PixelPlayIcon size={10} />
-                            <span>TESTAR NA ARENA</span>
+                            <span>TESTAR</span>
                           </button>
                           <button
                             type="button"
@@ -10053,53 +10706,25 @@ export default function App() {
                                 mobileControls: getDefaultMobileControls(),
                               }))
                             }
-                            className={`ui-focusable ${
-                              isMobile ? 'min-h-[44px]' : 'py-2.5'
-                            } px-3 bg-[#26181c] border-2 border-[#572e35] text-[#f08585] hover:text-white font-pixel-display text-[9px] cursor-pointer`}
+                            className="ui-focusable comic-keycap min-h-[42px] px-2 bg-[#36171d] text-[#ffb0b0] hover:text-white font-pixel-display text-[8px] cursor-pointer flex items-center justify-center gap-1"
                           >
-                            RESTAURAR TOQUE
+                            <PixelResetIcon size={11} />
+                            <span>PADRÃO</span>
                           </button>
                         </div>
                       </div>
                     )}
 
-                    {/* Keyboard & Gamepad Shared Player/Port Header (hidden on Mobile Touch sub-tab) */}
+                    {/* Keyboard & Gamepad Survival Manual */}
                     {controlsSubTab !== 'mobile' && (
-                      <>
-                        {/* Connected Gamepads Badge */}
-                        <div className="bg-[#12151e] border border-[#2a3040] p-2 flex items-center justify-between flex-wrap gap-1.5">
-                          <span className="font-pixel-ui text-[10px] text-[#86d49c]">
-                            {connectedGamepads.length > 0
-                              ? `${connectedGamepads.length} CONTROLE(S) CONECTADO(S)`
-                              : 'NENHUM CONTROLE CONECTADO'}
-                          </span>
-                          {connectedGamepads.length > 0 && (
-                            <div className="flex flex-wrap gap-1">
-                              {connectedGamepads.map((gp) => (
-                                <span
-                                  key={gp.index}
-                                  className="px-2 py-0.5 bg-[#18261e] border border-[#2b4737] font-pixel-ui text-[8px] text-[#9ef0bc]"
-                                >
-                                  C{gp.index + 1}: {gp.shortName}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Player Selector Cards (P1..P4) — auto-detected inputs & controller entry order */}
-                        <div className="grid grid-cols-4 gap-1.5">
+                      <div className="comic-ink-panel p-2.5 sm:p-3 flex flex-col gap-2">
+                        {/* Player Issue Tabs (P1..P4) — compact inline strip */}
+                        <div className="flex items-center justify-center gap-1.5 flex-wrap">
                           {[0, 1, 2, 3].map((idx) => {
                             const charId = matchSetup.coopCharacters[idx] ?? CHARACTER_LIST[idx].id;
                             const charMeta = PLAYER_COLORS[charId] ?? PLAYER_COLORS.red;
                             const hasPad = idx < connectedGamepads.length;
                             const isSel = selectedConfigPlayer === idx;
-                            const autoLabel = hasPad
-                              ? `CONTR. C${idx + 1}`
-                              : isMobile
-                                ? 'TOQUE'
-                                : 'TECLADO';
-
                             return (
                               <button
                                 key={idx}
@@ -10111,194 +10736,186 @@ export default function App() {
                                   setGamepadConflictMsg(null);
                                   setSelectedConfigPlayer(idx);
                                 }}
-                                className={`ui-focusable py-1.5 px-2 border-2 flex flex-col items-center gap-0.5 cursor-pointer ${
+                                className={`ui-focusable px-2.5 ${
+                                  isMobile ? 'min-h-[34px]' : 'py-1'
+                                } border-2 flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
                                   isSel
-                                    ? 'bg-[#23293a] text-white'
-                                    : 'bg-[#12151e] border-[#2c3345] text-[#9fa6b8] hover:text-white'
+                                    ? 'bg-[#22293c] text-white shadow-[2px_2px_0_#050608]'
+                                    : 'bg-[#0f131d] border-[#050608] text-[#8d96aa] hover:text-white'
                                 }`}
                                 style={{
-                                  borderColor: isSel ? charMeta.uiHex : undefined,
+                                  borderColor: isSel ? charMeta.uiHex : '#050608',
                                 }}
                               >
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    className="inline-block w-2.5 h-2.5 border border-black/40"
-                                    style={{ backgroundColor: charMeta.uiHex }}
-                                  />
-                                  <span className="font-pixel-display text-[9px]">P{idx + 1}</span>
-                                </div>
-                                <span className="font-pixel-ui text-[8px] opacity-85 truncate max-w-full">
-                                  {autoLabel}
+                                <span
+                                  className="inline-block w-2 h-2 border border-[#050608] shrink-0"
+                                  style={{ backgroundColor: charMeta.uiHex }}
+                                />
+                                <span className="font-pixel-display text-[8px]">P{idx + 1}</span>
+                                <span className="opacity-80">
+                                  {hasPad ? (
+                                    <PixelGamepadIcon size={10} />
+                                  ) : isMobile ? (
+                                    <PixelTouchIcon size={10} />
+                                  ) : (
+                                    <PixelKeyboardIcon size={10} />
+                                  )}
                                 </span>
                               </button>
                             );
                           })}
                         </div>
 
-                        <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
+                        {/* SUB-TAB A (Desktop): Keycap Remapping + Visual Diagram */}
+                        {!isMobile && controlsSubTab === 'keyboard' && (
+                          <div className="flex flex-col gap-2">
+                            <div className="flex flex-wrap items-stretch justify-center gap-1.5">
+                              {KEY_ACTION_LABELS.map(({ field, label }) => {
+                                const isListening =
+                                  listeningKey?.playerIndex === selectedConfigPlayer &&
+                                  listeningKey?.field === field;
+                                const code = activePlayerKeys[field];
+                                const isDup = code ? duplicateCodes.has(code) : false;
+                                const isUnassigned = !code;
 
-                          {/* SUB-TAB A (Desktop Only): KEYBOARD REMAPPING + INTACT KEYBOARD DIAGRAM */}
-                          {!isMobile && controlsSubTab === 'keyboard' && (
-                            <div className="flex flex-col gap-2">
-                              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
-                                {KEY_ACTION_LABELS.map(({ field, label }) => {
-                                  const isListening =
-                                    listeningKey?.playerIndex === selectedConfigPlayer &&
-                                    listeningKey?.field === field;
-                                  const code = activePlayerKeys[field];
-                                  const isDup = code ? duplicateCodes.has(code) : false;
-                                  const isUnassigned = !code;
-
-                                  return (
-                                    <button
-                                      key={field}
-                                      type="button"
-                                      onClick={() => {
-                                        setListeningGamepad(null);
-                                        setGamepadConflictMsg(null);
-                                        setKeyConflictMsg(null);
-                                        setListeningKey({ playerIndex: selectedConfigPlayer, field });
-                                      }}
-                                      className={`ui-focusable py-2 px-1 flex flex-col items-center gap-1 border-2 cursor-pointer ${
-                                        isListening
-                                          ? 'bg-[#d9531e] border-[#ffd480] text-white'
-                                          : isUnassigned
-                                            ? 'bg-[#332018] border-[#d97706] text-[#ffd480]'
-                                            : isDup
-                                              ? 'bg-[#3d1616] border-[#ff5252] text-[#ffb0b0]'
-                                              : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
-                                      }`}
-                                    >
-                                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate max-w-full">
-                                        {label}
-                                      </span>
-                                      <span className="font-pixel-display text-[8px] leading-none truncate max-w-full">
-                                        {isListening
-                                          ? '...'
-                                          : isUnassigned
-                                            ? 'SEM TECLA'
-                                            : formatKeyCode(code)}
-                                      </span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                              {listeningKey && (
-                                <p className="font-pixel-ui text-[10px] text-[#ffcf70] text-center">
-                                  Pressione uma tecla no teclado (ESC cancela)
-                                </p>
-                              )}
-                              {keyConflictMsg && (
-                                <p className="font-pixel-ui text-[10px] text-[#ff7070] text-center font-bold">
-                                  {keyConflictMsg}
-                                </p>
-                              )}
-
-                              <KeyboardDiagram
-                                playerKeys={settings.playerKeys}
-                                selectedPlayer={selectedConfigPlayer}
-                                playerColors={matchSetup.coopCharacters}
-                              />
+                                return (
+                                  <button
+                                    key={field}
+                                    type="button"
+                                    onClick={() => {
+                                      setListeningGamepad(null);
+                                      setGamepadConflictMsg(null);
+                                      setKeyConflictMsg(null);
+                                      setListeningKey({ playerIndex: selectedConfigPlayer, field });
+                                    }}
+                                    className={`ui-focusable comic-keycap min-w-[66px] max-w-[92px] py-1 px-2 flex flex-col items-center gap-0.5 cursor-pointer shrink-0 ${
+                                      isListening
+                                        ? 'bg-[#ff6b21] text-white'
+                                        : isUnassigned
+                                          ? 'bg-[#3b2618] text-[#ffd480]'
+                                          : isDup
+                                            ? 'bg-[#451717] text-[#ffb0b0]'
+                                            : 'bg-[#202638] text-[#f7ebd0] hover:bg-[#2a334a]'
+                                    }`}
+                                  >
+                                    <span className="font-pixel-ui text-[6.5px] opacity-80 truncate max-w-full">
+                                      {label}
+                                    </span>
+                                    <span className="font-pixel-display text-[8px] leading-none truncate max-w-full">
+                                      {isListening
+                                        ? '...'
+                                        : isUnassigned
+                                          ? 'VAZIO'
+                                          : formatKeyCode(code)}
+                                    </span>
+                                  </button>
+                                );
+                              })}
                             </div>
-                          )}
+                            {listeningKey && (
+                              <p className="font-pixel-ui text-[9px] text-[#ffd466] text-center">
+                                Pressione uma tecla (ESC cancela)
+                              </p>
+                            )}
+                            {keyConflictMsg && (
+                              <p className="font-pixel-ui text-[9px] text-[#ff7070] text-center font-bold">
+                                {keyConflictMsg}
+                              </p>
+                            )}
 
-                          {/* SUB-TAB B: GAMEPAD REMAPPING + XBOX CONTROLLER DIAGRAM */}
-                          {controlsSubTab === 'gamepad' && (
-                            <div className="flex flex-col gap-2">
-                              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                                {GAMEPAD_ACTION_FIELDS.map(({ field, label }) => {
-                                  const gpBindings =
-                                    settings.gamepadBindings[selectedConfigPlayer] ??
-                                    settings.gamepadBindings[0];
-                                  const btnIdx = gpBindings?.[field] ?? 0;
-                                  const isListeningGp =
-                                    listeningGamepad?.playerIndex === selectedConfigPlayer &&
-                                    listeningGamepad?.field === field;
+                            <KeyboardDiagram
+                              playerKeys={settings.playerKeys}
+                              selectedPlayer={selectedConfigPlayer}
+                              playerColors={matchSetup.coopCharacters}
+                            />
+                          </div>
+                        )}
 
-                                  return (
-                                    <button
-                                      key={field}
-                                      type="button"
-                                      onClick={() => {
-                                        setListeningKey(null);
-                                        setKeyConflictMsg(null);
-                                        setGamepadConflictMsg(null);
-                                        setListeningGamepad({
-                                          playerIndex: selectedConfigPlayer,
-                                          field,
-                                        });
-                                      }}
-                                      className={`ui-focusable ${
-                                        isMobile ? 'min-h-[44px]' : 'py-1.5'
-                                      } px-1 flex flex-col items-center justify-center gap-0.5 border cursor-pointer ${
-                                        isListeningGp
-                                          ? 'bg-[#d9531e] border-[#ffd480] text-white'
-                                          : 'bg-[#181c26] border-[#32384b] text-[#ded6c3] hover:border-[#626d8a]'
-                                      }`}
-                                    >
-                                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8] truncate max-w-full">
-                                        {label}
-                                      </span>
-                                      <span className="font-pixel-display text-[9px] leading-none truncate max-w-full">
-                                        {isListeningGp
-                                          ? '...'
-                                          : getGamepadButtonLabel(btnIdx, 'xbox', 'xbox')}
-                                      </span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                              {listeningGamepad && (
-                                <p className="font-pixel-ui text-[9px] text-[#ffcf70] text-center">
-                                  Pressione um botão no controle (ESC cancela)
-                                </p>
-                              )}
-                              {gamepadConflictMsg && (
-                                <p className="font-pixel-ui text-[9px] text-[#ff7070] text-center">
-                                  {gamepadConflictMsg}
-                                </p>
-                              )}
-
-                              {(() => {
+                        {/* SUB-TAB B: Gamepad Keycap Chips + Visual Controller Diagram */}
+                        {controlsSubTab === 'gamepad' && (
+                          <div className="flex flex-col gap-2">
+                            <div className="flex flex-wrap items-stretch justify-center gap-1.5">
+                              {GAMEPAD_ACTION_FIELDS.map(({ field, label }) => {
                                 const gpBindings =
                                   settings.gamepadBindings[selectedConfigPlayer] ??
                                   settings.gamepadBindings[0];
-                                const charId =
-                                  matchSetup.coopCharacters[selectedConfigPlayer] ??
-                                  CHARACTER_LIST[selectedConfigPlayer]?.id ??
-                                  'red';
-                                return (
-                                  <ControllerDiagram
-                                    bindings={gpBindings}
-                                    selectedPlayer={selectedConfigPlayer}
-                                    playerColorId={charId}
-                                    family="xbox"
-                                    profile="xbox"
-                                  />
-                                );
-                              })()}
-                            </div>
-                          )}
+                                const btnIdx = gpBindings?.[field] ?? 0;
+                                const isListeningGp =
+                                  listeningGamepad?.playerIndex === selectedConfigPlayer &&
+                                  listeningGamepad?.field === field;
 
-                          <div className="pt-1 border-t border-[#262c3d] flex justify-end">
-                            <button
-                              type="button"
-                              onClick={handleResetControlsDefaults}
-                              className={`ui-focusable ${
-                                isMobile ? 'min-h-[42px]' : 'py-1.5'
-                              } px-3 bg-[#26181c] border-2 border-[#572e35] text-[#f08585] hover:text-white font-pixel-display text-[8.5px] cursor-pointer`}
-                            >
-                              RESTAURAR CONTROLES PADRÃO
-                            </button>
+                                return (
+                                  <button
+                                    key={field}
+                                    type="button"
+                                    onClick={() => {
+                                      setListeningKey(null);
+                                      setKeyConflictMsg(null);
+                                      setGamepadConflictMsg(null);
+                                      setListeningGamepad({
+                                        playerIndex: selectedConfigPlayer,
+                                        field,
+                                      });
+                                    }}
+                                    className={`ui-focusable comic-keycap min-w-[66px] max-w-[92px] ${
+                                      isMobile ? 'min-h-[38px]' : 'py-1'
+                                    } px-2 flex flex-col items-center justify-center gap-0.5 cursor-pointer shrink-0 ${
+                                      isListeningGp
+                                        ? 'bg-[#ff6b21] text-white'
+                                        : 'bg-[#202638] text-[#f7ebd0] hover:bg-[#2a334a]'
+                                    }`}
+                                  >
+                                    <span className="font-pixel-ui text-[6.5px] opacity-80 truncate max-w-full">
+                                      {label}
+                                    </span>
+                                    <span className="font-pixel-display text-[8px] leading-none truncate max-w-full">
+                                      {isListeningGp
+                                        ? '...'
+                                        : getGamepadButtonLabel(btnIdx, 'xbox', 'xbox')}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {listeningGamepad && (
+                              <p className="font-pixel-ui text-[9px] text-[#ffd466] text-center">
+                                Pressione um botão no controle (ESC cancela)
+                              </p>
+                            )}
+                            {gamepadConflictMsg && (
+                              <p className="font-pixel-ui text-[9px] text-[#ff7070] text-center">
+                                {gamepadConflictMsg}
+                              </p>
+                            )}
+
+                            {(() => {
+                              const gpBindings =
+                                settings.gamepadBindings[selectedConfigPlayer] ??
+                                settings.gamepadBindings[0];
+                              const charId =
+                                matchSetup.coopCharacters[selectedConfigPlayer] ??
+                                CHARACTER_LIST[selectedConfigPlayer]?.id ??
+                                'red';
+                              return (
+                                <ControllerDiagram
+                                  bindings={gpBindings}
+                                  selectedPlayer={selectedConfigPlayer}
+                                  playerColorId={charId}
+                                  family="xbox"
+                                  profile="xbox"
+                                />
+                              );
+                            })()}
                           </div>
-                        </div>
-                      </>
+                        )}
+
+                      </div>
                     )}
                   </div>
                 )}
               </div>
 
-              {/* Fixed Footer Done Button */}
+              {/* Signature Done CTA */}
               <button
                 type="button"
                 data-default-focus="true"
@@ -10310,7 +10927,7 @@ export default function App() {
                   setShowSettings(false);
                 }}
                 className={`ui-focusable shrink-0 w-full bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap ${
-                  isMobile ? 'min-h-[44px]' : 'py-3'
+                  isMobile ? 'min-h-[44px]' : 'py-2.5'
                 }`}
               >
                 PRONTO
@@ -10690,15 +11307,18 @@ export default function App() {
         )}
 
         {/* Pause Overlay */}
-        {hud.status === 'PAUSED' &&
-          !showSettings &&
-          !mobileLayoutEditorOpen &&
-          !mobileArenaPreviewOpen && (
+        {pauseAnim.rendered && (
           <div
-            data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/60 px-4 z-25"
+            data-nav-scope={!pauseAnim.closing ? 'active' : undefined}
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/60 px-4 z-25 ${
+              pauseAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
-            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-6 sm:px-8 py-5 sm:py-6 flex flex-col items-center text-center min-w-[275px] -rotate-1">
+            <div
+              className={`comic-panel comic-scope comic-halftone-dark ${
+                pauseAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-6 sm:px-8 py-5 sm:py-6 flex flex-col items-center text-center min-w-[275px] -rotate-1`}
+            >
               <span className="comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] mb-1.5 rotate-2">
                 INTERVALO
               </span>
@@ -10765,29 +11385,19 @@ export default function App() {
           </div>
         )}
 
-        {/* Round Clear (06:00) & Game Over Screen — Compact Horizontal Layout */}
+        {/* Round Clear & Game Over Screen — Compact Two-Column Card (Content Left, Actions + Seed Right) */}
         {showEndOverlay && (
           <div
             data-nav-scope="active"
             className="pointer-events-auto animate-darken-backdrop absolute inset-0 flex items-center justify-center px-3 sm:px-4 py-2 sm:py-4 z-30 overflow-y-auto"
           >
-            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-7 py-4 sm:py-5 flex flex-col items-center text-center w-full max-w-[660px] max-h-[95%] overflow-y-auto">
-              {/* Visual Hero Header */}
-              <div className="flex flex-col items-center gap-1.5">
-                <div
-                  className={`p-2 sm:p-2.5 border-2 ${
-                    hud.status === 'ROUND_CLEAR'
-                      ? 'bg-[#2b2010] border-[#ffcf70] shadow-[0_0_24px_rgba(255,207,112,0.28)]'
-                      : 'bg-[#291215] border-[#e05248] shadow-[0_0_24px_rgba(224,82,72,0.28)]'
-                  }`}
-                >
-                  {hud.status === 'ROUND_CLEAR' ? (
-                    <PixelFlame level={6} size={isMobile ? 24 : 30} />
-                  ) : (
-                    <PixelSkullIcon size={isMobile ? 24 : 30} />
-                  )}
-                </div>
-
+            <div
+              className={`comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-5 py-4 flex flex-col sm:flex-row items-stretch gap-3 sm:gap-4 w-full max-h-[95%] overflow-y-auto ${
+                hud.activeMatchMode === 'battle' ? 'max-w-[760px]' : 'max-w-[590px]'
+              }`}
+            >
+              {/* Left Column: Result Summary, Portraits, Stats */}
+              <div className="flex-1 min-w-0 flex flex-col items-center justify-center text-center gap-2.5">
                 {hud.activeMatchMode === 'battle' ? (() => {
                   const board = hud.battleLeaderboard ?? [];
                   const winnerEntry =
@@ -10808,39 +11418,27 @@ export default function App() {
                   const aimLabel =
                     hud.battleConfig?.aimPolicy === 'nearest' ? 'ALVO PRÓXIMO' : 'PONTARIA MANUAL';
                   return (
-                    <>
+                    <div className="flex flex-col items-center gap-1">
                       <h2
-                        className="font-comic-display comic-title-ink text-[34px] sm:text-[42px] leading-none"
+                        className="font-comic-display comic-title-ink text-[30px] sm:text-[38px] leading-none"
                         style={{ color: winnerEntry ? winnerTheme.uiHex : '#ffd466' }}
                       >
                         {winnerEntry ? `${winnerEntry.name.toUpperCase()} VENCEU!` : 'FIM DA BATALHA'}
                       </h2>
-                      <span className="comic-caption px-2 py-0.5 font-pixel-ui text-[8.5px] -rotate-1">
-                        MODO BATALHA · {scenarioLabel} · {ruleLabel} · {aimLabel}
+                      <span className="comic-caption px-2 py-0.5 font-pixel-ui text-[8px] -rotate-1">
+                        {scenarioLabel} · {ruleLabel} · {aimLabel}
                       </span>
-                    </>
+                    </div>
                   );
                 })() : hud.status === 'ROUND_CLEAR' || hud.graveyardRedLineActive ? (
-                  hud.activeDlcId === 'pines_2_dlc_1' ? (
-                    <h2 className="font-comic-display comic-title-ink text-[36px] sm:text-[44px] leading-none text-[#ffd466]">
-                      DLC 1
-                    </h2>
-                  ) : hud.activeDlcId === 'pines_2_dlc_2' ? (
-                    <h2 className="font-comic-display comic-title-ink text-[36px] sm:text-[44px] leading-none text-[#ffd466]">
-                      DLC 2
-                    </h2>
-                  ) : hud.activeDlcId === 'pines_2_dlc_3' ? (
-                    <h2 className="font-comic-display comic-title-ink text-[32px] sm:text-[40px] leading-none text-[#5ce1ff]">
-                      DLC 3 · CONGESTIONAMENTO
-                    </h2>
-                  ) : hud.graveyardRedLineActive ? (
-                    <h2 className="font-comic-display comic-title-ink text-[34px] sm:text-[42px] leading-none text-[#ffd466]">
+                  hud.graveyardRedLineActive && !hud.activeDlcId ? (
+                    <h2 className="font-comic-display comic-title-ink text-[30px] sm:text-[36px] leading-none text-[#ffd466]">
                       LINHA VERMELHA · VITÓRIA!
                     </h2>
                   ) : null
                 ) : (
-                  <>
-                    <h2 className="font-comic-display comic-title-ink text-[38px] sm:text-[46px] leading-none text-[#ff5c66]">
+                  <div className="flex flex-col items-center gap-1">
+                    <h2 className="font-comic-display comic-title-ink text-[34px] sm:text-[42px] leading-none text-[#ff5c66]">
                       FIM DE JOGO
                     </h2>
                     {hud.gameOverReason === 'asthma_attack' && (
@@ -10858,7 +11456,7 @@ export default function App() {
                         CONSUMIDO PELA ESCURIDÃO
                       </span>
                     )}
-                  </>
+                  </div>
                 )}
 
                 {hud.isEndlessClock && hud.graveyardStarsEarned > 0 && (
@@ -10873,185 +11471,260 @@ export default function App() {
                     ))}
                   </div>
                 )}
-              </div>
 
-              {/* Battle Mode Final Ranking & Awards */}
-              {hud.activeMatchMode === 'battle' && (
-                <div className="mt-3 w-full flex flex-col gap-2.5 text-left">
-                  <div className="bg-[#12151e] border-2 border-[#2a3040] p-2.5 flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-pixel-display text-[10px] text-[#ffcf70]">
-                        RANKING DA BATALHA
-                      </span>
-                      <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8] tabular-nums">
-                        DURAÇÃO: {hud.clockText}
-                      </span>
-                    </div>
-                    {(hud.battleLeaderboard ?? []).map((entry, rankIdx) => {
-                      const theme = PLAYER_COLORS[entry.colorId] ?? PLAYER_COLORS.red;
-                      const isWinner =
-                        hud.battleWinnerPlayerId !== null && hud.battleWinnerPlayerId !== undefined
-                          ? entry.playerId === hud.battleWinnerPlayerId
-                          : rankIdx === 0;
-                      return (
-                        <div
-                          key={entry.playerId}
-                          className={`border px-2.5 py-1.5 flex items-center justify-between gap-2 ${
-                            isWinner
-                              ? 'bg-[#261f12] border-[#ffcf70]'
-                              : 'bg-[#181c26] border-[#2a3040]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`font-pixel-display text-[10px] w-6 tabular-nums ${
-                                isWinner ? 'text-[#ffd466]' : 'text-[#9fa6b8]'
-                              }`}
-                            >
-                              #{rankIdx + 1}
-                            </span>
-                            <div className="w-14 h-14 sm:w-16 sm:h-16 overflow-hidden bg-[#12151e] border border-[#2e3548] flex items-end justify-center shrink-0">
-                              <CharacterPortrait colorId={entry.colorId} className="w-full h-full" />
-                            </div>
-                            <div className="flex flex-col min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  style={{ color: theme.uiHex }}
-                                  className="font-pixel-display text-[10px] truncate"
-                                >
-                                  P{entry.playerId} · {entry.name}
-                                </span>
-                                {entry.isBot && (
-                                  <span className="px-1 py-0.5 bg-[#2a1f36] border border-[#a85ce6] font-pixel-ui text-[7px] text-[#ebd1ff]">
-                                    BOT
-                                  </span>
-                                )}
-                                {entry.eliminated && (
-                                  <span className="px-1 py-0.5 bg-[#36161b] border border-[#7a2e38] font-pixel-ui text-[7px] text-[#ff9b9b]">
-                                    FORA
-                                  </span>
-                                )}
-                              </div>
-                              <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8] tabular-nums">
-                                {entry.damage} dano PvP · {entry.barrelsBroken} barris · {entry.campfireLitSeconds}s fogueira
+                {/* Battle Mode Final Ranking & Awards */}
+                {hud.activeMatchMode === 'battle' && (
+                  <div className="w-full flex flex-col gap-2 text-left">
+                    <div className="bg-[#12151e] border-2 border-[#2a3040] p-2 flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-pixel-display text-[9px] text-[#ffcf70]">
+                          RANKING
+                        </span>
+                        <span className="font-pixel-ui text-[8px] text-[#9fa6b8] tabular-nums">
+                          {hud.clockText}
+                        </span>
+                      </div>
+                      {(hud.battleLeaderboard ?? []).map((entry, rankIdx) => {
+                        const theme = PLAYER_COLORS[entry.colorId] ?? PLAYER_COLORS.red;
+                        const isWinner =
+                          hud.battleWinnerPlayerId !== null && hud.battleWinnerPlayerId !== undefined
+                            ? entry.playerId === hud.battleWinnerPlayerId
+                            : rankIdx === 0;
+                        return (
+                          <div
+                            key={entry.playerId}
+                            className={`border px-2 py-1 flex items-center justify-between gap-2 ${
+                              isWinner
+                                ? 'bg-[#261f12] border-[#ffcf70]'
+                                : 'bg-[#181c26] border-[#2a3040]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`font-pixel-display text-[9.5px] w-5 tabular-nums ${
+                                  isWinner ? 'text-[#ffd466]' : 'text-[#9fa6b8]'
+                                }`}
+                              >
+                                #{rankIdx + 1}
                               </span>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-3 font-pixel-display text-[10px] tabular-nums shrink-0">
-                            <span className="text-[#ffd466]">{entry.kills} AB</span>
-                            <span className="text-[#ff8b80]">{entry.deaths} M</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {hud.lastMatchSummary && hud.lastMatchSummary.awards.length > 0 && (
-                    <div className="bg-[#12151e] border-2 border-[#2a3040] p-2.5 flex flex-col gap-1.5">
-                      <span className="font-pixel-display text-[10px] text-[#86d49c]">
-                        PREMIAÇÕES DA BATALHA
-                      </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                        {hud.lastMatchSummary.awards.map((award) => {
-                          const recipient = (hud.battleLeaderboard ?? []).find(
-                            (e) => e.playerId === award.playerId
-                          );
-                          const theme = recipient
-                            ? PLAYER_COLORS[recipient.colorId] ?? PLAYER_COLORS.red
-                            : PLAYER_COLORS.red;
-                          return (
-                            <div
-                              key={award.id}
-                              className="bg-[#181c26] border border-[#2e3548] px-2.5 py-1.5 flex items-center justify-between gap-2"
-                            >
+                              <div className="w-12 h-12 sm:w-14 sm:h-14 overflow-hidden bg-[#12151e] border-2 border-[#2e3548] flex items-end justify-center shrink-0">
+                                <CharacterPortrait colorId={entry.colorId} className="w-full h-full" />
+                              </div>
                               <div className="flex flex-col min-w-0">
-                                <span className="font-pixel-display text-[9px] text-[#ffcf70] truncate">
-                                  {award.label}
-                                </span>
-                                <span
-                                  className="font-pixel-ui text-[9px] truncate"
-                                  style={{ color: theme.uiHex }}
-                                >
-                                  P{award.playerId} · {recipient?.name ?? theme.name}
+                                <div className="flex items-center gap-1">
+                                  <span
+                                    style={{ color: theme.uiHex }}
+                                    className="font-pixel-display text-[9px] truncate"
+                                  >
+                                    P{entry.playerId} · {entry.name}
+                                  </span>
+                                  {entry.isBot && (
+                                    <span className="px-1 py-0.5 bg-[#2a1f36] border border-[#a85ce6] font-pixel-ui text-[6.5px] text-[#ebd1ff]">
+                                      BOT
+                                    </span>
+                                  )}
+                                  {entry.eliminated && (
+                                    <span className="px-1 py-0.5 bg-[#36161b] border border-[#7a2e38] font-pixel-ui text-[6.5px] text-[#ff9b9b]">
+                                      FORA
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="font-pixel-ui text-[7.5px] text-[#9fa6b8] tabular-nums">
+                                  {entry.damage} dano · {entry.barrelsBroken} barris · {entry.campfireLitSeconds}s
                                 </span>
                               </div>
-                              <span className="font-pixel-ui text-[8.5px] text-[#cbd5e1] tabular-nums shrink-0">
-                                {award.detail}
-                              </span>
                             </div>
-                          );
-                        })}
+
+                            <div className="flex items-center gap-2 font-pixel-display text-[9px] tabular-nums shrink-0">
+                              <span className="text-[#ffd466]">{entry.kills} AB</span>
+                              <span className="text-[#ff8b80]">{entry.deaths} M</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {hud.lastMatchSummary && hud.lastMatchSummary.awards.length > 0 && (
+                      <div className="bg-[#12151e] border-2 border-[#2a3040] p-2 flex flex-col gap-1">
+                        <span className="font-pixel-display text-[9px] text-[#86d49c]">
+                          PREMIAÇÕES
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {hud.lastMatchSummary.awards.map((award) => {
+                            const recipient = (hud.battleLeaderboard ?? []).find(
+                              (e) => e.playerId === award.playerId
+                            );
+                            const theme = recipient
+                              ? PLAYER_COLORS[recipient.colorId] ?? PLAYER_COLORS.red
+                              : PLAYER_COLORS.red;
+                            return (
+                              <div
+                                key={award.id}
+                                className="bg-[#181c26] border border-[#2e3548] px-2 py-1 flex items-center justify-between gap-2"
+                              >
+                                <div className="flex flex-col min-w-0">
+                                  <span className="font-pixel-display text-[8px] text-[#ffcf70] truncate">
+                                    {award.label}
+                                  </span>
+                                  <span
+                                    className="font-pixel-ui text-[8px] truncate"
+                                    style={{ color: theme.uiHex }}
+                                  >
+                                    P{award.playerId} · {recipient?.name ?? theme.name}
+                                  </span>
+                                </div>
+                                <span className="font-pixel-ui text-[7.5px] text-[#cbd5e1] tabular-nums shrink-0">
+                                  {award.detail}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Large Character Portraits & Compact Stats on Standard / DLC / Co-op / Graveyard Post-Game Screen */}
+                {hud.activeMatchMode !== 'battle' && (
+                  <>
+                    <div className="w-full flex items-center justify-center gap-3 flex-wrap">
+                      {(hud.players.length > 0
+                        ? hud.players.map((p) => p.colorId)
+                        : [matchSetup.soloCharacter]
+                      ).map((cId, idx) => {
+                        const theme = PLAYER_COLORS[cId] ?? PLAYER_COLORS.red;
+                        return (
+                          <div
+                            key={`${cId}-${idx}`}
+                            className="flex flex-col items-center gap-1"
+                          >
+                            <div
+                              style={{ borderColor: theme.uiHex }}
+                              className="w-20 h-20 sm:w-24 sm:h-24 bg-[#12151e] border-2 overflow-hidden flex items-end justify-center shadow-[3px_3px_0_#050608]"
+                            >
+                              <CharacterPortrait colorId={cId} className="w-full h-full" />
+                            </div>
+                            <span
+                              className="font-pixel-display text-[8.5px] leading-none"
+                              style={{ color: theme.uiHex }}
+                            >
+                              P{idx + 1} · {theme.name}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="w-fit flex items-center justify-center gap-2 flex-wrap">
+                      <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-1.5 flex items-center gap-2 w-fit">
+                        <PixelSkullIcon size={16} />
+                        <div className="flex flex-col items-start leading-tight">
+                          <span className="font-pixel-display text-[13px] sm:text-[15px] text-[#f5efe0] tabular-nums">
+                            {hud.kills}
+                          </span>
+                          <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">ZUMBIS</span>
+                        </div>
+                      </div>
+                      <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-1.5 flex items-center gap-2 w-fit">
+                        <PixelTorchIcon size={13} />
+                        <div className="flex flex-col items-start leading-tight">
+                          <span
+                            className={`font-pixel-display text-[13px] sm:text-[15px] tabular-nums ${
+                              hud.isEndlessClock ? 'text-[#ff5959]' : 'text-[#7ce0ff]'
+                            }`}
+                          >
+                            {hud.clockText}
+                          </span>
+                          <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">
+                            {hud.activeDlcId === 'pines_2_dlc_3'
+                              ? 'FÔLEGO'
+                              : hud.isEndlessClock
+                                ? 'TEMPO'
+                                : 'HORÁRIO'}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  )}
-                </div>
-              )}
+                  </>
+                )}
+              </div>
 
-              {/* Large Character Portraits on Standard / Co-op Post-Game Screen */}
-              {hud.activeMatchMode !== 'battle' && (
-              <>
-              <div className="mt-3 w-full flex items-center justify-center gap-2.5 flex-wrap">
-                {(hud.players.length > 0
-                  ? hud.players.map((p) => p.colorId)
-                  : [matchSetup.soloCharacter]
-                ).map((cId, idx) => {
-                  const theme = PLAYER_COLORS[cId] ?? PLAYER_COLORS.red;
-                  return (
-                    <div
-                      key={`${cId}-${idx}`}
-                      className="flex flex-col items-center gap-1"
+              {/* Right Column: Vertical Stack of Actions (Reiniciar, Mapa, Menu Inicial, Seed) */}
+              <div className="sm:w-[186px] shrink-0 flex flex-col justify-center gap-2 pt-3 border-t-[3px] border-[#050608] sm:pt-0 sm:border-t-0 sm:pl-4 sm:border-l-[3px] sm:border-[#050608]">
+                {hud.lanRole === 'client' ? (
+                  <>
+                    <div className="min-h-[42px] px-3 py-2 bg-[#12151e] border-2 border-[#2a3040] font-pixel-ui text-[9px] text-[#7dd3fc] flex items-center justify-center text-center">
+                      Aguardando anfitrião...
+                    </div>
+                    <button
+                      type="button"
+                      data-default-focus="true"
+                      onClick={() => void cleanupLanSession(true)}
+                      className="ui-focusable w-full min-h-[42px] px-3 py-2 bg-[#36161b] text-[#ffb4b4] hover:text-white font-pixel-display text-[10px] border-2 border-[#7a2e38] cursor-pointer whitespace-nowrap"
                     >
-                      <div
-                        style={{ borderColor: theme.uiHex }}
-                        className="w-14 h-14 sm:w-16 sm:h-16 bg-[#12151e] border-2 overflow-hidden flex items-end justify-center"
-                      >
-                        <CharacterPortrait colorId={cId} className="w-full h-full" />
-                      </div>
-                      <span
-                        className="font-pixel-display text-[8px] leading-none"
-                        style={{ color: theme.uiHex }}
-                      >
-                        P{idx + 1} · {theme.name}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="mt-2.5 w-full grid grid-cols-2 gap-2">
-                <div className="bg-[#12151e] border-2 border-[#2a3040] px-2 py-2 flex flex-col items-center gap-0.5">
-                  <PixelSkullIcon size={18} />
-                  <span className="font-pixel-display text-[13px] sm:text-[17px] text-[#f5efe0] tabular-nums">
-                    {hud.kills}
-                  </span>
-                  <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">ZUMBIS</span>
-                </div>
-                <div className="bg-[#12151e] border-2 border-[#2a3040] px-2 py-2 flex flex-col items-center gap-0.5">
-                  <PixelTorchIcon size={14} />
-                  <span
-                    className={`font-pixel-display text-[13px] sm:text-[17px] tabular-nums ${
-                      hud.isEndlessClock ? 'text-[#ff5959]' : 'text-[#7ce0ff]'
-                    }`}
-                  >
-                    {hud.clockText}
-                  </span>
-                  <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
-                    {hud.activeDlcId === 'pines_2_dlc_3'
-                      ? 'FÔLEGO'
-                      : hud.isEndlessClock
-                        ? 'TEMPO'
-                        : 'HORÁRIO'}
-                  </span>
-                </div>
-              </div>
-              </>
-              )}
+                      SAIR DA SALA
+                    </button>
+                  </>
+                ) : hud.lanRole === 'host' ? (
+                  <>
+                    <button
+                      type="button"
+                      data-default-focus="true"
+                      onClick={handleStartLanMatch}
+                      className="ui-focusable w-full min-h-[42px] px-3 py-2 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer whitespace-nowrap"
+                    >
+                      REINICIAR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleReturnLanLobby}
+                      className="ui-focusable w-full min-h-[42px] px-3 py-2 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-display text-[10px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
+                    >
+                      NOVA PARTIDA
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      data-default-focus="true"
+                      onClick={() => engineRef.current?.restartCurrentMode()}
+                      className="ui-focusable w-full min-h-[42px] px-3 py-2 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer whitespace-nowrap"
+                    >
+                      REINICIAR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        engineRef.current?.returnToTitle();
+                        if (hud.activeMatchMode === 'battle') {
+                          setSoloBattleModalOpen(true);
+                        } else if (hud.activeMatchMode === 'coop') {
+                          openMatchSetup('coop');
+                        } else {
+                          openLevelMap(matchSetup.mode);
+                        }
+                      }}
+                      className="ui-focusable w-full min-h-[42px] px-3 py-2 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-display text-[10px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
+                    >
+                      {hud.activeMatchMode === 'battle' || hud.activeMatchMode === 'coop'
+                        ? 'NOVA PARTIDA'
+                        : 'MAPA'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.returnToTitle()}
+                      className="ui-focusable w-full min-h-[42px] px-3 py-2 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-display text-[10px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
+                    >
+                      {hud.activeMatchMode === 'custom' ? 'EDITOR' : 'MENU INICIAL'}
+                    </button>
+                  </>
+                )}
 
-              {/* Compact Seed Bar + Action Buttons */}
-              <div className="mt-3 w-full flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 {hud.activeSeed && (
-                  <div className="bg-[#12151e] border border-[#2a3040] px-2.5 py-1.5 flex items-center justify-between gap-2 shrink-0">
-                    <span className="font-pixel-ui text-[10px] text-[#ffcf70] truncate max-w-[140px]">
+                  <div className="bg-[#12151e] border-2 border-[#2a3040] px-2.5 py-1.5 flex items-center justify-between gap-1.5">
+                    <span className="font-pixel-ui text-[9px] text-[#ffcf70] truncate min-w-0 flex-1">
                       {hud.activeSeed}
                     </span>
                     <button
@@ -11059,105 +11732,35 @@ export default function App() {
                       onClick={handleCopyDeathSeed}
                       title="Copiar seed"
                       aria-label="Copiar seed"
-                      className={`ui-focusable px-2 py-1 border font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1 shrink-0 ${
+                      className={`ui-focusable px-2 py-1 border font-pixel-ui text-[8.5px] cursor-pointer flex items-center gap-1 shrink-0 ${
                         seedCopied
                           ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
                           : 'bg-[#1c2230] border-[#3a435c] text-[#ded6c3] hover:text-white'
                       }`}
                     >
-                      <PixelCopyIcon size={11} />
+                      <PixelCopyIcon size={10} />
                       <span>{seedCopied ? 'OK' : 'SEED'}</span>
                     </button>
                   </div>
                 )}
-
-                <div
-                  className={`flex-1 grid gap-2 ${
-                    hud.lanRole === 'none' ? 'grid-cols-3' : 'grid-cols-2'
-                  }`}
-                >
-                  {hud.lanRole === 'client' ? (
-                    <>
-                      <div className="min-h-[44px] px-3 py-2 bg-[#12151e] border-2 border-[#2a3040] font-pixel-ui text-[10px] text-[#7dd3fc] flex items-center justify-center text-center">
-                        Aguardando anfitrião...
-                      </div>
-                      <button
-                        type="button"
-                        data-default-focus="true"
-                        onClick={() => void cleanupLanSession(true)}
-                        className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#36161b] text-[#ffb4b4] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#7a2e38] cursor-pointer whitespace-nowrap"
-                      >
-                        SAIR DA SALA
-                      </button>
-                    </>
-                  ) : hud.lanRole === 'host' ? (
-                    <>
-                      <button
-                        type="button"
-                        data-default-focus="true"
-                        onClick={handleStartLanMatch}
-                        className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] sm:text-[11px] pixel-btn cursor-pointer whitespace-nowrap"
-                      >
-                        REINICIAR
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleReturnLanLobby}
-                        className="ui-focusable min-h-[44px] px-3 py-2.5 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
-                      >
-                        NOVA PARTIDA
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        data-default-focus="true"
-                        onClick={() => engineRef.current?.restartCurrentMode()}
-                        className="ui-focusable min-h-[44px] px-2 sm:px-3 py-2.5 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] sm:text-[11px] pixel-btn cursor-pointer whitespace-nowrap"
-                      >
-                        REINICIAR
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          engineRef.current?.returnToTitle();
-                          if (hud.activeMatchMode === 'battle') {
-                            setSoloBattleModalOpen(true);
-                          } else if (hud.activeMatchMode === 'coop') {
-                            openMatchSetup('coop');
-                          } else {
-                            openLevelMap(matchSetup.mode);
-                          }
-                        }}
-                        className="ui-focusable min-h-[44px] px-2 sm:px-3 py-2.5 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
-                      >
-                        {hud.activeMatchMode === 'battle' || hud.activeMatchMode === 'coop'
-                          ? 'NOVA PARTIDA'
-                          : 'MAPA'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => engineRef.current?.returnToTitle()}
-                        className="ui-focusable min-h-[44px] px-2 sm:px-3 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-display text-[10px] sm:text-[11px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
-                      >
-                        {hud.activeMatchMode === 'custom' ? 'EDITOR' : 'MENU INICIAL'}
-                      </button>
-                    </>
-                  )}
-                </div>
               </div>
             </div>
           </div>
         )}
 
         {/* Unified Rules & Hordes Modal (Icon-Driven Grids) */}
-        {showSandboxModal && (
+        {sandboxAnim.rendered && (
           <div
-            data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[60] overflow-y-auto"
+            data-nav-scope={!sandboxAnim.closing ? 'active' : undefined}
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[60] overflow-y-auto ${
+              sandboxAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
-            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-6 py-3.5 w-full max-w-[740px] max-h-[94%] flex flex-col gap-2.5">
+            <div
+              className={`comic-panel comic-scope comic-halftone-dark ${
+                sandboxAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-4 sm:px-6 py-3.5 w-full max-w-[740px] max-h-[94%] flex flex-col gap-2.5`}
+            >
               <div className="flex items-center justify-between border-b-[3px] border-[#050608] pb-2 gap-2">
                 <div className="flex items-center gap-2.5">
                   <span className="comic-caption !bg-[#e9c8ff] px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-2">
@@ -11990,12 +12593,18 @@ export default function App() {
         )}
 
         {/* LAN Lobby Modal (Create / Auto-Scan / Manual IP / Host & Guest Room) */}
-        {lanModalOpen && lanPickingMode === 'none' && !showSavedArenas && !showSettings && (
+        {lanModalAnim.rendered && (
           <div
-            data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[55] overflow-y-auto"
+            data-nav-scope={!lanModalAnim.closing ? 'active' : undefined}
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[55] overflow-y-auto ${
+              lanModalAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
-            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-6 py-4 w-full max-w-[740px] max-h-[94%] flex flex-col gap-3">
+            <div
+              className={`comic-panel comic-scope comic-halftone-dark ${
+                lanModalAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-4 sm:px-6 py-4 w-full max-w-[740px] max-h-[94%] flex flex-col gap-3`}
+            >
               {/* Header */}
               <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2.5 shrink-0">
                 <div className="flex items-center gap-2.5">
@@ -13028,12 +13637,18 @@ export default function App() {
         )}
 
         {/* Solo Battle vs Bots Config Modal */}
-        {soloBattleModalOpen && (
+        {soloBattleAnim.rendered && (
           <div
-            data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[62] overflow-y-auto"
+            data-nav-scope={!soloBattleAnim.closing ? 'active' : undefined}
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[62] overflow-y-auto ${
+              soloBattleAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
-            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-4 sm:px-6 py-4 w-full max-w-[680px] max-h-[94%] flex flex-col gap-3">
+            <div
+              className={`comic-panel comic-scope comic-halftone-dark ${
+                soloBattleAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-4 sm:px-6 py-4 w-full max-w-[680px] max-h-[94%] flex flex-col gap-3`}
+            >
               <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2 shrink-0">
                 <h2 className="font-comic-display text-[24px] sm:text-[28px] leading-none text-[#ff7878] drop-shadow-[2px_2px_0_#050608]">
                   BATALHA SOLO · VS BOTS
@@ -13319,13 +13934,15 @@ export default function App() {
                   onClick={() => {
                     const seed = soloBattleConfig.seedText.trim() || generateRandomSeed();
                     setSoloBattleConfig((prev) => ({ ...prev, seedText: seed }));
-                    setSoloBattleModalOpen(false);
-                    setLanModalOpen(false);
-                    triggerMatchLoadingTransition();
-                    engineRef.current?.startSoloBattleMatch({
+                    const nextCfg = {
                       ...soloBattleConfig,
                       aimPolicy: isMobile ? 'nearest' : soloBattleConfig.aimPolicy,
                       seedText: seed,
+                    };
+                    runHalftoneTransition(() => {
+                      setSoloBattleModalOpen(false);
+                      setLanModalOpen(false);
+                      engineRef.current?.startSoloBattleMatch(nextCfg);
                     });
                   }}
                   className={`ui-focusable bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer flex items-center justify-center gap-2 ${
@@ -13341,12 +13958,18 @@ export default function App() {
         )}
 
         {/* Web Browser Guard Modal (when clicking Multiplayer LAN without native app) */}
-        {lanBrowserNoticeOpen && (
+        {lanBrowserNoticeAnim.rendered && (
           <div
-            data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/90 px-4 z-[65]"
+            data-nav-scope={!lanBrowserNoticeAnim.closing ? 'active' : undefined}
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/90 px-4 z-[65] ${
+              lanBrowserNoticeAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
-            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-5 py-5 max-w-[440px] w-full flex flex-col items-center text-center gap-3 -rotate-1">
+            <div
+              className={`comic-panel comic-scope comic-halftone-dark ${
+                lanBrowserNoticeAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-5 py-5 max-w-[440px] w-full flex flex-col items-center text-center gap-3 -rotate-1`}
+            >
               <div className="comic-panel-sm p-2.5 bg-[#215999] text-[#f5fbff] rotate-2">
                 <PixelWifiIcon size={22} />
               </div>
@@ -13369,12 +13992,18 @@ export default function App() {
         )}
 
         {/* Client Local Menu Overlay (ESC / Mobile Pause during LAN Match) */}
-        {lanClientMenuOpen && hud.lanRole === 'client' && (
+        {lanClientMenuAnim.rendered && (
           <div
-            data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/68 px-4 z-[60]"
+            data-nav-scope={!lanClientMenuAnim.closing ? 'active' : undefined}
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/68 px-4 z-[60] ${
+              lanClientMenuAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
-            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-6 py-5 flex flex-col items-center text-center min-w-[270px] gap-3 -rotate-1">
+            <div
+              className={`comic-panel comic-scope comic-halftone-dark ${
+                lanClientMenuAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-6 py-5 flex flex-col items-center text-center min-w-[270px] gap-3 -rotate-1`}
+            >
               <h2 className="font-comic-display text-[30px] leading-none text-[#dbeeff] drop-shadow-[2px_2px_0_#050608]">
                 {lanRoom?.transport === 'online' ? 'PARTIDA ONLINE' : 'PARTIDA LAN'}
               </h2>
@@ -13412,12 +14041,18 @@ export default function App() {
         )}
 
         {/* Guest Mid-Match Disconnect & Reconnect Modal */}
-        {lanGuestDroppedModal && (
+        {lanGuestDroppedAnim.rendered && (
           <div
-            data-nav-scope="active"
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#050608]/90 px-4 z-[70]"
+            data-nav-scope={!lanGuestDroppedAnim.closing ? 'active' : undefined}
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#050608]/90 px-4 z-[70] ${
+              lanGuestDroppedAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
+            }`}
           >
-            <div className="comic-panel comic-scope comic-halftone-dark comic-modal-pop bg-[#141722] px-5 py-5 max-w-[420px] w-full flex flex-col items-center text-center gap-3 -rotate-1">
+            <div
+              className={`comic-panel comic-scope comic-halftone-dark ${
+                lanGuestDroppedAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
+              } bg-[#141722] px-5 py-5 max-w-[420px] w-full flex flex-col items-center text-center gap-3 -rotate-1`}
+            >
               <span className="comic-caption !bg-[#ffb74d] px-2 py-0.5 font-pixel-display text-[7.5px] rotate-2">
                 SINAL CAÍDO
               </span>
@@ -13425,7 +14060,7 @@ export default function App() {
                 CONEXÃO PERDIDA
               </h2>
               <p className="font-pixel-ui text-[10px] text-[#e8dcc2] leading-relaxed">
-                {lanGuestDroppedModal} Seu personagem permaneceu caído na arena aguardando sua volta.
+                {lanGuestDroppedAnim.lastValue} Seu personagem permaneceu caído na arena aguardando sua volta.
               </p>
               <div className="grid grid-cols-2 gap-2.5 w-full">
                 <button
@@ -13463,6 +14098,16 @@ export default function App() {
             </span>
           </div>
         )}
+        {hud.status === 'PLAYING' && hud.tutorial?.active && (
+          <TutorialOverlay
+            tutorial={hud.tutorial}
+            settings={settings}
+            isMobile={isMobile}
+            clockText={hud.clockText}
+          />
+        )}
+
+        <HalftoneWipeOverlay phase={halftoneWipe} />
         {(bootLoading || matchLoading || lanConnecting) && (
           <div
             data-no-ui-click="true"

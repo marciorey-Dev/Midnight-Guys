@@ -315,9 +315,18 @@
   border-bottom-width: 2.5px;
 }
 
+.ui-focusable:focus,
 .ui-focusable:focus-visible,
+button:focus,
 button:focus-visible,
+input:focus,
 input:focus-visible {
+  outline: none;
+}
+
+html[data-kbd-nav="true"] .ui-focusable:focus-visible,
+html[data-kbd-nav="true"] button:focus-visible,
+html[data-kbd-nav="true"] input:focus-visible {
   outline: 3px solid #ffcf70;
   outline-offset: 2px;
 }
@@ -807,21 +816,244 @@ label:has(> input[type="checkbox"]:not(:disabled)),
   will-change: transform, opacity;
 }
 
+/* ===== EXIT & FADE ANIMATIONS ===== */
+@keyframes comicModalOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.93);
+  }
+}
+
+@keyframes comicBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes comicBackdropOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes comicDrawerOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-32px, 0, 0);
+  }
+}
+
+@keyframes comicFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes comicFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes comicTitleExit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0) scale(0.985);
+  }
+}
+
+.comic-modal-out {
+  animation: comicModalOut 170ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.comic-backdrop-in {
+  animation: comicBackdropIn 180ms ease-out both;
+  will-change: opacity;
+}
+
+.comic-backdrop-out {
+  animation: comicBackdropOut 170ms ease-in both;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+.comic-drawer-out {
+  animation: comicDrawerOut 180ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.comic-fade-in {
+  animation: comicFadeIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity;
+}
+
+.comic-fade-out {
+  animation: comicFadeOut 220ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+.comic-title-exit {
+  animation: comicTitleExit 220ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* Pure black expanding-circle halftone wipe is rendered by HalftoneWipeOverlay */
+
+/* ===== HQ SETTINGS ("MANUAL DE SOBREVIVÊNCIA") ===== */
+@keyframes comicCardShake {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  20% { transform: translate3d(-4px, 1px, 0) rotate(-1.5deg); }
+  40% { transform: translate3d(4px, -1px, 0) rotate(1.5deg); }
+  60% { transform: translate3d(-3px, 1px, 0) rotate(-1deg); }
+  80% { transform: translate3d(2px, -1px, 0) rotate(0.6deg); }
+}
+
+@keyframes comicCardPulse {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.06); }
+  65% { transform: scale(0.97); }
+  100% { transform: scale(1); }
+}
+
+@keyframes comicStampSlam {
+  0% {
+    opacity: 0.4;
+    transform: scale(1.55) rotate(-12deg);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(0.94) rotate(-5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-4deg);
+  }
+}
+
+.comic-ink-panel {
+  border: 3px solid #050608;
+  box-shadow: 4px 4px 0 #050608;
+  background-color: #111520;
+  background-image: radial-gradient(rgba(255, 212, 102, 0.05) 1px, transparent 1px);
+  background-size: 10px 10px;
+}
+
+.comic-paper-panel {
+  border: 3px solid #050608;
+  box-shadow: 4px 4px 0 #050608;
+  background-color: #f3e6c8;
+  background-image: radial-gradient(rgba(18, 20, 28, 0.09) 1px, transparent 1px);
+  background-size: 8px 8px;
+  color: #14161f;
+}
+
+.comic-bookmark-tab {
+  border: 3px solid #050608;
+  border-bottom-width: 0;
+  box-shadow: 3px -1px 0 #050608;
+  transition: transform 140ms cubic-bezier(0.22, 1.35, 0.36, 1), background-color 140ms ease;
+}
+
+.comic-bookmark-tab:hover {
+  transform: translate3d(0, -2px, 0);
+}
+
+.comic-bookmark-tab-active {
+  transform: translate3d(0, -2px, 0);
+  box-shadow: 4px 0 0 #050608;
+}
+
+.comic-stamp-on {
+  border: 2px solid #050608;
+  box-shadow: 2px 2px 0 #050608;
+  transform: rotate(-4deg);
+}
+
+.comic-stamp-off {
+  border: 2px solid #2b3246;
+  transform: rotate(-2deg);
+}
+
+.comic-stamp-slam {
+  animation: comicStampSlam 210ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.comic-card-shake {
+  animation: comicCardShake 270ms ease-in-out both;
+}
+
+.comic-card-pulse {
+  animation: comicCardPulse 290ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.comic-keycap {
+  border: 2px solid #050608;
+  border-bottom-width: 5px;
+  box-shadow: 2px 2px 0 #050608;
+  transition: transform 90ms ease, border-bottom-width 90ms ease, background-color 120ms ease;
+}
+
+.comic-keycap:active {
+  transform: translate3d(0, 2px, 0);
+  border-bottom-width: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .comic-title-pop,
   .comic-cover-float,
   .comic-stagger-in,
   .comic-modal-pop,
+  .comic-modal-out,
+  .comic-backdrop-in,
+  .comic-backdrop-out,
   .comic-tab-enter,
   .comic-carousel-in-left,
   .comic-carousel-in-right,
   .comic-weapon-pop,
   .comic-badge-pop,
   .comic-drawer-in,
+  .comic-drawer-out,
   .comic-toast-in,
   .comic-hp-pulse,
   .comic-critical-pulse,
   .comic-card-reveal,
+  .comic-fade-in,
+  .comic-fade-out,
+  .comic-title-exit,
+  .comic-halftone-wipe-cover,
+  .comic-halftone-wipe-reveal,
+  .comic-stamp-slam,
+  .comic-card-shake,
+  .comic-card-pulse,
   .comic-wiggle-hover:hover {
     animation: none !important;
     transition: none !important;

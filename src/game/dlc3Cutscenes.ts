@@ -25,9 +25,9 @@ interface Dlc3ReelSegment {
 }
 
 const GALLERY_REEL_SEGMENTS: readonly Dlc3ReelSegment[] = [
-  { mode: 'intro_car', duration: 6.0 },
+  { mode: 'intro_car', duration: 6.6 },
   { mode: 'border_sign', duration: 2.8 },
-  { mode: 'final_statue', duration: 9.8 },
+  { mode: 'final_statue', duration: 9.9 },
 ];
 
 export const DLC3_GALLERY_TOTAL_DURATION = GALLERY_REEL_SEGMENTS.reduce(
@@ -350,7 +350,7 @@ export class Dlc3CutsceneDirector {
       }
 
       // 1.4..2.4s: Car sits completely stopped for 1 full second before Jessica exits
-      // 2.4..3.8s: Jessica exits the car and steps onto the road
+      // 2.4..4.4s: Jessica exits the car and walks slowly onto the road (2.0s)
       if (localElapsed >= 2.85 && !this.introGaspPlayed) {
         this.introGaspPlayed = true;
         soundEngine.playDlc3BreathGasp(true);
@@ -370,17 +370,17 @@ export class Dlc3CutsceneDirector {
           });
         }
       }
-      if (localElapsed >= 3.75 && !this.introAlarmPlayed) {
+      if (localElapsed >= 4.35 && !this.introAlarmPlayed) {
         this.introAlarmPlayed = true;
         soundEngine.playDlc3CarAlarm();
       }
-      this.starterCar.alarmActiveTimer = localElapsed >= 3.75 ? 2.5 : 0;
-      const stepT = smoothstep((localElapsed - 2.4) / 1.4);
+      this.starterCar.alarmActiveTimer = localElapsed >= 4.35 ? 2.5 : 0;
+      const stepT = smoothstep((localElapsed - 2.4) / 2.0);
       this.jessica.x = 212 + stepT * 78;
       this.jessica.y = 262 + stepT * 42;
-      this.jessica.vx = localElapsed >= 2.4 && localElapsed <= 3.9 ? 45 : 0;
+      this.jessica.vx = localElapsed >= 2.4 && localElapsed <= 4.45 ? 36 : 0;
       this.jessica.walkPhase += dt * 7;
-      this.jessica.aimAngle = localElapsed >= 3.75 ? 0 : 0.2;
+      this.jessica.aimAngle = localElapsed >= 4.35 ? 0 : 0.2;
       for (const z of this.rightZombies) {
         z.walkPhase += dt * 5;
       }
@@ -397,7 +397,7 @@ export class Dlc3CutsceneDirector {
         this.finalGaspPlayed = true;
         soundEngine.playDlc3BreathGasp(true);
       }
-      if (localElapsed >= 2.4 && !this.finalHitPlayed) {
+      if (localElapsed >= 2.5 && !this.finalHitPlayed) {
         this.finalHitPlayed = true;
         soundEngine.playPlayerHurt();
         soundEngine.playDlc3BreathGasp(true);
@@ -421,17 +421,17 @@ export class Dlc3CutsceneDirector {
           });
         }
       }
-      if (localElapsed >= 3.0 && !this.finalFlashOffPlayed) {
+      if (localElapsed >= 3.1 && !this.finalFlashOffPlayed) {
         this.finalFlashOffPlayed = true;
         soundEngine.setStageMusic('none', true);
         soundEngine.playDlc3FlashlightClick(false);
       }
-      if (localElapsed >= 3.9 && !this.finalLanternDropPlayed) {
+      if (localElapsed >= 4.0 && !this.finalLanternDropPlayed) {
         this.finalLanternDropPlayed = true;
         soundEngine.silenceAllForCutscene(false);
         soundEngine.playDlc3LanternDrop();
       }
-      const clickTimes = [4.5, 4.82, 5.14, 5.56];
+      const clickTimes = [4.6, 4.92, 5.24, 5.66];
       if (
         this.finalFlashClicksPlayed < clickTimes.length &&
         localElapsed >= clickTimes[this.finalFlashClicksPlayed]
@@ -442,16 +442,16 @@ export class Dlc3CutsceneDirector {
       }
 
       this.jessica.y = 282;
-      if (localElapsed < 1.9) {
-        // Smoke approaches slowly; Jessica faces it and backs away slightly
-        const backT = smoothstep(localElapsed / 1.9);
+      if (localElapsed < 2.0) {
+        // Smoke approaches slowly; Jessica faces it and backs away (2.0s)
+        const backT = smoothstep(localElapsed / 2.0);
         this.jessica.x = cx + 8 - backT * 40;
-        this.jessica.vx = -22;
+        this.jessica.vx = -20;
         this.jessica.walkPhase += dt * 5.5;
         this.jessica.aimAngle = 0;
-      } else if (localElapsed < 2.4) {
+      } else if (localElapsed < 2.5) {
         // Smoke speeds up; Jessica turns to flee left and gets caught
-        const fleeT = smoothstep((localElapsed - 1.9) / 0.5);
+        const fleeT = smoothstep((localElapsed - 2.0) / 0.5);
         this.jessica.x = cx - 32 - fleeT * 40;
         this.jessica.vx = -95;
         this.jessica.walkPhase += dt * 13;
@@ -645,21 +645,21 @@ export class Dlc3CutsceneDirector {
         ]
       );
     } else if (segment === 'final_statue') {
-      const blackout = localElapsed >= 3.0 && localElapsed < 4.5;
+      const blackout = localElapsed >= 3.1 && localElapsed < 4.6;
       if (blackout) {
         ctx.fillStyle = '#020305';
         ctx.fillRect(0, 0, viewW, viewH);
       } else {
         const cx = Math.round(viewW * 0.5);
         const cy = 282;
-        const afterReveal = localElapsed >= 4.5;
+        const afterReveal = localElapsed >= 4.6;
 
         // Subtle shake while eye-smoke approaches & stronger on hit
         let shakeMag = 0;
         if (!afterReveal) {
-          if (localElapsed < 1.9) shakeMag = 1.4;
-          else if (localElapsed < 2.4) shakeMag = 2.6;
-          else if (localElapsed < 3.0) shakeMag = Math.max(1.5, 5.2 * (1 - (localElapsed - 2.4) / 0.6));
+          if (localElapsed < 2.0) shakeMag = 1.4;
+          else if (localElapsed < 2.5) shakeMag = 2.6;
+          else if (localElapsed < 3.1) shakeMag = Math.max(1.5, 5.2 * (1 - (localElapsed - 2.5) / 0.6));
         }
         ctx.save();
         if (shakeMag > 0.1) {
@@ -672,21 +672,21 @@ export class Dlc3CutsceneDirector {
         ctx.drawImage(this.sceneCanvases.final_statue, 0, 0, viewW, viewH);
         const jx = Math.round(this.jessica.x);
         const visitorAlpha =
-          localElapsed >= 2.7 && localElapsed < 3.0
-            ? Math.min(0.95, (localElapsed - 2.7) / 0.25)
+          localElapsed >= 2.8 && localElapsed < 3.1
+            ? Math.min(0.95, (localElapsed - 2.8) / 0.25)
             : 0;
 
-        // Smoke position: creeps in slowly 0..1.9s, then surges rapidly onto Jessica 1.9..2.4s
+        // Smoke position: creeps in slowly 0..2.0s, then surges rapidly onto Jessica 2.0..2.5s
         let smokeX = cx + 175;
         let smokeSpreadX = 48;
         let smokeSpreadY = 36;
-        if (localElapsed < 1.9) {
-          const creepT = smoothstep(localElapsed / 1.9);
+        if (localElapsed < 2.0) {
+          const creepT = smoothstep(localElapsed / 2.0);
           smokeX = cx + 175 - creepT * 105; // -> cx + 70
           smokeSpreadX = 44 + creepT * 16;
           smokeSpreadY = 34 + creepT * 10;
-        } else if (localElapsed < 2.4) {
-          const rushT = Math.pow((localElapsed - 1.9) / 0.5, 1.8);
+        } else if (localElapsed < 2.5) {
+          const rushT = Math.pow((localElapsed - 2.0) / 0.5, 1.8);
           smokeX = cx + 70 - rushT * (cx + 70 - jx);
           smokeSpreadX = 60 + rushT * 14;
           smokeSpreadY = 44 + rushT * 10;
@@ -699,17 +699,17 @@ export class Dlc3CutsceneDirector {
         // Flashlight blinks several times before holding steady ON
         const flashlightPower = !afterReveal
           ? 1
-          : localElapsed < 4.62
+          : localElapsed < 4.72
             ? 0.55
-            : localElapsed < 4.82
+            : localElapsed < 4.92
               ? 0
-              : localElapsed < 4.96
+              : localElapsed < 5.06
                 ? 0.72
-                : localElapsed < 5.14
+                : localElapsed < 5.24
                   ? 0
-                  : localElapsed < 5.32
+                  : localElapsed < 5.42
                     ? 0.85
-                    : localElapsed < 5.56
+                    : localElapsed < 5.66
                       ? 0.08
                       : 1;
         const flashlightOn = flashlightPower > 0.02;
@@ -726,7 +726,7 @@ export class Dlc3CutsceneDirector {
             y: cy,
             draw: () => {
               drawPlayer(ctx, this.jessica, this.elapsed, false, undefined, true);
-              if (localElapsed >= 2.4 && localElapsed < 2.9 && Math.floor(localElapsed * 24) % 2 === 0) {
+              if (localElapsed >= 2.5 && localElapsed < 3.0 && Math.floor(localElapsed * 24) % 2 === 0) {
                 ctx.fillStyle = 'rgba(255, 65, 75, 0.55)';
                 ctx.fillRect(jx - 8, cy - 26, 16, 26);
               }

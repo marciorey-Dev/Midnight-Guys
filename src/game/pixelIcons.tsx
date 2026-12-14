@@ -671,5 +671,179 @@ export function PixelInhalerIcon({ size = 14 }: { size?: number }) {
   );
 }
 
+export function PixelSpeakerIcon({ muted = false, size = 14 }: { muted?: boolean; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="1" y="3" width="2" height="2" fill={muted ? '#ff8b8b' : 'currentColor'} />
+      <rect x="3" y="2" width="1" height="4" fill={muted ? '#ff8b8b' : 'currentColor'} />
+      <rect x="4" y="1" width="1" height="6" fill={muted ? '#ff8b8b' : 'currentColor'} />
+      {muted ? (
+        <>
+          <rect x="6" y="2" width="1" height="1" fill="#ff4d4d" />
+          <rect x="7" y="3" width="1" height="2" fill="#ff4d4d" />
+          <rect x="6" y="5" width="1" height="1" fill="#ff4d4d" />
+          <rect x="5" y="3" width="1" height="2" fill="#ff4d4d" />
+        </>
+      ) : (
+        <>
+          <rect x="6" y="2" width="1" height="4" fill="currentColor" opacity="0.9" />
+          <rect x="7" y="1" width="1" height="6" fill="currentColor" opacity="0.6" />
+        </>
+      )}
+    </svg>
+  );
+}
 
+export function PixelMusicNoteIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="3" y="1" width="4" height="1" fill="currentColor" />
+      <rect x="3" y="1" width="1" height="5" fill="currentColor" />
+      <rect x="6" y="1" width="1" height="4" fill="currentColor" />
+      <rect x="1" y="5" width="3" height="2" fill="currentColor" />
+      <rect x="4" y="4" width="3" height="2" fill="currentColor" />
+    </svg>
+  );
+}
 
+export function PixelSfxBoltIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="4" y="0" width="2" height="1" fill="currentColor" />
+      <rect x="3" y="1" width="2" height="1" fill="currentColor" />
+      <rect x="2" y="2" width="3" height="2" fill="currentColor" />
+      <rect x="4" y="3" width="3" height="1" fill="currentColor" />
+      <rect x="3" y="4" width="3" height="1" fill="currentColor" />
+      <rect x="2" y="5" width="2" height="1" fill="currentColor" />
+      <rect x="1" y="6" width="2" height="2" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PixelMouseIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="2" y="1" width="4" height="1" fill="currentColor" />
+      <rect x="1" y="2" width="6" height="4" fill="currentColor" />
+      <rect x="2" y="6" width="4" height="1" fill="currentColor" />
+      <rect x="3" y="2" width="2" height="2" fill="#0d1018" />
+      <rect x="2" y="2" width="1" height="2" fill="#ffd466" />
+    </svg>
+  );
+}
+
+export function PixelScreenFrameIcon({ active = false, size = 14 }: { active?: boolean; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="0" y="0" width="3" height="1" fill="currentColor" />
+      <rect x="0" y="0" width="1" height="3" fill="currentColor" />
+      <rect x="5" y="0" width="3" height="1" fill="currentColor" />
+      <rect x="7" y="0" width="1" height="3" fill="currentColor" />
+      <rect x="0" y="7" width="3" height="1" fill="currentColor" />
+      <rect x="0" y="5" width="1" height="3" fill="currentColor" />
+      <rect x="5" y="7" width="3" height="1" fill="currentColor" />
+      <rect x="7" y="5" width="1" height="3" fill="currentColor" />
+      {active && <rect x="2" y="2" width="4" height="4" fill="#ffd466" />}
+    </svg>
+  );
+}
+
+export function PixelShakeIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="0" y="2" width="1" height="4" fill="currentColor" opacity="0.7" />
+      <rect x="7" y="2" width="1" height="4" fill="currentColor" opacity="0.7" />
+      <rect x="2" y="2" width="4" height="4" fill="currentColor" />
+      <rect x="3" y="3" width="2" height="2" fill="#0d1018" />
+      <rect x="3" y="1" width="2" height="1" fill="currentColor" />
+      <rect x="3" y="6" width="2" height="1" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PixelVibrateIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="2" y="1" width="4" height="6" fill="currentColor" />
+      <rect x="3" y="2" width="2" height="3" fill="#0d1018" />
+      <rect x="0" y="2" width="1" height="4" fill="currentColor" opacity="0.85" />
+      <rect x="7" y="2" width="1" height="4" fill="currentColor" opacity="0.85" />
+      <rect x="3" y="6" width="2" height="1" fill="#0d1018" />
+    </svg>
+  );
+}
+
+export function PixelFpsIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="1" y="2" width="6" height="4" fill="currentColor" />
+      <rect x="2" y="3" width="4" height="2" fill="#0d1018" />
+      <rect x="2" y="1" width="4" height="1" fill="currentColor" opacity="0.7" />
+      <rect x="2" y="6" width="4" height="1" fill="currentColor" opacity="0.7" />
+      <rect x="3" y="3" width="2" height="2" fill="#ffd466" />
+    </svg>
+  );
+}
+
+export function PixelScaleIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="0" y="4" width="4" height="4" fill="currentColor" opacity="0.75" />
+      <rect x="4" y="0" width="4" height="1" fill="currentColor" />
+      <rect x="7" y="0" width="1" height="4" fill="currentColor" />
+      <rect x="5" y="2" width="2" height="1" fill="currentColor" />
+      <rect x="4" y="3" width="1" height="1" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PixelKeyboardIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="0" y="2" width="8" height="4" fill="currentColor" />
+      <rect x="1" y="3" width="1" height="1" fill="#0d1018" />
+      <rect x="3" y="3" width="1" height="1" fill="#0d1018" />
+      <rect x="5" y="3" width="2" height="1" fill="#0d1018" />
+      <rect x="2" y="5" width="4" height="1" fill="#0d1018" />
+    </svg>
+  );
+}
+
+export function PixelGamepadIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="1" y="2" width="6" height="3" fill="currentColor" />
+      <rect x="0" y="3" width="1" height="3" fill="currentColor" />
+      <rect x="7" y="3" width="1" height="3" fill="currentColor" />
+      <rect x="1" y="5" width="1" height="1" fill="currentColor" />
+      <rect x="6" y="5" width="1" height="1" fill="currentColor" />
+      <rect x="2" y="3" width="1" height="1" fill="#0d1018" />
+      <rect x="5" y="3" width="1" height="1" fill="#ffd466" />
+    </svg>
+  );
+}
+
+export function PixelTouchIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="2" y="0" width="4" height="1" fill="currentColor" opacity="0.7" />
+      <rect x="1" y="1" width="1" height="3" fill="currentColor" opacity="0.7" />
+      <rect x="6" y="1" width="1" height="3" fill="currentColor" opacity="0.7" />
+      <rect x="3" y="2" width="2" height="5" fill="currentColor" />
+      <rect x="2" y="5" width="4" height="2" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PixelResetIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" className="shrink-0" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="2" y="1" width="4" height="1" fill="currentColor" />
+      <rect x="1" y="2" width="1" height="4" fill="currentColor" />
+      <rect x="2" y="6" width="4" height="1" fill="currentColor" />
+      <rect x="6" y="3" width="1" height="3" fill="currentColor" />
+      <rect x="0" y="2" width="3" height="1" fill="currentColor" />
+      <rect x="0" y="1" width="1" height="2" fill="currentColor" />
+    </svg>
+  );
+}

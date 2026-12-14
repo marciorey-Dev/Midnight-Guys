@@ -1,3 +1,4 @@
+mod arenas;
 mod lan;
 
 use tauri::Manager;
@@ -22,6 +23,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quit_app,
+            arenas::get_arenas_folder,
+            arenas::open_arenas_folder,
+            arenas::save_arena_file,
+            arenas::delete_arena_file,
+            arenas::list_arena_files,
             lan::get_local_lan_ips,
             lan::start_lan_host,
             lan::update_lan_host_meta,

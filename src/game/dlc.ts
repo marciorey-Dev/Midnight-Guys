@@ -420,14 +420,18 @@ export function getAreaDlcs(areaId: CampaignAreaId): DlcDefinition[] {
   return ([1, 2, 3] as DlcSlotNumber[]).map((slot) => DLC_CATALOG[getDlcId(areaId, slot)]);
 }
 
-export function areAreaDlcsVisible(_areaId: CampaignAreaId, progress: StageProgressData): boolean {
-  return Boolean(progress.allUnlocked || UNLOCK_ALL_STAGES_FOR_NOW || isAreaCompleted('heart_3', progress));
+export function areAreaDlcsVisible(areaId: CampaignAreaId, progress: StageProgressData): boolean {
+  if (progress.allUnlocked || UNLOCK_ALL_STAGES_FOR_NOW) return true;
+  if (areaId === 'pines_2') {
+    return isAreaCompleted('pines_2', progress);
+  }
+  return isAreaCompleted('heart_3', progress);
 }
 
 export function isDlcUnlocked(dlcId: DlcId, progress: StageProgressData): boolean {
   if (UNLOCK_ALL_STAGES_FOR_NOW || progress.allUnlocked) return true;
   const def = DLC_CATALOG[dlcId];
-  if (!areAreaDlcsVisible(def.areaId, progress)) return false;
+  if (!isAreaCompleted('heart_3', progress)) return false;
   if (def.slot === 1) return true;
   const clearedDlcs = progress.clearedDlcs?.[def.areaId] ?? [];
   return clearedDlcs.includes(def.slot - 1);

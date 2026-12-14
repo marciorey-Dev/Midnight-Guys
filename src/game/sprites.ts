@@ -1920,59 +1920,160 @@ export function drawDlc1CabinExterior(
   const dx = Math.round(cabin.doorX);
   const dy = Math.round(cabin.doorY);
   const isDoorOpen = cabin.doorState === 'open' || cabin.doorState === 'opening';
+  const dirY = cabin.side === 'bottom' ? -1 : 1;
+  const frontY = cabin.side === 'bottom' ? cy - hh : cy + hh;
 
   ctx.save();
 
-  // Warm interior spill beam when the cabin door opens at ~01:30
+  // Soft ambient ground shadow around the whole cabin footprint
+  ctx.fillStyle = 'rgba(0,0,0,0.46)';
+  ctx.fillRect(cx - hw - 8, cy - hh + 3, hw * 2 + 16, hh * 2 + 12);
+  ctx.fillStyle = 'rgba(0,0,0,0.24)';
+  ctx.fillRect(cx - hw - 12, cy - hh + 6, hw * 2 + 24, hh * 2 + 14);
+
+  // Warm interior spill beam when the cabin door opens
   if (isDoorOpen) {
     const openScale = cabin.doorState === 'open' ? 1 : Math.max(0.25, cabin.doorOpenProgress);
-    const flicker = 0.85 + Math.sin(time * 12) * 0.1;
-    const dirY = cabin.side === 'bottom' ? -1 : 1;
-    ctx.fillStyle = `rgba(255, 194, 102, ${(0.28 * openScale * flicker).toFixed(3)})`;
+    const flicker = 0.85 + Math.sin(time * 11.5) * 0.09;
+    const grad = ctx.createLinearGradient(dx, dy, dx, dy + 62 * dirY * openScale);
+    grad.addColorStop(0, `rgba(255, 206, 112, ${(0.38 * openScale * flicker).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(255, 168, 72, 0)');
+    ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.moveTo(dx - 11, dy);
     ctx.lineTo(dx + 11, dy);
-    ctx.lineTo(dx + 32 * openScale, dy + 54 * dirY * openScale);
-    ctx.lineTo(dx - 32 * openScale, dy + 54 * dirY * openScale);
+    ctx.lineTo(dx + 38 * openScale, dy + 62 * dirY * openScale);
+    ctx.lineTo(dx - 38 * openScale, dy + 62 * dirY * openScale);
     ctx.closePath();
     ctx.fill();
   }
 
-  // Porch step
-  const porchY = cabin.side === 'bottom' ? cy - hh - 8 : cy + hh - 2;
-  drawVoxel(ctx, dx - 18, porchY, 36, 10, 3, '#6e492c', '#3d2614', '#8c5e3a');
+  // Timber porch deck with plank seams & front stone/wood steps
+  const deckW = 54;
+  const deckX = dx - Math.floor(deckW / 2);
+  const porchY = cabin.side === 'bottom' ? cy - hh - 10 : cy + hh - 1;
+  drawVoxel(ctx, deckX, porchY, deckW, 12, 4, '#6e472b', '#3a2313', '#8c5d39', '#1e120a');
+  ctx.fillStyle = '#4a2e1a';
+  for (let px = deckX + 6; px < deckX + deckW - 4; px += 6) {
+    ctx.fillRect(px, porchY, 1, 12);
+  }
+  // Porch steps
+  const stepY = cabin.side === 'bottom' ? porchY - 6 : porchY + 12;
+  drawVoxel(ctx, dx - 14, stepY, 28, 6, 2, '#5c3c24', '#2f1c0f', '#7d5434', '#1a0f08');
+  ctx.fillStyle = '#472d1b';
+  ctx.fillRect(dx - 14, stepY + 3, 28, 1);
+  // Subtle porch side railing stubs
+  ctx.fillStyle = '#24160c';
+  ctx.fillRect(deckX + 1, porchY - 6, 4, 8);
+  ctx.fillRect(deckX + deckW - 5, porchY - 6, 4, 8);
+  ctx.fillStyle = '#855836';
+  ctx.fillRect(deckX + 2, porchY - 5, 2, 6);
+  ctx.fillRect(deckX + deckW - 4, porchY - 5, 2, 6);
 
-  // Ground shadow & clean cabin facade walls (without bulky protruding log block)
-  ctx.fillStyle = 'rgba(0,0,0,0.5)';
-  ctx.fillRect(cx - hw - 4, cy - hh + 4, hw * 2 + 8, hh * 2 + 6);
-  drawVoxel(ctx, cx - hw, cy - hh + 4, hw * 2, hh * 2 - 4, 20, '#78563c', '#4d3524', '#946c4e', '#24160c');
+  // Main cabin body box (clean dark ink outline)
+  const wallLeft = cx - hw;
+  const wallTop = cy - hh + 4;
+  const wallW = hw * 2;
+  const wallH = hh * 2 - 4;
+  const wallExtrude = 22;
+  drawVoxel(ctx, wallLeft, wallTop, wallW, wallH, wallExtrude, '#6e4b32', '#3f2818', '#8c6244', '#1c110a');
 
-  // Subtle vertical plank seams on lower front facade
-  ctx.fillStyle = '#3b2618';
-  for (let px = -hw + 8; px <= hw - 8; px += 10) {
-    ctx.fillRect(cx + px, cy + hh - 18, 1, 16);
+  // Stone foundation masonry band along the base of the front wall
+  const facadeTop = frontY - wallExtrude + 2;
+  const baseBandY = frontY - 4;
+  ctx.fillStyle = '#202229';
+  ctx.fillRect(wallLeft - 1, baseBandY, wallW + 2, 6);
+  const stoneColors = ['#666b75', '#525761', '#787e8a', '#484d57'];
+  for (let sx = 0; sx < wallW - 2; sx += 8) {
+    const sw = Math.min(7, wallW - sx - 1);
+    ctx.fillStyle = stoneColors[(sx / 8) % stoneColors.length];
+    ctx.fillRect(wallLeft + 1 + sx, baseBandY + 1, sw, 4);
+    ctx.fillStyle = '#8e95a3';
+    ctx.fillRect(wallLeft + 1 + sx, baseBandY + 1, sw, 1);
   }
 
-  // Stone chimney rising beside the gable peak
-  const chimneyX = cx + hw - 22;
-  const chimneyBaseY = cy - hh - 10;
-  drawVoxel(ctx, chimneyX, chimneyBaseY, 12, 10, 22, '#626978', '#3c414d', '#828b9e');
+  // Horizontal notched timber logs across the front facade
+  const logStep = 4;
+  const logRows = Math.floor((baseBandY - facadeTop) / logStep);
+  for (let r = 0; r < logRows; r++) {
+    const ly = facadeTop + r * logStep;
+    const alt = r % 2 === 0;
+    // Log main body
+    ctx.fillStyle = alt ? '#7d5438' : '#6f482e';
+    ctx.fillRect(wallLeft + 1, ly, wallW - 2, logStep - 1);
+    // Top highlight bevel & subtle grain streak
+    ctx.fillStyle = alt ? '#996a48' : '#8a5d3d';
+    ctx.fillRect(wallLeft + 1, ly, wallW - 2, 1);
+    ctx.fillStyle = '#5e3c25';
+    ctx.fillRect(wallLeft + 12 + ((r * 17) % Math.max(12, wallW - 36)), ly + 1, 14, 1);
+    // Dark seam between logs
+    ctx.fillStyle = '#331f12';
+    ctx.fillRect(wallLeft + 1, ly + logStep - 1, wallW - 2, 1);
+    // Alternating corner notch log-ends sticking subtly out
+    const notchLen = alt ? 4 : 3;
+    ctx.fillStyle = '#21140b';
+    ctx.fillRect(wallLeft - notchLen, ly, notchLen, logStep);
+    ctx.fillRect(wallLeft + wallW, ly, notchLen, logStep);
+    ctx.fillStyle = '#9c6e4b';
+    ctx.fillRect(wallLeft - notchLen + 1, ly + 1, notchLen - 1, logStep - 2);
+    ctx.fillRect(wallLeft + wallW, ly + 1, notchLen - 1, logStep - 2);
+    // End-grain ring dot
+    ctx.fillStyle = '#4f311c';
+    ctx.fillRect(wallLeft - 2, ly + 1, 1, 1);
+    ctx.fillRect(wallLeft + wallW + 1, ly + 1, 1, 1);
+  }
 
-  // Triangular pitched gable roof (front peak + eaves + ridge)
+  // Heavy dark corner vertical trims for crisp comic framing
+  ctx.fillStyle = '#2e1d12';
+  ctx.fillRect(wallLeft, facadeTop, 3, baseBandY - facadeTop);
+  ctx.fillRect(wallLeft + wallW - 3, facadeTop, 3, baseBandY - facadeTop);
+
+  // Textured stone & brick chimney rising behind the right roof slope
+  const chimneyX = cx + hw - 22;
+  const chimneyBaseY = cy - hh - 14;
+  drawVoxel(ctx, chimneyX, chimneyBaseY, 13, 10, 26, '#5c606b', '#353840', '#7e8494', '#181a20');
+  // Mortar courses on chimney front
+  for (let by = chimneyBaseY - 22; by < chimneyBaseY + 6; by += 4) {
+    ctx.fillStyle = '#2e3038';
+    ctx.fillRect(chimneyX + 1, by, 11, 1);
+    const offset = ((by / 4) % 2) * 4;
+    ctx.fillRect(chimneyX + 4 + offset, by - 3, 1, 3);
+  }
+  // Chimney stone crown cap
+  ctx.fillStyle = '#1b1d24';
+  ctx.fillRect(chimneyX - 2, chimneyBaseY - 28, 17, 5);
+  ctx.fillStyle = '#8b92a3';
+  ctx.fillRect(chimneyX - 1, chimneyBaseY - 27, 15, 3);
+  // Subtle curling smoke wisps rising from the chimney
+  for (let s = 0; s < 3; s++) {
+    const phase = (time * 0.55 + s * 0.34) % 1;
+    const smokeX = chimneyX + 5 + Math.sin(time * 1.9 + s * 2.1) * 4 + phase * 6;
+    const smokeY = chimneyBaseY - 30 - phase * 22;
+    const size = Math.round(4 + phase * 5);
+    const alpha = Math.max(0, (1 - phase) * (cabin.overgrown ? 0.32 : 0.44));
+    ctx.fillStyle = `rgba(210, 214, 224, ${alpha.toFixed(3)})`;
+    ctx.fillRect(Math.round(smokeX - size / 2), Math.round(smokeY - size / 2), size, Math.max(3, size - 1));
+  }
+
+  // Pitched A-frame gable roof with layered cedar/crimson shingles & deep eaves
   const wallTopY = cy - hh - 16;
-  const roofPeakH = 26;
-  const eaveHalfW = hw + 6;
-  // Dark roof backing outline & triangular front gable fill
-  ctx.fillStyle = '#211514';
+  const roofPeakH = 30;
+  const eaveHalfW = hw + 9;
+  // Cast shadow beneath eaves onto front facade
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.fillRect(wallLeft - 1, wallTopY + 1, wallW + 2, 5);
+
+  // Outer dark silhouette outline of roof
+  ctx.fillStyle = '#1a0f0e';
   ctx.beginPath();
-  ctx.moveTo(cx - eaveHalfW - 2, wallTopY + 2);
-  ctx.lineTo(cx, wallTopY - roofPeakH - 2);
-  ctx.lineTo(cx + eaveHalfW + 2, wallTopY + 2);
+  ctx.moveTo(cx - eaveHalfW - 3, wallTopY + 3);
+  ctx.lineTo(cx, wallTopY - roofPeakH - 3);
+  ctx.lineTo(cx + eaveHalfW + 3, wallTopY + 3);
   ctx.closePath();
   ctx.fill();
 
-  // Left and right triangular roof slopes
-  ctx.fillStyle = '#733128';
+  // Left roof slope (warm sunlit cedar-red)
+  ctx.fillStyle = '#783227';
   ctx.beginPath();
   ctx.moveTo(cx - eaveHalfW, wallTopY + 1);
   ctx.lineTo(cx, wallTopY - roofPeakH);
@@ -1980,7 +2081,8 @@ export function drawDlc1CabinExterior(
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = '#57221c';
+  // Right roof slope (cool shaded timber-red)
+  ctx.fillStyle = '#57211a';
   ctx.beginPath();
   ctx.moveTo(cx, wallTopY - roofPeakH);
   ctx.lineTo(cx + eaveHalfW, wallTopY + 1);
@@ -1988,122 +2090,262 @@ export function drawDlc1CabinExterior(
   ctx.closePath();
   ctx.fill();
 
-  // Warm wooden triangular gable inset under eaves
-  ctx.fillStyle = '#63432d';
+  // Layered shingle rows clipped neatly inside the roof triangle
+  ctx.save();
   ctx.beginPath();
-  ctx.moveTo(cx - hw + 8, wallTopY + 1);
-  ctx.lineTo(cx, wallTopY - roofPeakH + 8);
-  ctx.lineTo(cx + hw - 8, wallTopY + 1);
+  ctx.moveTo(cx - eaveHalfW + 1, wallTopY);
+  ctx.lineTo(cx, wallTopY - roofPeakH + 1);
+  ctx.lineTo(cx + eaveHalfW - 1, wallTopY);
+  ctx.closePath();
+  ctx.clip();
+  for (let sy = wallTopY - roofPeakH + 4; sy <= wallTopY; sy += 4) {
+    const isAlt = Math.floor((sy - wallTopY) / 4) % 2 === 0;
+    ctx.fillStyle = 'rgba(28, 12, 10, 0.45)';
+    ctx.fillRect(cx - eaveHalfW, sy, eaveHalfW * 2, 1);
+    // Individual shingle stagger ticks
+    const step = 7;
+    const shift = isAlt ? 0 : 3;
+    for (let sx = cx - eaveHalfW + shift; sx < cx + eaveHalfW; sx += step) {
+      ctx.fillStyle = sx < cx ? 'rgba(235, 138, 108, 0.16)' : 'rgba(255, 210, 190, 0.06)';
+      ctx.fillRect(sx, sy - 3, 5, 1);
+      ctx.fillStyle = 'rgba(24, 10, 9, 0.35)';
+      ctx.fillRect(sx + 5, sy - 3, 1, 3);
+    }
+  }
+  ctx.restore();
+
+  // Warm wooden triangular gable inset under thick rafters
+  ctx.fillStyle = '#29170f';
+  ctx.beginPath();
+  ctx.moveTo(cx - hw + 4, wallTopY + 1);
+  ctx.lineTo(cx, wallTopY - roofPeakH + 7);
+  ctx.lineTo(cx + hw - 4, wallTopY + 1);
   ctx.closePath();
   ctx.fill();
 
-  // Eave fascia trim & circular gable attic vent
-  ctx.fillStyle = '#3b1e16';
-  ctx.fillRect(cx - eaveHalfW, wallTopY, eaveHalfW * 2, 3);
-  ctx.fillStyle = '#99473b';
-  ctx.fillRect(cx - eaveHalfW + 2, wallTopY - 1, eaveHalfW - 2, 2);
-  ctx.fillStyle = '#261a14';
-  ctx.fillRect(cx - 4, wallTopY - 11, 8, 6);
-  ctx.fillStyle = '#473429';
-  ctx.fillRect(cx - 2, wallTopY - 9, 4, 2);
+  ctx.fillStyle = '#69452c';
+  ctx.beginPath();
+  ctx.moveTo(cx - hw + 7, wallTopY + 1);
+  ctx.lineTo(cx, wallTopY - roofPeakH + 10);
+  ctx.lineTo(cx + hw - 7, wallTopY + 1);
+  ctx.closePath();
+  ctx.fill();
+  // Vertical gable board seams
+  ctx.fillStyle = '#472c1a';
+  for (let gx = -hw + 14; gx <= hw - 14; gx += 7) {
+    const ratio = 1 - Math.abs(gx) / (hw - 6);
+    if (ratio <= 0.15) continue;
+    const topGable = Math.round(wallTopY - (roofPeakH - 11) * ratio);
+    ctx.fillRect(cx + gx, topGable, 1, wallTopY - topGable + 1);
+  }
+  // Louvered attic gable window with warm faint amber glow
+  const atticY = wallTopY - 13;
+  ctx.fillStyle = '#1f140d';
+  ctx.fillRect(cx - 6, atticY, 12, 9);
+  ctx.fillStyle = isDoorOpen || cabin.overgrown ? '#d69744' : '#313847';
+  ctx.fillRect(cx - 4, atticY + 2, 8, 5);
+  ctx.fillStyle = '#5c3c24';
+  ctx.fillRect(cx - 4, atticY + 4, 8, 1);
+
+  // Heavy angled eave fascia beams & ridge beam cap
+  ctx.strokeStyle = '#381914';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(cx - eaveHalfW, wallTopY + 1);
+  ctx.lineTo(cx, wallTopY - roofPeakH);
+  ctx.lineTo(cx + eaveHalfW, wallTopY + 1);
+  ctx.stroke();
+  ctx.strokeStyle = '#a35141';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(cx - eaveHalfW + 1, wallTopY);
+  ctx.lineTo(cx, wallTopY - roofPeakH + 1);
+  ctx.stroke();
+  // Horizontal bottom fascia trim
+  ctx.fillStyle = '#291511';
+  ctx.fillRect(cx - eaveHalfW - 1, wallTopY, eaveHalfW * 2 + 2, 3);
+  ctx.fillStyle = '#8c4435';
+  ctx.fillRect(cx - eaveHalfW, wallTopY, eaveHalfW, 1);
+  // Roof ridge metal/wood finial cap
+  ctx.fillStyle = '#241410';
+  ctx.fillRect(cx - 4, wallTopY - roofPeakH - 3, 8, 4);
+  ctx.fillStyle = '#b86853';
+  ctx.fillRect(cx - 3, wallTopY - roofPeakH - 2, 6, 2);
 
   // Pennant flag on slender pole at the roof ridge
-  const flagWave = Math.round(Math.sin(time * 5.2) * 1.5);
-  const poleX = cx - 2;
-  const poleTopY = wallTopY - roofPeakH - 18;
-  ctx.fillStyle = '#241911';
-  ctx.fillRect(poleX - 1, poleTopY, 3, 20);
-  ctx.fillStyle = '#cfc2a5';
-  ctx.fillRect(poleX, poleTopY, 2, 19);
-  ctx.fillStyle = '#d94b38';
+  const flagWave = Math.round(Math.sin(time * 5.2) * 1.6);
+  const poleX = cx - 1;
+  const poleTopY = wallTopY - roofPeakH - 20;
+  ctx.fillStyle = '#21160e';
+  ctx.fillRect(poleX - 1, poleTopY, 3, 19);
+  ctx.fillStyle = '#d9cbb0';
+  ctx.fillRect(poleX, poleTopY + 1, 1, 17);
+  ctx.fillStyle = '#ffe082';
+  ctx.fillRect(poleX - 1, poleTopY - 1, 3, 2);
+  ctx.fillStyle = '#d94534';
   ctx.fillRect(poleX + 2, poleTopY + 1, 9, 6);
   ctx.fillRect(poleX + 11, poleTopY + 2 + flagWave, 6, 4);
+  ctx.fillStyle = '#a82c1f';
+  ctx.fillRect(poleX + 2, poleTopY + 5, 9, 2);
   ctx.fillStyle = '#ffe082';
-  ctx.fillRect(poleX + 4, poleTopY + 3, 3, 2);
+  ctx.fillRect(poleX + 4, poleTopY + 2, 3, 2);
 
-  // Front windows (dim / boarded, or 1 lit interior window in overgrown dawn epilogue)
-  const winOffsets = [-hw + 14, hw - 28];
+  // Shuttered mullioned cabin windows with sills
+  const winOffsets = [-hw + 12, hw - 28];
   winOffsets.forEach((wxOffset, wIdx) => {
     const wx = cx + wxOffset;
-    const wy = cabin.side === 'bottom' ? cy - hh - 10 : cy + hh - 14;
+    const wy = cabin.side === 'bottom' ? cy - hh - 11 : cy + hh - 16;
     const isEpilogueLit = Boolean(cabin.overgrown && wIdx === (cabin.litWindowIndex ?? 0));
-    ctx.fillStyle = '#181c24';
-    ctx.fillRect(wx, wy, 14, 10);
+    const isWarm = isEpilogueLit || isDoorOpen;
+    // Wooden shutters on both sides
+    ctx.fillStyle = '#24140d';
+    ctx.fillRect(wx - 4, wy, 4, 12);
+    ctx.fillRect(wx + 16, wy, 4, 12);
+    ctx.fillStyle = '#4f3526';
+    ctx.fillRect(wx - 3, wy + 1, 2, 10);
+    ctx.fillRect(wx + 17, wy + 1, 2, 10);
+    // Outer frame
+    ctx.fillStyle = '#1d120b';
+    ctx.fillRect(wx, wy, 16, 12);
+    // Window glass
     if (isEpilogueLit) {
       const glow = 0.88 + Math.sin(time * 7) * 0.08;
       ctx.fillStyle = `rgba(255, 206, 104, ${glow.toFixed(2)})`;
-      ctx.fillRect(wx + 1, wy + 1, 12, 8);
+      ctx.fillRect(wx + 1, wy + 1, 14, 10);
       ctx.fillStyle = '#fff3c4';
-      ctx.fillRect(wx + 3, wy + 3, 8, 4);
-      // Warm light spill on porch/ground below lit window
-      ctx.fillStyle = 'rgba(255, 198, 92, 0.22)';
-      ctx.fillRect(wx - 4, wy + 10, 22, 18);
+      ctx.fillRect(wx + 3, wy + 3, 10, 6);
+      // Warm light spill below window
+      ctx.fillStyle = 'rgba(255, 198, 92, 0.24)';
+      ctx.fillRect(wx - 5, wy + 12, 26, 18);
+    } else if (isWarm) {
+      ctx.fillStyle = '#c4833d';
+      ctx.fillRect(wx + 1, wy + 1, 14, 10);
+      ctx.fillStyle = '#f2be6b';
+      ctx.fillRect(wx + 2, wy + 2, 12, 4);
     } else {
-      ctx.fillStyle = isDoorOpen ? '#8c6334' : '#252b38';
-      ctx.fillRect(wx + 2, wy + 2, 10, 6);
-      // Crossed wooden board
-      ctx.fillStyle = '#6e492c';
-      ctx.fillRect(wx - 1, wy + 4, 16, 2);
+      ctx.fillStyle = '#232b3a';
+      ctx.fillRect(wx + 1, wy + 1, 14, 10);
+      ctx.fillStyle = '#364359';
+      ctx.fillRect(wx + 2, wy + 2, 5, 3);
     }
+    // Cross muntins
+    ctx.fillStyle = '#3b2416';
+    ctx.fillRect(wx + 7, wy + 1, 2, 10);
+    ctx.fillRect(wx + 1, wy + 5, 14, 2);
+    // Boarded plank across dim locked windows
+    if (!isEpilogueLit && !isDoorOpen) {
+      ctx.save();
+      ctx.fillStyle = '#754e30';
+      ctx.fillRect(wx - 2, wy + 4, 20, 3);
+      ctx.fillStyle = '#996a46';
+      ctx.fillRect(wx - 2, wy + 4, 20, 1);
+      ctx.fillStyle = '#1f130a';
+      ctx.fillRect(wx + 1, wy + 5, 1, 1);
+      ctx.fillRect(wx + 14, wy + 5, 1, 1);
+      ctx.restore();
+    }
+    // Projecting window sill
+    ctx.fillStyle = '#1f130b';
+    ctx.fillRect(wx - 2, wy + 12, 20, 3);
+    ctx.fillStyle = '#966b48';
+    ctx.fillRect(wx - 1, wy + 12, 18, 1);
   });
 
-  // Cabin Door (dark wood when locked, glowing doorway when open)
+  // Heavy framed cabin doorway with iron strap hinges & brass knob
   const doorFrameX = dx - 11;
-  const doorFrameY = cabin.side === 'bottom' ? cy - hh - 12 : cy + hh - 18;
-  ctx.fillStyle = '#1a120c';
-  ctx.fillRect(doorFrameX - 2, doorFrameY - 2, 26, 20);
+  const doorFrameY = cabin.side === 'bottom' ? cy - hh - 13 : cy + hh - 20;
+  // Lintelled header & thick trim frame
+  ctx.fillStyle = '#1a100a';
+  ctx.fillRect(doorFrameX - 3, doorFrameY - 4, 28, 24);
+  ctx.fillStyle = '#785134';
+  ctx.fillRect(doorFrameX - 2, doorFrameY - 3, 26, 2);
   if (isDoorOpen) {
-    ctx.fillStyle = '#ffcf70';
-    ctx.fillRect(doorFrameX, doorFrameY, 22, 18);
-    ctx.fillStyle = '#ffe9b0';
-    ctx.fillRect(doorFrameX + 4, doorFrameY + 2, 14, 14);
-    // Swung open door leaf
-    ctx.fillStyle = '#5c371f';
-    ctx.fillRect(doorFrameX - 6, doorFrameY + 2, 6, 18);
+    ctx.fillStyle = '#ffcb66';
+    ctx.fillRect(doorFrameX, doorFrameY, 22, 20);
+    ctx.fillStyle = '#fff0bf';
+    ctx.fillRect(doorFrameX + 4, doorFrameY + 2, 14, 16);
+    // Swung open heavy plank door leaf
+    ctx.fillStyle = '#1e120a';
+    ctx.fillRect(doorFrameX - 8, doorFrameY + 1, 8, 21);
+    ctx.fillStyle = '#5c3820';
+    ctx.fillRect(doorFrameX - 7, doorFrameY + 2, 6, 19);
+    ctx.fillStyle = '#361f10';
+    ctx.fillRect(doorFrameX - 7, doorFrameY + 6, 6, 1);
+    ctx.fillRect(doorFrameX - 7, doorFrameY + 15, 6, 1);
   } else {
-    ctx.fillStyle = '#5c371f';
-    ctx.fillRect(doorFrameX, doorFrameY, 22, 18);
-    ctx.fillStyle = '#3d2211';
-    ctx.fillRect(doorFrameX + 10, doorFrameY + 1, 1, 16);
-    ctx.fillStyle = '#b89656';
-    ctx.fillRect(doorFrameX + 17, doorFrameY + 8, 2, 2);
+    ctx.fillStyle = '#59361e';
+    ctx.fillRect(doorFrameX, doorFrameY, 22, 20);
+    // Recessed plank grooves
+    ctx.fillStyle = '#382010';
+    ctx.fillRect(doorFrameX + 5, doorFrameY + 1, 1, 18);
+    ctx.fillRect(doorFrameX + 11, doorFrameY + 1, 1, 18);
+    ctx.fillRect(doorFrameX + 16, doorFrameY + 1, 1, 18);
+    // Diagonal Z-brace highlight
+    ctx.fillStyle = '#6e4528';
+    ctx.fillRect(doorFrameX + 1, doorFrameY + 1, 20, 2);
+    ctx.fillRect(doorFrameX + 1, doorFrameY + 17, 20, 2);
+    // Iron strap hinges
+    ctx.fillStyle = '#262930';
+    ctx.fillRect(doorFrameX, doorFrameY + 4, 7, 2);
+    ctx.fillRect(doorFrameX, doorFrameY + 14, 7, 2);
+    // Brass door knob & lock plate
+    ctx.fillStyle = '#241a0d';
+    ctx.fillRect(doorFrameX + 16, doorFrameY + 8, 4, 5);
+    ctx.fillStyle = '#d9ae52';
+    ctx.fillRect(doorFrameX + 17, doorFrameY + 9, 2, 2);
   }
 
-  // Thick creeping vines, moss patches & roots when overgrown at dawn (Act 3 Epilogue)
+  // Warm flickering porch lantern hanging next to the door
+  const lanternX = dx + 16;
+  const lanternY = doorFrameY + 4;
+  const lanternFlicker = 0.8 + Math.sin(time * 9.3) * 0.14;
+  ctx.fillStyle = '#1f1612';
+  ctx.fillRect(lanternX - 1, lanternY - 3, 5, 3);
+  ctx.fillRect(lanternX, lanternY, 3, 5);
+  ctx.fillStyle = `rgba(255, 202, 92, ${lanternFlicker.toFixed(2)})`;
+  ctx.fillRect(lanternX + 1, lanternY + 1, 1, 3);
+  ctx.fillStyle = `rgba(255, 194, 88, ${(0.22 * lanternFlicker).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.arc(lanternX + 1.5, lanternY + 2.5, 10, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Richer moss cushions, creeping ivy & roots when overgrown at dawn (Act 3 Epilogue)
   if (cabin.overgrown) {
-    // Triangular roof moss cushions
-    ctx.fillStyle = '#2d5731';
-    ctx.fillRect(cx - hw + 4, wallTopY - 6, 26, 6);
-    ctx.fillRect(cx + 4, wallTopY - 10, 28, 6);
-    ctx.fillRect(cx - 14, wallTopY - roofPeakH + 8, 24, 5);
-    ctx.fillStyle = '#477d48';
-    ctx.fillRect(cx - hw + 8, wallTopY - 5, 16, 3);
-    ctx.fillRect(cx + 10, wallTopY - 9, 18, 3);
-    ctx.fillRect(cx - hw + 10, cy + hh - 10, 14, 4);
+    ctx.fillStyle = '#264d2a';
+    ctx.fillRect(cx - hw + 2, wallTopY - 6, 28, 6);
+    ctx.fillRect(cx + 3, wallTopY - 10, 30, 6);
+    ctx.fillRect(cx - 15, wallTopY - roofPeakH + 9, 26, 6);
+    ctx.fillStyle = '#478048';
+    ctx.fillRect(cx - hw + 6, wallTopY - 5, 18, 3);
+    ctx.fillRect(cx + 8, wallTopY - 9, 20, 3);
+    ctx.fillRect(cx - hw + 9, cy + hh - 10, 16, 4);
+    ctx.fillStyle = '#62a358';
+    ctx.fillRect(cx - hw + 10, wallTopY - 5, 8, 1);
+    ctx.fillRect(cx + 12, wallTopY - 9, 10, 1);
 
     // Chimney ivy
-    ctx.fillStyle = '#366638';
-    ctx.fillRect(chimneyX + 2, chimneyBaseY - 12, 6, 12);
-    ctx.fillStyle = '#528f50';
-    ctx.fillRect(chimneyX + 4, chimneyBaseY - 9, 4, 6);
+    ctx.fillStyle = '#2c5930';
+    ctx.fillRect(chimneyX + 2, chimneyBaseY - 16, 6, 16);
+    ctx.fillStyle = '#4e8a4c';
+    ctx.fillRect(chimneyX + 4, chimneyBaseY - 13, 4, 9);
 
-    // Hanging wall & porch vines
-    ctx.fillStyle = '#274d2a';
-    ctx.fillRect(cx - hw + 3, cy - hh + 4, 4, 22);
-    ctx.fillRect(cx + hw - 10, cy - hh + 4, 5, 22);
-    ctx.fillRect(cx - 16, cy + hh - 6, 5, 16);
-    ctx.fillRect(cx + 18, cy + hh - 8, 4, 15);
-    ctx.fillStyle = '#488246';
-    ctx.fillRect(cx - hw + 4, cy - hh + 7, 2, 16);
-    ctx.fillRect(cx + hw - 9, cy - hh + 7, 3, 14);
-    ctx.fillRect(cx - 15, cy + hh - 4, 3, 10);
-    // Creeping roots near porch
-    ctx.fillStyle = '#3c2a1d';
-    ctx.fillRect(dx - 22, dy - 4, 10, 4);
-    ctx.fillRect(dx + 14, dy - 2, 12, 4);
+    // Hanging facade & porch vines
+    ctx.fillStyle = '#244726';
+    ctx.fillRect(cx - hw + 3, facadeTop, 4, 24);
+    ctx.fillRect(cx + hw - 9, facadeTop, 5, 24);
+    ctx.fillRect(cx - 16, frontY - 6, 5, 17);
+    ctx.fillRect(cx + 19, frontY - 8, 4, 15);
+    ctx.fillStyle = '#478046';
+    ctx.fillRect(cx - hw + 4, facadeTop + 3, 2, 17);
+    ctx.fillRect(cx + hw - 8, facadeTop + 3, 3, 15);
+    ctx.fillRect(cx - 15, frontY - 4, 3, 11);
+    // Creeping roots near porch steps
+    ctx.fillStyle = '#382518';
+    ctx.fillRect(dx - 24, dy - 3, 12, 4);
+    ctx.fillRect(dx + 14, dy - 2, 14, 4);
     ctx.fillStyle = '#4f8c4a';
-    ctx.fillRect(dx - 18, dy - 6, 6, 3);
-    ctx.fillRect(dx + 16, dy - 5, 7, 3);
+    ctx.fillRect(dx - 20, dy - 5, 7, 3);
+    ctx.fillRect(dx + 17, dy - 4, 8, 3);
   }
 
   ctx.restore();

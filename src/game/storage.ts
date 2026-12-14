@@ -36,6 +36,279 @@ export function loadArenaPresets(): ArenaPreset[] {
   }
 }
 
+interface TauriInvokeInternals {
+  invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+}
+
+interface BrowserWritableFileStream {
+  write: (data: string) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+interface BrowserFileHandle {
+  kind: 'file';
+  name: string;
+  getFile: () => Promise<File>;
+  createWritable: () => Promise<BrowserWritableFileStream>;
+}
+
+interface BrowserDirectoryHandle {
+  kind: 'directory';
+  name: string;
+  getFileHandle: (name: string, options?: { create?: boolean }) => Promise<BrowserFileHandle>;
+  removeEntry: (name: string) => Promise<void>;
+  values: () => AsyncIterable<BrowserFileHandle | BrowserDirectoryHandle>;
+}
+
+let linkedBrowserDirHandle: BrowserDirectoryHandle | null = null;
+
+function getTauriInvoke(): TauriInvokeInternals['invoke'] | null {
+  if (typeof window === 'undefined') return null;
+  const internals = (window as unknown as { __TAURI_INTERNALS__?: TauriInvokeInternals })
+    .__TAURI_INTERNALS__;
+  return typeof internals?.invoke === 'function' ? internals.invoke : null;
+}
+
+function isTauriDesktop(): boolean {
+  if (!getTauriInvoke()) return false;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  return !/android|iphone|ipad/i.test(ua);
+}
+
+function sanitizePresetFileId(id: string): string {
+  const cleaned = id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 96);
+  return cleaned || `arena_${Date.now()}`;
+}
+
+function isValidPresetObject(item: unknown): item is ArenaPreset {
+  return Boolean(
+    item &&
+      typeof item === 'object' &&
+      typeof (item as ArenaPreset).name === 'string' &&
+      (item as ArenaPreset).layout?.campfire
+  );
+}
+
+function mirrorPresetToStorageTargets(preset: ArenaPreset): void {
+  const content = JSON.stringify(preset, null, 2);
+  const safeId = sanitizePresetFileId(preset.id);
+
+  const invoke = getTauriInvoke();
+  if (invoke && isTauriDesktop()) {
+    void invoke('save_arena_file', { id: safeId, content }).catch(() => {
+      // ignore disk write error; local cache still holds preset
+    });
+  }
+
+  if (linkedBrowserDirHandle) {
+    void (async () => {
+      try {
+        const fileHandle = await linkedBrowserDirHandle!.getFileHandle(`${safeId}.json`, {
+          create: true,
+        });
+        const writable = await fileHandle.createWritable();
+        await writable.write(content);
+        await writable.close();
+      } catch {
+        // ignore if permission revoked
+      }
+    })();
+  }
+}
+
+function removePresetFromStorageTargets(presetId: string): void {
+  const safeId = sanitizePresetFileId(presetId);
+
+  const invoke = getTauriInvoke();
+  if (invoke && isTauriDesktop()) {
+    void invoke('delete_arena_file', { id: safeId }).catch(() => {
+      // ignore delete error
+    });
+  }
+
+  if (linkedBrowserDirHandle) {
+    void linkedBrowserDirHandle.removeEntry(`${safeId}.json`).catch(() => {
+      // ignore missing file
+    });
+  }
+}
+
+function parseArenaPresetsFromJsonText(rawJson: string): ArenaPreset[] {
+  try {
+    const parsed = JSON.parse(rawJson) as unknown;
+    const candidateList: unknown[] = Array.isArray(parsed)
+      ? parsed
+      : parsed &&
+          typeof parsed === 'object' &&
+          Array.isArray((parsed as { arenas?: unknown[] }).arenas)
+        ? (parsed as { arenas: unknown[] }).arenas
+        : parsed && typeof parsed === 'object' && (parsed as ArenaPreset).layout?.campfire
+          ? [parsed]
+          : [];
+    return candidateList.filter(isValidPresetObject).map((item) => ({
+      id:
+        typeof item.id === 'string' && item.id.trim()
+          ? item.id.trim()
+          : `preset_disk_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      name: item.name.trim() || 'Arena Salva',
+      createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
+      updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
+      previewDataUrl: typeof item.previewDataUrl === 'string' ? item.previewDataUrl : undefined,
+      layout: structuredClone(item.layout),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function mergePresetsById(primary: ArenaPreset[], fromDisk: ArenaPreset[]): {
+  merged: ArenaPreset[];
+  addedFromDisk: number;
+} {
+  const byId = new Map<string, ArenaPreset>();
+  for (const p of primary) {
+    byId.set(p.id, p);
+  }
+  let addedFromDisk = 0;
+  for (const d of fromDisk) {
+    const existing = byId.get(d.id);
+    if (!existing) {
+      byId.set(d.id, d);
+      addedFromDisk += 1;
+    } else if ((d.updatedAt ?? 0) > (existing.updatedAt ?? 0)) {
+      byId.set(d.id, d);
+    }
+  }
+  const merged = Array.from(byId.values()).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  return { merged, addedFromDisk };
+}
+
+export async function syncArenasFromFolder(): Promise<{
+  presets: ArenaPreset[];
+  addedFromDisk: number;
+}> {
+  const local = loadArenaPresets();
+  const invoke = getTauriInvoke();
+
+  if (invoke && isTauriDesktop()) {
+    try {
+      const files = await invoke<string[]>('list_arena_files');
+      const diskPresets = files.flatMap((raw) => parseArenaPresetsFromJsonText(raw));
+      const { merged, addedFromDisk } = mergePresetsById(local, diskPresets);
+      persistPresets(merged);
+      const diskIds = new Set(diskPresets.map((p) => p.id));
+      for (const preset of merged) {
+        if (!diskIds.has(preset.id)) {
+          mirrorPresetToStorageTargets(preset);
+        }
+      }
+      return { presets: merged, addedFromDisk };
+    } catch {
+      return { presets: local, addedFromDisk: 0 };
+    }
+  }
+
+  if (linkedBrowserDirHandle) {
+    try {
+      const diskPresets: ArenaPreset[] = [];
+      for await (const entry of linkedBrowserDirHandle.values()) {
+        if (entry.kind === 'file' && entry.name.toLowerCase().endsWith('.json')) {
+          const file = await entry.getFile();
+          const text = await file.text();
+          diskPresets.push(...parseArenaPresetsFromJsonText(text));
+        }
+      }
+      const { merged, addedFromDisk } = mergePresetsById(local, diskPresets);
+      persistPresets(merged);
+      const diskIds = new Set(diskPresets.map((p) => p.id));
+      for (const preset of merged) {
+        if (!diskIds.has(preset.id)) {
+          mirrorPresetToStorageTargets(preset);
+        }
+      }
+      return { presets: merged, addedFromDisk };
+    } catch {
+      return { presets: local, addedFromDisk: 0 };
+    }
+  }
+
+  return { presets: local, addedFromDisk: 0 };
+}
+
+export async function openArenasFolder(currentPresets?: ArenaPreset[]): Promise<{
+  ok: boolean;
+  message: string;
+  presets?: ArenaPreset[];
+}> {
+  const presetsToSync = currentPresets ?? loadArenaPresets();
+  const invoke = getTauriInvoke();
+
+  if (invoke && isTauriDesktop()) {
+    try {
+      for (const preset of presetsToSync) {
+        await invoke('save_arena_file', {
+          id: sanitizePresetFileId(preset.id),
+          content: JSON.stringify(preset, null, 2),
+        });
+      }
+      const synced = await syncArenasFromFolder();
+      await invoke('open_arenas_folder');
+      return {
+        ok: true,
+        message: 'Pasta de arenas aberta!',
+        presets: synced.presets,
+      };
+    } catch {
+      return {
+        ok: false,
+        message: 'Não foi possível abrir a pasta de arenas.',
+      };
+    }
+  }
+
+  const picker = (
+    window as unknown as {
+      showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<BrowserDirectoryHandle>;
+    }
+  ).showDirectoryPicker;
+
+  if (typeof picker === 'function') {
+    try {
+      const dirHandle = await picker({ mode: 'readwrite' });
+      linkedBrowserDirHandle = dirHandle;
+      for (const preset of presetsToSync) {
+        const fileHandle = await dirHandle.getFileHandle(
+          `${sanitizePresetFileId(preset.id)}.json`,
+          { create: true }
+        );
+        const writable = await fileHandle.createWritable();
+        await writable.write(JSON.stringify(preset, null, 2));
+        await writable.close();
+      }
+      const synced = await syncArenasFromFolder();
+      return {
+        ok: true,
+        message: `Pasta vinculada: ${dirHandle.name}`,
+        presets: synced.presets,
+      };
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'AbortError') {
+        return { ok: false, message: '' };
+      }
+      return {
+        ok: false,
+        message: 'Use EXPORTAR .JSON / IMPORTAR .JSON para gerenciar arquivos aqui.',
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    message: 'Use EXPORTAR .JSON / IMPORTAR .JSON (ou a versão PC para abrir a pasta).',
+  };
+}
+
 export function saveArenaPreset(
   name: string,
   layout: ArenaPresetLayout,
@@ -57,6 +330,7 @@ export function saveArenaPreset(
         layout: structuredClone(layout),
       };
       persistPresets(current);
+      mirrorPresetToStorageTargets(current[idx]);
       return current;
     }
   }
@@ -71,12 +345,14 @@ export function saveArenaPreset(
   };
   const updated = [preset, ...current];
   persistPresets(updated);
+  mirrorPresetToStorageTargets(preset);
   return updated;
 }
 
 export function deleteArenaPreset(presetId: string): ArenaPreset[] {
   const updated = loadArenaPresets().filter((p) => p.id !== presetId);
   persistPresets(updated);
+  removePresetFromStorageTargets(presetId);
   return updated;
 }
 
@@ -87,6 +363,72 @@ function persistPresets(presets: ArenaPreset[]): void {
   } catch {
     // ignore storage quota errors
   }
+}
+
+export function exportArenaPresetsJson(presets?: ArenaPreset[]): string {
+  const list = presets ?? loadArenaPresets();
+  return JSON.stringify(
+    {
+      format: 'midnight_guys_arenas_v1',
+      exportedAt: Date.now(),
+      arenas: list,
+    },
+    null,
+    2
+  );
+}
+
+export function importArenaPresetsFromJson(rawJson: string): {
+  added: number;
+  presets: ArenaPreset[];
+} {
+  const parsed = JSON.parse(rawJson) as unknown;
+  const candidateList: unknown[] = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { arenas?: unknown[] }).arenas)
+      ? (parsed as { arenas: unknown[] }).arenas
+      : parsed && typeof parsed === 'object' && (parsed as ArenaPreset).layout?.campfire
+        ? [parsed]
+        : [];
+
+  const valid = candidateList.filter(
+    (item): item is ArenaPreset =>
+      Boolean(
+        item &&
+          typeof item === 'object' &&
+          typeof (item as ArenaPreset).name === 'string' &&
+          (item as ArenaPreset).layout?.campfire
+      )
+  );
+  if (valid.length === 0) {
+    throw new Error('Nenhuma arena válida encontrada no arquivo.');
+  }
+
+  const current = loadArenaPresets();
+  const existingIds = new Set(current.map((p) => p.id));
+  const now = Date.now();
+  const imported: ArenaPreset[] = valid.map((item, idx) => {
+    const safeId =
+      typeof item.id === 'string' && item.id.trim() && !existingIds.has(item.id)
+        ? item.id.trim()
+        : `preset_imp_${now}_${idx}_${Math.floor(Math.random() * 1000)}`;
+    existingIds.add(safeId);
+    return {
+      id: safeId,
+      name: item.name.trim() || 'Arena Importada',
+      createdAt: typeof item.createdAt === 'number' ? item.createdAt : now,
+      updatedAt: now,
+      previewDataUrl: typeof item.previewDataUrl === 'string' ? item.previewDataUrl : undefined,
+      layout: structuredClone(item.layout),
+    };
+  });
+
+  const merged = [...imported, ...current];
+  persistPresets(merged);
+  for (const preset of imported) {
+    mirrorPresetToStorageTargets(preset);
+  }
+  return { added: imported.length, presets: merged };
 }
 
 export function loadPersistedGameData(): PersistedGameData {
