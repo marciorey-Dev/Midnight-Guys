@@ -16,6 +16,7 @@ import {
   PlayerKeybinds,
   WeaponId,
 } from './types';
+import { isEnglish, normalizeLanguage, setLanguage, tx } from './i18n';
 import { isValidWeaponId, normalizeInitialArmoryWeapon } from './weapons';
 import { ZOMBIE_CATALOG } from './zombies';
 
@@ -165,6 +166,26 @@ export const CHARACTER_LIST: PlayerColorTheme[] = [
   PLAYER_COLORS.rin,
 ];
 
+const EN_ARCHETYPES: Record<PlayerColorId, string> = {
+  red: 'WARDEN',
+  blue: 'WATCHER',
+  green: 'ATHLETE',
+  gold: 'LUMBERJACK',
+  jessica: 'RUNNER',
+  asriel: 'REBEL',
+  couda: 'TACTICAL',
+  mike: 'EXPLORER',
+  jade: 'SCOUT',
+  rin: 'SHADOW',
+};
+
+export function getPlayerArchetype(colorId: PlayerColorId): string {
+  if (isEnglish()) {
+    return EN_ARCHETYPES[colorId] ?? PLAYER_COLORS[colorId]?.archetype ?? '';
+  }
+  return PLAYER_COLORS[colorId]?.archetype ?? '';
+}
+
 export const ZOMBIE_SCORE_VALUES: Record<EnemyKind, number> = {
   normal: ZOMBIE_CATALOG.normal.points,
   runner: ZOMBIE_CATALOG.runner.points,
@@ -301,6 +322,7 @@ export function normalizeMobileControls(
 
 export function getDefaultSettings(): GameSettings {
   return {
+    language: 'pt-BR',
     aimMode: 'nearest',
     fullscreen: false,
     sfxVolume: 0.8,
@@ -561,7 +583,10 @@ export function normalizeSandboxRules(
 
 export function loadSettings(): GameSettings {
   const defaults = getDefaultSettings();
-  if (typeof window === 'undefined') return defaults;
+  if (typeof window === 'undefined') {
+    setLanguage(defaults.language);
+    return defaults;
+  }
   try {
     const rawCurrent = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     const rawV9 = !rawCurrent ? window.localStorage.getItem('midnight_guys_settings_v9') : null;
@@ -571,7 +596,10 @@ export function loadSettings(): GameSettings {
           window.localStorage.getItem('midnight_guys_settings_v6')
         : null;
     const raw = rawCurrent || rawV9 || rawLegacy;
-    if (!raw) return defaults;
+    if (!raw) {
+      setLanguage(defaults.language);
+      return defaults;
+    }
     const parsed = JSON.parse(raw) as Partial<GameSettings> & {
       players?: Array<{ keys?: Partial<PlayerKeybinds> }>;
     };
@@ -633,7 +661,11 @@ export function loadSettings(): GameSettings {
       return typeof val === 'number' && val >= 0 && val <= 7 ? val : idx;
     });
 
+    const language = normalizeLanguage(parsed.language);
+    setLanguage(language);
+
     return {
+      language,
       aimMode:
         rawCurrent && (parsed.aimMode === 'mouse' || parsed.aimMode === 'nearest')
           ? parsed.aimMode
@@ -686,11 +718,13 @@ export function loadSettings(): GameSettings {
       mobileControls: normalizeMobileControls(parsed.mobileControls),
     };
   } catch {
+    setLanguage(defaults.language);
     return defaults;
   }
 }
 
 export function saveSettings(settings: GameSettings): void {
+  setLanguage(settings.language);
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
@@ -828,16 +862,16 @@ export function saveMatchSetup(setup: MatchSetupConfig): void {
 }
 
 export function formatKeyCode(code: string): string {
-  if (!code) return 'SEM TECLA';
+  if (!code) return tx('SEM TECLA', 'UNBOUND');
   if (code.startsWith('Key')) return code.slice(3);
   if (code.startsWith('Digit')) return code.slice(5);
   if (code.startsWith('Numpad')) return `NUM${code.slice(6)}`;
   const map: Record<string, string> = {
-    ArrowUp: 'CIMA',
-    ArrowDown: 'BAIXO',
-    ArrowLeft: 'ESQ',
-    ArrowRight: 'DIR',
-    Space: 'ESPAÇO',
+    ArrowUp: tx('CIMA', 'UP'),
+    ArrowDown: tx('BAIXO', 'DOWN'),
+    ArrowLeft: tx('ESQ', 'LEFT'),
+    ArrowRight: tx('DIR', 'RIGHT'),
+    Space: tx('ESPAÇO', 'SPACE'),
     Enter: 'ENTER',
     ShiftLeft: 'L-SHIFT',
     ShiftRight: 'R-SHIFT',

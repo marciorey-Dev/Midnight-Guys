@@ -1,3 +1,4 @@
+import { isEnglish } from './i18n';
 import { isAreaCompleted, UNLOCK_ALL_STAGES_FOR_NOW } from './storage';
 import {
   CampaignAreaId,
@@ -319,8 +320,21 @@ export const DLC2_LEGS: readonly Dlc2LegConfig[] = [
   },
 ] as const;
 
+const EN_DLC2_LEG_TITLES: Record<1 | 2 | 3 | 4 | 5, string> = {
+  1: 'Neighborhood',
+  2: 'Abandoned Gas Station',
+  3: 'Roadside',
+  4: 'Forest',
+  5: 'Exit Overpass',
+};
+
 export function getDlc2LegConfig(leg: 1 | 2 | 3 | 4 | 5): Dlc2LegConfig {
-  return DLC2_LEGS[leg - 1] ?? DLC2_LEGS[0];
+  const base = DLC2_LEGS[leg - 1] ?? DLC2_LEGS[0];
+  if (!isEnglish()) return base;
+  return {
+    ...base,
+    title: EN_DLC2_LEG_TITLES[base.leg] ?? base.title,
+  };
 }
 
 export interface Dlc3SegmentConfig {
@@ -376,10 +390,25 @@ export const DLC3_SEGMENTS: readonly Dlc3SegmentConfig[] = [
   },
 ] as const;
 
+const EN_DLC3_SEGMENTS: Record<
+  'forest_edge' | 'traffic_core' | 'city_entrance',
+  { title: string; subtitle: string }
+> = {
+  forest_edge: { title: 'Forest Edge', subtitle: 'Alarm & breath tutorial' },
+  traffic_core: { title: 'Gridlock Core', subtitle: 'Tight lanes and chain explosions' },
+  city_entrance: { title: 'City Entrance', subtitle: 'Snow, streetlights, and the final run' },
+};
+
 export function getDlc3SegmentByX(x: number): Dlc3SegmentConfig {
-  if (x >= DLC3_SEGMENTS[2].startX) return DLC3_SEGMENTS[2];
-  if (x >= DLC3_SEGMENTS[1].startX) return DLC3_SEGMENTS[1];
-  return DLC3_SEGMENTS[0];
+  const seg =
+    x >= DLC3_SEGMENTS[2].startX
+      ? DLC3_SEGMENTS[2]
+      : x >= DLC3_SEGMENTS[1].startX
+        ? DLC3_SEGMENTS[1]
+        : DLC3_SEGMENTS[0];
+  if (!isEnglish()) return seg;
+  const tr = EN_DLC3_SEGMENTS[seg.id];
+  return tr ? { ...seg, title: tr.title, subtitle: tr.subtitle } : seg;
 }
 
 export function createDefaultDlc1Ato23Scaffold(): Dlc1Ato23ScaffoldState {
@@ -412,12 +441,24 @@ export function getDlcId(areaId: CampaignAreaId, slot: DlcSlotNumber): DlcId {
   return `${areaId}_dlc_${slot}`;
 }
 
+const EN_DLC_TITLES: Partial<Record<DlcId, string>> = {
+  clearing_1_dlc_1: 'Graveyard · DLC 1',
+  clearing_1_dlc_2: 'Graveyard · DLC 2',
+  clearing_1_dlc_3: 'Graveyard · DLC 3',
+  heart_3_dlc_1: 'City · DLC 1',
+  heart_3_dlc_2: 'City · DLC 2',
+  heart_3_dlc_3: 'City · DLC 3',
+};
+
 export function getDlcDefinition(dlcId: DlcId): DlcDefinition {
-  return DLC_CATALOG[dlcId];
+  const def = DLC_CATALOG[dlcId];
+  if (!isEnglish()) return def;
+  const title = EN_DLC_TITLES[dlcId];
+  return title ? { ...def, title } : def;
 }
 
 export function getAreaDlcs(areaId: CampaignAreaId): DlcDefinition[] {
-  return ([1, 2, 3] as DlcSlotNumber[]).map((slot) => DLC_CATALOG[getDlcId(areaId, slot)]);
+  return ([1, 2, 3] as DlcSlotNumber[]).map((slot) => getDlcDefinition(getDlcId(areaId, slot)));
 }
 
 export function areAreaDlcsVisible(areaId: CampaignAreaId, progress: StageProgressData): boolean {
@@ -520,6 +561,26 @@ export const CUTSCENE_CATALOG: CutsceneGalleryEntry[] = [
     implemented: false,
   },
 ];
+
+const EN_CUTSCENE_COPY: Record<string, { title: string; subtitle: string }> = {
+  dlc1_finale: { title: 'DLC 01 · Campfire', subtitle: 'Epilogue · Dawn' },
+  dlc2_fogueira: { title: 'DLC 02 · Campfire', subtitle: 'The Impala Road · 05:58' },
+  dlc3_fogueira: { title: 'DLC 03 · Campfire', subtitle: 'Gridlock · The Fallen Flashlight' },
+  dlc1_cemiterio: { title: 'DLC 01 · Graveyard', subtitle: 'Coming soon' },
+  dlc2_cemiterio: { title: 'DLC 02 · Graveyard', subtitle: 'Coming soon' },
+  dlc3_cemiterio: { title: 'DLC 03 · Graveyard', subtitle: 'Coming soon' },
+  dlc1_cidade: { title: 'DLC 01 · City', subtitle: 'Coming soon' },
+  dlc2_cidade: { title: 'DLC 02 · City', subtitle: 'Coming soon' },
+  dlc3_cidade: { title: 'DLC 03 · City', subtitle: 'Coming soon' },
+};
+
+export function getCutsceneCatalog(): CutsceneGalleryEntry[] {
+  if (!isEnglish()) return CUTSCENE_CATALOG;
+  return CUTSCENE_CATALOG.map((entry) => {
+    const tr = EN_CUTSCENE_COPY[entry.id];
+    return tr ? { ...entry, title: tr.title, subtitle: tr.subtitle } : entry;
+  });
+}
 
 export interface CutsceneSample {
   cameraX?: number;

@@ -1,3 +1,4 @@
+import { tx } from './i18n';
 import {
   ArenaPreset,
   ArenaPresetLayout,
@@ -151,7 +152,7 @@ function parseArenaPresetsFromJsonText(rawJson: string): ArenaPreset[] {
         typeof item.id === 'string' && item.id.trim()
           ? item.id.trim()
           : `preset_disk_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-      name: item.name.trim() || 'Arena Salva',
+      name: item.name.trim() || tx('Arena Salva', 'Saved Arena'),
       createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
       updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
       previewDataUrl: typeof item.previewDataUrl === 'string' ? item.previewDataUrl : undefined,
@@ -256,13 +257,13 @@ export async function openArenasFolder(currentPresets?: ArenaPreset[]): Promise<
       await invoke('open_arenas_folder');
       return {
         ok: true,
-        message: 'Pasta de arenas aberta!',
+        message: tx('Pasta de arenas aberta!', 'Arenas folder opened!'),
         presets: synced.presets,
       };
     } catch {
       return {
         ok: false,
-        message: 'Não foi possível abrir a pasta de arenas.',
+        message: tx('Não foi possível abrir a pasta de arenas.', 'Could not open the arenas folder.'),
       };
     }
   }
@@ -289,7 +290,7 @@ export async function openArenasFolder(currentPresets?: ArenaPreset[]): Promise<
       const synced = await syncArenasFromFolder();
       return {
         ok: true,
-        message: `Pasta vinculada: ${dirHandle.name}`,
+        message: tx(`Pasta vinculada: ${dirHandle.name}`, `Linked folder: ${dirHandle.name}`),
         presets: synced.presets,
       };
     } catch (err) {
@@ -299,14 +300,20 @@ export async function openArenasFolder(currentPresets?: ArenaPreset[]): Promise<
       }
       return {
         ok: false,
-        message: 'Use EXPORTAR .JSON / IMPORTAR .JSON para gerenciar arquivos aqui.',
+        message: tx(
+          'Use EXPORTAR .JSON / IMPORTAR .JSON para gerenciar arquivos aqui.',
+          'Use EXPORT .JSON / IMPORT .JSON to manage files here.'
+        ),
       };
     }
   }
 
   return {
     ok: false,
-    message: 'Use EXPORTAR .JSON / IMPORTAR .JSON (ou a versão PC para abrir a pasta).',
+    message: tx(
+      'Use EXPORTAR .JSON / IMPORTAR .JSON (ou a versão PC para abrir a pasta).',
+      'Use EXPORT .JSON / IMPORT .JSON (or the PC version to open the folder).'
+    ),
   };
 }
 
@@ -316,7 +323,7 @@ export function saveArenaPreset(
   existingId?: string,
   previewDataUrl?: string
 ): ArenaPreset[] {
-  const trimmed = name.trim() || 'Arena Personalizada';
+  const trimmed = name.trim() || tx('Arena Personalizada', 'Custom Arena');
   const current = loadArenaPresets();
   const now = Date.now();
 
@@ -402,7 +409,7 @@ export function importArenaPresetsFromJson(rawJson: string): {
       )
   );
   if (valid.length === 0) {
-    throw new Error('Nenhuma arena válida encontrada no arquivo.');
+    throw new Error(tx('Nenhuma arena válida encontrada no arquivo.', 'No valid arena found in file.'));
   }
 
   const current = loadArenaPresets();
@@ -416,7 +423,7 @@ export function importArenaPresetsFromJson(rawJson: string): {
     existingIds.add(safeId);
     return {
       id: safeId,
-      name: item.name.trim() || 'Arena Importada',
+      name: item.name.trim() || tx('Arena Importada', 'Imported Arena'),
       createdAt: typeof item.createdAt === 'number' ? item.createdAt : now,
       updatedAt: now,
       previewDataUrl: typeof item.previewDataUrl === 'string' ? item.previewDataUrl : undefined,

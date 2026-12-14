@@ -1,3 +1,4 @@
+import { isEnglish } from './i18n';
 import { ARENA_RENDER_SCALE } from './zombies';
 
 export type WeaponId =
@@ -449,24 +450,118 @@ export function isValidWeaponId(val: unknown): val is WeaponId {
   return typeof val === 'string' && val in WEAPON_CATALOG;
 }
 
+const EN_WEAPON_COPY: Record<
+  WeaponId,
+  { name: string; originLabel: string; damageNote?: string; knockbackNote?: string }
+> = {
+  starter: {
+    name: 'Revolver',
+    originLabel: 'Starter (all)',
+    knockbackNote: 'Starter sidearm',
+  },
+  axe: {
+    name: 'Axe',
+    originLabel: 'Starter (all)',
+    damageNote: '2 (thrown: 3)',
+    knockbackNote: 'Pushes 20 px',
+  },
+  bow: {
+    name: 'Bow',
+    originLabel: 'Ground',
+    knockbackNote: 'Silent, accurate shot with no magazine reload (draw time only)',
+  },
+  crossbow: {
+    name: 'Crossbow',
+    originLabel: 'Unlockable',
+    knockbackNote: 'Pins target for 1.5s if a tree or rock is behind it',
+  },
+  shotgun: {
+    name: 'Shotgun',
+    originLabel: 'Ground / rare drop',
+    damageNote: '4 per pellet (3 pellets)',
+    knockbackNote: '35° cone; pushes 36 px; noise attracts up to 4 zombies',
+  },
+  spear: {
+    name: 'Spear',
+    originLabel: 'Ground',
+    knockbackNote: 'Long thrust; pushes 30 px and pierces 2 zombies in a line',
+  },
+  pan: {
+    name: 'Frying Pan',
+    originLabel: 'Ground',
+    knockbackNote: 'Pushes 40 px; deflects acid spit with good timing',
+  },
+  slingshot: {
+    name: 'Slingshot',
+    originLabel: 'Ground',
+    knockbackNote: 'Long range; ricochets between nearby targets 1–4× and stuns for 0.3s',
+  },
+  scythe: {
+    name: 'Scythe',
+    originLabel: 'Exclusive (100% wielder)',
+    knockbackNote: 'Cleaves all in arc; pushes 16 px',
+  },
+  nailgun: {
+    name: 'Nail Gun',
+    originLabel: 'Exclusive (100% wielder)',
+    damageNote: '1 per nail',
+    knockbackNote: '3 nails pin for 1s',
+  },
+  flaregun: {
+    name: 'Flare Gun',
+    originLabel: 'Ground',
+    damageNote: '2 + burn',
+    knockbackNote: 'Leaves fire on ground for 8s',
+  },
+  dynamite: {
+    name: 'Dynamite',
+    originLabel: 'Ground',
+    damageNote: '6 AoE',
+    knockbackNote: 'Pushes everyone (50 px blast radius)',
+  },
+  chainsaw: {
+    name: 'Chainsaw',
+    originLabel: 'Cursed Lumberjack',
+    damageNote: '4 per second',
+    knockbackNote: 'Overheats after 2.5s',
+  },
+  torch: {
+    name: 'Torch',
+    originLabel: 'Tool',
+  },
+};
+
+export function localizeWeaponDefinition(def: WeaponDefinition): WeaponDefinition {
+  if (!isEnglish()) return def;
+  const tr = EN_WEAPON_COPY[def.id];
+  if (!tr) return def;
+  return {
+    ...def,
+    name: tr.name,
+    originLabel: tr.originLabel,
+    damageNote: tr.damageNote ?? def.damageNote,
+    knockbackNote: tr.knockbackNote ?? def.knockbackNote,
+  };
+}
+
 export function getWeaponDefinition(id: WeaponId): WeaponDefinition {
-  return WEAPON_CATALOG[id] ?? WEAPON_CATALOG.starter;
+  return localizeWeaponDefinition(WEAPON_CATALOG[id] ?? WEAPON_CATALOG.starter);
 }
 
 export function getReadyArmoryWeapons(): WeaponDefinition[] {
-  return WEAPON_CATALOG_ORDER.map((id) => WEAPON_CATALOG[id]).filter(
+  return WEAPON_CATALOG_ORDER.map((id) => localizeWeaponDefinition(WEAPON_CATALOG[id])).filter(
     (def) => def.hasSpriteImplemented && def.selectableInArmory
   );
 }
 
 export function getImplementedBuildWeapons(): WeaponDefinition[] {
-  return WEAPON_CATALOG_ORDER.map((id) => WEAPON_CATALOG[id]).filter(
+  return WEAPON_CATALOG_ORDER.map((id) => localizeWeaponDefinition(WEAPON_CATALOG[id])).filter(
     (def) => def.hasSpriteImplemented && def.availableInBuildMode
   );
 }
 
 export function getAllPreparedWeapons(): WeaponDefinition[] {
-  return WEAPON_CATALOG_ORDER.map((id) => WEAPON_CATALOG[id]);
+  return WEAPON_CATALOG_ORDER.map((id) => localizeWeaponDefinition(WEAPON_CATALOG[id]));
 }
 
 export const ARMORY_WEAPONS_INITIAL_LOCK = false;

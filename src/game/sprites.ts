@@ -1,3 +1,4 @@
+import { tx } from './i18n';
 import { PLAYER_COLORS } from './settings';
 import { AcidSpit, ArenaPresetLayout, BoneDebris, Bullet, CityBoneDecal, CitySnowPatch, CityStatueState, Dlc1Ato23ScaffoldState, Dlc1CabinExteriorState, Dlc1StatueState, Dlc2ChristmasHouse, Dlc2GasPumpProp, Dlc2LegId, Dlc2RoadsideStatue, Dlc3StreetLamp, Dlc3TrafficCar, DlcCabinBarrierNode, DlcCabinLightNode, DlcChannelActionState, DropItem, EditorTool, EnemyKind, FloatingIconKind, GroundFireHazard, LightPulse, Obstacle, Particle, Player, PlayerColorId, RedImpala, ThrownDynamite, WeaponId, Zombie } from './types';
 
@@ -2940,7 +2941,7 @@ export function drawDlc1FinaleQuote(
   ctx.font = 'bold 14px "Press Start 2P", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const text = 'Essa é a história de como você morreu';
+  const text = tx('Essa é a história de como você morreu', 'This is the story of how you died');
   const cx = Math.round(width / 2);
   const cy = Math.round(height / 2);
   ctx.fillStyle = '#000000';
@@ -8741,7 +8742,7 @@ export function drawDlc2ExitArchway(
   ctx.font = 'bold 9px "Press Start 2P", monospace';
   ctx.textAlign = 'center';
   ctx.fillStyle = '#f5efe0';
-  ctx.fillText('SAÍDA', 0, 0);
+  ctx.fillText(tx('SAÍDA', 'EXIT'), 0, 0);
   ctx.restore();
 
   if (dawnFactor > 0.05) {
@@ -8885,7 +8886,7 @@ export function drawDlc2FinaleQuote(
   ctx.font = 'bold 13px "Press Start 2P", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const text = 'Essa é a história de como você morreu.';
+  const text = tx('Essa é a história de como você morreu.', 'This is the story of how you died.');
   const cx = Math.round(width / 2);
   const cy = Math.round(height / 2);
   ctx.fillStyle = '#000000';
@@ -9276,7 +9277,7 @@ export function drawDlc3BorderSign(ctx: CanvasRenderingContext2D, x: number, y: 
   ctx.font = 'bold 6px "Press Start 2P", monospace';
   ctx.textAlign = 'center';
   ctx.fillStyle = '#f5efe0';
-  ctx.fillText('CIDADE', rx, ry - 64);
+  ctx.fillText(tx('CIDADE', 'CITY'), rx, ry - 64);
   ctx.fillText('2 KM', rx, ry - 54);
   ctx.restore();
 }

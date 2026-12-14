@@ -53,14 +53,16 @@ import {
   ComicSwitchCard,
 } from './components/ComicSettingsControls';
 import { HalftoneWipeOverlay } from './components/HalftoneWipeOverlay';
+import { LanguageToggleButtons } from './components/LanguageToggleButtons';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import {
   ConnectedGamepadInfo,
-  GAMEPAD_ACTION_FIELDS,
   getConnectedGamepads,
+  getGamepadActionFields,
   getGamepadButtonLabel,
   readNormalizedGamepad,
 } from './game/gamepad';
+import { GameLanguage, setLanguage, tx } from './game/i18n';
 import {
   CHARACTER_LIST,
   clampUiScale,
@@ -119,7 +121,7 @@ import {
 import emConstrucaoImg from './assets/images/em_construcao_loja_1797247808113.jpg';
 import {
   areAreaDlcsVisible,
-  CUTSCENE_CATALOG,
+  getCutsceneCatalog,
   getDlcDefinition,
   getDlcId,
   isDlcUnlocked,
@@ -167,7 +169,7 @@ import {
   loadExtraCheats,
   saveExtraCheats,
 } from './game/cheats';
-import { getImplementedBuildZombies, ZOMBIE_LIST } from './game/zombies';
+import { getBuildModeZombieCatalog, getImplementedBuildZombies } from './game/zombies';
 import { ControllerDiagram, KeyboardDiagram, MobileScreenDiagram } from './game/InputDiagrams';
 import { focusDefaultInActiveScope, moveSpatialFocus } from './game/uiNav';
 import {
@@ -352,23 +354,27 @@ async function quitDesktopApp(): Promise<void> {
   } catch {}
 }
 
-const KEY_ACTION_LABELS: Array<{ field: keyof PlayerKeybinds; label: string }> = [
-  { field: 'up', label: 'Cima' },
-  { field: 'down', label: 'Baixo' },
-  { field: 'left', label: 'Esq' },
-  { field: 'right', label: 'Dir' },
-  { field: 'shoot', label: 'Atirar' },
-  { field: 'action', label: 'Ação' },
-  { field: 'useEmber', label: 'Brasa' },
-];
+function getKeyActionLabels(): Array<{ field: keyof PlayerKeybinds; label: string }> {
+  return [
+    { field: 'up', label: tx('Cima', 'Up') },
+    { field: 'down', label: tx('Baixo', 'Down') },
+    { field: 'left', label: tx('Esq', 'Left') },
+    { field: 'right', label: tx('Dir', 'Right') },
+    { field: 'shoot', label: tx('Atirar', 'Shoot') },
+    { field: 'action', label: tx('Ação', 'Action') },
+    { field: 'useEmber', label: tx('Brasa', 'Ember') },
+  ];
+}
 
-const MOBILE_CONTROL_LABELS: Record<MobileControlId, string> = {
-  move: 'Movimento',
-  shoot: 'Atirar',
-  action: 'Machado / Ação',
-  ember: 'Usar Brasa',
-  pause: 'Pausar',
-};
+function getMobileControlLabels(): Record<MobileControlId, string> {
+  return {
+    move: tx('Movimento', 'Movement'),
+    shoot: tx('Atirar', 'Shoot'),
+    action: tx('Machado / Ação', 'Axe / Action'),
+    ember: tx('Usar Brasa', 'Use Ember'),
+    pause: tx('Pausar', 'Pause'),
+  };
+}
 
 const MOBILE_CONTROL_ORDER: MobileControlId[] = [
   'move',
@@ -378,165 +384,173 @@ const MOBILE_CONTROL_ORDER: MobileControlId[] = [
   'pause',
 ];
 
-const EDITOR_TOOLS: Array<{ tool: EditorTool; shortLabel: string; label: string }> = [
-  { tool: 'select', shortLabel: 'Mover', label: 'Selecionar / Mover / Apagar' },
-  { tool: 'campfire', shortLabel: 'Fogueira', label: 'Fogueira' },
-  { tool: 'lamp_post', shortLabel: 'Poste', label: 'Poste com Lamparina' },
-  { tool: 'woodpile', shortLabel: 'Pilha', label: 'Pilha de Lenha' },
-  { tool: 'player', shortLabel: 'Jogador', label: 'Posição de Jogador' },
-  { tool: 'zombie_spawn', shortLabel: 'Spawn Z', label: 'Spawn de Zumbi' },
-  { tool: 'grave_spawn', shortLabel: 'Spawn Cova', label: 'Cova com Spawn de Zumbi (1s tremor)' },
-  { tool: 'zombie_unit', shortLabel: 'Zumbis', label: 'Colocar Zumbi' },
-  { tool: 'tombstone', shortLabel: 'Cova', label: 'Cova Decorativa (Lápide)' },
-  { tool: 'pine', shortLabel: 'Pinheiro', label: 'Árvore (Pinheiro)' },
-  { tool: 'rock', shortLabel: 'Rocha', label: 'Rocha' },
-  { tool: 'stump', shortLabel: 'Toco', label: 'Toco' },
-  { tool: 'bush', shortLabel: 'Arbusto', label: 'Arbusto' },
-  { tool: 'barrel', shortLabel: 'Barril', label: 'Barril (2 HP -> arma aleatória)' },
-  { tool: 'barrel_spawn', shortLabel: 'Sp. Barril', label: 'Gerador de Barril (aleatório no mapa)' },
-  { tool: 'chest', shortLabel: 'Baú', label: 'Baú (troca arma em 1.2s)' },
-  { tool: 'branch', shortLabel: 'Galho', label: 'Galho (+8 lenha)' },
-  { tool: 'trunk', shortLabel: 'Tronco', label: 'Tronco (+30 lenha)' },
-  { tool: 'fallen_trunk', shortLabel: 'Tronco L.', label: 'Tronco Caído (Estágio 3)' },
-  { tool: 'ember', shortLabel: 'Brasa', label: 'Brasa Rara (+15)' },
-  { tool: 'match', shortLabel: 'Fósforo', label: 'Fósforo (+8 fogo)' },
-  { tool: 'charcoal', shortLabel: 'Carvão', label: 'Carvão (+30 fogo)' },
-  { tool: 'bone_fuel', shortLabel: 'Osso Fogo', label: 'Ossos Humanos (+12 fogo)' },
-  { tool: 'moto_part', shortLabel: 'Peça Moto', label: 'Peça de Moto (+25 fogo)' },
-  { tool: 'city_statue', shortLabel: 'Estátua', label: 'Estátua Humana (10s ou Brasa)' },
-  { tool: 'snow_patch', shortLabel: 'Neve', label: 'Neve Escorregadia (Chão)' },
-  { tool: 'city_bones', shortLabel: 'Ossos Deco', label: 'Ossos no Chão (Enfeite)' },
-  { tool: 'car', shortLabel: 'Carro', label: 'Carro Inteiro (Obstáculo)' },
-  { tool: 'car_wreck', shortLabel: 'Sucata', label: 'Carro Destruído (Obstáculo)' },
-  { tool: 'moto', shortLabel: 'Moto', label: 'Moto Inteira (Obstáculo)' },
-  { tool: 'moto_wreck', shortLabel: 'Moto Queb.', label: 'Moto Destruída (Obstáculo)' },
-  { tool: 'snowman', shortLabel: 'Boneco', label: 'Boneco de Neve (3 tiros -> arma)' },
-  { tool: 'impala_spawn', shortLabel: 'Impala', label: 'Faixa do Impala Vermelho (Carro)' },
-  { tool: 'heart', shortLabel: 'Coração', label: 'Coração (+1 Vida)' },
-  { tool: 'weapon_drop', shortLabel: 'Armas', label: 'Colocar Arma no Chão' },
-  { tool: 'camp_van', shortLabel: 'Van', label: 'Van de Acampamento (Obstáculo)' },
-  { tool: 'camp_tent', shortLabel: 'Barraca', label: 'Barraca de Acampamento (Obstáculo)' },
-  { tool: 'camp_table', shortLabel: 'Mesa', label: 'Mesa de Piquenique (Obstáculo)' },
-  { tool: 'camp_cooler', shortLabel: 'Cooler', label: 'Cooler Portátil (Obstáculo)' },
-  { tool: 'dlc1_statue', shortLabel: 'Estátua D1', label: 'Estátua da DLC 1 (Luz e Raízes)' },
-  { tool: 'dlc1_cabin', shortLabel: 'Cabana D1', label: 'Cabana da DLC 1 (Exclusivo DLC)' },
-  { tool: 'dlc3_car', shortLabel: 'Carro D3', label: 'Carro Engarrafamento (DLC 3)' },
-  { tool: 'dlc3_lamp', shortLabel: 'Poste D3', label: 'Poste Urbano (DLC 3)' },
-  { tool: 'dlc3_border_sign', shortLabel: 'Placa D3', label: 'Placa de Fronteira (DLC 3)' },
-  { tool: 'dlc3_statue', shortLabel: 'Estátua D3', label: 'Estátua da Jessica (DLC 3)' },
-];
+function getEditorTools(): Array<{ tool: EditorTool; shortLabel: string; label: string }> {
+  return [
+    { tool: 'select', shortLabel: tx('Mover', 'Move'), label: tx('Selecionar / Mover / Apagar', 'Select / Move / Delete') },
+    { tool: 'campfire', shortLabel: tx('Fogueira', 'Campfire'), label: tx('Fogueira', 'Campfire') },
+    { tool: 'lamp_post', shortLabel: tx('Poste', 'Lamp'), label: tx('Poste com Lamparina', 'Lantern Post') },
+    { tool: 'woodpile', shortLabel: tx('Pilha', 'Woodpile'), label: tx('Pilha de Lenha', 'Woodpile') },
+    { tool: 'player', shortLabel: tx('Jogador', 'Player'), label: tx('Posição de Jogador', 'Player Spawn') },
+    { tool: 'zombie_spawn', shortLabel: tx('Spawn Z', 'Z Spawn'), label: tx('Spawn de Zumbi', 'Zombie Spawn') },
+    { tool: 'grave_spawn', shortLabel: tx('Spawn Cova', 'Grave Spawn'), label: tx('Cova com Spawn de Zumbi (1s tremor)', 'Grave Zombie Spawn (1s shake)') },
+    { tool: 'zombie_unit', shortLabel: tx('Zumbis', 'Zombies'), label: tx('Colocar Zumbi', 'Place Zombie') },
+    { tool: 'tombstone', shortLabel: tx('Cova', 'Grave'), label: tx('Cova Decorativa (Lápide)', 'Decorative Grave (Tombstone)') },
+    { tool: 'pine', shortLabel: tx('Pinheiro', 'Pine'), label: tx('Árvore (Pinheiro)', 'Tree (Pine)') },
+    { tool: 'rock', shortLabel: tx('Rocha', 'Rock'), label: tx('Rocha', 'Rock') },
+    { tool: 'stump', shortLabel: tx('Toco', 'Stump'), label: tx('Toco', 'Stump') },
+    { tool: 'bush', shortLabel: tx('Arbusto', 'Bush'), label: tx('Arbusto', 'Bush') },
+    { tool: 'barrel', shortLabel: tx('Barril', 'Barrel'), label: tx('Barril (2 HP -> arma aleatória)', 'Barrel (2 HP -> random weapon)') },
+    { tool: 'barrel_spawn', shortLabel: tx('Sp. Barril', 'Barrel Sp.'), label: tx('Gerador de Barril (aleatório no mapa)', 'Barrel Spawner (random on map)') },
+    { tool: 'chest', shortLabel: tx('Baú', 'Chest'), label: tx('Baú (troca arma em 1.2s)', 'Chest (swaps weapon in 1.2s)') },
+    { tool: 'branch', shortLabel: tx('Galho', 'Branch'), label: tx('Galho (+8 lenha)', 'Branch (+8 wood)') },
+    { tool: 'trunk', shortLabel: tx('Tronco', 'Log'), label: tx('Tronco (+30 lenha)', 'Log (+30 wood)') },
+    { tool: 'fallen_trunk', shortLabel: tx('Tronco L.', 'Large Log'), label: tx('Tronco Caído (Estágio 3)', 'Fallen Log (Stage 3)') },
+    { tool: 'ember', shortLabel: tx('Brasa', 'Ember'), label: tx('Brasa Rara (+15)', 'Rare Ember (+15)') },
+    { tool: 'match', shortLabel: tx('Fósforo', 'Match'), label: tx('Fósforo (+8 fogo)', 'Match (+8 fire)') },
+    { tool: 'charcoal', shortLabel: tx('Carvão', 'Charcoal'), label: tx('Carvão (+30 fogo)', 'Charcoal (+30 fire)') },
+    { tool: 'bone_fuel', shortLabel: tx('Osso Fogo', 'Bone Fuel'), label: tx('Ossos Humanos (+12 fogo)', 'Human Bones (+12 fire)') },
+    { tool: 'moto_part', shortLabel: tx('Peça Moto', 'Moto Part'), label: tx('Peça de Moto (+25 fogo)', 'Motorcycle Part (+25 fire)') },
+    { tool: 'city_statue', shortLabel: tx('Estátua', 'Statue'), label: tx('Estátua Humana (10s ou Brasa)', 'Human Statue (10s or Ember)') },
+    { tool: 'snow_patch', shortLabel: tx('Neve', 'Snow'), label: tx('Neve Escorregadia (Chão)', 'Slippery Snow (Ground)') },
+    { tool: 'city_bones', shortLabel: tx('Ossos Deco', 'Deco Bones'), label: tx('Ossos no Chão (Enfeite)', 'Ground Bones (Decor)') },
+    { tool: 'car', shortLabel: tx('Carro', 'Car'), label: tx('Carro Inteiro (Obstáculo)', 'Intact Car (Obstacle)') },
+    { tool: 'car_wreck', shortLabel: tx('Sucata', 'Wreck'), label: tx('Carro Destruído (Obstáculo)', 'Wrecked Car (Obstacle)') },
+    { tool: 'moto', shortLabel: tx('Moto', 'Moto'), label: tx('Moto Inteira (Obstáculo)', 'Intact Motorcycle (Obstacle)') },
+    { tool: 'moto_wreck', shortLabel: tx('Moto Queb.', 'Broken Moto'), label: tx('Moto Destruída (Obstáculo)', 'Wrecked Motorcycle (Obstacle)') },
+    { tool: 'snowman', shortLabel: tx('Boneco', 'Snowman'), label: tx('Boneco de Neve (3 tiros -> arma)', 'Snowman (3 shots -> weapon)') },
+    { tool: 'impala_spawn', shortLabel: tx('Impala', 'Impala'), label: tx('Faixa do Impala Vermelho (Carro)', 'Red Impala Lane (Car)') },
+    { tool: 'heart', shortLabel: tx('Coração', 'Heart'), label: tx('Coração (+1 Vida)', 'Heart (+1 HP)') },
+    { tool: 'weapon_drop', shortLabel: tx('Armas', 'Weapons'), label: tx('Colocar Arma no Chão', 'Place Weapon Drop') },
+    { tool: 'camp_van', shortLabel: tx('Van', 'Camp Van'), label: tx('Van de Acampamento (Obstáculo)', 'Camper Van (Obstacle)') },
+    { tool: 'camp_tent', shortLabel: tx('Barraca', 'Tent'), label: tx('Barraca de Acampamento (Obstáculo)', 'Camp Tent (Obstacle)') },
+    { tool: 'camp_table', shortLabel: tx('Mesa', 'Table'), label: tx('Mesa de Piquenique (Obstáculo)', 'Picnic Table (Obstacle)') },
+    { tool: 'camp_cooler', shortLabel: tx('Cooler', 'Cooler'), label: tx('Cooler Portátil (Obstáculo)', 'Portable Cooler (Obstacle)') },
+    { tool: 'dlc1_statue', shortLabel: tx('Estátua D1', 'D1 Statue'), label: tx('Estátua da DLC 1 (Luz e Raízes)', 'DLC 1 Statue (Light & Roots)') },
+    { tool: 'dlc1_cabin', shortLabel: tx('Cabana D1', 'D1 Cabin'), label: tx('Cabana da DLC 1 (Exclusivo DLC)', 'DLC 1 Cabin (DLC Exclusive)') },
+    { tool: 'dlc3_car', shortLabel: tx('Carro D3', 'D3 Car'), label: tx('Carro Engarrafamento (DLC 3)', 'Traffic Jam Car (DLC 3)') },
+    { tool: 'dlc3_lamp', shortLabel: tx('Poste D3', 'D3 Lamp'), label: tx('Poste Urbano (DLC 3)', 'Street Lamp (DLC 3)') },
+    { tool: 'dlc3_border_sign', shortLabel: tx('Placa D3', 'D3 Sign'), label: tx('Placa de Fronteira (DLC 3)', 'Border Sign (DLC 3)') },
+    { tool: 'dlc3_statue', shortLabel: tx('Estátua D3', 'D3 Statue'), label: tx('Estátua da Jessica (DLC 3)', 'Jessica Statue (DLC 3)') },
+  ];
+}
 
-const EDITOR_TOOL_META = new Map(EDITOR_TOOLS.map((item) => [item.tool, item]));
+function getEditorToolMeta() {
+  return new Map(getEditorTools().map((item) => [item.tool, item]));
+}
 
-const EDITOR_AREA_GROUPS: Array<{
+function getEditorAreaGroups(): Array<{
   areaId: CampaignAreaId;
   scenario: EditorScenario;
   title: string;
   accentBorder: string;
   accentText: string;
   tools: EditorTool[];
-}> = [
-  {
-    areaId: 'pines_2',
-    scenario: 'forest',
-    title: 'Fogueira',
-    accentBorder: 'border-[#3b664d]',
-    accentText: 'text-[#9ef0b6]',
-    tools: [
-      'campfire',
-      'woodpile',
-      'player',
-      'zombie_spawn',
-      'zombie_unit',
-      'pine',
-      'rock',
-      'stump',
-      'bush',
-      'barrel',
-      'barrel_spawn',
-      'chest',
-      'branch',
-      'trunk',
-      'fallen_trunk',
-      'ember',
-      'match',
-      'heart',
-      'weapon_drop',
-    ],
-  },
-  {
-    areaId: 'heart_3',
-    scenario: 'city',
-    title: 'Cidade',
-    accentBorder: 'border-[#3a618c]',
-    accentText: 'text-[#89c9ff]',
-    tools: [
-      'city_statue',
-      'snow_patch',
-      'city_bones',
-      'car',
-      'car_wreck',
-      'moto',
-      'moto_wreck',
-      'snowman',
-      'impala_spawn',
-      'charcoal',
-      'moto_part',
-    ],
-  },
-  {
-    areaId: 'clearing_1',
-    scenario: 'graveyard',
-    title: 'Cemitério',
-    accentBorder: 'border-[#673e8a]',
-    accentText: 'text-[#e0a8ff]',
-    tools: ['lamp_post', 'grave_spawn', 'tombstone', 'bone_fuel'],
-  },
-];
+}> {
+  return [
+    {
+      areaId: 'pines_2',
+      scenario: 'forest',
+      title: tx('Fogueira', 'Campfire'),
+      accentBorder: 'border-[#3b664d]',
+      accentText: 'text-[#9ef0b6]',
+      tools: [
+        'campfire',
+        'woodpile',
+        'player',
+        'zombie_spawn',
+        'zombie_unit',
+        'pine',
+        'rock',
+        'stump',
+        'bush',
+        'barrel',
+        'barrel_spawn',
+        'chest',
+        'branch',
+        'trunk',
+        'fallen_trunk',
+        'ember',
+        'match',
+        'heart',
+        'weapon_drop',
+      ],
+    },
+    {
+      areaId: 'heart_3',
+      scenario: 'city',
+      title: tx('Cidade', 'City'),
+      accentBorder: 'border-[#3a618c]',
+      accentText: 'text-[#89c9ff]',
+      tools: [
+        'city_statue',
+        'snow_patch',
+        'city_bones',
+        'car',
+        'car_wreck',
+        'moto',
+        'moto_wreck',
+        'snowman',
+        'impala_spawn',
+        'charcoal',
+        'moto_part',
+      ],
+    },
+    {
+      areaId: 'clearing_1',
+      scenario: 'graveyard',
+      title: tx('Cemitério', 'Cemetery'),
+      accentBorder: 'border-[#673e8a]',
+      accentText: 'text-[#e0a8ff]',
+      tools: ['lamp_post', 'grave_spawn', 'tombstone', 'bone_fuel'],
+    },
+  ];
+}
 
 type EditorDlcGroupId = 'dlc1_act1' | 'dlc_exclusive';
 
-const EDITOR_DLC_GROUPS: Array<{
+function getEditorDlcGroups(): Array<{
   id: EditorDlcGroupId;
   title: string;
   accentBorder: string;
   accentText: string;
   tools: EditorTool[];
-}> = [
-  {
-    id: 'dlc1_act1',
-    title: 'DLC',
-    accentBorder: 'border-[#2f6e49]',
-    accentText: 'text-[#8ef2b5]',
-    tools: [
-      'camp_van',
-      'camp_tent',
-      'camp_table',
-      'camp_cooler',
-      'dlc1_statue',
-      'dlc3_car',
-      'dlc3_lamp',
-      'dlc3_border_sign',
-      'dlc3_statue',
-    ],
-  },
-  {
-    id: 'dlc_exclusive',
-    title: 'Exclusivos DLC',
-    accentBorder: 'border-[#8a5b24]',
-    accentText: 'text-[#ffd07a]',
-    tools: ['dlc1_cabin'],
-  },
-];
+}> {
+  return [
+    {
+      id: 'dlc1_act1',
+      title: 'DLC',
+      accentBorder: 'border-[#2f6e49]',
+      accentText: 'text-[#8ef2b5]',
+      tools: [
+        'camp_van',
+        'camp_tent',
+        'camp_table',
+        'camp_cooler',
+        'dlc1_statue',
+        'dlc3_car',
+        'dlc3_lamp',
+        'dlc3_border_sign',
+        'dlc3_statue',
+      ],
+    },
+    {
+      id: 'dlc_exclusive',
+      title: tx('Exclusivos DLC', 'DLC Exclusives'),
+      accentBorder: 'border-[#8a5b24]',
+      accentText: 'text-[#ffd07a]',
+      tools: ['dlc1_cabin'],
+    },
+  ];
+}
 
 const EDITOR_TOOL_TO_AREA = new Map<EditorTool, CampaignAreaId>(
-  EDITOR_AREA_GROUPS.flatMap((group) =>
+  getEditorAreaGroups().flatMap((group) =>
     group.tools.map((tool) => [tool, group.areaId] as [EditorTool, CampaignAreaId])
   )
 );
 
 const EDITOR_TOOL_TO_DLC_GROUP = new Map<EditorTool, EditorDlcGroupId>(
-  EDITOR_DLC_GROUPS.flatMap((group) =>
+  getEditorDlcGroups().flatMap((group) =>
     group.tools.map((tool) => [tool, group.id] as [EditorTool, EditorDlcGroupId])
   )
 );
@@ -613,11 +627,13 @@ function PresetThumbnail({ preset }: { preset: ArenaPreset }) {
   );
 }
 
-const WORLD_MAP_NODES = [
-  { id: 'clearing_1' as const, type: 'graveyard' as const, x: 335, y: 270, name: 'Cemitério', enabled: true },
-  { id: 'pines_2' as const, type: 'campfire' as const, x: 585, y: 195, name: 'Fogueira', enabled: true },
-  { id: 'heart_3' as const, type: 'city' as const, x: 585, y: 345, name: 'Cidade', enabled: true },
-];
+function getWorldMapNodes() {
+  return [
+    { id: 'clearing_1' as const, type: 'graveyard' as const, x: 335, y: 270, name: tx('Cemitério', 'Cemetery'), enabled: true },
+    { id: 'pines_2' as const, type: 'campfire' as const, x: 585, y: 195, name: tx('Fogueira', 'Campfire'), enabled: true },
+    { id: 'heart_3' as const, type: 'city' as const, x: 585, y: 345, name: tx('Cidade', 'City'), enabled: true },
+  ];
+}
 
 function worldMapHash(ix: number, iy: number, salt: number): number {
   let n = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263) ^ Math.imul(salt, 1274126177);
@@ -744,9 +760,12 @@ function StageNodeButton({
       aria-label={
         unlocked
           ? hasStars
-            ? `Nível ${stageNum} (${earnedCount} de ${totalCount} estrelas)`
-            : `Nível ${stageNum}`
-          : `Nível ${stageNum} trancado`
+            ? tx(
+                `Nível ${stageNum} (${earnedCount} de ${totalCount} estrelas)`,
+                `Stage ${stageNum} (${earnedCount} of ${totalCount} stars)`
+              )
+            : tx(`Nível ${stageNum}`, `Stage ${stageNum}`)
+          : tx(`Nível ${stageNum} trancado`, `Stage ${stageNum} locked`)
       }
       className={`ui-focusable group relative flex flex-col items-center justify-center cursor-pointer transition-all duration-300 ease-out ${
         unlocked
@@ -879,7 +898,7 @@ function StageNodeButton({
       {hasStars && (
         <div
           className={`mt-1 px-1.5 py-0.5 bg-[#0a0d14]/90 border border-[#2c3448] flex items-center gap-[2px] shadow-[0_2px_0_rgba(0,0,0,0.8)] ${lockedVisualClass}`}
-          title={`${earnedCount}/${totalCount} estrelas`}
+          title={tx(`${earnedCount}/${totalCount} estrelas`, `${earnedCount}/${totalCount} stars`)}
         >
           {Array.from({ length: totalCount }, (_, i) => {
             const idx = i + 1;
@@ -1068,7 +1087,13 @@ function DlcStageNodeButton({
       disabled={!unlocked}
       aria-disabled={!unlocked}
       onClick={unlocked ? onClick : undefined}
-      aria-label={unlocked ? (implemented ? title : `${title} (em breve)`) : `${title} (bloqueado)`}
+      aria-label={
+        unlocked
+          ? implemented
+            ? title
+            : tx(`${title} (em breve)`, `${title} (coming soon)`)
+          : tx(`${title} (bloqueado)`, `${title} (locked)`)
+      }
       className={`group relative flex flex-col items-center justify-center transition-all duration-300 ease-out ${
         unlocked
           ? 'ui-focusable cursor-pointer hover:scale-105'
@@ -1123,6 +1148,7 @@ function DirectArenaLevelSelector({
   matchSetup,
   progressRev = 0,
   isMobile = false,
+  language = 'pt-BR',
   onSelectStage,
   onSelectDlc,
   onBack,
@@ -1130,6 +1156,7 @@ function DirectArenaLevelSelector({
   matchSetup: MatchSetupConfig;
   progressRev?: number;
   isMobile?: boolean;
+  language?: GameLanguage;
   onSelectStage: (areaId: 'clearing_1' | 'pines_2' | 'heart_3', stageNum: number) => void;
   onSelectDlc?: (areaId: 'clearing_1' | 'pines_2' | 'heart_3', dlcId: DlcId) => void;
   onBack: () => void;
@@ -1151,11 +1178,12 @@ function DirectArenaLevelSelector({
 
   const levelNodes = useMemo(
     () =>
-      WORLD_MAP_NODES.map((node) => ({
+      getWorldMapNodes().map((node) => ({
         ...node,
         enabled: isAreaUnlocked(node.id, stageProgress),
       })),
-    [stageProgress]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stageProgress, language]
   );
 
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
@@ -1683,7 +1711,7 @@ function DirectArenaLevelSelector({
         onClick={onBack}
         className="ui-focusable comic-btn absolute top-4 left-4 z-40 px-4 py-2.5 bg-[#191d2b] text-[#f7ebd0] hover:text-white font-pixel-display text-[11px] cursor-pointer flex items-center gap-2 -rotate-1 hover:rotate-0"
       >
-        <span>&larr; VOLTAR</span>
+        <span>&larr; {tx('VOLTAR', 'BACK')}</span>
       </button>
 
       {alertMsg && (
@@ -1784,7 +1812,10 @@ function DirectArenaLevelSelector({
                         }
                         if (!dlcDef.implemented || !onSelectDlc) {
                           setAlertMsg(
-                            'DLC ainda não está pronta! Este conteúdo extra chegará em breve.'
+                            tx(
+                              'DLC ainda não está pronta! Este conteúdo extra chegará em breve.',
+                              'DLC is not ready yet! This extra content is coming soon.'
+                            )
                           );
                           if (alertTimerRef.current !== null) {
                             window.clearTimeout(alertTimerRef.current);
@@ -1874,7 +1905,15 @@ export default function App() {
   const stickPointerIdRef = useRef<number | null>(null);
   const canvasTouchPointerIdRef = useRef<number | null>(null);
 
-  const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
+  const [settings, setSettings] = useState<GameSettings>(() => {
+    const loaded = loadSettings();
+    setLanguage(loaded.language);
+    return loaded;
+  });
+  const handleLanguageChange = useCallback((lang: GameLanguage) => {
+    setLanguage(lang);
+    setSettings((prev) => (prev.language === lang ? prev : { ...prev, language: lang }));
+  }, []);
   const [matchSetup, setMatchSetup] = useState<MatchSetupConfig>(() => loadMatchSetup());
   const [setupModalMode, setSetupModalMode] = useState<'solo' | 'coop' | 'custom' | 'level_map' | null>(null);
   const [activeCoopSlot, setActiveCoopSlot] = useState<number>(0);
@@ -2345,13 +2384,16 @@ export default function App() {
   const [selectedEditorWeaponId, setSelectedEditorWeaponId] = useState<WeaponId>('starter');
   const [editorChestMode, setEditorChestMode] = useState<'empty' | 'random' | 'specific'>('random');
   const [editorChestWeaponId, setEditorChestWeaponId] = useState<WeaponId>('shotgun');
-  const implementedBuildZombies = useMemo(() => getImplementedBuildZombies(), []);
-  const implementedBuildWeapons = useMemo(() => getImplementedBuildWeapons(), []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const implementedBuildZombies = useMemo(() => getImplementedBuildZombies(), [settings.language]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const implementedBuildWeapons = useMemo(() => getImplementedBuildWeapons(), [settings.language]);
   const chestBuildWeapons = useMemo(
     () => implementedBuildWeapons.filter((w) => w.id !== 'axe' && w.id !== 'torch'),
     [implementedBuildWeapons]
   );
-  const readyArmoryWeapons = useMemo(() => getReadyArmoryWeapons(), []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const readyArmoryWeapons = useMemo(() => getReadyArmoryWeapons(), [settings.language]);
 
   const updateSandboxRules = useCallback(
     (updater: (prev: CustomSandboxRules) => CustomSandboxRules) => {
@@ -2469,7 +2511,7 @@ export default function App() {
     ],
     fireFuel: 100,
     fireStageId: 'large',
-    fireStageLabel: 'FOGO GRANDE',
+    fireStageLabel: tx('FOGO GRANDE', 'BIG FIRE'),
     blueFlameSeconds: 0,
     darknessSecondsLeft: null,
     hasWoodpile: true,
@@ -2917,7 +2959,7 @@ export default function App() {
         for (const f of fields) {
           if (pIdx === listeningKey.playerIndex && f === listeningKey.field) continue;
           if (pKeys[f] === e.code) {
-            const labelMeta = KEY_ACTION_LABELS.find((k) => k.field === f);
+            const labelMeta = getKeyActionLabels().find((k) => k.field === f);
             clearedOwners.push({ playerIdx: pIdx, label: labelMeta?.label ?? f });
           }
         }
@@ -2928,7 +2970,10 @@ export default function App() {
           .map((o) => `P${o.playerIdx + 1} (${o.label})`)
           .join(', ');
         setKeyConflictMsg(
-          `Aviso: tecla ${formatKeyCode(e.code)} removida de ${desc} — botão ficou sem ação.`
+          tx(
+            `Aviso: tecla ${formatKeyCode(e.code)} removida de ${desc} — botão ficou sem ação.`,
+            `Notice: key ${formatKeyCode(e.code)} removed from ${desc} — button now has no action.`
+          )
         );
       } else {
         setKeyConflictMsg(null);
@@ -2993,7 +3038,7 @@ export default function App() {
               const curBindings = settings.gamepadBindings[listeningGamepad.playerIndex];
               let conflictField: string | null = null;
               if (curBindings) {
-                for (const meta of GAMEPAD_ACTION_FIELDS) {
+                for (const meta of getGamepadActionFields()) {
                   if (meta.field === listeningGamepad.field) continue;
                   if (curBindings[meta.field] === btnIdx) {
                     conflictField = meta.label;
@@ -3004,7 +3049,12 @@ export default function App() {
 
               if (conflictField) {
                 const lbl = getGamepadButtonLabel(btnIdx, 'xbox', 'xbox');
-                setGamepadConflictMsg(`Botão ${lbl} já usado em "${conflictField}". Escolha outro!`);
+                setGamepadConflictMsg(
+                  tx(
+                    `Botão ${lbl} já usado em "${conflictField}". Escolha outro!`,
+                    `Button ${lbl} is already used for "${conflictField}". Pick another!`
+                  )
+                );
               } else {
                 setGamepadConflictMsg(null);
                 setSettings((prevSet) => {
@@ -3211,7 +3261,7 @@ export default function App() {
     if (!engine) return;
     const check = engine.canStartCustomGame();
     if (!check.valid) {
-      setEditorError(check.error || 'Nível inválido.');
+      setEditorError(check.error || tx('Nível inválido.', 'Invalid level.'));
       return;
     }
     setEditorError(null);
@@ -3232,7 +3282,7 @@ export default function App() {
       setPresetNameInput(saved.name);
       engine.loadPresetLayout(saved);
     }
-    setPresetNotice('Arena salva!');
+    setPresetNotice(tx('Arena salva!', 'Arena saved!'));
     window.setTimeout(() => setPresetNotice(null), 2200);
   }, [editingPresetId, presetNameInput, presets.length]);
 
@@ -4198,6 +4248,7 @@ export default function App() {
     setGamepadConflictMsg(null);
     setSelectedConfigPlayer(0);
     const def = getDefaultSettings();
+    setLanguage(def.language);
     setSettings(def);
     applyFullscreenSetting(def.fullscreen);
   };
@@ -4436,12 +4487,12 @@ export default function App() {
       const cleaned = text.trim().slice(0, 24);
       if (cleaned) {
         setMatchSetup((prev) => ({ ...prev, seedText: cleaned }));
-        setSetupSeedNote('Seed colada');
+        setSetupSeedNote(tx('Seed colada', 'Seed pasted'));
       } else {
-        setSetupSeedNote('Área vazia');
+        setSetupSeedNote(tx('Área vazia', 'Clipboard empty'));
       }
     } catch {
-      setSetupSeedNote('Cole manualmente no campo');
+      setSetupSeedNote(tx('Cole manualmente no campo', 'Paste manually in the field'));
     }
     window.setTimeout(() => setSetupSeedNote(null), 1800);
   };
@@ -4472,7 +4523,12 @@ export default function App() {
         !isCharacterUnlocked(matchSetup.soloCharacter, progress, vanguardaCheat);
     if (hasLockedSelection) {
       soundEngine.playLockedRattle();
-      showCheatToast('Conclua o Nível 6 da Cidade para liberar este personagem!');
+      showCheatToast(
+        tx(
+          'Conclua o Nível 6 da Cidade para liberar este personagem!',
+          'Complete City Stage 6 to unlock this character!'
+        )
+      );
       return;
     }
     const durationUnlocked = isDurationChangeUnlocked(progress);
@@ -4617,7 +4673,7 @@ export default function App() {
     setPresetNameInput(preset.name);
     setEditorSeedInput(preset.layout.seedText || String(preset.layout.mapSeed || ''));
     setShowSavedArenas(false);
-    setPresetNotice(`Carregado: ${preset.name}`);
+    setPresetNotice(tx(`Carregado: ${preset.name}`, `Loaded: ${preset.name}`));
     window.setTimeout(() => setPresetNotice(null), 1800);
   };
 
@@ -4664,7 +4720,7 @@ export default function App() {
     if (!engine) return;
     const check = engine.canStartCustomGame();
     if (!check.valid) {
-      setEditorError(check.error || 'Nível inválido.');
+      setEditorError(check.error || tx('Nível inválido.', 'Invalid level.'));
       return;
     }
     setEditorError(null);
@@ -4715,15 +4771,15 @@ export default function App() {
         areaId === 'clearing_1' ? 'graveyard' : areaId === 'heart_3' ? 'city' : 'forest';
       const baseTitle =
         areaId === 'clearing_1'
-          ? 'Cemitério'
+          ? tx('Cemitério', 'Cemetery')
           : areaId === 'heart_3'
-            ? 'Cidade'
-            : 'Fogueira';
+            ? tx('Cidade', 'City')
+            : tx('Fogueira', 'Campfire');
       return {
         source: 'campaign',
         areaId,
         stage,
-        title: `${baseTitle} · Fase ${stage}`,
+        title: tx(`${baseTitle} · Fase ${stage}`, `${baseTitle} · Stage ${stage}`),
         scenario,
       };
     },
@@ -4835,8 +4891,8 @@ export default function App() {
           err instanceof Error
             ? err.message
             : transport === 'online'
-              ? 'Falha ao abrir sala online.'
-              : 'Falha ao abrir sala LAN.'
+              ? tx('Falha ao abrir sala online.', 'Failed to open online room.')
+              : tx('Falha ao abrir sala LAN.', 'Failed to open LAN room.')
         );
         setLanTab('menu');
         setLanModalOpen(true);
@@ -4964,7 +5020,11 @@ export default function App() {
         });
         lanClientRef.current = client;
       } catch (err) {
-        setLanError(err instanceof Error ? err.message : 'Não foi possível conectar.');
+        setLanError(
+          err instanceof Error
+            ? err.message
+            : tx('Não foi possível conectar.', 'Could not connect.')
+        );
         setLanSavedReconnect(loadLanReconnectInfo());
       } finally {
         setLanConnecting(false);
@@ -4982,7 +5042,7 @@ export default function App() {
       const cleanIp = hostIp.trim();
       const portNum = Math.max(1024, Math.min(65535, Number(wsPort) || 7777));
       if (!cleanIp) {
-        setLanError('Informe o IP do anfitrião.');
+        setLanError(tx('Informe o IP do anfitrião.', 'Enter the host IP.'));
         return;
       }
       await connectMultiplayerClient(
@@ -4997,7 +5057,12 @@ export default function App() {
     async (roomCode: string, reconnectToken?: string) => {
       const normalized = normalizeOnlineRoomCode(roomCode);
       if (!normalized) {
-        setLanError('Informe o código da sala online (ex.: MG-4829A).');
+        setLanError(
+          tx(
+            'Informe o código da sala online (ex.: MG-4829A).',
+            'Enter the online room code (e.g., MG-4829A).'
+          )
+        );
         return;
       }
       setLanOnlineCodeInput(normalized);
@@ -5030,7 +5095,12 @@ export default function App() {
     if (!host || !engine) return;
     const occupied = host.room.slots.filter((s) => s.occupied);
     if (occupied.length < 2) {
-      setLanError('É preciso pelo menos 2 jogadores conectados na sala.');
+      setLanError(
+        tx(
+          'É preciso pelo menos 2 jogadores conectados na sala.',
+          'At least 2 connected players are required in the room.'
+        )
+      );
       return;
     }
     setLanError(null);
@@ -5094,7 +5164,7 @@ export default function App() {
     if (!engine) return;
     const check = engine.canStartCustomGame();
     if (!check.valid) {
-      setEditorError(check.error || 'Nível inválido.');
+      setEditorError(check.error || tx('Nível inválido.', 'Invalid level.'));
       return;
     }
     setEditorError(null);
@@ -5102,7 +5172,7 @@ export default function App() {
     const scenario = layout.scenario ?? layout.sandboxRules?.scenario ?? 'forest';
     const nextMap: LanMapSelection = {
       source: 'editor',
-      title: presetNameInput.trim() || 'Arena do Editor',
+      title: presetNameInput.trim() || tx('Arena do Editor', 'Editor Arena'),
       scenario,
       layout,
     };
@@ -5177,7 +5247,9 @@ export default function App() {
       window.clearTimeout(mobileToggleToastTimerRef.current);
     }
     setMobileToggleToast(
-      nextSimulated ? 'MODO CELULAR (TESTE) ATIVADO' : 'MODO DESKTOP RESTAURADO'
+      nextSimulated
+        ? tx('MODO CELULAR (TESTE) ATIVADO', 'MOBILE MODE (TEST) ENABLED')
+        : tx('MODO DESKTOP RESTAURADO', 'DESKTOP MODE RESTORED')
     );
     mobileToggleToastTimerRef.current = window.setTimeout(() => {
       setMobileToggleToast(null);
@@ -5296,8 +5368,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setDesktopEditorSidebarOpen(false)}
-                  title="Ocultar menu lateral"
-                  aria-label="Ocultar menu lateral"
+                  title={tx('Ocultar menu lateral', 'Hide sidebar')}
+                  aria-label={tx('Ocultar menu lateral', 'Hide sidebar')}
                   className="p-1.5 bg-[#24293b] border-2 border-[#050608] text-[#f7ebd0] hover:text-white cursor-pointer flex items-center justify-center"
                 >
                   <PixelChevronIcon dir="left" size={11} />
@@ -5314,7 +5386,7 @@ export default function App() {
                   }}
                   className="px-2 py-1 bg-[#4a161c] border-2 border-[#050608] font-pixel-ui text-[9px] text-[#ffc2c7] hover:text-white cursor-pointer"
                 >
-                  SAIR
+                  {tx('SAIR', 'EXIT')}
                 </button>
               </div>
             </div>
@@ -5329,7 +5401,7 @@ export default function App() {
               className="py-2 px-2 bg-[#202638] border-2 border-[#4e5f8a] text-[#ffcf70] hover:text-white font-pixel-ui text-[10px] cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
             >
               <PixelFolderIcon size={13} />
-              <span>ARENAS SALVAS ({presets.length})</span>
+              <span>{tx('ARENAS SALVAS', 'SAVED ARENAS')} ({presets.length})</span>
             </button>
 
             {/* Seed & Centralized Rules/Hordes above Scenario */}
@@ -5347,7 +5419,7 @@ export default function App() {
                   />
                   <button
                     type="button"
-                    title="Gerar nova seed"
+                    title={tx('Gerar nova seed', 'Generate new seed')}
                     onClick={() => {
                       const nextSeed = generateRandomSeed();
                       setEditorSeedInput(nextSeed);
@@ -5357,13 +5429,13 @@ export default function App() {
                     className="px-2 py-1.5 bg-[#1b2b22] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center gap-1 shrink-0"
                   >
                     <PixelDiceIcon size={13} />
-                    <span>GERAR</span>
+                    <span>{tx('GERAR', 'ROLL')}</span>
                   </button>
                 </div>
               </div>
 
               <div className="flex flex-col gap-1">
-                <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">MODO DA ARENA</span>
+                <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">{tx('MODO DA ARENA', 'ARENA MODE')}</span>
                 <div className="grid grid-cols-2 gap-1">
                   <button
                     type="button"
@@ -5374,7 +5446,7 @@ export default function App() {
                         : 'bg-[#151923] border-[#2c3345] text-[#858d9e] hover:text-white'
                     }`}
                   >
-                    SOBREVIVÊNCIA
+                    {tx('SOBREVIVÊNCIA', 'SURVIVAL')}
                   </button>
                   <button
                     type="button"
@@ -5385,12 +5457,12 @@ export default function App() {
                         : 'bg-[#151923] border-[#2c3345] text-[#858d9e] hover:text-white'
                     }`}
                   >
-                    BATALHA (PVP)
+                    {tx('BATALHA (PVP)', 'BATTLE (PVP)')}
                   </button>
                 </div>
                 {sandboxRules.gameMode === 'battle' && (
                   <span className="font-pixel-ui text-[7.5px] text-[#ffb8b8] leading-tight">
-                    Batalha: requer 1+ fogueira/poste e 1+ jogador
+                    {tx('Batalha: requer 1+ fogueira/poste e 1+ jogador', 'Battle: requires 1+ campfire/lamp and 1+ player')}
                   </span>
                 )}
               </div>
@@ -5404,17 +5476,17 @@ export default function App() {
                 className="w-full py-2 px-2 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-display text-[8.5px] cursor-pointer flex items-center justify-center gap-1.5"
               >
                 <PixelGearIcon size={12} />
-                <span>{sandboxRules.gameMode === 'battle' ? 'REGRAS & BOTS' : 'REGRAS & HORDAS'}</span>
+                <span>{sandboxRules.gameMode === 'battle' ? tx('REGRAS & BOTS', 'RULES & BOTS') : tx('REGRAS & HORDAS', 'RULES & HORDES')}</span>
               </button>
             </div>
 
             {/* Scenario Switcher */}
             <div className="bg-[#0e1118] border border-[#262c3d] p-2 flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
-                <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">CENÁRIO</span>
+                <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">{tx('CENÁRIO', 'SCENARIO')}</span>
                 <button
                   type="button"
-                  title="Aplicar layout base"
+                  title={tx('Aplicar layout base', 'Apply base layout')}
                   onClick={() => {
                     const seed = editorSeedInput || generateRandomSeed();
                     setEditorSeedInput(seed);
@@ -5422,15 +5494,15 @@ export default function App() {
                   }}
                   className="px-1.5 py-0.5 bg-[#1b2b22] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[7.5px] cursor-pointer"
                 >
-                  APLICAR BASE
+                  {tx('APLICAR BASE', 'APPLY BASE')}
                 </button>
               </div>
               <div className="grid grid-cols-3 gap-1">
                 {(
                   [
-                    { id: 'forest', label: 'FLORESTA' },
-                    { id: 'graveyard', label: 'CEMITÉRIO' },
-                    { id: 'city', label: 'CIDADE' },
+                    { id: 'forest', label: tx('FLORESTA', 'FOREST') },
+                    { id: 'graveyard', label: tx('CEMITÉRIO', 'GRAVEYARD') },
+                    { id: 'city', label: tx('CIDADE', 'CITY') },
                   ] as Array<{ id: EditorScenario; label: string }>
                 ).map((sc) => {
                   const active = hud.editorScenario === sc.id;
@@ -5444,7 +5516,7 @@ export default function App() {
                       title={
                         unlocked
                           ? sc.label
-                          : `${sc.label} — bloqueado (libere esta área na campanha)`
+                          : tx(`${sc.label} — bloqueado (libere esta área na campanha)`, `${sc.label} — locked (unlock this area in campaign)`)
                       }
                       onClick={() => {
                         if (!unlocked) {
@@ -5476,11 +5548,11 @@ export default function App() {
               </div>
             </div>
 
-            <span className="font-pixel-ui text-[9px] text-[#858d9e] px-0.5">ELEMENTOS POR ÁREA</span>
+            <span className="font-pixel-ui text-[9px] text-[#858d9e] px-0.5">{tx('ELEMENTOS POR ÁREA', 'ELEMENTS BY AREA')}</span>
 
             {/* Collapsible Area-Grouped Editor Tool Accordions (start closed) */}
             <div className="flex flex-col gap-1.5">
-              {EDITOR_AREA_GROUPS.map((group) => {
+              {getEditorAreaGroups().map((group) => {
                 const areaUnlocked =
                   editorAllItemsCheat || isAreaUnlocked(group.areaId, editorStageProgress);
                 const isOpen = editorExpandedAreas[group.areaId];
@@ -5523,7 +5595,7 @@ export default function App() {
                     {isOpen && (
                       <div className="p-1.5 pt-1 border-t border-[#1e2433] grid grid-cols-3 gap-1.5">
                         {group.tools.map((toolId) => {
-                          const t = EDITOR_TOOL_META.get(toolId);
+                          const t = getEditorToolMeta().get(toolId);
                           if (!t) return null;
                           const selected =
                             areaUnlocked && !editorEraseMode && activeEditorTool === t.tool;
@@ -5535,7 +5607,7 @@ export default function App() {
                               title={
                                 areaUnlocked
                                   ? t.label
-                                  : `${t.label} (Bloqueado: libere ${group.title})`
+                                  : tx(`${t.label} (Bloqueado: libere ${group.title})`, `${t.label} (Locked: unlock ${group.title})`)
                               }
                               onClick={() => {
                                 if (!areaUnlocked) {
@@ -5586,7 +5658,7 @@ export default function App() {
                 );
               })}
 
-              {EDITOR_DLC_GROUPS.filter(
+              {getEditorDlcGroups().filter(
                 (group) => group.id !== 'dlc_exclusive' || editorAllItemsCheat
               ).map((group) => {
                 const groupUnlocked =
@@ -5631,7 +5703,7 @@ export default function App() {
                     {isOpen && (
                       <div className="p-1.5 pt-1 border-t border-[#1e2433] grid grid-cols-3 gap-1.5">
                         {group.tools.map((toolId) => {
-                          const t = EDITOR_TOOL_META.get(toolId);
+                          const t = getEditorToolMeta().get(toolId);
                           if (!t) return null;
                           const selected =
                             groupUnlocked && !editorEraseMode && activeEditorTool === t.tool;
@@ -5643,7 +5715,7 @@ export default function App() {
                               title={
                                 groupUnlocked
                                   ? t.label
-                                  : `${t.label} (Jogue a DLC 1 para liberar)`
+                                  : tx(`${t.label} (Jogue a DLC 1 para liberar)`, `${t.label} (Play DLC 1 to unlock)`)
                               }
                               onClick={() => {
                                 if (!groupUnlocked) {
@@ -5686,7 +5758,7 @@ export default function App() {
               <div className="bg-[#0e1118] border border-[#3a262c] p-2 flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-1">
                   <span className="font-pixel-ui text-[8px] text-[#ff9b8e]">
-                    {activeEditorTool === 'grave_spawn' ? 'ZUMBIS NA COVA' : 'ZUMBIS NO SPAWN'}
+                    {activeEditorTool === 'grave_spawn' ? tx('ZUMBIS NA COVA', 'GRAVE ZOMBIES') : tx('ZUMBIS NO SPAWN', 'SPAWN ZOMBIES')}
                   </span>
                   <button
                     type="button"
@@ -5697,7 +5769,7 @@ export default function App() {
                         : 'bg-[#181c26] border-[#2c3345] text-[#858d9e] hover:text-white'
                     }`}
                   >
-                    TODOS
+                    {tx('TODOS', 'ALL')}
                   </button>
                 </div>
                 <div className="flex flex-col gap-1">
@@ -5738,7 +5810,7 @@ export default function App() {
 
             {activeEditorTool === 'zombie_unit' && (
               <div className="bg-[#0e1118] border border-[#3a262c] p-2 flex flex-col gap-1.5">
-                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">ZUMBI</span>
+                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">{tx('ZUMBI', 'ZOMBIE')}</span>
                 <div className="flex flex-col gap-1">
                   {implementedBuildZombies.map((def) => {
                     const active = selectedEditorZombieKind === def.id;
@@ -5771,7 +5843,7 @@ export default function App() {
 
             {activeEditorTool === 'weapon_drop' && (
               <div className="bg-[#0e1118] border border-[#3a2e22] p-2 flex flex-col gap-1.5">
-                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">ARMA (CHÃO)</span>
+                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">{tx('ARMA (CHÃO)', 'WEAPON (GROUND)')}</span>
                 <div className="flex flex-col gap-1">
                   {implementedBuildWeapons.map((def) => {
                     const active = selectedEditorWeaponId === def.id;
@@ -5804,13 +5876,13 @@ export default function App() {
 
             {activeEditorTool === 'chest' && (
               <div className="bg-[#0e1118] border border-[#594126] p-2 flex flex-col gap-1.5">
-                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">CONTEÚDO DO BAÚ</span>
+                <span className="font-pixel-ui text-[8px] text-[#ffcf70]">{tx('CONTEÚDO DO BAÚ', 'CHEST CONTENTS')}</span>
                 <div className="grid grid-cols-3 gap-1">
                   {(
                     [
-                      { id: 'empty', label: 'VAZIO' },
-                      { id: 'random', label: 'ALEAT.' },
-                      { id: 'specific', label: 'ARMA' },
+                      { id: 'empty', label: tx('VAZIO', 'EMPTY') },
+                      { id: 'random', label: tx('ALEAT.', 'RANDOM') },
+                      { id: 'specific', label: tx('ARMA', 'WEAPON') },
                     ] as const
                   ).map((modeOpt) => {
                     const active = editorChestMode === modeOpt.id;
@@ -6010,8 +6082,8 @@ export default function App() {
                 {qRow === 1 && (
                   <button
                     type="button"
-                    title="Mover câmera para o quadrante superior"
-                    aria-label="Mover câmera para cima"
+                    title={tx('Mover câmera para o quadrante superior', 'Move camera to upper quadrant')}
+                    aria-label={tx('Mover câmera para cima', 'Move camera up')}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -6023,15 +6095,15 @@ export default function App() {
                     } ${btnBase}`}
                   >
                     <PixelChevronIcon dir="up" size={13} />
-                    <span>NORTE</span>
+                    <span>{tx('NORTE', 'NORTH')}</span>
                   </button>
                 )}
 
                 {qRow === 0 && (
                   <button
                     type="button"
-                    title="Mover câmera para o quadrante inferior"
-                    aria-label="Mover câmera para baixo"
+                    title={tx('Mover câmera para o quadrante inferior', 'Move camera to lower quadrant')}
+                    aria-label={tx('Mover câmera para baixo', 'Move camera down')}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -6043,15 +6115,15 @@ export default function App() {
                     } ${btnBase}`}
                   >
                     <PixelChevronIcon dir="down" size={13} />
-                    <span>SUL</span>
+                    <span>{tx('SUL', 'SOUTH')}</span>
                   </button>
                 )}
 
                 {qCol === 1 && (
                   <button
                     type="button"
-                    title="Mover câmera para o quadrante esquerdo"
-                    aria-label="Mover câmera para esquerda"
+                    title={tx('Mover câmera para o quadrante esquerdo', 'Move camera to left quadrant')}
+                    aria-label={tx('Mover câmera para esquerda', 'Move camera left')}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -6065,15 +6137,15 @@ export default function App() {
                     } ${btnBase}`}
                   >
                     <PixelChevronIcon dir="left" size={13} />
-                    <span>OESTE</span>
+                    <span>{tx('OESTE', 'WEST')}</span>
                   </button>
                 )}
 
                 {qCol === 0 && (
                   <button
                     type="button"
-                    title="Mover câmera para o quadrante direito"
-                    aria-label="Mover câmera para direita"
+                    title={tx('Mover câmera para o quadrante direito', 'Move camera to right quadrant')}
+                    aria-label={tx('Mover câmera para direita', 'Move camera right')}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -6087,7 +6159,7 @@ export default function App() {
                     } ${btnBase}`}
                   >
                     <PixelChevronIcon dir="right" size={13} />
-                    <span>LESTE</span>
+                    <span>{tx('LESTE', 'EAST')}</span>
                   </button>
                 )}
 
@@ -6113,7 +6185,7 @@ export default function App() {
                             e.stopPropagation();
                             engineRef.current?.setEditorQuadrant(qIdx);
                           }}
-                          title={`Ir para quadrante ${qIdx + 1}${hasFighter ? ` (P${qIdx + 1})` : ''}`}
+                          title={`${tx(`Ir para quadrante ${qIdx + 1}`, `Go to quadrant ${qIdx + 1}`)}${hasFighter ? ` (P${qIdx + 1})` : ''}`}
                           className={`${
                             isMobile ? 'w-[34px] h-[28px]' : 'w-[30px] h-[24px]'
                           } border font-pixel-ui text-[8px] cursor-pointer flex items-center justify-center ${
@@ -6137,14 +6209,17 @@ export default function App() {
                       editorPadPanModeRef.current = next;
                       setEditorPadPanMode(next);
                     }}
-                    title="Alternar modo mover câmera (R3 no controle, scroll/2 dedos, 2 cliques ou SHIFT + mouse)"
+                    title={tx(
+                      'Alternar modo mover câmera (R3 no controle, scroll/2 dedos, 2 cliques ou SHIFT + mouse)',
+                      'Toggle camera pan mode (R3 on gamepad, scroll/2 fingers, double-click, or SHIFT + mouse)'
+                    )}
                     className={`mt-0.5 px-1 py-0.5 border font-pixel-ui text-[7px] cursor-pointer flex items-center justify-center gap-1 ${
                       editorPadPanMode
                         ? 'bg-[#381d14] border-[#ffcf70] text-[#ffcf70]'
                         : 'bg-[#121620] border-[#293042] text-[#9fa6b8] hover:text-white'
                     }`}
                   >
-                    <span>{editorPadPanMode ? 'MOVER: ON' : 'R3 / 2X MOVER'}</span>
+                    <span>{editorPadPanMode ? tx('MOVER: ON', 'PAN: ON') : tx('R3 / 2X MOVER', 'R3 / 2X PAN')}</span>
                   </button>
                 </div>
               </div>
@@ -6162,6 +6237,7 @@ export default function App() {
                 matchSetup={matchSetup}
                 progressRev={campaignProgressRev}
                 isMobile={isMobile}
+                language={settings.language}
                 onSelectStage={(areaId, stageNum) => {
                   if (lanPickingMode === 'world_map') {
                     const nextMap = buildDefaultCampaignMapSelection(areaId, stageNum);
@@ -6207,8 +6283,8 @@ export default function App() {
           <button
             type="button"
             onClick={() => setDesktopEditorSidebarOpen(true)}
-            title="Mostrar menu lateral"
-            aria-label="Mostrar menu lateral"
+            title={tx('Mostrar menu lateral', 'Show sidebar')}
+            aria-label={tx('Mostrar menu lateral', 'Show sidebar')}
             className="pointer-events-auto comic-btn absolute top-3 left-3 z-30 px-2.5 py-2 bg-[#141722]/95 text-[#ffd466] hover:text-white font-pixel-ui text-[10px] flex items-center gap-1.5 cursor-pointer"
           >
             <PixelChevronIcon dir="right" size={11} />
@@ -6223,7 +6299,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMobileEditorDrawerOpen(true)}
-                aria-label="Abrir paleta de elementos"
+                aria-label={tx('Abrir paleta de elementos', 'Open elements palette')}
                 style={{ left: mobileLeftSafe }}
                 className="pointer-events-auto comic-btn absolute top-1/2 -translate-y-1/2 z-30 min-w-[46px] min-h-[56px] p-1.5 bg-[#141722]/95 text-[#ffd466] flex flex-col items-center justify-center gap-1 cursor-pointer"
               >
@@ -6247,7 +6323,7 @@ export default function App() {
                     />
                   </div>
                 )}
-                <span className="font-pixel-ui text-[8px] leading-none">ITENS</span>
+                <span className="font-pixel-ui text-[8px] leading-none">{tx('ITENS', 'ITEMS')}</span>
               </button>
             )}
 
@@ -6276,7 +6352,7 @@ export default function App() {
                       }}
                       className="min-h-[44px] px-3 bg-[#1b202e] border border-[#32384b] font-pixel-ui text-[10px] text-[#ded6c3] cursor-pointer"
                     >
-                      SAIR
+                      {tx('SAIR', 'EXIT')}
                     </button>
                     <button
                       type="button"
@@ -6292,7 +6368,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setMobileEditorDrawerOpen(false)}
-                      aria-label="Fechar paleta"
+                      aria-label={tx('Fechar paleta', 'Close palette')}
                       className="min-w-[44px] min-h-[44px] bg-[#26181c] border border-[#572e35] text-[#f08585] font-pixel-display text-[11px] cursor-pointer"
                     >
                       X
@@ -6310,7 +6386,7 @@ export default function App() {
                           : 'bg-[#151923] border-[#2c3345] text-[#9fa6b8]'
                       }`}
                     >
-                      SOBREV.
+                      {tx('SOBREV.', 'SURVIVAL')}
                     </button>
                     <button
                       type="button"
@@ -6321,7 +6397,7 @@ export default function App() {
                           : 'bg-[#151923] border-[#2c3345] text-[#9fa6b8]'
                       }`}
                     >
-                      BATALHA
+                      {tx('BATALHA', 'BATTLE')}
                     </button>
                   </div>
 
@@ -6329,9 +6405,9 @@ export default function App() {
                   <div className="grid grid-cols-3 gap-1">
                     {(
                       [
-                        { id: 'forest', label: 'FLOR.' },
-                        { id: 'graveyard', label: 'CEMIT.' },
-                        { id: 'city', label: 'CIDADE' },
+                        { id: 'forest', label: tx('FLOR.', 'FOREST') },
+                        { id: 'graveyard', label: tx('CEMIT.', 'GRAVEY.') },
+                        { id: 'city', label: tx('CIDADE', 'CITY') },
                       ] as Array<{ id: EditorScenario; label: string }>
                     ).map((sc) => {
                       const active = hud.editorScenario === sc.id;
@@ -6381,12 +6457,12 @@ export default function App() {
                     className="min-h-[40px] w-full bg-[#1b2b22] border border-[#2b4737] text-[#86d49c] font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     <PixelDiceIcon size={13} />
-                    <span>APLICAR BASE</span>
+                    <span>{tx('APLICAR BASE', 'APPLY BASE')}</span>
                   </button>
 
                   {/* Collapsible Area-Grouped Mobile Icon Palette (starts closed) */}
                   <div className="flex flex-col gap-1.5">
-                    {EDITOR_AREA_GROUPS.map((group) => {
+                    {getEditorAreaGroups().map((group) => {
                       const areaUnlocked =
                         editorAllItemsCheat || isAreaUnlocked(group.areaId, editorStageProgress);
                       const isOpen = editorExpandedAreas[group.areaId];
@@ -6429,7 +6505,7 @@ export default function App() {
                           {isOpen && (
                             <div className="p-1.5 pt-1 border-t border-[#1e2433] grid grid-cols-3 gap-1.5">
                               {group.tools.map((toolId) => {
-                                const t = EDITOR_TOOL_META.get(toolId);
+                                const t = getEditorToolMeta().get(toolId);
                                 if (!t) return null;
                                 const selected =
                                   areaUnlocked && !editorEraseMode && activeEditorTool === t.tool;
@@ -6447,7 +6523,7 @@ export default function App() {
                                     title={
                                       areaUnlocked
                                         ? t.label
-                                        : `${t.label} (Bloqueado: libere ${group.title})`
+                                        : tx(`${t.label} (Bloqueado: libere ${group.title})`, `${t.label} (Locked: unlock ${group.title})`)
                                     }
                                     onClick={() => {
                                       if (!areaUnlocked) {
@@ -6503,7 +6579,7 @@ export default function App() {
                       );
                     })}
 
-                    {EDITOR_DLC_GROUPS.filter(
+                    {getEditorDlcGroups().filter(
                       (group) => group.id !== 'dlc_exclusive' || editorAllItemsCheat
                     ).map((group) => {
                       const groupUnlocked =
@@ -6548,7 +6624,7 @@ export default function App() {
                           {isOpen && (
                             <div className="p-1.5 pt-1 border-t border-[#1e2433] grid grid-cols-3 gap-1.5">
                               {group.tools.map((toolId) => {
-                                const t = EDITOR_TOOL_META.get(toolId);
+                                const t = getEditorToolMeta().get(toolId);
                                 if (!t) return null;
                                 const selected =
                                   groupUnlocked && !editorEraseMode && activeEditorTool === t.tool;
@@ -6560,7 +6636,7 @@ export default function App() {
                                     title={
                                       groupUnlocked
                                         ? t.label
-                                        : `${t.label} (Jogue a DLC 1 para liberar)`
+                                        : tx(`${t.label} (Jogue a DLC 1 para liberar)`, `${t.label} (Play DLC 1 to unlock)`)
                                     }
                                     onClick={() => {
                                       if (!groupUnlocked) {
@@ -6612,7 +6688,7 @@ export default function App() {
                             : 'bg-[#181c26] border-[#2c3345] text-[#858d9e]'
                         }`}
                       >
-                        TODOS
+                        {tx('TODOS', 'ALL')}
                       </button>
                       <div className="grid grid-cols-3 gap-1">
                         {implementedBuildZombies.map((def) => {
@@ -6691,9 +6767,9 @@ export default function App() {
                       <div className="grid grid-cols-3 gap-1">
                         {(
                           [
-                            { id: 'empty', label: 'VAZIO' },
-                            { id: 'random', label: 'ALEAT.' },
-                            { id: 'specific', label: 'ARMA' },
+                            { id: 'empty', label: tx('VAZIO', 'EMPTY') },
+                            { id: 'random', label: tx('ALEAT.', 'RANDOM') },
+                            { id: 'specific', label: tx('ARMA', 'WEAPON') },
                           ] as const
                         ).map((modeOpt) => {
                           const active = editorChestMode === modeOpt.id;
@@ -6752,7 +6828,7 @@ export default function App() {
                     className="min-h-[44px] w-full px-2 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] font-pixel-display text-[9px] cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     <PixelGearIcon size={13} />
-                    <span>REGRAS &amp; HORDAS</span>
+                    <span>{tx('REGRAS & HORDAS', 'RULES & HORDES')}</span>
                   </button>
                 </aside>
               </div>
@@ -6782,7 +6858,7 @@ export default function App() {
                   type="text"
                   value={presetNameInput}
                   onChange={(e) => setPresetNameInput(e.target.value)}
-                  placeholder="Nome..."
+                  placeholder={tx('Nome...', 'Name...')}
                   maxLength={28}
                   className={`${
                     isMobile ? 'w-[96px] min-h-[44px]' : 'w-[140px]'
@@ -6792,14 +6868,14 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleSavePreset}
-                  title={editingPresetId ? 'Atualizar Arena' : 'Salvar Arena'}
-                  aria-label="Salvar Arena"
+                  title={editingPresetId ? tx('Atualizar Arena', 'Update Arena') : tx('Salvar Arena', 'Save Arena')}
+                  aria-label={tx('Salvar Arena', 'Save Arena')}
                   className={`${
                     isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2.5 py-1.5'
                   } bg-[#2d3852] border-2 border-[#566994] text-[#fff8e7] hover:bg-[#3a4869] font-pixel-ui text-[10px] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap`}
                 >
                   <PixelSaveIcon size={14} />
-                  {!isMobile && <span>{editingPresetId ? 'ATUALIZAR' : 'SALVAR'}</span>}
+                  {!isMobile && <span>{editingPresetId ? tx('ATUALIZAR', 'UPDATE') : tx('SALVAR', 'SAVE')}</span>}
                 </button>
 
                 <button
@@ -6808,8 +6884,8 @@ export default function App() {
                     setEditorEraseMode(false);
                     setActiveEditorTool('select');
                   }}
-                  title="Mover"
-                  aria-label="Mover"
+                  title={tx('Mover', 'Move')}
+                  aria-label={tx('Mover', 'Move')}
                   className={`${
                     isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2.5 py-1.5'
                   } border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
@@ -6819,7 +6895,7 @@ export default function App() {
                   }`}
                 >
                   <PixelMoveIcon size={14} />
-                  {!isMobile && <span>MOVER</span>}
+                  {!isMobile && <span>{tx('MOVER', 'MOVE')}</span>}
                 </button>
 
                 <button
@@ -6828,8 +6904,8 @@ export default function App() {
                     setActiveEditorTool('select');
                     setEditorEraseMode((prev) => !prev);
                   }}
-                  title="Apagar elemento ao tocar"
-                  aria-label="Apagar elemento"
+                  title={tx('Apagar elemento ao tocar', 'Erase element on tap')}
+                  aria-label={tx('Apagar elemento', 'Erase element')}
                   className={`${
                     isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2.5 py-1.5'
                   } border-2 font-pixel-ui text-[10px] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
@@ -6839,15 +6915,15 @@ export default function App() {
                   }`}
                 >
                   <PixelTrashIcon size={14} />
-                  {!isMobile && <span>APAGAR</span>}
+                  {!isMobile && <span>{tx('APAGAR', 'ERASE')}</span>}
                 </button>
 
                 <button
                   type="button"
                   disabled={!hud.canUndoEditor}
                   onClick={() => engineRef.current?.undoEditor()}
-                  title="Desfazer"
-                  aria-label="Desfazer"
+                  title={tx('Desfazer', 'Undo')}
+                  aria-label={tx('Desfazer', 'Undo')}
                   className={`${
                     isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'p-1.5'
                   } border-2 flex items-center justify-center ${
@@ -6863,8 +6939,8 @@ export default function App() {
                   type="button"
                   disabled={!hud.canRedoEditor}
                   onClick={() => engineRef.current?.redoEditor()}
-                  title="Refazer"
-                  aria-label="Refazer"
+                  title={tx('Refazer', 'Redo')}
+                  aria-label={tx('Refazer', 'Redo')}
                   className={`${
                     isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'p-1.5'
                   } border-2 flex items-center justify-center ${
@@ -6883,8 +6959,8 @@ export default function App() {
                       setSandboxModalTab(sandboxRules.gameMode === 'battle' ? 'rules' : 'zombies');
                       setShowSandboxModal(true);
                     }}
-                    title={sandboxRules.gameMode === 'battle' ? 'Regras e Bots' : 'Regras e Hordas'}
-                    aria-label={sandboxRules.gameMode === 'battle' ? 'Regras e Bots' : 'Regras e Hordas'}
+                    title={sandboxRules.gameMode === 'battle' ? tx('Regras e Bots', 'Rules & Bots') : tx('Regras e Hordas', 'Rules & Hordes')}
+                    aria-label={sandboxRules.gameMode === 'battle' ? tx('Regras e Bots', 'Rules & Bots') : tx('Regras e Hordas', 'Rules & Hordes')}
                     className="min-w-[44px] min-h-[44px] px-2.5 bg-[#361c38] border-2 border-[#a85ce6] text-[#f4dcff] flex items-center justify-center cursor-pointer"
                   >
                     <PixelGearIcon size={15} />
@@ -6897,32 +6973,32 @@ export default function App() {
                     setEditingPresetId(null);
                     engineRef.current?.clearEditorMap();
                   }}
-                  title="Limpar Arena"
-                  aria-label="Limpar Arena"
+                  title={tx('Limpar Arena', 'Clear Arena')}
+                  aria-label={tx('Limpar Arena', 'Clear Arena')}
                   className={`${
                     isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-2 py-1.5'
                   } bg-[#26181c] border-2 border-[#572e35] text-[#f08585] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1`}
                 >
-                  <span>LIMPAR</span>
+                  <span>{tx('LIMPAR', 'CLEAR')}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handlePlayLevelClick}
-                  aria-label="Jogar Nível"
+                  aria-label={tx('Jogar Nível', 'Play Level')}
                   className={`${
                     isMobile ? 'min-w-[48px] min-h-[44px] px-3' : 'px-4 py-1.5'
                   } bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5`}
                 >
                   <PixelPlayIcon size={11} />
-                  {!isMobile && <span>JOGAR NÍVEL</span>}
+                  {!isMobile && <span>{tx('JOGAR NÍVEL', 'PLAY LEVEL')}</span>}
                 </button>
 
                 <button
                   type="button"
                   onClick={handleOpenEditorMultiplayer}
-                  aria-label="Multiplayer Online ou LAN"
-                  title="Criar sala Multiplayer Online ou LAN com esta arena"
+                  aria-label={tx('Multiplayer Online ou LAN', 'Online or LAN Multiplayer')}
+                  title={tx('Criar sala Multiplayer Online ou LAN com esta arena', 'Create Online or LAN Multiplayer room with this arena')}
                   className={`${
                     isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'px-3 py-1.5'
                   } bg-[#1b3556] border-2 border-[#6ea8f0] text-[#fff8e7] hover:bg-[#244670] font-pixel-display text-[9px] cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5`}
@@ -6933,8 +7009,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setEditorToolbarOpen(false)}
-                  title="Ocultar barra de ferramentas"
-                  aria-label="Ocultar barra de ferramentas"
+                  title={tx('Ocultar barra de ferramentas', 'Hide toolbar')}
+                  aria-label={tx('Ocultar barra de ferramentas', 'Hide toolbar')}
                   className={`${
                     isMobile ? 'min-w-[44px] min-h-[44px] px-2.5' : 'p-1.5'
                   } bg-[#181c26] border-2 border-[#3c4459] text-[#9fa6b8] hover:text-white cursor-pointer flex items-center justify-center`}
@@ -6947,14 +7023,14 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setEditorToolbarOpen(true)}
-                  title="Mostrar barra de ferramentas"
-                  aria-label="Mostrar barra de ferramentas"
+                  title={tx('Mostrar barra de ferramentas', 'Show toolbar')}
+                  aria-label={tx('Mostrar barra de ferramentas', 'Show toolbar')}
                   className={`${
                     isMobile ? 'min-h-[42px] px-3' : 'px-3 py-1.5'
                   } bg-[#12151e]/95 border-2 border-[#ffaa5e] text-[#ffcf70] hover:text-white font-pixel-ui text-[10px] cursor-pointer flex items-center gap-1.5 shadow-lg`}
                 >
                   <PixelChevronIcon dir="down" size={11} />
-                  <span>BARRA</span>
+                  <span>{tx('BARRA', 'BAR')}</span>
                 </button>
               </div>
             )}
@@ -7083,7 +7159,7 @@ export default function App() {
                           : 'text-[#a6f0ff]'
                       }`}
                     >
-                      {hud.dlc3Hud.battery <= 0 ? 'FRACA' : `${Math.round(hud.dlc3Hud.battery)}%`}
+                      {hud.dlc3Hud.battery <= 0 ? tx('FRACA', 'LOW') : `${Math.round(hud.dlc3Hud.battery)}%`}
                     </span>
                   </div>
 
@@ -7118,7 +7194,7 @@ export default function App() {
                         hud.dlc2Hud.carHp <= 6 ? 'text-[#ff6b6b]' : 'text-[#cbd5e1]'
                       }`}
                     >
-                      CARRO {hud.dlc2Hud.carHp}/{hud.dlc2Hud.carMaxHp}
+                      {tx('CARRO', 'CAR')} {hud.dlc2Hud.carHp}/{hud.dlc2Hud.carMaxHp}
                     </span>
                   </div>
 
@@ -7225,7 +7301,7 @@ export default function App() {
                           ? 'bg-[#2c2510] border-[#ffe066] text-[#fff1a8]'
                           : 'bg-[#141822] border-[#4b5670] text-[#9aa5b8]'
                       }`}
-                      title="Ligar / desligar faróis do Impala"
+                      title={tx('Ligar / desligar faróis do Impala', 'Toggle Impala headlights')}
                     >
                       <PixelHeadlightIcon on={hud.dlc2Hud.headlightsOn} size={11} />
                       <span>{hud.dlc2Hud.headlightsOn ? 'ON' : 'OFF'}</span>
@@ -7234,11 +7310,11 @@ export default function App() {
 
                   {hud.dlc2Hud.readyToBoard ? (
                     <span className="font-pixel-ui text-[7.5px] text-[#86d49c] animate-pulse">
-                      ENTRE NO CARRO PARA PARTIR!
+                      {tx('ENTRE NO CARRO PARA PARTIR!', 'GET IN THE CAR TO LEAVE!')}
                     </span>
                   ) : hud.dlc2Hud.stalledWaitingResources ? (
                     <span className="font-pixel-ui text-[7.5px] text-[#ff8f4a] animate-pulse">
-                      ABASTEÇA GASOLINA E BATERIA PARA PARTIR!
+                      {tx('ABASTEÇA GASOLINA E BATERIA PARA PARTIR!', 'REFUEL GAS AND BATTERY TO LEAVE!')}
                     </span>
                   ) : null}
                 </div>
@@ -7344,7 +7420,7 @@ export default function App() {
                     }`}
                   >
                     {hud.activeMatchMode === 'battle' && hud.fireFuel <= 0
-                      ? 'APAGADA!'
+                      ? tx('APAGADA!', 'OUT!')
                       : `${Math.round(hud.fireFuel)}%`}
                   </span>
                 </div>
@@ -7357,7 +7433,7 @@ export default function App() {
                 {(!hud.tutorial?.active || hud.tutorial.showHearts || hud.tutorial.showWeapon) && (
                   <div
                     className="comic-hud-chip bg-[#0f131d]/92 px-1.5 py-1 flex items-center gap-1"
-                    aria-label={`Vida ${hud.players[0].hp} de ${hud.players[0].maxHp}`}
+                    aria-label={tx(`Vida ${hud.players[0].hp} de ${hud.players[0].maxHp}`, `Health ${hud.players[0].hp} of ${hud.players[0].maxHp}`)}
                   >
                     {(!hud.tutorial?.active || hud.tutorial.showHearts) && (
                       <div className="flex items-center gap-0.5">
@@ -7490,7 +7566,7 @@ export default function App() {
                         )}
                         {isYou && (
                           <span className="px-1 py-0.5 bg-[#215999] border border-[#050608] font-pixel-ui text-[6.5px] leading-none text-[#f5fbff]">
-                            VOCÊ
+                            {tx('VOCÊ', 'YOU')}
                           </span>
                         )}
                         {isSignalLost && (
@@ -7589,7 +7665,10 @@ export default function App() {
                 ? '!border-[#ff4757] shadow-[0_0_12px_rgba(255,89,89,0.45)]'
                 : ''
             } ${hud.graveyardStarRattleActive ? 'animate-star-rattle' : ''}`}
-            aria-label={`Estrelas de sobrevivência: ${hud.graveyardStarsEarned} de 7`}
+            aria-label={tx(
+              `Estrelas de sobrevivência: ${hud.graveyardStarsEarned} de 7`,
+              `Survival stars: ${hud.graveyardStarsEarned} of 7`
+            )}
           >
             {Array.from({ length: 7 }).map((_, idx) => {
               const filled = idx < hud.graveyardStarsEarned;
@@ -7610,7 +7689,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Top-Right Clock, LAN Ping & Optional FPS — Compact Comic Corner */}
+        {/* Top-Right Clock, LAN Ping & Optional FPS */}
         {!mobileArenaPreviewOpen && !hideHudForCutscene && (
           <div
             style={isMobile ? { top: mobileTopSafe, right: mobileRightSafe } : undefined}
@@ -7654,10 +7733,10 @@ export default function App() {
           <div className="pointer-events-auto comic-panel comic-scope comic-halftone-dark absolute top-2.5 left-1/2 -translate-x-1/2 z-40 max-w-[94%] bg-[#141722]/96 px-3 py-1.5 flex items-center gap-2 flex-wrap justify-center">
             <div className="flex flex-col leading-tight pr-1">
               <span className="font-comic-display text-[17px] leading-none text-[#ffd466]">
-                PRÉVIA NA ARENA
+                {tx('PRÉVIA NA ARENA', 'ARENA PREVIEW')}
               </span>
               <span className="font-pixel-ui text-[8px] text-[#e8dcc2]">
-                Teste mover, atirar e recarregar
+                {tx('Teste mover, atirar e recarregar', 'Test move, shoot, and reload')}
               </span>
             </div>
 
@@ -7666,14 +7745,14 @@ export default function App() {
               onClick={() => closeMobileArenaPreview(true)}
               className="comic-btn px-2.5 py-1.5 bg-[#215999] text-[#f5fbff] hover:text-white font-pixel-display text-[8px] cursor-pointer"
             >
-              EDITAR LAYOUT
+              {tx('EDITAR LAYOUT', 'EDIT LAYOUT')}
             </button>
             <button
               type="button"
               onClick={() => closeMobileArenaPreview(false)}
               className="comic-btn px-2.5 py-1.5 bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[8px] cursor-pointer"
             >
-              SAIR
+              {tx('SAIR', 'EXIT')}
             </button>
           </div>
         )}
@@ -7698,8 +7777,8 @@ export default function App() {
               }`}
             >
               {hud.completedHordes === 1
-                ? '1 ORDA CONCLUÍDA'
-                : `${hud.completedHordes} ORDAS CONCLUÍDAS`}
+                ? tx('1 ORDA CONCLUÍDA', '1 HORDE CLEARED')
+                : tx(`${hud.completedHordes} ORDAS CONCLUÍDAS`, `${hud.completedHordes} HORDES CLEARED`)}
             </span>
           </div>
         )}
@@ -7718,7 +7797,7 @@ export default function App() {
             style={isMobile ? { bottom: mobileBottomSafe, right: mobileRightSafe } : undefined}
             className="pointer-events-auto comic-btn absolute bottom-5 right-5 z-30 px-3 py-1.5 bg-[#141722]/95 text-[#f7ebd0] hover:text-white font-pixel-ui text-[9px] cursor-pointer"
           >
-            {isMobile ? 'PULAR >>' : 'PULAR [ESPAÇO] >>'}
+            {isMobile ? tx('PULAR >>', 'SKIP >>') : tx('PULAR [ESPAÇO] >>', 'SKIP [SPACE] >>')}
           </button>
         )}
 
@@ -7737,14 +7816,14 @@ export default function App() {
             return (
               <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-20 bg-[#0e1118]/88 border border-[#3a4056] px-3 py-1 flex items-center gap-3 shadow-[0_3px_0_rgba(0,0,0,0.85)]">
                 <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">
-                  {hud.battleConfig?.winRule === 'hardcore' ? 'HARDCORE' : 'BATALHA'}
+                  {hud.battleConfig?.winRule === 'hardcore' ? 'HARDCORE' : tx('BATALHA', 'BATTLE')}
                 </span>
                 <span className="font-pixel-display text-[9.5px] tabular-nums" style={{ color: leaderTheme.uiHex }}>
-                  1º {leader.name} ({leader.kills})
+                  {tx('1º', '#1')} {leader.name} ({leader.kills})
                 </span>
                 {localEntry && localEntry.playerId !== leader.playerId && (
                   <span className="font-pixel-ui text-[8.5px] text-[#cbd5e1] tabular-nums">
-                    VOCÊ: {localEntry.kills}
+                    {tx('VOCÊ', 'YOU')}: {localEntry.kills}
                   </span>
                 )}
               </div>
@@ -7764,7 +7843,7 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <PixelSkullIcon size={16} />
                   <span className="font-comic-display text-[22px] leading-none text-[#ff5c66] drop-shadow-[2px_2px_0_#050608]">
-                    ABATIDO!
+                    {tx('ABATIDO!', 'DOWNED!')}
                   </span>
                 </div>
                 <span className="comic-caption px-2 py-0.5 font-pixel-display text-[9px] tabular-nums rotate-1">
@@ -7812,14 +7891,14 @@ export default function App() {
                         )}
                         {isMine && (
                           <span className="px-1 py-0.5 bg-[#1b3556] border border-[#6ea8f0] font-pixel-ui text-[7px] text-[#dbeeff]">
-                            VOCÊ
+                            {tx('VOCÊ', 'YOU')}
                           </span>
                         )}
                       </div>
                       <div className="flex items-center gap-3 font-pixel-ui text-[9.5px] tabular-nums shrink-0">
-                        <span className="text-[#ffcf70]">{entry.kills} AB</span>
-                        <span className="text-[#ff8b80]">{entry.deaths} M</span>
-                        <span className="text-[#9fa6b8]">{entry.damage} DN</span>
+                        <span className="text-[#ffcf70]">{entry.kills} {tx('AB', 'K')}</span>
+                        <span className="text-[#ff8b80]">{entry.deaths} {tx('M', 'D')}</span>
+                        <span className="text-[#9fa6b8]">{entry.damage} {tx('DN', 'DMG')}</span>
                       </div>
                     </div>
                   );
@@ -7908,7 +7987,7 @@ export default function App() {
                           ? 'bg-[#151923]/85 border-[#d9531e]/85 shadow-[0_0_18px_rgba(217,83,30,0.32),0_4px_0_#0b0e14]'
                           : 'bg-[#12161f]/75 border-[#3a4056] shadow-[0_4px_0_#0b0e14]'
                       }`}
-                      aria-label="Analógico de movimento"
+                      aria-label={tx('Analógico de movimento', 'Movement analog stick')}
                     >
                       <div className="w-[82px] h-[82px] rounded-full border border-[#2f364b]/80 pointer-events-none relative flex items-center justify-center">
                         <span className="absolute top-1.5 w-1.5 h-1.5 rounded-full bg-[#4a536e]/80" />
@@ -7979,7 +8058,7 @@ export default function App() {
                         e.stopPropagation();
                         releaseDpad();
                       }}
-                      aria-label="Setas direcionais de movimento"
+                      aria-label={tx('Setas direcionais de movimento', 'Directional movement pad')}
                       className="relative w-[142px] h-[142px] rounded-full bg-[#0e121b]/60 border border-[#2f364b]/80 flex items-center justify-center touch-none select-none shadow-[0_4px_0_#0b0e14]"
                     >
                       {/* Center Hub */}
@@ -8042,7 +8121,7 @@ export default function App() {
                 >
                   <button
                     type="button"
-                    aria-label="Pausar jogo"
+                    aria-label={tx('Pausar jogo', 'Pause game')}
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       try {
@@ -8097,7 +8176,7 @@ export default function App() {
                   >
                     <button
                       type="button"
-                      aria-label={hud.dlc2Hud?.active ? 'Alternar faróis do Impala' : 'Usar brasa'}
+                      aria-label={hud.dlc2Hud?.active ? tx('Alternar faróis do Impala', 'Toggle Impala headlights') : tx('Usar brasa', 'Use ember')}
                       onPointerDown={(e) => {
                         e.stopPropagation();
                         try {
@@ -8160,7 +8239,7 @@ export default function App() {
                 >
                   <button
                     type="button"
-                    aria-label={hud.dlc3Hud?.active ? 'Interagir / Machado' : 'Machado e ação'}
+                    aria-label={hud.dlc3Hud?.active ? tx('Interagir / Machado', 'Interact / Axe') : tx('Machado e ação', 'Axe and action')}
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       try {
@@ -8196,7 +8275,7 @@ export default function App() {
                       <WeaponIconPreview weaponId="axe" size={36} />
                       {hud.dlc3Hud?.active && hud.dlc3Hud.nearCarCanLoot && (
                         <span className="absolute -bottom-1 -right-0.5 px-1.5 h-[17px] rounded-full bg-[#121620] border border-[#ffe075] font-pixel-display text-[7px] text-[#ffe075] flex items-center justify-center">
-                          AÇÃO
+                          {tx('AÇÃO', 'ACT')}
                         </span>
                       )}
                     </div>
@@ -8288,7 +8367,7 @@ export default function App() {
                   >
                     <button
                       type="button"
-                      aria-label="Atirar"
+                      aria-label={tx('Atirar', 'Shoot')}
                       onPointerDown={(e) => {
                         e.stopPropagation();
                         try {
@@ -8447,7 +8526,7 @@ export default function App() {
                     isMobile ? 'min-h-[48px] py-3 text-[12px]' : 'py-3.5 text-[13px]'
                   }`}
                 >
-                  <span>JOGAR SOLO</span>
+                  <span>{tx('JOGAR SOLO', 'PLAY SOLO')}</span>
                   <PixelPlayIcon size={10} />
                 </button>
 
@@ -8457,7 +8536,7 @@ export default function App() {
                     onClick={() => openLevelMap('coop')}
                     className="ui-focusable comic-btn comic-menu-tilt comic-stagger-in comic-d-2 w-full px-6 py-3 text-[12px] bg-[#215999] hover:bg-[#2a6cb8] text-[#f5fbff] font-pixel-display tracking-wide cursor-pointer whitespace-nowrap text-left flex items-center justify-between"
                   >
-                    <span>JOGAR CO-OP</span>
+                    <span>{tx('JOGAR CO-OP', 'PLAY CO-OP')}</span>
                     <span className="font-pixel-ui text-[9px] text-[#b8deff]">2–4P</span>
                   </button>
                 )}
@@ -8481,7 +8560,7 @@ export default function App() {
                       isMobile ? 'min-h-[44px] py-2.5 text-[11px]' : 'py-2.5 text-[11px]'
                     }`}
                   >
-                    <span>FILME</span>
+                    <span>{tx('FILME', 'MOVIE')}</span>
                     <PixelPlayIcon size={9} />
                   </button>
                 )}
@@ -8494,7 +8573,7 @@ export default function App() {
                       isMobile ? 'min-h-[44px] py-2.5 text-[11px]' : 'py-2.5 text-[11px]'
                     }`}
                   >
-                    OPÇÕES
+                    {tx('OPÇÕES', 'OPTIONS')}
                   </button>
                   {!isMobile && (
                     <button
@@ -8505,7 +8584,7 @@ export default function App() {
                       }}
                       className="ui-focusable comic-btn px-4 py-2.5 bg-[#4a161c] hover:bg-[#661e26] text-[#ffb8be] font-pixel-ui text-[11px] cursor-pointer whitespace-nowrap"
                     >
-                      SAIR
+                      {tx('SAIR', 'QUIT')}
                     </button>
                   )}
                 </div>
@@ -8537,8 +8616,8 @@ export default function App() {
                 href="https://github.com/marciorey-Dev/Midnight-Guys"
                 target="_blank"
                 rel="noopener noreferrer"
-                title="GitHub do Midnight Guys"
-                aria-label="Abrir GitHub do Midnight Guys"
+                title={tx('GitHub do Midnight Guys', 'Midnight Guys GitHub')}
+                aria-label={tx('Abrir GitHub do Midnight Guys', 'Open Midnight Guys GitHub')}
                 className="ui-focusable comic-panel-sm px-2 py-1 bg-[#161b24] hover:bg-[#242c3c] text-[#f7ebd0] hover:text-white font-pixel-ui text-[8.5px] flex items-center gap-1 cursor-pointer transition-transform duration-150 hover:-translate-y-0.5"
               >
                 <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -8549,8 +8628,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setStoreNotice('steam')}
-                title="Steam (em breve)"
-                aria-label="Steam em construção"
+                title={tx('Steam (em breve)', 'Steam (coming soon)')}
+                aria-label={tx('Steam em construção', 'Steam under construction')}
                 className="ui-focusable comic-panel-sm px-2 py-1 bg-[#142038] hover:bg-[#1e3154] text-[#c7dcff] hover:text-white font-pixel-ui text-[8.5px] flex items-center gap-1 cursor-pointer transition-transform duration-150 hover:-translate-y-0.5"
               >
                 <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -8561,8 +8640,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setStoreNotice('itch')}
-                title="itch.io (em breve)"
-                aria-label="itch.io em construção"
+                title={tx('itch.io (em breve)', 'itch.io (coming soon)')}
+                aria-label={tx('itch.io em construção', 'itch.io under construction')}
                 className="ui-focusable comic-panel-sm px-2 py-1 bg-[#3a161b] hover:bg-[#522027] text-[#ffb8be] hover:text-white font-pixel-ui text-[8.5px] flex items-center gap-1 cursor-pointer transition-transform duration-150 hover:-translate-y-0.5"
               >
                 <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -8617,7 +8696,9 @@ export default function App() {
             >
               <div className="w-full flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2">
                 <span className="font-comic-display text-[24px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608]">
-                  {storeNoticeAnim.lastValue === 'steam' ? 'STEAM · EM BREVE' : 'ITCH.IO · EM BREVE'}
+                  {storeNoticeAnim.lastValue === 'steam'
+                    ? tx('STEAM · EM BREVE', 'STEAM · COMING SOON')
+                    : tx('ITCH.IO · EM BREVE', 'ITCH.IO · COMING SOON')}
                 </span>
                 <button
                   type="button"
@@ -8631,14 +8712,14 @@ export default function App() {
               <div className="w-full overflow-hidden border-[3px] border-[#050608] shadow-[4px_4px_0_#050608] bg-[#090b10]">
                 <img
                   src={emConstrucaoImg}
-                  alt="Ainda estamos trabalhando nesta página"
+                  alt={tx('Ainda estamos trabalhando nesta página', 'We are still working on this page')}
                   className="w-full h-auto block object-cover"
                 />
               </div>
               <span className="comic-caption px-3 py-1 font-pixel-ui text-[9px] text-center rotate-1">
                 {storeNoticeAnim.lastValue === 'steam'
-                  ? 'Página da Steam em desenvolvimento!'
-                  : 'Página do itch.io em desenvolvimento!'}
+                  ? tx('Página da Steam em desenvolvimento!', 'Steam page in development!')
+                  : tx('Página do itch.io em desenvolvimento!', 'itch.io page in development!')}
               </span>
             </div>
           </div>
@@ -8851,17 +8932,17 @@ export default function App() {
               <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2">
                 <div className="flex items-center gap-2">
                   <span className="comic-caption !bg-[#b873ff] px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-2">
-                    CINE
+                    {tx('CINE', 'CINEMA')}
                   </span>
                   <span className="font-comic-display text-[26px] leading-none text-[#f3dcff] drop-shadow-[2px_2px_0_#050608]">
-                    CUTSCENES
+                    {tx('CUTSCENES', 'CUTSCENES')}
                   </span>
                 </div>
                 <button
                   type="button"
                   data-default-focus="true"
                   onClick={() => setCutsceneGalleryOpen(false)}
-                  aria-label="Fechar cutscenes"
+                  aria-label={tx('Fechar cutscenes', 'Close cutscenes')}
                   className="ui-focusable comic-carousel-btn px-2.5 py-1 bg-[#e63946] text-[#fff8e7] font-pixel-display text-[10px] cursor-pointer"
                 >
                   X
@@ -8869,7 +8950,7 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[60vh] overflow-y-auto pr-0.5">
-                {CUTSCENE_CATALOG.map((entry) => (
+                {getCutsceneCatalog().map((entry) => (
                   <div
                     key={entry.id}
                     className={`comic-card-reveal border-[2.5px] border-[#050608] shadow-[3px_3px_0_#050608] p-2.5 flex items-center justify-between gap-2 transition-transform duration-150 hover:-translate-y-0.5 ${
@@ -8900,12 +8981,12 @@ export default function App() {
                         className="ui-focusable comic-btn shrink-0 px-2.5 py-1.5 bg-[#6c34a6] text-[#fff8e7] hover:bg-[#8242c4] font-pixel-display text-[8px] cursor-pointer flex items-center gap-1"
                       >
                         <PixelPlayIcon size={8} />
-                        <span>ASSISTIR</span>
+                        <span>{tx('ASSISTIR', 'WATCH')}</span>
                       </button>
                     ) : (
                       <span className="shrink-0 px-2 py-1 border-2 border-[#050608] bg-[#171b26] font-pixel-ui text-[8px] text-[#9aa5bf] flex items-center gap-1">
                         <PixelLockIcon size={9} />
-                        <span>BLOQ.</span>
+                        <span>{tx('BLOQ.', 'LOCKED')}</span>
                       </span>
                     )}
                   </div>
@@ -8917,7 +8998,7 @@ export default function App() {
                 onClick={() => setCutsceneGalleryOpen(false)}
                 className="ui-focusable comic-btn w-full py-2.5 bg-[#24293b] text-[#f7ebd0] hover:text-white font-pixel-display text-[10px] cursor-pointer"
               >
-                FECHAR
+                {tx('FECHAR', 'CLOSE')}
               </button>
             </div>
           </div>
@@ -8964,10 +9045,10 @@ export default function App() {
           const selectedAreaLabel = selectedDlcDef
             ? selectedDlcDef.title
             : matchSetup.selectedAreaId === 'clearing_1'
-              ? `Cemitério · Nível ${matchSetup.selectedStage ?? 1}`
+              ? `${tx('Cemitério', 'Graveyard')} · ${tx('Nível', 'Level')} ${matchSetup.selectedStage ?? 1}`
               : matchSetup.selectedAreaId === 'heart_3'
-                ? `Cidade · Nível ${matchSetup.selectedStage ?? 1}`
-                : `Fogueira · Nível ${matchSetup.selectedStage ?? 1}`;
+                ? `${tx('Cidade', 'City')} · ${tx('Nível', 'Level')} ${matchSetup.selectedStage ?? 1}`
+                : `${tx('Fogueira', 'Campfire')} · ${tx('Nível', 'Level')} ${matchSetup.selectedStage ?? 1}`;
           const displayedDurationMinutes = isDlcSetup
             ? hasDlcDurationCheat
               ? matchSetup.durationMinutes
@@ -9032,12 +9113,12 @@ export default function App() {
                       } drop-shadow-[2px_2px_0_#050608]`}
                     >
                       {isCustomBattle
-                        ? 'BATALHA PERSONALIZADA'
+                        ? tx('BATALHA PERSONALIZADA', 'CUSTOM BATTLE')
                         : setupModalMode === 'custom'
-                          ? 'NÍVEL PERSONALIZADO'
+                          ? tx('NÍVEL PERSONALIZADO', 'CUSTOM LEVEL')
                           : effectiveCoop
-                            ? 'ESCOLHA SEU ESQUADRÃO'
-                            : 'SELEÇÃO DE PARTIDA'}
+                            ? tx('ESCOLHA SEU ESQUADRÃO', 'CHOOSE YOUR SQUAD')
+                            : tx('SELEÇÃO DE PARTIDA', 'MATCH SETUP')}
                     </h2>
                     {setupModalMode !== 'custom' && (
                       <span className="font-pixel-ui text-[8.5px] text-[#e8dcc2] truncate mt-0.5">
@@ -9056,7 +9137,7 @@ export default function App() {
                     className="comic-btn px-2.5 py-1.5 bg-[#361c38] text-[#f4dcff] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer flex items-center gap-1"
                   >
                     <PixelGearIcon size={11} />
-                    <span>{isCustomBattle ? 'REGRAS & BOTS' : 'REGRAS & HORDAS'}</span>
+                    <span>{isCustomBattle ? tx('REGRAS & BOTS', 'RULES & BOTS') : tx('REGRAS & HORDAS', 'RULES & HORDES')}</span>
                   </button>
                 )}
               </div>
@@ -9117,7 +9198,7 @@ export default function App() {
                   {isCustomBattle && (
                     <div className="flex flex-col gap-1.5">
                       <div className="flex flex-col gap-1">
-                        <span className="font-pixel-ui text-[9px] text-[#e8dcc2]">BOTS ADVERSÁRIOS</span>
+                        <span className="font-pixel-ui text-[9px] text-[#e8dcc2]">{tx('BOTS ADVERSÁRIOS', 'OPPONENT BOTS')}</span>
                         <div className="grid grid-cols-3 gap-1">
                           {([1, 2, 3] as const).map((cnt) => (
                             <button
@@ -9139,15 +9220,15 @@ export default function App() {
                       </div>
                       <div className="flex flex-col gap-1">
                         <span className="font-pixel-ui text-[9px] text-[#e8dcc2]">
-                          PERFORMANCE DOS BOTS
+                          {tx('PERFORMANCE DOS BOTS', 'BOT PERFORMANCE')}
                         </span>
                         <div className="grid grid-cols-4 gap-1">
                           {(
                             [
-                              { id: 'easy', label: 'FÁCIL' },
-                              { id: 'medium', label: 'MÉDIO' },
-                              { id: 'hard', label: 'DIFÍCIL' },
-                              { id: 'extreme', label: 'EXTREMO' },
+                              { id: 'easy', label: tx('FÁCIL', 'EASY') },
+                              { id: 'medium', label: tx('MÉDIO', 'MEDIUM') },
+                              { id: 'hard', label: tx('DIFÍCIL', 'HARD') },
+                              { id: 'extreme', label: tx('EXTREMO', 'EXTREME') },
                             ] as const
                           ).map((lvl) => (
                             <button
@@ -9175,7 +9256,7 @@ export default function App() {
                     <div className="flex flex-col gap-1.5">
                       <div className="grid grid-cols-2 gap-1.5">
                         <div className="flex flex-col gap-1">
-                          <span className="font-pixel-ui text-[9px] text-[#e8dcc2]">JOGADORES</span>
+                          <span className="font-pixel-ui text-[9px] text-[#e8dcc2]">{tx('JOGADORES', 'PLAYERS')}</span>
                           <div className="grid grid-cols-3 gap-1">
                             {([2, 3, 4] as const).map((count) => {
                               const disabledOnTouch = touchOnlyCoop && count !== 1 + coopBots;
@@ -9201,7 +9282,7 @@ export default function App() {
                         </div>
 
                         <div className="flex flex-col gap-1">
-                          <span className="font-pixel-ui text-[9px] text-[#e8dcc2]">FOGO AMIGO</span>
+                          <span className="font-pixel-ui text-[9px] text-[#e8dcc2]">{tx('FOGO AMIGO', 'FRIENDLY FIRE')}</span>
                           <button
                             type="button"
                             onClick={() =>
@@ -9213,7 +9294,7 @@ export default function App() {
                                 : 'bg-[#1c2030] text-[#b8bfd4] hover:text-white'
                             }`}
                           >
-                            {matchSetup.friendlyFire ? 'LIGADO' : 'DESLIGADO'}
+                            {matchSetup.friendlyFire ? tx('LIGADO', 'ON') : tx('DESLIGADO', 'OFF')}
                           </button>
                         </div>
                       </div>
@@ -9222,7 +9303,7 @@ export default function App() {
                         <div className="grid grid-cols-1 gap-1.5 bg-[#0e111a] border-2 border-[#050608] p-2">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-pixel-ui text-[8.5px] text-[#e9c8ff]">
-                              BOTS ALIADOS
+                              {tx('BOTS ALIADOS', 'ALLY BOTS')}
                             </span>
                             <div className="flex items-center gap-1">
                               {(touchOnlyCoop ? ([1, 2, 3] as const) : ([0, 1, 2, 3] as const)).map(
@@ -9248,10 +9329,10 @@ export default function App() {
                             <div className="grid grid-cols-4 gap-1">
                               {(
                                 [
-                                  { id: 'easy', label: 'FÁCIL' },
-                                  { id: 'medium', label: 'MÉDIO' },
-                                  { id: 'hard', label: 'DIFÍCIL' },
-                                  { id: 'extreme', label: 'EXTREMO' },
+                                  { id: 'easy', label: tx('FÁCIL', 'EASY') },
+                                  { id: 'medium', label: tx('MÉDIO', 'MEDIUM') },
+                                  { id: 'hard', label: tx('DIFÍCIL', 'HARD') },
+                                  { id: 'extreme', label: tx('EXTREMO', 'EXTREME') },
                                 ] as const
                               ).map((lvl) => (
                                 <button
@@ -9283,7 +9364,7 @@ export default function App() {
                     <div className="grid grid-cols-1 gap-1.5 bg-[#0e111a] border-2 border-[#050608] p-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-pixel-ui text-[8.5px] text-[#e9c8ff]">
-                          BOTS ALIADOS
+                          {tx('BOTS ALIADOS', 'ALLY BOTS')}
                         </span>
                         <div className="flex items-center gap-1">
                           {([0, 1, 2, 3] as const).map((cnt) => (
@@ -9309,10 +9390,10 @@ export default function App() {
                         <div className="grid grid-cols-4 gap-1">
                           {(
                             [
-                              { id: 'easy', label: 'FÁCIL' },
-                              { id: 'medium', label: 'MÉDIO' },
-                              { id: 'hard', label: 'DIFÍCIL' },
-                              { id: 'extreme', label: 'EXTREMO' },
+                              { id: 'easy', label: tx('FÁCIL', 'EASY') },
+                              { id: 'medium', label: tx('MÉDIO', 'MEDIUM') },
+                              { id: 'hard', label: tx('DIFÍCIL', 'HARD') },
+                              { id: 'extreme', label: tx('EXTREMO', 'EXTREME') },
                             ] as const
                           ).map((lvl) => (
                             <button
@@ -9427,12 +9508,12 @@ export default function App() {
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="font-pixel-ui text-[9px] text-[#ffd466]">
                             {effectiveCoop
-                              ? `PERSONAGEM · ${
+                              ? `${tx('PERSONAGEM', 'CHARACTER')} · ${
                                   isBotSlotActive
-                                    ? `B${activeCoopSlot + 1} (ALEATÓRIO)`
+                                    ? `B${activeCoopSlot + 1} (${tx('ALEATÓRIO', 'RANDOM')})`
                                     : `P${activeCoopSlot + 1}`
                                 }`
-                              : 'PERSONAGEM'}
+                              : tx('PERSONAGEM', 'CHARACTER')}
                           </span>
 
                           {effectiveCoop && (
@@ -9447,8 +9528,11 @@ export default function App() {
                                     type="button"
                                     title={
                                       slotIsBot
-                                        ? `Bot B${idx + 1}: escolhe personagem aleatório no início da partida`
-                                        : `Jogador P${idx + 1}`
+                                        ? tx(
+                                            `Bot B${idx + 1}: escolhe personagem aleatório no início da partida`,
+                                            `Bot B${idx + 1}: picks a random character at match start`
+                                          )
+                                        : tx(`Jogador P${idx + 1}`, `Player P${idx + 1}`)
                                     }
                                     onClick={() => setActiveCoopSlot(idx)}
                                     className={`ui-focusable px-2 py-0.5 font-pixel-display text-[9px] border-2 border-[#050608] cursor-pointer flex items-center gap-1 ${
@@ -9495,12 +9579,12 @@ export default function App() {
                                   <PixelDiceIcon size={26} />
                                 </div>
                                 <span className="font-pixel-ui text-[7.5px] text-[#e9c8ff] leading-snug">
-                                  ESCOLHE PERSONAGEM ALEATÓRIO AO INICIAR
+                                  {tx('ESCOLHE PERSONAGEM ALEATÓRIO AO INICIAR', 'PICKS RANDOM CHARACTER ON START')}
                                 </span>
                               </div>
                               <div className="comic-caption w-[108%] -mb-1 mt-1.5 py-1 px-2 text-center rotate-1">
                                 <span className="font-comic-display text-[20px] sm:text-[22px] leading-none tracking-wide block truncate text-[#050608]">
-                                  ALEATÓRIO
+                                  {tx('ALEATÓRIO', 'RANDOM')}
                                 </span>
                               </div>
                             </div>
@@ -9523,7 +9607,7 @@ export default function App() {
                             type="button"
                             disabled={isDlc3ForcedSlot}
                             onClick={() => cycleCharacter(-1)}
-                            aria-label="Personagem anterior"
+                            aria-label={tx('Personagem anterior', 'Previous character')}
                             className={`ui-focusable comic-carousel-btn shrink-0 flex items-center justify-center font-comic-display text-[26px] leading-none ${
                               isDlc3ForcedSlot
                                 ? 'bg-[#141722] text-[#4b5368] cursor-not-allowed opacity-50'
@@ -9543,7 +9627,7 @@ export default function App() {
                                 selectChar(prevChar.id);
                               }
                             }}
-                            aria-label={`Selecionar ${prevMeta.displayChar.name}`}
+                            aria-label={tx(`Selecionar ${prevMeta.displayChar.name}`, `Select ${prevMeta.displayChar.name}`)}
                             className={`hidden sm:flex relative flex-col items-center justify-center w-[76px] md:w-[84px] aspect-[4/4.4] bg-[#0e111a] border-2 border-[#050608] shadow-[3px_3px_0_#050608] p-1 -rotate-6 comic-peek-card overflow-hidden shrink-0 ${
                               prevMeta.isDisabled
                                 ? 'opacity-30 grayscale cursor-not-allowed'
@@ -9617,10 +9701,10 @@ export default function App() {
                                     <PixelLockIcon size={14} />
                                   </div>
                                   <span className="px-1.5 py-0.5 bg-[#050608]/90 text-[#ffd466] font-pixel-display text-[7px] leading-tight">
-                                    BLOQUEADO
+                                    {tx('BLOQUEADO', 'LOCKED')}
                                   </span>
                                   <span className="px-1 py-0.5 bg-[#141722]/90 border border-[#050608] text-[#e8dcc2] font-pixel-ui text-[6.5px] leading-tight">
-                                    CIDADE NV. 6
+                                    {tx('CIDADE NV. 6', 'CITY LV. 6')}
                                   </span>
                                 </div>
                               )}
@@ -9645,7 +9729,7 @@ export default function App() {
                                 selectChar(nextChar.id);
                               }
                             }}
-                            aria-label={`Selecionar ${nextMeta.displayChar.name}`}
+                            aria-label={tx(`Selecionar ${nextMeta.displayChar.name}`, `Select ${nextMeta.displayChar.name}`)}
                             className={`hidden sm:flex relative flex-col items-center justify-center w-[76px] md:w-[84px] aspect-[4/4.4] bg-[#0e111a] border-2 border-[#050608] shadow-[3px_3px_0_#050608] p-1 rotate-6 comic-peek-card overflow-hidden shrink-0 ${
                               nextMeta.isDisabled
                                 ? 'opacity-30 grayscale cursor-not-allowed'
@@ -9680,7 +9764,7 @@ export default function App() {
                             type="button"
                             disabled={isDlc3ForcedSlot}
                             onClick={() => cycleCharacter(1)}
-                            aria-label="Próximo personagem"
+                            aria-label={tx('Próximo personagem', 'Next character')}
                             className={`ui-focusable comic-carousel-btn shrink-0 flex items-center justify-center font-comic-display text-[26px] leading-none ${
                               isDlc3ForcedSlot
                                 ? 'bg-[#141722] text-[#4b5368] cursor-not-allowed opacity-50'
@@ -9706,7 +9790,7 @@ export default function App() {
                                 title={
                                   meta.isUnlocked
                                     ? meta.displayChar.name
-                                    : `${meta.displayChar.name} (Bloqueado — Cidade Nv. 6)`
+                                    : tx(`${meta.displayChar.name} (Bloqueado — Cidade Nv. 6)`, `${meta.displayChar.name} (Locked — City Lv. 6)`)
                                 }
                                 aria-label={meta.displayChar.name}
                                 onClick={() => {
@@ -9750,7 +9834,7 @@ export default function App() {
                   {isCustomBattle ? (
                     <>
                       <div className="flex flex-col gap-1">
-                        <span className="font-pixel-ui text-[9px] text-[#ffd466]">REGRA DA BATALHA</span>
+                        <span className="font-pixel-ui text-[9px] text-[#ffd466]">{tx('REGRA DA BATALHA', 'BATTLE RULE')}</span>
                         <div className="grid grid-cols-2 gap-1.5">
                           <button
                             type="button"
@@ -9763,7 +9847,7 @@ export default function App() {
                                 : 'bg-[#1c2030] text-[#b8bfd4] hover:text-white'
                             }`}
                           >
-                            POR TEMPO (4S)
+                            {tx('POR TEMPO (4S)', 'TIMED (4S)')}
                           </button>
                           <button
                             type="button"
@@ -9783,7 +9867,7 @@ export default function App() {
 
                       {!isMobile && (
                         <div className="flex flex-col gap-1">
-                          <span className="font-pixel-ui text-[9px] text-[#ffcf70]">PONTARIA</span>
+                          <span className="font-pixel-ui text-[9px] text-[#ffcf70]">{tx('PONTARIA', 'AIMING')}</span>
                           <div className="grid grid-cols-2 gap-1.5">
                             <button
                               type="button"
@@ -9796,7 +9880,7 @@ export default function App() {
                                   : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
                               }`}
                             >
-                              PONTARIA MANUAL
+                              {tx('PONTARIA MANUAL', 'MANUAL AIM')}
                             </button>
                             <button
                               type="button"
@@ -9809,14 +9893,17 @@ export default function App() {
                                   : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
                               }`}
                             >
-                              ALVO MAIS PRÓXIMO
+                              {tx('ALVO MAIS PRÓXIMO', 'NEAREST TARGET')}
                             </button>
                           </div>
                         </div>
                       )}
 
                       <div className="bg-[#12151e] border border-[#2a3040] px-2.5 py-2 font-pixel-ui text-[8.5px] text-[#9fa6b8] leading-relaxed">
-                        Todos começam com Pistola Inicial + Machado e evoluem quebrando os barris da sua arena.
+                        {tx(
+                          'Todos começam com Pistola Inicial + Machado e evoluem quebrando os barris da sua arena.',
+                          'Everyone starts with Starter Pistol + Axe and upgrades by breaking barrels in their arena.'
+                        )}
                       </div>
                     </>
                   ) : (
@@ -9848,12 +9935,12 @@ export default function App() {
                         <div className="flex items-center justify-between gap-2 shrink-0">
                           <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
                             {effectiveCoop
-                              ? `ARMA · ${isBotWeaponSlot ? `B${activeCoopSlot + 1}` : `P${activeCoopSlot + 1}`}`
-                              : 'ARMA'}
+                              ? `${tx('ARMA', 'WEAPON')} · ${isBotWeaponSlot ? `B${activeCoopSlot + 1}` : `P${activeCoopSlot + 1}`}`
+                              : tx('ARMA', 'WEAPON')}
                           </span>
                           {isDlc3FixedWeapon && (
                             <span className="font-pixel-ui text-[7.5px] text-[#5ce1ff]">
-                              ARMAS NOS CARROS
+                              {tx('ARMAS NOS CARROS', 'WEAPONS IN CARS')}
                             </span>
                           )}
                         </div>
@@ -9873,7 +9960,7 @@ export default function App() {
                             type="button"
                             disabled={isDlc3FixedWeapon}
                             onClick={() => handleCycleSlotWeapon(-1)}
-                            aria-label="Arma anterior"
+                            aria-label={tx('Arma anterior', 'Previous weapon')}
                             className={`ui-focusable comic-carousel-btn font-comic-display text-[22px] leading-none shrink-0 flex items-center justify-center ${
                               isDlc3FixedWeapon
                                 ? 'bg-[#141722] text-[#4b5368] cursor-not-allowed opacity-50'
@@ -9904,7 +9991,7 @@ export default function App() {
                             type="button"
                             disabled={isDlc3FixedWeapon}
                             onClick={() => handleCycleSlotWeapon(1)}
-                            aria-label="Próxima arma"
+                            aria-label={tx('Próxima arma', 'Next weapon')}
                             className={`ui-focusable comic-carousel-btn font-comic-display text-[22px] leading-none shrink-0 flex items-center justify-center ${
                               isDlc3FixedWeapon
                                 ? 'bg-[#141722] text-[#4b5368] cursor-not-allowed opacity-50'
@@ -9933,10 +10020,10 @@ export default function App() {
                   {showDurationButtons && (
                     <div className="flex flex-col gap-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">DURAÇÃO</span>
+                        <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">{tx('DURAÇÃO', 'DURATION')}</span>
                         {!durationChangeUnlocked && (
                           <span className="font-pixel-ui text-[7.5px] text-[#ffcf70]">
-                            Termine a Cidade para alterar
+                            {tx('Termine a Cidade para alterar', 'Finish the City to change')}
                           </span>
                         )}
                       </div>
@@ -9948,8 +10035,8 @@ export default function App() {
                           }
                           className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} px-2.5 bg-[#38181b] border-2 border-[#ff5959] text-[#ffcf70] font-pixel-ui text-[9px] flex items-center justify-between cursor-pointer`}
                         >
-                          <span>MODO INFINITO</span>
-                          <span className="text-[8px] text-[#ded6c3]">TROCAR</span>
+                          <span>{tx('MODO INFINITO', 'ENDLESS MODE')}</span>
+                          <span className="text-[8px] text-[#ded6c3]">{tx('TROCAR', 'SWITCH')}</span>
                         </button>
                       ) : (
                         <div
@@ -9969,8 +10056,8 @@ export default function App() {
                                 disabled={isLockedDuration}
                                 title={
                                   isLockedDuration
-                                    ? 'Termine a Cidade para liberar a alteração de duração'
-                                    : `Duração de ${mins} minutos`
+                                    ? tx('Termine a Cidade para liberar a alteração de duração', 'Finish the City to unlock duration change')
+                                    : tx(`Duração de ${mins} minutos`, `${mins}-minute duration`)
                                 }
                                 onClick={() => {
                                   if (isLockedDuration) return;
@@ -9991,7 +10078,7 @@ export default function App() {
                           {setupModalMode === 'custom' && (
                             <button
                               type="button"
-                              title="Modo Infinito"
+                              title={tx('Modo Infinito', 'Endless Mode')}
                               onClick={() =>
                                 updateSandboxRules((prev) => ({ ...prev, endlessSurvival: true }))
                               }
@@ -10032,8 +10119,8 @@ export default function App() {
                         <button
                           type="button"
                           onClick={handlePasteSetupSeed}
-                          title="Colar seed"
-                          aria-label="Colar seed"
+                          title={tx('Colar seed', 'Paste seed')}
+                          aria-label={tx('Colar seed', 'Paste seed')}
                           className={`ui-focusable bg-[#1c2230] border-2 border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1 ${
                             isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
                           }`}
@@ -10045,8 +10132,8 @@ export default function App() {
                           onClick={() =>
                             setMatchSetup((prev) => ({ ...prev, seedText: generateRandomSeed() }))
                           }
-                          title="Gerar seed"
-                          aria-label="Gerar seed"
+                          title={tx('Gerar seed', 'Generate seed')}
+                          aria-label={tx('Gerar seed', 'Generate seed')}
                           className={`ui-focusable bg-[#18261e] border-2 border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1 ${
                             isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
                           }`}
@@ -10076,7 +10163,7 @@ export default function App() {
                     isMobile ? 'min-h-[44px]' : 'py-2.5'
                   }`}
                 >
-                  VOLTAR
+                  {tx('VOLTAR', 'BACK')}
                 </button>
                 <button
                   type="button"
@@ -10091,12 +10178,12 @@ export default function App() {
                   {hasLockedCharSelected ? (
                     <>
                       <PixelLockIcon size={10} />
-                      <span>BLOQUEADO</span>
+                      <span>{tx('BLOQUEADO', 'LOCKED')}</span>
                     </>
                   ) : (
                     <>
                       <PixelPlayIcon size={10} />
-                      <span>JOGAR</span>
+                      <span>{tx('JOGAR', 'PLAY')}</span>
                     </>
                   )}
                 </button>
@@ -10125,7 +10212,7 @@ export default function App() {
                     EDITOR
                   </span>
                   <h2 className="font-comic-display text-[26px] sm:text-[30px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608]">
-                    ARENAS SALVAS ({presets.length})
+                    {tx('ARENAS SALVAS', 'SAVED ARENAS')} ({presets.length})
                   </h2>
                 </div>
                 <button
@@ -10140,7 +10227,7 @@ export default function App() {
                     isMobile ? 'min-h-[44px]' : 'py-1.5'
                   }`}
                 >
-                  VOLTAR
+                  {tx('VOLTAR', 'BACK')}
                 </button>
               </div>
 
@@ -10161,7 +10248,7 @@ export default function App() {
                       isMobile ? 'min-h-[40px]' : 'py-1.5'
                     }`}
                   >
-                    ABRIR PASTA
+                    {tx('ABRIR PASTA', 'OPEN FOLDER')}
                   </button>
                   <button
                     type="button"
@@ -10177,7 +10264,9 @@ export default function App() {
                       a.click();
                       a.remove();
                       URL.revokeObjectURL(url);
-                      setSavedArenasNotice(`Exportado ${presets.length} arena(s)!`);
+                      setSavedArenasNotice(
+                        tx(`Exportado ${presets.length} arena(s)!`, `Exported ${presets.length} arena(s)!`)
+                      );
                       window.setTimeout(() => setSavedArenasNotice(null), 2600);
                     }}
                     className={`ui-focusable px-3 border-2 border-[#050608] shadow-[2px_2px_0_#050608] font-pixel-ui text-[9px] ${
@@ -10188,7 +10277,7 @@ export default function App() {
                         : 'bg-[#1b4d35] hover:bg-[#236646] text-[#a7f7c2] cursor-pointer'
                     }`}
                   >
-                    EXPORTAR .JSON
+                    {tx('EXPORTAR .JSON', 'EXPORT .JSON')}
                   </button>
                   <button
                     type="button"
@@ -10197,7 +10286,7 @@ export default function App() {
                       isMobile ? 'min-h-[40px]' : 'py-1.5'
                     }`}
                   >
-                    IMPORTAR .JSON
+                    {tx('IMPORTAR .JSON', 'IMPORT .JSON')}
                   </button>
                   <input
                     ref={importArenaInputRef}
@@ -10213,9 +10302,11 @@ export default function App() {
                         try {
                           const res = importArenaPresetsFromJson(String(reader.result ?? ''));
                           setPresets(res.presets);
-                          setSavedArenasNotice(`${res.added} arena(s) importada(s)!`);
+                          setSavedArenasNotice(
+                            tx(`${res.added} arena(s) importada(s)!`, `${res.added} arena(s) imported!`)
+                          );
                         } catch {
-                          setSavedArenasNotice('Arquivo de arena inválido.');
+                          setSavedArenasNotice(tx('Arquivo de arena inválido.', 'Invalid arena file.'));
                         }
                         window.setTimeout(() => setSavedArenasNotice(null), 2800);
                       };
@@ -10233,7 +10324,7 @@ export default function App() {
               <div className="flex-1 overflow-y-auto flex flex-col gap-2 pr-1">
                 {presets.length === 0 ? (
                   <div className="py-10 text-center font-pixel-ui text-[11px] text-[#858d9e]">
-                    Nenhuma arena salva neste dispositivo.
+                    {tx('Nenhuma arena salva neste dispositivo.', 'No arenas saved on this device.')}
                   </div>
                 ) : (
                   presets.map((pr, idx) => {
@@ -10256,7 +10347,7 @@ export default function App() {
                               </span>
                               {pr.layout.sandboxRules?.gameMode === 'battle' && (
                                 <span className="px-1.5 py-0.5 font-pixel-ui text-[8px] border bg-[#45171b] border-[#ff6b6b] text-[#ffd4d4] shrink-0">
-                                  BATALHA
+                                  {tx('BATALHA', 'BATTLE')}
                                 </span>
                               )}
                               <span
@@ -10277,19 +10368,19 @@ export default function App() {
                                 )}
                                 <span>
                                   {scenario === 'graveyard'
-                                    ? 'CEMITÉRIO'
+                                    ? tx('CEMITÉRIO', 'GRAVEYARD')
                                     : scenario === 'city'
-                                      ? 'CIDADE'
-                                      : 'FLORESTA'}
+                                      ? tx('CIDADE', 'CITY')
+                                      : tx('FLORESTA', 'FOREST')}
                                 </span>
                               </span>
                             </div>
                             <div className="flex items-center gap-3 font-pixel-ui text-[9px] text-[#9fa6b8] tabular-nums">
-                              <span className="inline-flex items-center gap-1" title="Obstáculos">
+                              <span className="inline-flex items-center gap-1" title={tx('Obstáculos', 'Obstacles')}>
                                 <PixelLogIcon size={11} />
                                 {pr.layout.obstacles.length}
                               </span>
-                              <span className="inline-flex items-center gap-1" title="Itens">
+                              <span className="inline-flex items-center gap-1" title={tx('Itens', 'Items')}>
                                 <PixelEmberIcon size={11} />
                                 {pr.layout.items.length}
                               </span>
@@ -10314,7 +10405,7 @@ export default function App() {
                             }`}
                           >
                             <PixelPlayIcon size={9} />
-                            <span>{lanPickingMode === 'saved_arenas' ? 'ESCOLHER' : 'JOGAR'}</span>
+                            <span>{lanPickingMode === 'saved_arenas' ? tx('ESCOLHER', 'CHOOSE') : tx('JOGAR', 'PLAY')}</span>
                           </button>
                           {lanPickingMode !== 'saved_arenas' && (
                             <>
@@ -10335,7 +10426,7 @@ export default function App() {
                                   isMobile ? 'min-h-[44px]' : 'py-1.5'
                                 }`}
                               >
-                                EDITAR
+                                {tx('EDITAR', 'EDIT')}
                               </button>
                               <button
                                 type="button"
@@ -10343,8 +10434,8 @@ export default function App() {
                                 className={`ui-focusable px-2 bg-[#26181c] border border-[#572e35] text-[#f08585] hover:text-white cursor-pointer flex items-center justify-center ${
                                   isMobile ? 'min-w-[44px] min-h-[44px]' : 'p-1.5'
                                 }`}
-                                aria-label={`Excluir ${pr.name}`}
-                                title={`Excluir ${pr.name}`}
+                                aria-label={tx(`Excluir ${pr.name}`, `Delete ${pr.name}`)}
+                                title={tx(`Excluir ${pr.name}`, `Delete ${pr.name}`)}
                               >
                                 <PixelTrashIcon size={13} />
                               </button>
@@ -10382,33 +10473,33 @@ export default function App() {
                     MANUAL
                   </span>
                   <h2 className="font-comic-display text-[26px] sm:text-[32px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608] truncate">
-                    CONFIGURAÇÕES
+                    {tx('CONFIGURAÇÕES', 'SETTINGS')}
                   </h2>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {settingsTab === 'controls' && controlsSubTab !== 'mobile' && (
                     <button
                       type="button"
-                      title="Restaurar apenas os controles padrão"
+                      title={tx('Restaurar apenas os controles padrão', 'Reset controls only to defaults')}
                       onClick={handleResetControlsDefaults}
                       className={`ui-focusable comic-btn px-2.5 bg-[#36171d] font-pixel-ui text-[9px] text-[#ffb0b0] hover:text-white cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap ${
                         isMobile ? 'min-h-[40px]' : 'py-1.5'
                       }`}
                     >
                       <PixelResetIcon size={12} />
-                      <span>RESTAURAR CONTROLES</span>
+                      <span>{tx('RESTAURAR CONTROLES', 'RESET CONTROLS')}</span>
                     </button>
                   )}
                   <button
                     type="button"
-                    title="Restaurar todas as configurações padrão"
+                    title={tx('Restaurar todas as configurações padrão', 'Restore all default settings')}
                     onClick={handleResetDefaults}
                     className={`ui-focusable comic-btn px-2.5 bg-[#24293b] font-pixel-ui text-[9px] text-[#f7ebd0] hover:text-white cursor-pointer flex items-center gap-1.5 shrink-0 ${
                       isMobile ? 'min-h-[40px]' : 'py-1.5'
                     }`}
                   >
                     <PixelResetIcon size={12} />
-                    <span>PADRÃO</span>
+                    <span>{tx('PADRÃO', 'DEFAULTS')}</span>
                   </button>
                 </div>
               </div>
@@ -10420,12 +10511,12 @@ export default function App() {
                     [
                       {
                         id: 'game_audio',
-                        label: 'JOGO & ÁUDIO',
+                        label: tx('JOGO & ÁUDIO', 'GAME & AUDIO'),
                         icon: <PixelSpeakerIcon muted={settings.muted} size={13} />,
                       },
                       {
                         id: 'controls',
-                        label: 'CONTROLES',
+                        label: tx('CONTROLES', 'CONTROLS'),
                         icon: <PixelGamepadIcon size={13} />,
                       },
                     ] as const
@@ -10474,7 +10565,7 @@ export default function App() {
                         <div className="flex items-center justify-between gap-2">
                           <span className="comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-1 inline-flex items-center gap-1.5">
                             <PixelSpeakerIcon muted={settings.muted} size={11} />
-                            <span>RÁDIO & SOM</span>
+                            <span>{tx('RÁDIO & SOM', 'RADIO & SOUND')}</span>
                           </span>
                           <button
                             type="button"
@@ -10488,7 +10579,7 @@ export default function App() {
                             }`}
                           >
                             <PixelSpeakerIcon muted={settings.muted} size={11} />
-                            <span>{settings.muted ? 'MUDO!' : 'ATIVO'}</span>
+                            <span>{settings.muted ? tx('MUDO!', 'MUTED!') : tx('ATIVO', 'ACTIVE')}</span>
                           </button>
                         </div>
 
@@ -10497,14 +10588,14 @@ export default function App() {
                             <div className="flex items-center justify-between text-[#f7ebd0]">
                               <span className="font-pixel-ui text-[9px] flex items-center gap-1.5">
                                 <PixelMusicNoteIcon size={12} />
-                                <span>MÚSICA</span>
+                                <span>{tx('MÚSICA', 'MUSIC')}</span>
                               </span>
                               <span className="font-pixel-display text-[9px] text-[#ffd466] tabular-nums">
                                 {settings.muted ? '--' : `${Math.round(settings.musicVolume * 100)}%`}
                               </span>
                             </div>
                             <ComicMeterBar
-                              ariaLabel="Volume da música"
+                              ariaLabel={tx('Volume da música', 'Music volume')}
                               value={Math.round(settings.musicVolume * 100)}
                               min={0}
                               max={100}
@@ -10525,14 +10616,14 @@ export default function App() {
                             <div className="flex items-center justify-between text-[#f7ebd0]">
                               <span className="font-pixel-ui text-[9px] flex items-center gap-1.5">
                                 <PixelSfxBoltIcon size={12} />
-                                <span>EFEITOS</span>
+                                <span>{tx('EFEITOS', 'SFX')}</span>
                               </span>
                               <span className="font-pixel-display text-[9px] text-[#ffd466] tabular-nums">
                                 {settings.muted ? '--' : `${Math.round(settings.sfxVolume * 100)}%`}
                               </span>
                             </div>
                             <ComicMeterBar
-                              ariaLabel="Volume dos efeitos"
+                              ariaLabel={tx('Volume dos efeitos', 'SFX volume')}
                               value={Math.round(settings.sfxVolume * 100)}
                               min={0}
                               max={100}
@@ -10556,7 +10647,7 @@ export default function App() {
                         <div className="flex items-center justify-between gap-2">
                           <span className="comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-1 inline-flex items-center gap-1.5">
                             <PixelScaleIcon size={11} />
-                            <span>ESCALA & HUD</span>
+                            <span>{tx('ESCALA & HUD', 'SCALE & HUD')}</span>
                           </span>
                           <span className="font-pixel-display text-[10px] text-[#ffd466] tabular-nums">
                             {Math.round(effectiveUiScale * 100)}%
@@ -10608,7 +10699,7 @@ export default function App() {
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                aria-label="Diminuir interface"
+                                aria-label={tx('Diminuir interface', 'Decrease UI scale')}
                                 onClick={() =>
                                   setSettings((prev) => ({
                                     ...prev,
@@ -10624,7 +10715,7 @@ export default function App() {
                               </button>
                               <div className="flex-1">
                                 <ComicMeterBar
-                                  ariaLabel="Escala da interface"
+                                  ariaLabel={tx('Escala da interface', 'UI scale')}
                                   value={Math.round(effectiveUiScale * 100)}
                                   min={Math.round(uiScaleBounds.min * 100)}
                                   max={Math.round(uiScaleBounds.max * 100)}
@@ -10641,7 +10732,7 @@ export default function App() {
                               </div>
                               <button
                                 type="button"
-                                aria-label="Aumentar interface"
+                                aria-label={tx('Aumentar interface', 'Increase UI scale')}
                                 onClick={() =>
                                   setSettings((prev) => ({
                                     ...prev,
@@ -10663,7 +10754,7 @@ export default function App() {
                         {!isMobile && (
                           <div className="pt-2 border-t-2 border-dashed border-[#262c3d] flex items-center gap-2">
                             <span className="font-pixel-ui text-[8.5px] text-[#f7ebd0] shrink-0">
-                              MIRA:
+                              {tx('MIRA:', 'AIM:')}
                             </span>
                             <div className="grid grid-cols-2 gap-1.5 flex-1">
                               <button
@@ -10696,16 +10787,28 @@ export default function App() {
                       </section>
                     </div>
 
-                    {/* Panel C: Interruptores de Campo (Tactile Stamp Cards) */}
+                    {/* Panel C: Interruptores de Campo (Tactile Stamp Cards) + Language Flag Switcher */}
                     <section className="comic-ink-panel p-2.5 sm:p-3 flex flex-col gap-2">
-                      <span className="self-start comic-caption px-2 py-0.5 font-pixel-display text-[7px] rotate-1">
-                        EFEITOS & TELA
-                      </span>
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="comic-caption px-2 py-0.5 font-pixel-display text-[7px] rotate-1">
+                          {tx('EFEITOS & TELA', 'EFFECTS & DISPLAY')}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-pixel-display text-[7.5px] text-[#ffd466] tracking-wider">
+                            {tx('IDIOMA', 'LANGUAGE')}
+                          </span>
+                          <LanguageToggleButtons
+                            language={settings.language}
+                            onSelect={handleLanguageChange}
+                            compact={isMobile}
+                          />
+                        </div>
+                      </div>
                       <div className={`grid gap-2 ${isMobile ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}>
                         {!isMobile && (
                           <ComicSwitchCard
                             compact
-                            label="TELA CHEIA"
+                            label={tx('TELA CHEIA', 'FULLSCREEN')}
                             active={settings.fullscreen}
                             accentHex="#ffd466"
                             icon={<PixelScreenFrameIcon active={settings.fullscreen} size={18} />}
@@ -10727,7 +10830,7 @@ export default function App() {
                         />
                         <ComicSwitchCard
                           compact
-                          label="TREMOR"
+                          label={tx('TREMOR', 'SCREEN SHAKE')}
                           active={settings.screenShake}
                           accentHex="#ff9f43"
                           effect="shake"
@@ -10738,7 +10841,7 @@ export default function App() {
                         />
                         <ComicSwitchCard
                           compact
-                          label="VIBRAÇÃO"
+                          label={tx('VIBRAÇÃO', 'VIBRATION')}
                           active={settings.vibration}
                           accentHex="#5ce1ff"
                           effect="pulse"
@@ -10773,7 +10876,7 @@ export default function App() {
                             }`}
                           >
                             <PixelKeyboardIcon size={13} />
-                            <span>TECLADO</span>
+                            <span>{tx('TECLADO', 'KEYBOARD')}</span>
                           </button>
                         )}
                         {isMobile && (
@@ -10793,7 +10896,7 @@ export default function App() {
                             }`}
                           >
                             <PixelTouchIcon size={13} />
-                            <span>TOQUE</span>
+                            <span>{tx('TOQUE', 'TOUCH')}</span>
                           </button>
                         )}
                         <button
@@ -10812,7 +10915,7 @@ export default function App() {
                           }`}
                         >
                           <PixelGamepadIcon size={13} />
-                          <span>CONTROLE</span>
+                          <span>{tx('CONTROLE', 'GAMEPAD')}</span>
                         </button>
                       </div>
 
@@ -10828,8 +10931,8 @@ export default function App() {
                             <PixelGamepadIcon size={11} />
                             <span>
                               {connectedGamepads.length > 0
-                                ? `${connectedGamepads.length} ATIVO(S)`
-                                : 'SEM CONTROLE'}
+                                ? tx(`${connectedGamepads.length} ATIVO(S)`, `${connectedGamepads.length} ACTIVE`)
+                                : tx('SEM CONTROLE', 'NO GAMEPAD')}
                             </span>
                           </span>
                           {connectedGamepads.map((gp) => (
@@ -10857,7 +10960,7 @@ export default function App() {
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <div className="bg-[#151a27] border-2 border-[#050608] p-2 flex flex-col gap-1.5">
                             <span className="font-pixel-ui text-[8.5px] text-[#ffd466]">
-                              MOVIMENTO
+                              {tx('MOVIMENTO', 'MOVEMENT')}
                             </span>
                             <div className="grid grid-cols-2 gap-1.5">
                               <button
@@ -10871,7 +10974,7 @@ export default function App() {
                                     : 'bg-[#1b2030] text-[#9fa6b8] hover:text-white'
                                 }`}
                               >
-                                ANALÓGICO
+                                {tx('ANALÓGICO', 'JOYSTICK')}
                               </button>
                               <button
                                 type="button"
@@ -10892,14 +10995,14 @@ export default function App() {
                           <div className="bg-[#151a27] border-2 border-[#050608] p-2 flex flex-col gap-1.5 justify-center">
                             <div className="flex items-center justify-between">
                               <span className="font-pixel-ui text-[8.5px] text-[#ffd466]">
-                                OPACIDADE
+                                {tx('OPACIDADE', 'OPACITY')}
                               </span>
                               <span className="font-pixel-display text-[8.5px] text-[#fff8e7] tabular-nums">
                                 {Math.round(mobileControlsCfg.opacity * 100)}%
                               </span>
                             </div>
                             <ComicMeterBar
-                              ariaLabel="Opacidade dos botões"
+                              ariaLabel={tx('Opacidade dos botões', 'Button opacity')}
                               value={Math.round(mobileControlsCfg.opacity * 100)}
                               min={40}
                               max={100}
@@ -10917,7 +11020,7 @@ export default function App() {
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <ComicSwitchCard
-                            label="TOCAR P/ ATIRAR"
+                            label={tx('TOCAR P/ ATIRAR', 'TAP TO SHOOT')}
                             active={Boolean(mobileControlsCfg.tapAnywhereShoot)}
                             accentHex="#ff9f43"
                             icon={<PixelTouchIcon size={16} />}
@@ -10935,7 +11038,7 @@ export default function App() {
                               <div className="bg-[#151a27] border-2 border-[#050608] px-2.5 py-2 flex items-center justify-between gap-2">
                                 <div className="flex flex-col min-w-0">
                                   <span className="font-pixel-ui text-[8px] text-[#ffd466] truncate">
-                                    {MOBILE_CONTROL_LABELS[selectedMobileControl].toUpperCase()}
+                                    {getMobileControlLabels()[selectedMobileControl].toUpperCase()}
                                   </span>
                                   <span className="font-pixel-display text-[8px] text-[#cbd5e1] tabular-nums">
                                     {Math.round(selSlot.scale * 100)}%
@@ -10944,7 +11047,7 @@ export default function App() {
                                 <div className="flex items-center gap-1.5">
                                   <button
                                     type="button"
-                                    aria-label="Diminuir botão selecionado"
+                                    aria-label={tx('Diminuir botão selecionado', 'Shrink selected button')}
                                     onClick={() =>
                                       updateMobileControls((prev) => ({
                                         ...prev,
@@ -10963,7 +11066,7 @@ export default function App() {
                                   </button>
                                   <button
                                     type="button"
-                                    aria-label="Aumentar botão selecionado"
+                                    aria-label={tx('Aumentar botão selecionado', 'Enlarge selected button')}
                                     onClick={() =>
                                       updateMobileControls((prev) => ({
                                         ...prev,
@@ -10993,7 +11096,7 @@ export default function App() {
                             className="ui-focusable comic-keycap min-h-[42px] px-2 bg-[#1b3a61] text-[#fff8e7] hover:bg-[#234a7a] font-pixel-display text-[8px] cursor-pointer flex items-center justify-center gap-1"
                           >
                             <PixelMoveIcon size={12} />
-                            <span>EDITAR</span>
+                            <span>{tx('EDITAR', 'EDIT')}</span>
                           </button>
                           <button
                             type="button"
@@ -11001,7 +11104,7 @@ export default function App() {
                             className="ui-focusable comic-keycap min-h-[42px] px-2 bg-[#183825] text-[#e9fff1] hover:bg-[#204a31] font-pixel-display text-[8px] cursor-pointer flex items-center justify-center gap-1"
                           >
                             <PixelPlayIcon size={10} />
-                            <span>TESTAR</span>
+                            <span>{tx('TESTAR', 'TEST')}</span>
                           </button>
                           <button
                             type="button"
@@ -11014,7 +11117,7 @@ export default function App() {
                             className="ui-focusable comic-keycap min-h-[42px] px-2 bg-[#36171d] text-[#ffb0b0] hover:text-white font-pixel-display text-[8px] cursor-pointer flex items-center justify-center gap-1"
                           >
                             <PixelResetIcon size={11} />
-                            <span>PADRÃO</span>
+                            <span>{tx('PADRÃO', 'DEFAULT')}</span>
                           </button>
                         </div>
                       </div>
@@ -11075,7 +11178,7 @@ export default function App() {
                         {!isMobile && controlsSubTab === 'keyboard' && (
                           <div className="flex flex-col gap-2">
                             <div className="flex flex-wrap items-stretch justify-center gap-1.5">
-                              {KEY_ACTION_LABELS.map(({ field, label }) => {
+                              {getKeyActionLabels().map(({ field, label }) => {
                                 const isListening =
                                   listeningKey?.playerIndex === selectedConfigPlayer &&
                                   listeningKey?.field === field;
@@ -11110,7 +11213,7 @@ export default function App() {
                                       {isListening
                                         ? '...'
                                         : isUnassigned
-                                          ? 'VAZIO'
+                                          ? tx('VAZIO', 'NONE')
                                           : formatKeyCode(code)}
                                     </span>
                                   </button>
@@ -11119,7 +11222,7 @@ export default function App() {
                             </div>
                             {listeningKey && (
                               <p className="font-pixel-ui text-[9px] text-[#ffd466] text-center">
-                                Pressione uma tecla (ESC cancela)
+                                {tx('Pressione uma tecla (ESC cancela)', 'Press a key (ESC cancels)')}
                               </p>
                             )}
                             {keyConflictMsg && (
@@ -11140,7 +11243,7 @@ export default function App() {
                         {controlsSubTab === 'gamepad' && (
                           <div className="flex flex-col gap-2">
                             <div className="flex flex-wrap items-stretch justify-center gap-1.5">
-                              {GAMEPAD_ACTION_FIELDS.map(({ field, label }) => {
+                              {getGamepadActionFields().map(({ field, label }) => {
                                 const gpBindings =
                                   settings.gamepadBindings[selectedConfigPlayer] ??
                                   settings.gamepadBindings[0];
@@ -11184,7 +11287,7 @@ export default function App() {
                             </div>
                             {listeningGamepad && (
                               <p className="font-pixel-ui text-[9px] text-[#ffd466] text-center">
-                                Pressione um botão no controle (ESC cancela)
+                                {tx('Pressione um botão no controle (ESC cancela)', 'Press a gamepad button (ESC cancels)')}
                               </p>
                             )}
                             {gamepadConflictMsg && (
@@ -11235,7 +11338,7 @@ export default function App() {
                   isMobile ? 'min-h-[44px]' : 'py-2.5'
                 }`}
               >
-                PRONTO
+                {tx('PRONTO', 'DONE')}
               </button>
             </div>
           </div>
@@ -11370,7 +11473,7 @@ export default function App() {
                       <PixelCrosshairIcon size={46} />
                       {mobileControlsCfg.tapAnywhereShoot && (
                         <span className="absolute -bottom-2 px-1.5 py-0.5 bg-[#0e1726] border border-[#ffaa5e]/70 font-pixel-ui text-[7px] text-[#ffcf70]">
-                          OCULTO
+                          {tx('OCULTO', 'HIDDEN')}
                         </span>
                       )}
                     </div>
@@ -11410,10 +11513,10 @@ export default function App() {
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex flex-col">
                       <span className="font-pixel-display text-[10px] text-[#ffcf70]">
-                        {MOBILE_CONTROL_LABELS[selectedMobileControl].toUpperCase()}
+                        {getMobileControlLabels()[selectedMobileControl].toUpperCase()}
                       </span>
                       <span className="font-pixel-ui text-[8px] text-[#9fa6b8] tabular-nums">
-                        Arraste na tela · X:{Math.round(selSlot.x)}% Y:{Math.round(selSlot.y)}% ·{' '}
+                        {tx('Arraste na tela', 'Drag on screen')} · X:{Math.round(selSlot.x)}% Y:{Math.round(selSlot.y)}% ·{' '}
                         {Math.round(selSlot.scale * 100)}%
                       </span>
                     </div>
@@ -11433,14 +11536,14 @@ export default function App() {
                             : 'bg-[#1b202e] border-[#3a435c] text-[#cbd5e1] hover:text-white'
                         }`}
                       >
-                        TOQUE TELA: {mobileControlsCfg.tapAnywhereShoot ? 'ON' : 'OFF'}
+                        {tx('TOQUE TELA', 'TAP SCREEN')}: {mobileControlsCfg.tapAnywhereShoot ? 'ON' : 'OFF'}
                       </button>
                       <button
                         type="button"
                         onClick={() => setMobileEditorDockTop((v) => !v)}
                         className="px-2 py-1.5 bg-[#1b202e] border border-[#3a435c] text-[#cbd5e1] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
                       >
-                        {mobileEditorDockTop ? 'DESCE PAINEL' : 'SOBE PAINEL'}
+                        {mobileEditorDockTop ? tx('DESCE PAINEL', 'DOCK BOTTOM') : tx('SOBE PAINEL', 'DOCK TOP')}
                       </button>
                       <button
                         type="button"
@@ -11460,14 +11563,14 @@ export default function App() {
                         }
                         className="px-2 py-1.5 bg-[#26181c] border border-[#572e35] text-[#f08585] hover:text-white font-pixel-ui text-[8px] cursor-pointer"
                       >
-                        RESETAR
+                        {tx('RESETAR', 'RESET')}
                       </button>
                       <button
                         type="button"
                         onClick={() => setMobileLayoutEditorOpen(false)}
                         className="px-3 py-1.5 bg-[#d9531e] border border-[#ffaa5e] text-[#fff8e7] font-pixel-display text-[9px] cursor-pointer"
                       >
-                        PRONTO
+                        {tx('PRONTO', 'DONE')}
                       </button>
                     </div>
                   </div>
@@ -11485,7 +11588,7 @@ export default function App() {
                             : 'bg-[#10141c] border-[#293042] text-[#9fa6b8] hover:text-white'
                         }`}
                       >
-                        {MOBILE_CONTROL_LABELS[cid]}
+                        {getMobileControlLabels()[cid]}
                       </button>
                     ))}
                   </div>
@@ -11494,7 +11597,7 @@ export default function App() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
                     <div className="flex items-center gap-1.5 bg-[#10141c] border border-[#293042] px-2 py-1">
                       <span className="font-pixel-ui text-[8px] text-[#b8b2a2] shrink-0">
-                        TAMANHO
+                        {tx('TAMANHO', 'SIZE')}
                       </span>
                       <button
                         type="button"
@@ -11567,7 +11670,7 @@ export default function App() {
                               : 'bg-[#10141c] border-[#293042] text-[#9fa6b8]'
                           }`}
                         >
-                          ANALÓGICO
+                          {tx('ANALÓGICO', 'JOYSTICK')}
                         </button>
                         <button
                           type="button"
@@ -11580,13 +11683,13 @@ export default function App() {
                               : 'bg-[#10141c] border-[#293042] text-[#9fa6b8]'
                           }`}
                         >
-                          SETAS (D-PAD)
+                          {tx('SETAS (D-PAD)', 'ARROWS (D-PAD)')}
                         </button>
                       </div>
                     ) : (
                       <div className="flex items-center gap-2 bg-[#10141c] border border-[#293042] px-2 py-1">
                         <span className="font-pixel-ui text-[8px] text-[#b8b2a2] shrink-0">
-                          OPACIDADE {Math.round(mobileControlsCfg.opacity * 100)}%
+                          {tx('OPACIDADE', 'OPACITY')} {Math.round(mobileControlsCfg.opacity * 100)}%
                         </span>
                         <input
                           type="range"
@@ -11625,10 +11728,10 @@ export default function App() {
               } bg-[#141722] px-6 sm:px-8 py-5 sm:py-6 flex flex-col items-center text-center min-w-[275px] -rotate-1`}
             >
               <span className="comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] mb-1.5 rotate-2">
-                INTERVALO
+                {tx('INTERVALO', 'BREAK')}
               </span>
               <h2 className="font-comic-display comic-title-ink text-[38px] sm:text-[44px] leading-none text-[#ffd466]">
-                PAUSADO
+                {tx('PAUSADO', 'PAUSED')}
               </h2>
               <div className="mt-4 sm:mt-5 flex flex-col gap-2.5 w-full">
                 <button
@@ -11637,14 +11740,14 @@ export default function App() {
                   onClick={() => engineRef.current?.togglePause()}
                   className="ui-focusable w-full min-h-[44px] px-6 py-2.5 bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[12px] pixel-btn cursor-pointer whitespace-nowrap"
                 >
-                  CONTINUAR
+                  {tx('CONTINUAR', 'RESUME')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowSettings(true)}
                   className="ui-focusable w-full min-h-[44px] px-6 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-ui text-[12px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
                 >
-                  CONFIGURAÇÕES
+                  {tx('CONFIGURAÇÕES', 'SETTINGS')}
                 </button>
                 <button
                   type="button"
@@ -11657,7 +11760,7 @@ export default function App() {
                   }}
                   className="ui-focusable w-full min-h-[44px] px-6 py-2.5 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-ui text-[12px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
                 >
-                  REINICIAR
+                  {tx('REINICIAR', 'RESTART')}
                 </button>
                 {hud.lanRole === 'host' ? (
                   <>
@@ -11666,14 +11769,16 @@ export default function App() {
                       onClick={handleReturnLanLobby}
                       className="ui-focusable w-full min-h-[44px] px-6 py-2.5 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-ui text-[11px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
                     >
-                      {lanRoom?.transport === 'online' ? 'VOLTAR AO LOBBY ONLINE' : 'VOLTAR AO LOBBY LAN'}
+                      {lanRoom?.transport === 'online'
+                        ? tx('VOLTAR AO LOBBY ONLINE', 'RETURN TO ONLINE LOBBY')
+                        : tx('VOLTAR AO LOBBY LAN', 'RETURN TO LAN LOBBY')}
                     </button>
                     <button
                       type="button"
                       onClick={() => void cleanupLanSession(true)}
                       className="ui-focusable w-full min-h-[44px] px-6 py-2 bg-[#36161b] text-[#ff8a8a] hover:text-white font-pixel-ui text-[11px] border-2 border-[#7a2e38] cursor-pointer whitespace-nowrap"
                     >
-                      ENCERRAR SALA
+                      {tx('ENCERRAR SALA', 'CLOSE ROOM')}
                     </button>
                   </>
                 ) : (
@@ -11682,7 +11787,9 @@ export default function App() {
                     onClick={() => engineRef.current?.returnToTitle()}
                     className="ui-focusable w-full min-h-[44px] px-6 py-2 bg-[#141720] text-[#9fa6b8] hover:text-white font-pixel-ui text-[11px] border-2 border-[#2a3040] cursor-pointer whitespace-nowrap"
                   >
-                    {hud.activeMatchMode === 'custom' ? 'VOLTAR AO EDITOR' : 'MENU INICIAL'}
+                    {hud.activeMatchMode === 'custom'
+                      ? tx('VOLTAR AO EDITOR', 'RETURN TO EDITOR')
+                      : tx('MENU INICIAL', 'MAIN MENU')}
                   </button>
                 )}
               </div>
@@ -11712,23 +11819,27 @@ export default function App() {
                     : PLAYER_COLORS.red;
                   const scenarioLabel =
                     hud.battleConfig?.scenario === 'graveyard'
-                      ? 'CEMITÉRIO'
+                      ? tx('CEMITÉRIO', 'GRAVEYARD')
                       : hud.battleConfig?.scenario === 'city'
-                        ? 'CIDADE'
-                        : 'FOGUEIRA';
+                        ? tx('CIDADE', 'CITY')
+                        : tx('FOGUEIRA', 'CAMPFIRE');
                   const ruleLabel =
                     hud.battleConfig?.winRule === 'hardcore'
                       ? 'HARDCORE'
-                      : `TEMPO (${hud.battleConfig?.durationMinutes ?? 6}M)`;
+                      : `${tx('TEMPO', 'TIMED')} (${hud.battleConfig?.durationMinutes ?? 6}M)`;
                   const aimLabel =
-                    hud.battleConfig?.aimPolicy === 'nearest' ? 'ALVO PRÓXIMO' : 'PONTARIA MANUAL';
+                    hud.battleConfig?.aimPolicy === 'nearest'
+                      ? tx('ALVO PRÓXIMO', 'NEAREST TARGET')
+                      : tx('PONTARIA MANUAL', 'MANUAL AIM');
                   return (
                     <div className="flex flex-col items-center gap-1">
                       <h2
                         className="font-comic-display comic-title-ink text-[30px] sm:text-[38px] leading-none"
                         style={{ color: winnerEntry ? winnerTheme.uiHex : '#ffd466' }}
                       >
-                        {winnerEntry ? `${winnerEntry.name.toUpperCase()} VENCEU!` : 'FIM DA BATALHA'}
+                        {winnerEntry
+                          ? tx(`${winnerEntry.name.toUpperCase()} VENCEU!`, `${winnerEntry.name.toUpperCase()} WINS!`)
+                          : tx('FIM DA BATALHA', 'BATTLE OVER')}
                       </h2>
                       <span className="comic-caption px-2 py-0.5 font-pixel-ui text-[8px] -rotate-1">
                         {scenarioLabel} · {ruleLabel} · {aimLabel}
@@ -11738,27 +11849,27 @@ export default function App() {
                 })() : hud.status === 'ROUND_CLEAR' || hud.graveyardRedLineActive ? (
                   hud.graveyardRedLineActive && !hud.activeDlcId ? (
                     <h2 className="font-comic-display comic-title-ink text-[30px] sm:text-[36px] leading-none text-[#ffd466]">
-                      LINHA VERMELHA · VITÓRIA!
+                      {tx('LINHA VERMELHA · VITÓRIA!', 'RED LINE · VICTORY!')}
                     </h2>
                   ) : null
                 ) : (
                   <div className="flex flex-col items-center gap-1">
                     <h2 className="font-comic-display comic-title-ink text-[34px] sm:text-[42px] leading-none text-[#ff5c66]">
-                      FIM DE JOGO
+                      {tx('FIM DE JOGO', 'GAME OVER')}
                     </h2>
                     {hud.gameOverReason === 'asthma_attack' && (
                       <span className="font-pixel-ui text-[9px] text-[#5ce1ff]">
-                        ATAQUE DE ASMA · FALTAVA O RESPIRADOR
+                        {tx('ATAQUE DE ASMA · FALTAVA O RESPIRADOR', 'ASTHMA ATTACK · MISSING INHALER')}
                       </span>
                     )}
                     {hud.gameOverReason === 'car_explosion' && (
                       <span className="font-pixel-ui text-[9px] text-[#ff9f43]">
-                        EXPLOSÃO DE CARRO
+                        {tx('EXPLOSÃO DE CARRO', 'CAR EXPLOSION')}
                       </span>
                     )}
                     {hud.gameOverReason === 'darkness' && (
                       <span className="font-pixel-ui text-[9px] text-[#ff8b80]">
-                        CONSUMIDO PELA ESCURIDÃO
+                        {tx('CONSUMIDO PELA ESCURIDÃO', 'CONSUMED BY DARKNESS')}
                       </span>
                     )}
                   </div>
@@ -11830,19 +11941,19 @@ export default function App() {
                                   )}
                                   {entry.eliminated && (
                                     <span className="px-1 py-0.5 bg-[#36161b] border border-[#7a2e38] font-pixel-ui text-[6.5px] text-[#ff9b9b]">
-                                      FORA
+                                      {tx('FORA', 'OUT')}
                                     </span>
                                   )}
                                 </div>
                                 <span className="font-pixel-ui text-[7.5px] text-[#9fa6b8] tabular-nums">
-                                  {entry.damage} dano · {entry.barrelsBroken} barris · {entry.campfireLitSeconds}s
+                                  {entry.damage} {tx('dano', 'dmg')} · {entry.barrelsBroken} {tx('barris', 'barrels')} · {entry.campfireLitSeconds}s
                                 </span>
                               </div>
                             </div>
 
                             <div className="flex items-center gap-2 font-pixel-display text-[9px] tabular-nums shrink-0">
-                              <span className="text-[#ffd466]">{entry.kills} AB</span>
-                              <span className="text-[#ff8b80]">{entry.deaths} M</span>
+                              <span className="text-[#ffd466]">{entry.kills} {tx('AB', 'K')}</span>
+                              <span className="text-[#ff8b80]">{entry.deaths} {tx('M', 'D')}</span>
                             </div>
                           </div>
                         );
@@ -11852,7 +11963,7 @@ export default function App() {
                     {hud.lastMatchSummary && hud.lastMatchSummary.awards.length > 0 && (
                       <div className="bg-[#12151e] border-2 border-[#2a3040] p-2 flex flex-col gap-1">
                         <span className="font-pixel-display text-[9px] text-[#86d49c]">
-                          PREMIAÇÕES
+                          {tx('PREMIAÇÕES', 'AWARDS')}
                         </span>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                           {hud.lastMatchSummary.awards.map((award) => {
@@ -11928,7 +12039,7 @@ export default function App() {
                           <span className="font-pixel-display text-[13px] sm:text-[15px] text-[#f5efe0] tabular-nums">
                             {hud.kills}
                           </span>
-                          <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">ZUMBIS</span>
+                          <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">{tx('ZUMBIS', 'ZOMBIES')}</span>
                         </div>
                       </div>
                       <div className="bg-[#12151e] border-2 border-[#2a3040] px-3 py-1.5 flex items-center gap-2 w-fit">
@@ -11943,10 +12054,10 @@ export default function App() {
                           </span>
                           <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">
                             {hud.activeDlcId === 'pines_2_dlc_3'
-                              ? 'FÔLEGO'
+                              ? tx('FÔLEGO', 'BREATH')
                               : hud.isEndlessClock
-                                ? 'TEMPO'
-                                : 'HORÁRIO'}
+                                ? tx('TEMPO', 'TIME')
+                                : tx('HORÁRIO', 'CLOCK')}
                           </span>
                         </div>
                       </div>
@@ -11960,7 +12071,7 @@ export default function App() {
                 {hud.lanRole === 'client' ? (
                   <>
                     <div className="min-h-[42px] px-3 py-2 bg-[#12151e] border-2 border-[#2a3040] font-pixel-ui text-[9px] text-[#7dd3fc] flex items-center justify-center text-center">
-                      Aguardando anfitrião...
+                      {tx('Aguardando anfitrião...', 'Waiting for host...')}
                     </div>
                     <button
                       type="button"
@@ -11968,7 +12079,7 @@ export default function App() {
                       onClick={() => void cleanupLanSession(true)}
                       className="ui-focusable w-full min-h-[42px] px-3 py-2 bg-[#36161b] text-[#ffb4b4] hover:text-white font-pixel-display text-[10px] border-2 border-[#7a2e38] cursor-pointer whitespace-nowrap"
                     >
-                      SAIR DA SALA
+                      {tx('SAIR DA SALA', 'LEAVE ROOM')}
                     </button>
                   </>
                 ) : hud.lanRole === 'host' ? (
@@ -11979,14 +12090,14 @@ export default function App() {
                       onClick={handleStartLanMatch}
                       className="ui-focusable w-full min-h-[42px] px-3 py-2 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer whitespace-nowrap"
                     >
-                      REINICIAR
+                      {tx('REINICIAR', 'RESTART')}
                     </button>
                     <button
                       type="button"
                       onClick={handleReturnLanLobby}
                       className="ui-focusable w-full min-h-[42px] px-3 py-2 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-display text-[10px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
                     >
-                      NOVA PARTIDA
+                      {tx('NOVA PARTIDA', 'NEW MATCH')}
                     </button>
                   </>
                 ) : (
@@ -11997,7 +12108,7 @@ export default function App() {
                       onClick={() => engineRef.current?.restartCurrentMode()}
                       className="ui-focusable w-full min-h-[42px] px-3 py-2 bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer whitespace-nowrap"
                     >
-                      REINICIAR
+                      {tx('REINICIAR', 'RESTART')}
                     </button>
                     <button
                       type="button"
@@ -12020,15 +12131,15 @@ export default function App() {
                       className="ui-focusable w-full min-h-[42px] px-3 py-2 bg-[#1b3556] text-[#dbeeff] hover:text-white font-pixel-display text-[10px] border-2 border-[#5fa3e6] cursor-pointer whitespace-nowrap"
                     >
                       {hud.activeMatchMode === 'battle' || hud.activeMatchMode === 'coop'
-                        ? 'NOVA PARTIDA'
-                        : 'MAPA'}
+                        ? tx('NOVA PARTIDA', 'NEW MATCH')
+                        : tx('MAPA', 'MAP')}
                     </button>
                     <button
                       type="button"
                       onClick={() => engineRef.current?.returnToTitle()}
                       className="ui-focusable w-full min-h-[42px] px-3 py-2 bg-[#282e3d] text-[#d6d0c0] hover:text-white font-pixel-display text-[10px] border-2 border-[#3c4459] cursor-pointer whitespace-nowrap"
                     >
-                      {hud.activeMatchMode === 'custom' ? 'EDITOR' : 'MENU INICIAL'}
+                      {hud.activeMatchMode === 'custom' ? 'EDITOR' : tx('MENU INICIAL', 'MAIN MENU')}
                     </button>
                   </>
                 )}
@@ -12041,8 +12152,8 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleCopyDeathSeed}
-                      title="Copiar seed"
-                      aria-label="Copiar seed"
+                      title={tx('Copiar seed', 'Copy seed')}
+                      aria-label={tx('Copiar seed', 'Copy seed')}
                       className={`ui-focusable px-2 py-1 border font-pixel-ui text-[8.5px] cursor-pointer flex items-center gap-1 shrink-0 ${
                         seedCopied
                           ? 'bg-[#183825] border-[#52b878] text-[#9ef0bc]'
@@ -12075,10 +12186,10 @@ export default function App() {
               <div className="flex items-center justify-between border-b-[3px] border-[#050608] pb-2 gap-2">
                 <div className="flex items-center gap-2.5">
                   <span className="comic-caption !bg-[#e9c8ff] px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-2">
-                    BOTS &amp; MAPA
+                    {tx('BOTS & MAPA', 'BOTS & MAP')}
                   </span>
                   <h2 className="font-comic-display text-[26px] sm:text-[30px] leading-none text-[#f3dcff] drop-shadow-[2px_2px_0_#050608]">
-                    REGRAS &amp; HORDAS
+                    {tx('REGRAS & HORDAS', 'RULES & HORDES')}
                   </h2>
                 </div>
                 <button
@@ -12089,7 +12200,7 @@ export default function App() {
                     isMobile ? 'min-h-[44px]' : 'py-1.5'
                   }`}
                 >
-                  FECHAR
+                  {tx('FECHAR', 'CLOSE')}
                 </button>
               </div>
 
@@ -12104,7 +12215,7 @@ export default function App() {
                       : 'bg-[#1c2131] text-[#b8bfd4] hover:text-white'
                   }`}
                 >
-                  ZUMBIS &amp; HORDAS
+                  {tx('ZUMBIS & HORDAS', 'ZOMBIES & HORDES')}
                 </button>
                 <button
                   type="button"
@@ -12115,7 +12226,7 @@ export default function App() {
                       : 'bg-[#1c2131] text-[#b8bfd4] hover:text-white'
                   }`}
                 >
-                  REGRAS &amp; ITENS
+                  {tx('REGRAS & ITENS', 'RULES & ITEMS')}
                 </button>
               </div>
 
@@ -12134,14 +12245,14 @@ export default function App() {
                       }
                       className={`${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 bg-[#1c2230] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer`}
                     >
-                      Padrão
+                      {tx('Padrão', 'Default')}
                     </button>
                     <button
                       type="button"
                       onClick={() =>
                         updateSandboxRules((prev) => {
                           const nextRules = { ...prev.zombieRules };
-                          for (const def of ZOMBIE_LIST) {
+                          for (const def of getBuildModeZombieCatalog()) {
                             nextRules[def.id] = {
                               ...nextRules[def.id],
                               enabled: true,
@@ -12153,14 +12264,14 @@ export default function App() {
                       }
                       className={`${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 bg-[#2c192b] border border-[#a85ce6] text-[#f4dcff] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer`}
                     >
-                      Todos Horda 1
+                      {tx('Todos Horda 1', 'All Horde 1')}
                     </button>
                     <button
                       type="button"
                       onClick={() =>
                         updateSandboxRules((prev) => {
                           const nextRules = { ...prev.zombieRules };
-                          for (const def of ZOMBIE_LIST) {
+                          for (const def of getBuildModeZombieCatalog()) {
                             nextRules[def.id] = {
                               enabled: def.id === 'normal',
                               startHorde: def.id === 'normal' ? 1 : null,
@@ -12172,14 +12283,14 @@ export default function App() {
                       }
                       className={`${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 bg-[#18261e] border border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer`}
                     >
-                      Só Comuns
+                      {tx('Só Comuns', 'Commons Only')}
                     </button>
                     <button
                       type="button"
                       onClick={() =>
                         updateSandboxRules((prev) => {
                           const nextRules = { ...prev.zombieRules };
-                          for (const def of ZOMBIE_LIST) {
+                          for (const def of getBuildModeZombieCatalog()) {
                             nextRules[def.id] = {
                               enabled: true,
                               startHorde: 1,
@@ -12196,14 +12307,14 @@ export default function App() {
                       }
                       className={`${isMobile ? 'min-h-[40px]' : 'py-1.5'} px-2 bg-[#38181b] border border-[#ff5959] text-[#ffcf70] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer`}
                     >
-                      Caos Máximo
+                      {tx('Caos Máximo', 'Max Chaos')}
                     </button>
                   </div>
 
                   {/* Global Horde Parameters */}
                   <div className="grid grid-cols-3 gap-2">
                     <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1">
-                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">INTERVALO</span>
+                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">{tx('INTERVALO', 'INTERVAL')}</span>
                       <select
                         value={sandboxRules.hordeIntervalSeconds}
                         onChange={(e) =>
@@ -12223,7 +12334,7 @@ export default function App() {
                     </div>
 
                     <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1">
-                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">MÁX. ZUMBIS</span>
+                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">{tx('MÁX. ZUMBIS', 'MAX ZOMBIES')}</span>
                       <select
                         value={sandboxRules.maxConcurrentZombies ?? 'auto'}
                         onChange={(e) =>
@@ -12245,7 +12356,7 @@ export default function App() {
                     </div>
 
                     <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1">
-                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">VELOCIDADE</span>
+                      <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">{tx('VELOCIDADE', 'SPEED')}</span>
                       <select
                         value={sandboxRules.zombieSpeedMultiplier}
                         onChange={(e) =>
@@ -12267,7 +12378,7 @@ export default function App() {
 
                   {/* Per-Zombie Horde Rows */}
                   <div className="flex flex-col gap-1.5">
-                    {ZOMBIE_LIST.map((def) => {
+                    {getBuildModeZombieCatalog().map((def) => {
                       const zRule = sandboxRules.zombieRules[def.id];
                       return (
                         <div
@@ -12317,7 +12428,7 @@ export default function App() {
                           <div className="flex items-center gap-2 shrink-0">
                             <select
                               disabled={!zRule.enabled}
-                              aria-label={`Horda inicial ${def.name}`}
+                              aria-label={tx(`Horda inicial ${def.name}`, `Start horde ${def.name}`)}
                               value={zRule.startHorde ?? 'auto'}
                               onChange={(e) => {
                                 const val =
@@ -12335,17 +12446,17 @@ export default function App() {
                               }}
                               className="bg-[#0a0c12] border border-[#32384b] text-[#ffcf70] font-pixel-ui text-[9px] px-1.5 py-1.5 outline-none"
                             >
-                              <option value="auto">Horda: Auto</option>
+                              <option value="auto">{tx('Horda: Auto', 'Horde: Auto')}</option>
                               {Array.from({ length: 20 }, (_, i) => i + 1).map((h) => (
                                 <option key={h} value={h}>
-                                  Horda {h}
+                                  {tx(`Horda ${h}`, `Horde ${h}`)}
                                 </option>
                               ))}
                             </select>
 
                             <select
                               disabled={!zRule.enabled}
-                              aria-label={`Quantidade por horda ${def.name}`}
+                              aria-label={tx(`Quantidade por horda ${def.name}`, `Count per horde ${def.name}`)}
                               value={zRule.countPerHorde ?? 'auto'}
                               onChange={(e) => {
                                 const val =
@@ -12363,7 +12474,7 @@ export default function App() {
                               }}
                               className="bg-[#0a0c12] border border-[#32384b] text-[#86d49c] font-pixel-ui text-[9px] px-1.5 py-1.5 outline-none"
                             >
-                              <option value="auto">Qtd: Auto</option>
+                              <option value="auto">{tx('Qtd: Auto', 'Qty: Auto')}</option>
                               {[0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25].map((cnt) => (
                                 <option key={cnt} value={cnt}>
                                   {cnt}x
@@ -12382,7 +12493,7 @@ export default function App() {
                 <div key="sandbox-rules" className="comic-tab-enter flex-1 overflow-y-auto flex flex-col gap-2.5 pr-1">
                   {/* Arena Mode Toggle */}
                   <div className="bg-[#12151e] border border-[#2a3040] p-2 flex items-center justify-between gap-2 flex-wrap">
-                    <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">MODO DA ARENA</span>
+                    <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">{tx('MODO DA ARENA', 'ARENA MODE')}</span>
                     <div className="grid grid-cols-2 gap-1.5 w-full sm:w-[290px]">
                       <button
                         type="button"
@@ -12393,7 +12504,7 @@ export default function App() {
                             : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
                         }`}
                       >
-                        SOBREVIVÊNCIA
+                        {tx('SOBREVIVÊNCIA', 'SURVIVAL')}
                       </button>
                       <button
                         type="button"
@@ -12404,7 +12515,7 @@ export default function App() {
                             : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
                         }`}
                       >
-                        BATALHA (PVP)
+                        {tx('BATALHA (PVP)', 'BATTLE (PVP)')}
                       </button>
                     </div>
                   </div>
@@ -12412,13 +12523,13 @@ export default function App() {
                   {/* Scenario, Light Source & Player Tuning */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div className="bg-[#12151e] border border-[#2a3040] p-2 flex flex-col gap-1.5">
-                      <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">CENÁRIO</span>
+                      <span className="font-pixel-ui text-[8.5px] text-[#ffcf70]">{tx('CENÁRIO', 'BIOME')}</span>
                       <div className="grid grid-cols-3 gap-1">
                         {(
                           [
-                            { id: 'forest', label: 'FLORESTA', cls: 'bg-[#1a2e21] border-[#86d49c] text-white' },
-                            { id: 'graveyard', label: 'CEMITÉRIO', cls: 'bg-[#2c192b] border-[#d478ff] text-white' },
-                            { id: 'city', label: 'CIDADE', cls: 'bg-[#192838] border-[#66b8ff] text-white' },
+                            { id: 'forest', label: tx('FLORESTA', 'FOREST'), cls: 'bg-[#1a2e21] border-[#86d49c] text-white' },
+                            { id: 'graveyard', label: tx('CEMITÉRIO', 'GRAVEYARD'), cls: 'bg-[#2c192b] border-[#d478ff] text-white' },
+                            { id: 'city', label: tx('CIDADE', 'CITY'), cls: 'bg-[#192838] border-[#66b8ff] text-white' },
                           ] as const
                         ).map((sc) => {
                           const unlocked = isAreaUnlocked(
@@ -12459,7 +12570,7 @@ export default function App() {
                       <div className="flex flex-col gap-1">
                         <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8] flex items-center gap-1">
                           <PixelHeart filled size={11} />
-                          <span>VIDA</span>
+                          <span>{tx('VIDA', 'HP')}</span>
                         </span>
                         <select
                           value={sandboxRules.playerMaxHp}
@@ -12480,7 +12591,7 @@ export default function App() {
                       </div>
 
                       <div className="flex flex-col gap-1">
-                        <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8]">VELOCIDADE</span>
+                        <span className="font-pixel-ui text-[8.5px] text-[#9fa6b8]">{tx('VELOCIDADE', 'SPEED')}</span>
                         <select
                           value={sandboxRules.playerSpeedMultiplier}
                           onChange={(e) =>
@@ -12504,12 +12615,12 @@ export default function App() {
                   {(sandboxRules.gameMode ?? 'survival') !== 'battle' && (
                     <div className="bg-[#151a28] border border-[#32466e] p-2.5 flex flex-col gap-2">
                       <span className="font-pixel-display text-[9px] text-[#90c4ff]">
-                        CO-OP COM BOTS ALIADOS
+                        {tx('CO-OP COM BOTS ALIADOS', 'CO-OP WITH ALLY BOTS')}
                       </span>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <div className="flex flex-col gap-1">
                           <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">
-                            BOTS ALIADOS NA PARTIDA
+                            {tx('BOTS ALIADOS NA PARTIDA', 'ALLY BOTS IN MATCH')}
                           </span>
                           <div className="grid grid-cols-4 gap-1">
                             {([0, 1, 2, 3] as const).map((cnt) => (
@@ -12546,15 +12657,15 @@ export default function App() {
                         {(sandboxRules.coopBotCount ?? 0) > 0 && (
                           <div className="flex flex-col gap-1">
                             <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">
-                              PERFORMANCE BOTS
+                              {tx('PERFORMANCE BOTS', 'BOT DIFFICULTY')}
                             </span>
                             <div className="grid grid-cols-4 gap-1">
                               {(
                                 [
-                                  { id: 'easy', label: 'FÁCIL' },
-                                  { id: 'medium', label: 'MÉDIO' },
-                                  { id: 'hard', label: 'DIF.' },
-                                  { id: 'extreme', label: 'EXTR.' },
+                                  { id: 'easy', label: tx('FÁCIL', 'EASY') },
+                                  { id: 'medium', label: tx('MÉDIO', 'MED') },
+                                  { id: 'hard', label: tx('DIF.', 'HARD') },
+                                  { id: 'extreme', label: tx('EXTR.', 'EXT.') },
                                 ] as const
                               ).map((lvl) => (
                                 <button
@@ -12583,11 +12694,11 @@ export default function App() {
                   {sandboxRules.gameMode === 'battle' && (
                     <div className="bg-[#1b1218] border border-[#6b2d3c] p-2.5 flex flex-col gap-2">
                       <span className="font-pixel-display text-[9px] text-[#ff9b9b]">
-                        REGRAS DE BATALHA &amp; BOTS
+                        {tx('REGRAS DE BATALHA & BOTS', 'BATTLE RULES & BOTS')}
                       </span>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <div className="flex flex-col gap-1">
-                          <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">BOTS NA ARENA</span>
+                          <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">{tx('BOTS NA ARENA', 'BOTS IN ARENA')}</span>
                           <div className="grid grid-cols-3 gap-1">
                             {([1, 2, 3] as const).map((cnt) => (
                               <button
@@ -12609,14 +12720,14 @@ export default function App() {
                         </div>
 
                         <div className="flex flex-col gap-1">
-                          <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">PERFORMANCE BOTS</span>
+                          <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">{tx('PERFORMANCE BOTS', 'BOT DIFFICULTY')}</span>
                           <div className="grid grid-cols-4 gap-1">
                             {(
                               [
-                                { id: 'easy', label: 'FÁCIL' },
-                                { id: 'medium', label: 'MÉDIO' },
-                                { id: 'hard', label: 'DIF.' },
-                                { id: 'extreme', label: 'EXTR.' },
+                                { id: 'easy', label: tx('FÁCIL', 'EASY') },
+                                { id: 'medium', label: tx('MÉDIO', 'MED') },
+                                { id: 'hard', label: tx('DIF.', 'HARD') },
+                                { id: 'extreme', label: tx('EXTR.', 'EXT.') },
                               ] as const
                             ).map((lvl) => (
                               <button
@@ -12638,7 +12749,7 @@ export default function App() {
                         </div>
 
                         <div className="flex flex-col gap-1">
-                          <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">REGRA</span>
+                          <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">{tx('REGRA', 'RULE')}</span>
                           <div className="grid grid-cols-2 gap-1">
                             <button
                               type="button"
@@ -12651,7 +12762,7 @@ export default function App() {
                                   : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
                               }`}
                             >
-                              POR TEMPO (4S)
+                              {tx('POR TEMPO (4S)', 'TIMED (4S)')}
                             </button>
                             <button
                               type="button"
@@ -12671,7 +12782,7 @@ export default function App() {
 
                         {!isMobile && (
                           <div className="flex flex-col gap-1">
-                            <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">PONTARIA</span>
+                            <span className="font-pixel-ui text-[8px] text-[#cbd5e1]">{tx('PONTARIA', 'AIM')}</span>
                             <div className="grid grid-cols-2 gap-1">
                               <button
                                 type="button"
@@ -12697,7 +12808,7 @@ export default function App() {
                                     : 'bg-[#0e1118] border-[#2c3345] text-[#9fa6b8]'
                                 }`}
                               >
-                                MAIS PRÓXIMO
+                                {tx('MAIS PRÓXIMO', 'NEAREST')}
                               </button>
                             </div>
                           </div>
@@ -12708,48 +12819,48 @@ export default function App() {
 
                   {/* Visual Sandbox Rules Grid (Unified from Editor Sidebar + Modal) */}
                   <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
-                    <span className="font-pixel-ui text-[9px] text-[#ffcf70]">REGRAS DO MAPA</span>
+                    <span className="font-pixel-ui text-[9px] text-[#ffcf70]">{tx('REGRAS DO MAPA', 'MAP RULES')}</span>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       {(
                         [
                           {
                             key: 'endlessSurvival',
-                            label: 'Modo Infinito',
+                            label: tx('Modo Infinito', 'Endless Mode'),
                             icon: <PixelStarIcon filled size={14} redLine />,
                           },
                           {
                             key: 'infiniteFire',
-                            label: 'Fogo Infinito',
+                            label: tx('Fogo Infinito', 'Infinite Fire'),
                             icon: <PixelFlame level={6} size={14} />,
                           },
                           {
                             key: 'noDarknessDefeat',
-                            label: 'Sem Escuridão',
+                            label: tx('Sem Escuridão', 'No Darkness'),
                             icon: <PixelTorchIcon size={12} />,
                           },
                           {
                             key: 'spawnFromGraves',
-                            label: 'Covas Spawnam',
+                            label: tx('Covas Spawnam', 'Graves Spawn'),
                             icon: <PixelSkullIcon size={14} />,
                           },
                           {
                             key: 'spawnFromEdges',
-                            label: 'Spawn Bordas',
+                            label: tx('Spawn Bordas', 'Edge Spawns'),
                             icon: <PixelMoveIcon size={13} />,
                           },
                           {
                             key: 'zombieDrops',
-                            label: 'Drop Zumbis',
+                            label: tx('Drop Zumbis', 'Zombie Drops'),
                             icon: <PixelBoneFuelIcon size={14} />,
                           },
                           {
                             key: 'allowSnowstorm',
-                            label: 'Chuva Neve',
+                            label: tx('Chuva Neve', 'Snowstorm'),
                             icon: <PixelTorchIcon size={12} />,
                           },
                           {
                             key: 'allowRedImpala',
-                            label: 'Impala Verm.',
+                            label: tx('Impala Verm.', 'Red Impala'),
                             icon: <PixelFlame level={3} size={14} />,
                           },
                         ] as const
@@ -12785,7 +12896,7 @@ export default function App() {
                   <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-pixel-ui text-[9px] text-[#86d49c]">
-                        GERAÇÃO DE ITENS
+                        {tx('GERAÇÃO DE ITENS', 'ITEM GENERATION')}
                       </span>
                       <button
                         type="button"
@@ -12810,7 +12921,7 @@ export default function App() {
                             : 'bg-[#26181c] border-[#572e35] text-[#f08585]'
                         }`}
                       >
-                        {sandboxRules.itemGeneration ? 'TODOS ON' : 'TODOS OFF'}
+                        {sandboxRules.itemGeneration ? tx('TODOS ON', 'ALL ON') : tx('TODOS OFF', 'ALL OFF')}
                       </button>
                     </div>
 
@@ -12819,42 +12930,42 @@ export default function App() {
                         [
                           {
                             key: 'spawnBranches',
-                            label: 'Galhos',
+                            label: tx('Galhos', 'Branches'),
                             icon: <EditorSpritePreview tool="branch" />,
                           },
                           {
                             key: 'spawnTrunks',
-                            label: 'Troncos',
+                            label: tx('Troncos', 'Trunks'),
                             icon: <EditorSpritePreview tool="trunk" />,
                           },
                           {
                             key: 'spawnEmbers',
-                            label: 'Brasas',
+                            label: tx('Brasas', 'Embers'),
                             icon: <PixelEmberIcon size={20} />,
                           },
                           {
                             key: 'spawnZombieRemnants',
-                            label: 'Restos',
+                            label: tx('Restos', 'Remnants'),
                             icon: <PixelBoneFuelIcon size={20} />,
                           },
                           {
                             key: 'spawnTreeDrops',
-                            label: 'Árvores',
+                            label: tx('Árvores', 'Trees'),
                             icon: <EditorSpritePreview tool="pine" />,
                           },
                           {
                             key: 'spawnMatches',
-                            label: 'Fósforos',
+                            label: tx('Fósforos', 'Matches'),
                             icon: <PixelMatchIcon size={20} />,
                           },
                           {
                             key: 'spawnCharcoal',
-                            label: 'Carvão',
+                            label: tx('Carvão', 'Charcoal'),
                             icon: <PixelCharcoalIcon size={20} />,
                           },
                           {
                             key: 'spawnHearts',
-                            label: 'Corações',
+                            label: tx('Corações', 'Hearts'),
                             icon: <PixelHeart filled size={20} />,
                           },
                         ] as const
@@ -12936,16 +13047,16 @@ export default function App() {
                   <h2 className="font-comic-display text-[25px] sm:text-[30px] leading-none text-[#dbeeff] drop-shadow-[2px_2px_0_#050608]">
                     {lanTab === 'host'
                       ? lanRoom?.transport === 'online'
-                        ? 'SALA ONLINE · ANFITRIÃO'
-                        : 'SALA LAN · ANFITRIÃO'
+                        ? tx('SALA ONLINE · ANFITRIÃO', 'ONLINE ROOM · HOST')
+                        : tx('SALA LAN · ANFITRIÃO', 'LAN ROOM · HOST')
                       : lanTab === 'guest'
                         ? lanRoom?.transport === 'online'
-                          ? 'SALA ONLINE · CONVIDADO'
-                          : 'SALA LAN · CONVIDADO'
+                          ? tx('SALA ONLINE · CONVIDADO', 'ONLINE ROOM · GUEST')
+                          : tx('SALA LAN · CONVIDADO', 'LAN ROOM · GUEST')
                         : lanMenuSection === 'lan'
-                          ? 'MULTIPLAYER LAN'
+                          ? tx('MULTIPLAYER LAN', 'LAN MULTIPLAYER')
                           : lanMenuSection === 'online_bots'
-                            ? 'MULTIPLAYER ONLINE / BOTS'
+                            ? tx('MULTIPLAYER ONLINE / BOTS', 'ONLINE / BOTS MULTIPLAYER')
                             : 'MULTIPLAYER'}
                   </h2>
                 </div>
@@ -12968,7 +13079,7 @@ export default function App() {
                     isMobile ? 'min-h-[44px]' : 'py-1.5'
                   }`}
                 >
-                  {lanTab === 'menu' ? 'VOLTAR' : 'SAIR DA SALA'}
+                  {lanTab === 'menu' ? tx('VOLTAR', 'BACK') : tx('SAIR DA SALA', 'LEAVE ROOM')}
                 </button>
               </div>
 
@@ -12990,7 +13101,7 @@ export default function App() {
                     <div className="bg-[#172133] border border-[#6ea8f0] px-3 py-2 flex items-center justify-between gap-2">
                       <div className="flex flex-col min-w-0">
                         <span className="font-pixel-display text-[8.5px] text-[#7dd3fc]">
-                          ARENA SELECIONADA PARA CRIAR SALA
+                          {tx('ARENA SELECIONADA PARA CRIAR SALA', 'ARENA SELECTED TO HOST ROOM')}
                         </span>
                         <span className="font-pixel-ui text-[10px] text-white truncate">
                           {lanPendingMap.title}
@@ -13001,7 +13112,7 @@ export default function App() {
                         onClick={() => setLanPendingMap(null)}
                         className="ui-focusable px-2 py-1 bg-[#1e2636] border border-[#3c4459] font-pixel-ui text-[8.5px] text-[#cbd5e1] cursor-pointer shrink-0"
                       >
-                        LIMPAR
+                        {tx('LIMPAR', 'CLEAR')}
                       </button>
                     </div>
                   )}
@@ -13011,7 +13122,7 @@ export default function App() {
                     <div className="bg-[#232012] border-2 border-[#ffcf70] px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex flex-col">
                         <span className="font-pixel-display text-[9px] text-[#ffcf70]">
-                          PARTIDA RECENTE ENCONTRADA
+                          {tx('PARTIDA RECENTE ENCONTRADA', 'RECENT MATCH FOUND')}
                         </span>
                         <span className="font-pixel-ui text-[9px] text-[#ded6c3] tabular-nums">
                           {lanSavedReconnect.hostName} ·{' '}
@@ -13040,7 +13151,7 @@ export default function App() {
                           }}
                           className="ui-focusable min-h-[40px] px-3 bg-[#d9531e] text-white font-pixel-display text-[9px] pixel-btn cursor-pointer"
                         >
-                          RECONECTAR
+                          {tx('RECONECTAR', 'RECONNECT')}
                         </button>
                         <button
                           type="button"
@@ -13050,7 +13161,7 @@ export default function App() {
                           }}
                           className="ui-focusable min-h-[40px] px-2.5 bg-[#26181c] border border-[#572e35] text-[#f08585] font-pixel-ui text-[9px] cursor-pointer"
                         >
-                          LIMPAR
+                          {tx('LIMPAR', 'CLEAR')}
                         </button>
                       </div>
                     </div>
@@ -13058,13 +13169,13 @@ export default function App() {
 
                   {/* Nickname */}
                   <div className="bg-[#12151e] border border-[#2a3040] p-3 flex flex-col gap-1">
-                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">SEU APELIDO NAS SALAS</span>
+                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">{tx('SEU APELIDO NAS SALAS', 'YOUR ROOM NICKNAME')}</span>
                     <input
                       type="text"
                       value={lanNickname}
                       maxLength={14}
                       onChange={(e) => setLanNickname(e.target.value)}
-                      placeholder="Sobrevivente"
+                      placeholder={tx('Sobrevivente', 'Survivor')}
                       className={`ui-focusable px-2.5 bg-[#0a0c12] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#6ea8f0] ${
                         isMobile ? 'min-h-[44px]' : 'py-2'
                       }`}
@@ -13089,10 +13200,13 @@ export default function App() {
                           WI-FI · LOCAL
                         </span>
                         <span className="font-comic-display text-[26px] leading-none text-[#d6eeff] drop-shadow-[2px_2px_0_#050608]">
-                          MULTIPLAYER LAN
+                          {tx('MULTIPLAYER LAN', 'LAN MULTIPLAYER')}
                         </span>
                         <span className="font-pixel-ui text-[9px] text-[#c7dcf2] leading-relaxed">
-                          Criar salas no LAN (Wi-Fi / Hotspot), busca automática e conexão manual por IP.
+                          {tx(
+                            'Criar salas no LAN (Wi-Fi / Hotspot), busca automática e conexão manual por IP.',
+                            'Create LAN rooms (Wi-Fi / Hotspot), auto-scan, and direct IP join.'
+                          )}
                         </span>
                       </button>
 
@@ -13108,7 +13222,10 @@ export default function App() {
                           ONLINE / BOTS
                         </span>
                         <span className="font-pixel-ui text-[9px] text-[#cbe6d6] leading-relaxed">
-                          Criar ou entrar em sala online por código privado e jogar Batalha Solo com bots.
+                          {tx(
+                            'Criar ou entrar em sala online por código privado e jogar Batalha Solo com bots.',
+                            'Create or join an online room by private code and play Solo Battle with bots.'
+                          )}
                         </span>
                       </button>
                     </div>
@@ -13122,7 +13239,7 @@ export default function App() {
                         onClick={() => setLanMenuSection('choose')}
                         className="ui-focusable px-3 py-1.5 bg-[#1b202e] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer"
                       >
-                        &larr; ESCOLHER MODO
+                        &larr; {tx('ESCOLHER MODO', 'CHOOSE MODE')}
                       </button>
                       <button
                         type="button"
@@ -13138,7 +13255,7 @@ export default function App() {
                         }}
                         className="ui-focusable px-3 py-1.5 bg-[#172133] border border-[#4e6b99] text-[#bae6fd] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer"
                       >
-                        {lanMenuSection === 'lan' ? 'IR PARA ONLINE / BOTS' : 'IR PARA LAN'}
+                        {lanMenuSection === 'lan' ? tx('IR PARA ONLINE / BOTS', 'GO TO ONLINE / BOTS') : tx('IR PARA LAN', 'GO TO LAN')}
                       </button>
                     </div>
                   )}
@@ -13149,10 +13266,10 @@ export default function App() {
                       <div className="bg-[#11191d] border-2 border-[#357a62] p-3 flex flex-col gap-2.5">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="font-pixel-display text-[9.5px] text-[#9ef0bc]">
-                            SALA PRIVADA ONLINE (CÓDIGO)
+                            {tx('SALA PRIVADA ONLINE (CÓDIGO)', 'ONLINE PRIVATE ROOM (CODE)')}
                           </span>
                           <span className="font-pixel-ui text-[8px] text-[#86d49c]/90">
-                            PC · ANDROID · NAVEGADOR
+                            {tx('PC · ANDROID · NAVEGADOR', 'PC · ANDROID · BROWSER')}
                           </span>
                         </div>
 
@@ -13168,7 +13285,7 @@ export default function App() {
                               isMobile ? 'min-h-[46px]' : 'py-2.5'
                             }`}
                           >
-                            <span>{lanConnecting ? 'ABRINDO...' : 'CRIAR SALA ONLINE'}</span>
+                            <span>{lanConnecting ? tx('ABRINDO...', 'OPENING...') : tx('CRIAR SALA ONLINE', 'CREATE ONLINE ROOM')}</span>
                           </button>
 
                           <div className="flex items-center gap-1.5">
@@ -13183,7 +13300,7 @@ export default function App() {
                                   void handleJoinOnlineRoom(lanOnlineCodeInput);
                                 }
                               }}
-                              placeholder="CÓDIGO (EX: MG-4829A)"
+                              placeholder={tx('CÓDIGO (EX: MG-4829A)', 'CODE (E.G. MG-4829A)')}
                               className={`flex-1 min-w-0 px-2.5 bg-[#0a0c12] border-2 border-[#2f5246] text-[#f5efe0] font-pixel-display text-[10px] tracking-wider uppercase outline-none focus:border-[#86d49c] tabular-nums ${
                                 isMobile ? 'min-h-[46px]' : 'py-2'
                               }`}
@@ -13196,13 +13313,16 @@ export default function App() {
                                 isMobile ? 'min-h-[46px]' : 'py-2.5'
                               }`}
                             >
-                              {lanConnecting ? '...' : 'ENTRAR'}
+                              {lanConnecting ? '...' : tx('ENTRAR', 'JOIN')}
                             </button>
                           </div>
                         </div>
 
                         <span className="font-pixel-ui text-[8.5px] text-[#9eb5b0] leading-relaxed">
-                          Crie uma sala para gerar um código privado e jogar à distância com amigos via WebRTC P2P. Sem precisar de conta.
+                          {tx(
+                            'Crie uma sala para gerar um código privado e jogar à distância com amigos via WebRTC P2P. Sem precisar de conta.',
+                            'Create a room to generate a private code and play remotely with friends over WebRTC P2P. No account required.'
+                          )}
                         </span>
                       </div>
 
@@ -13210,10 +13330,13 @@ export default function App() {
                       <div className="bg-[#1b1218] border-2 border-[#6b2d3c] p-3 flex items-center justify-between gap-3 flex-wrap">
                         <div className="flex flex-col gap-0.5 min-w-0">
                           <span className="font-pixel-display text-[9.5px] text-[#ff9b9b]">
-                            MODO BATALHA SOLO VS BOTS (OFFLINE)
+                            {tx('MODO BATALHA SOLO VS BOTS (OFFLINE)', 'SOLO BATTLE VS BOTS MODE (OFFLINE)')}
                           </span>
                           <span className="font-pixel-ui text-[8.5px] text-[#cbd5e1]">
-                            Enfrente 1 a 3 bots em arena 4x com nível de dificuldade e regras próprias.
+                            {tx(
+                              'Enfrente 1 a 3 bots em arena 4x com nível de dificuldade e regras próprias.',
+                              'Face 1 to 3 bots in a 4x arena with custom difficulty and rules.'
+                            )}
                           </span>
                         </div>
                         <button
@@ -13237,7 +13360,7 @@ export default function App() {
                             isMobile ? 'min-h-[44px]' : 'py-2.5'
                           }`}
                         >
-                          BATALHA SOLO
+                          {tx('BATALHA SOLO', 'SOLO BATTLE')}
                         </button>
                       </div>
                     </div>
@@ -13254,7 +13377,7 @@ export default function App() {
                               <PixelWifiIcon size={13} />
                             </span>
                             <span className="font-pixel-display text-[9.5px] text-[#7dd3fc]">
-                              REDE LOCAL (WI-FI / HOTSPOT)
+                              {tx('REDE LOCAL (WI-FI / HOTSPOT)', 'LOCAL NETWORK (WI-FI / HOTSPOT)')}
                             </span>
                           </div>
                           <button
@@ -13269,7 +13392,7 @@ export default function App() {
                             }`}
                           >
                             <PixelWifiIcon size={11} />
-                            <span>CRIAR SALA LAN</span>
+                            <span>{tx('CRIAR SALA LAN', 'CREATE LAN ROOM')}</span>
                           </button>
                         </div>
 
@@ -13277,7 +13400,7 @@ export default function App() {
                           <div className="bg-[#0e1118] border border-[#232938] p-2.5 flex flex-col gap-2">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-pixel-display text-[8.5px] text-[#ffcf70]">
-                                SALAS NO WI-FI / HOTSPOT
+                                {tx('SALAS NO WI-FI / HOTSPOT', 'WI-FI / HOTSPOT ROOMS')}
                               </span>
                               <button
                                 type="button"
@@ -13287,7 +13410,7 @@ export default function App() {
                                   isMobile ? 'min-h-[36px]' : 'py-1'
                                 }`}
                               >
-                                {lanScanning ? 'BUSCANDO...' : 'ATUALIZAR'}
+                                {lanScanning ? tx('BUSCANDO...', 'SCANNING...') : tx('ATUALIZAR', 'REFRESH')}
                               </button>
                             </div>
 
@@ -13295,8 +13418,8 @@ export default function App() {
                               {lanDiscoveredRooms.length === 0 ? (
                                 <div className="py-4 text-center font-pixel-ui text-[8.5px] text-[#7a8299]">
                                   {lanScanning
-                                    ? 'Procurando anfitrião na rede local...'
-                                    : 'Nenhuma sala encontrada automaticamente. Use o IP ao lado ou clique em Atualizar.'}
+                                    ? tx('Procurando anfitrião na rede local...', 'Searching for host on local network...')
+                                    : tx('Nenhuma sala encontrada automaticamente. Use o IP ao lado ou clique em Atualizar.', 'No rooms found automatically. Use the IP field or click Refresh.')}
                                 </div>
                               ) : (
                                 lanDiscoveredRooms.map((r) => (
@@ -13327,7 +13450,7 @@ export default function App() {
                           <div className="bg-[#0e1118] border border-[#232938] p-2.5 flex flex-col gap-2 justify-between">
                             <div className="flex flex-col gap-2">
                               <span className="font-pixel-display text-[8.5px] text-[#86d49c]">
-                                CONEXÃO MANUAL POR IP
+                                {tx('CONEXÃO MANUAL POR IP', 'MANUAL IP CONNECTION')}
                               </span>
                               <div className="grid grid-cols-3 gap-1.5">
                                 <input
@@ -13350,7 +13473,7 @@ export default function App() {
                                 />
                               </div>
                               <span className="font-pixel-ui text-[8px] text-[#7a8299] leading-relaxed">
-                                Hotspot Android: geralmente 192.168.43.1.
+                                {tx('Hotspot Android: geralmente 192.168.43.1.', 'Android Hotspot: usually 192.168.43.1.')}
                               </span>
                             </div>
 
@@ -13362,7 +13485,7 @@ export default function App() {
                                 isMobile ? 'min-h-[42px]' : 'py-2'
                               }`}
                             >
-                              {lanConnecting ? 'CONECTANDO...' : 'ENTRAR POR IP'}
+                              {lanConnecting ? tx('CONECTANDO...', 'CONNECTING...') : tx('ENTRAR POR IP', 'JOIN BY IP')}
                             </button>
                           </div>
                         </div>
@@ -13373,7 +13496,10 @@ export default function App() {
                           <PixelWifiIcon size={13} />
                         </span>
                         <span className="font-pixel-ui text-[8.5px] text-[#8d94a6]">
-                          Modo Rede Local (Wi-Fi direto por IP) disponível nos aplicativos PC (.exe) e Android (.apk). No navegador, use a opção Multiplayer Online / Bots.
+                          {tx(
+                            'Modo Rede Local (Wi-Fi direto por IP) disponível nos aplicativos PC (.exe) e Android (.apk). No navegador, use a opção Multiplayer Online / Bots.',
+                            'Local Network Mode (Direct Wi-Fi by IP) is available in the PC (.exe) and Android (.apk) apps. In the browser, use Online / Bots Multiplayer.'
+                          )}
                         </span>
                       </div>
                     )}
@@ -13412,8 +13538,8 @@ export default function App() {
                         <div className="flex flex-col min-w-0">
                           <span className="font-pixel-ui text-[8px] text-[#8d94a6]">
                             {isOnlineRoom
-                              ? 'CÓDIGO DA SALA ONLINE'
-                              : `ENDEREÇO NA REDE (${lanRoom.roomId})`}
+                              ? tx('CÓDIGO DA SALA ONLINE', 'ONLINE ROOM CODE')
+                              : tx(`ENDEREÇO NA REDE (${lanRoom.roomId})`, `NETWORK ADDRESS (${lanRoom.roomId})`)}
                           </span>
                           <span
                             className={`font-pixel-display tabular-nums truncate select-all ${
@@ -13424,7 +13550,7 @@ export default function App() {
                           </span>
                           {isOnlineRoom ? (
                             <span className="font-pixel-ui text-[7.5px] text-[#7b968e] truncate">
-                              Envie este código para amigos entrarem à distância
+                              {tx('Envie este código para amigos entrarem à distância', 'Share this code so friends can join remotely')}
                             </span>
                           ) : (
                             lanRoom.hostIps.length > 1 && (
@@ -13440,18 +13566,18 @@ export default function App() {
                             onClick={async () => {
                               try {
                                 await navigator.clipboard.writeText(roomShareValue);
-                                setLanNotice(`Copiado: ${roomShareValue}`);
+                                setLanNotice(tx(`Copiado: ${roomShareValue}`, `Copied: ${roomShareValue}`));
                                 window.setTimeout(() => setLanNotice(null), 1800);
                               } catch {
                                 setLanNotice(
-                                  isOnlineRoom ? `Código: ${roomShareValue}` : `IP: ${roomShareValue}`
+                                  isOnlineRoom ? tx(`Código: ${roomShareValue}`, `Code: ${roomShareValue}`) : `IP: ${roomShareValue}`
                                 );
                               }
                             }}
                             className="ui-focusable min-h-[38px] px-2.5 bg-[#1c2230] border border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer flex items-center gap-1 shrink-0"
                           >
                             <PixelCopyIcon size={11} />
-                            <span>COPIAR</span>
+                            <span>{tx('COPIAR', 'COPY')}</span>
                           </button>
                         )}
                       </div>
@@ -13469,16 +13595,16 @@ export default function App() {
                         const battleWin = lanRoom.battleWinRule ?? 'timed';
                         const scenarioTitle =
                           battleScenario === 'graveyard'
-                            ? 'Cemitério'
+                            ? tx('Cemitério', 'Graveyard')
                             : battleScenario === 'city'
-                              ? 'Cidade'
-                              : 'Fogueira';
+                              ? tx('Cidade', 'City')
+                              : tx('Fogueira', 'Campfire');
 
                         return (
                           <div className="bg-[#12151e] border border-[#2a3040] px-3 py-2 flex flex-col gap-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-pixel-display text-[9.5px] text-[#ffcf70] truncate">
-                                {isBattleRoom ? `BATALHA · ${scenarioTitle.toUpperCase()}` : lanRoom.map.title}
+                                {isBattleRoom ? `${tx('BATALHA', 'BATTLE')} · ${scenarioTitle.toUpperCase()}` : lanRoom.map.title}
                               </span>
                               <span className="font-pixel-ui text-[8px] text-[#86d49c] shrink-0 tabular-nums">
                                 {isBattleRoom
@@ -13500,7 +13626,7 @@ export default function App() {
                                         : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
                                     }`}
                                   >
-                                    SOBREVIVÊNCIA
+                                    {tx('SOBREVIVÊNCIA', 'SURVIVAL')}
                                   </button>
                                   <button
                                     type="button"
@@ -13513,7 +13639,7 @@ export default function App() {
                                         : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
                                     }`}
                                   >
-                                    MODO BATALHA
+                                    {tx('MODO BATALHA', 'BATTLE MODE')}
                                   </button>
                                 </div>
 
@@ -13522,9 +13648,9 @@ export default function App() {
                                     <div className="grid grid-cols-3 gap-1">
                                       {(
                                         [
-                                          { id: 'forest', label: 'FOGUEIRA' },
-                                          { id: 'graveyard', label: 'CEMITÉRIO' },
-                                          { id: 'city', label: 'CIDADE' },
+                                          { id: 'forest', label: tx('FOGUEIRA', 'CAMPFIRE') },
+                                          { id: 'graveyard', label: tx('CEMITÉRIO', 'GRAVEYARD') },
+                                          { id: 'city', label: tx('CIDADE', 'CITY') },
                                         ] as const
                                       ).map((sc) => (
                                         <button
@@ -13552,7 +13678,7 @@ export default function App() {
                                         onClick={() => {
                                           if (roomHasMobilePlayer) {
                                             soundEngine.playLockedRattle();
-                                            setLanError('Jogadores mobile não possuem mira livre.');
+                                            setLanError(tx('Jogadores mobile não possuem mira livre.', 'Mobile players do not have free aim.'));
                                             return;
                                           }
                                           setLanError(null);
@@ -13568,7 +13694,7 @@ export default function App() {
                                               : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8] cursor-pointer'
                                         }`}
                                       >
-                                        PONTARIA MANUAL
+                                        {tx('PONTARIA MANUAL', 'MANUAL AIM')}
                                       </button>
                                       <button
                                         type="button"
@@ -13584,7 +13710,7 @@ export default function App() {
                                             : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
                                         }`}
                                       >
-                                        ALVO MAIS PRÓXIMO
+                                        {tx('ALVO MAIS PRÓXIMO', 'NEAREST TARGET')}
                                       </button>
                                     </div>
                                     <div className="flex items-center gap-1 flex-wrap">
@@ -13601,7 +13727,7 @@ export default function App() {
                                             : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
                                         }`}
                                       >
-                                        POR TEMPO
+                                        {tx('POR TEMPO', 'TIMED')}
                                       </button>
                                       <button
                                         type="button"
@@ -13646,7 +13772,7 @@ export default function App() {
                                       onClick={() => setLanPickingMode('world_map')}
                                       className="ui-focusable min-h-[34px] px-2 bg-[#244c7a] border border-[#6ea8f0] text-white font-pixel-ui text-[8px] cursor-pointer"
                                     >
-                                      MAPA MUNDI
+                                      {tx('MAPA MUNDI', 'WORLD MAP')}
                                     </button>
                                     <button
                                       type="button"
@@ -13657,7 +13783,7 @@ export default function App() {
                                       }}
                                       className="ui-focusable min-h-[34px] px-2 bg-[#202638] border border-[#4e5f8a] text-[#ffcf70] font-pixel-ui text-[8px] cursor-pointer"
                                     >
-                                      ARENAS SALVAS
+                                      {tx('ARENAS SALVAS', 'SAVED ARENAS')}
                                     </button>
                                     <button
                                       type="button"
@@ -13672,7 +13798,7 @@ export default function App() {
                                           : 'bg-[#181c26] border-[#32384b] text-[#9fa6b8]'
                                       }`}
                                     >
-                                      FOGO AMIGO
+                                      {tx('FOGO AMIGO', 'FRIENDLY FIRE')}
                                     </button>
                                     {DURATION_OPTIONS.map((mins) => {
                                       const isCampaignDurLocked =
@@ -13720,8 +13846,14 @@ export default function App() {
                             ) : (
                               <span className="font-pixel-ui text-[8px] text-[#9fa6b8]">
                                 {isBattleRoom
-                                  ? `Batalha 4x · ${scenarioTitle} · ${battleAim === 'nearest' ? 'Alvo mais próximo' : 'Pontaria manual'} · ${battleWin === 'hardcore' ? 'Hardcore (último de pé vence)' : `Tempo (${lanRoom.durationMinutes}m, respawn 4s)`}`
-                                  : 'O anfitrião escolhe o mapa e as regras da partida.'}
+                                  ? tx(
+                                      `Batalha 4x · ${scenarioTitle} · ${battleAim === 'nearest' ? 'Alvo mais próximo' : 'Pontaria manual'} · ${battleWin === 'hardcore' ? 'Hardcore (último de pé vence)' : `Tempo (${lanRoom.durationMinutes}m, respawn 4s)`}`,
+                                      `Battle 4x · ${scenarioTitle} · ${battleAim === 'nearest' ? 'Nearest target' : 'Manual aim'} · ${battleWin === 'hardcore' ? 'Hardcore (last standing wins)' : `Timed (${lanRoom.durationMinutes}m, 4s respawn)`}`
+                                    )
+                                  : tx(
+                                      'O anfitrião escolhe o mapa e as regras da partida.',
+                                      'The host chooses the map and match rules.'
+                                    )}
                               </span>
                             )}
                           </div>
@@ -13752,11 +13884,11 @@ export default function App() {
                                     className="font-pixel-display text-[9.5px] truncate"
                                     style={{ color: theme.uiHex }}
                                   >
-                                    P{slot.playerId} · {slot.occupied ? slot.name : 'Vaga Livre'}
+                                    P{slot.playerId} · {slot.occupied ? slot.name : tx('Vaga Livre', 'Open Slot')}
                                   </span>
                                   {isMine && (
                                     <span className="px-1 py-0.5 bg-[#1b3556] border border-[#6ea8f0] font-pixel-ui text-[7px] text-[#dbeeff]">
-                                      VOCÊ
+                                      {tx('VOCÊ', 'YOU')}
                                     </span>
                                   )}
                                 </div>
@@ -13764,8 +13896,8 @@ export default function App() {
                                   {slot.occupied
                                     ? getWeaponDefinition(slot.weapon1).name
                                     : isOnlineRoom
-                                      ? 'Aguardando amigo pelo código...'
-                                      : 'Aguardando jogador na mesma rede...'}
+                                      ? tx('Aguardando amigo pelo código...', 'Waiting for a friend with the code...')
+                                      : tx('Aguardando jogador na mesma rede...', 'Waiting for a player on the same network...')}
                                 </span>
                                 {slot.occupied && (
                                   <span
@@ -13780,12 +13912,12 @@ export default function App() {
                                     }`}
                                   >
                                     {slot.isHost
-                                      ? 'ANFITRIÃO'
+                                      ? tx('ANFITRIÃO', 'HOST')
                                       : !slot.connected
-                                        ? 'RECONECTANDO...'
+                                        ? tx('RECONECTANDO...', 'RECONNECTING...')
                                         : slot.ready
-                                          ? 'PRONTO'
-                                          : 'ESCOLHENDO'}
+                                          ? tx('PRONTO', 'READY')
+                                          : tx('ESCOLHENDO', 'PICKING')}
                                   </span>
                                 )}
                               </div>
@@ -13797,7 +13929,7 @@ export default function App() {
                                 onClick={() => lanHostRef.current?.kickSlot(slot.slotIndex)}
                                 className="ui-focusable min-h-[36px] px-2 bg-[#36161b] border border-[#7a2e38] text-[#ff9b9b] font-pixel-ui text-[8px] cursor-pointer shrink-0"
                               >
-                                REMOVER
+                                {tx('REMOVER', 'KICK')}
                               </button>
                             )}
                           </div>
@@ -13810,7 +13942,7 @@ export default function App() {
                       <div className="bg-[#12151e] border border-[#2a3040] p-2.5 flex flex-col gap-2">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                            SEU PERSONAGEM E ARMA (P{localSlot.playerId})
+                            {tx(`SEU PERSONAGEM E ARMA (P${localSlot.playerId})`, `YOUR CHARACTER & WEAPON (P${localSlot.playerId})`)}
                           </span>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             {CHARACTER_LIST.map((char) => {
@@ -13853,7 +13985,7 @@ export default function App() {
                                   title={
                                     isUnlocked
                                       ? char.name
-                                      : `${char.name} (Bloqueado — Cidade Nv. 6)`
+                                      : tx(`${char.name} (Bloqueado — Cidade Nv. 6)`, `${char.name} (Locked — City Lv. 6)`)
                                   }
                                 >
                                   {!isUnlocked && <PixelLockIcon size={9} />}
@@ -13865,7 +13997,10 @@ export default function App() {
 
                         {(lanRoom.gameMode ?? 'coop') === 'battle' ? (
                           <div className="bg-[#0e1017] border border-[#32384b] px-2.5 py-1.5 font-pixel-ui text-[8.5px] text-[#cbd5e1]">
-                            No Modo Batalha todos começam com Arma Inicial + Machado e evoluem quebrando barris pela arena.
+                            {tx(
+                              'No Modo Batalha todos começam com Arma Inicial + Machado e evoluem quebrando barris pela arena.',
+                              'In Battle Mode everyone starts with Starter + Axe and upgrades by smashing barrels around the arena.'
+                            )}
                           </div>
                         ) : (() => {
                           const curWeapon = localSlot.weapon1;
@@ -13923,7 +14058,7 @@ export default function App() {
                         onClick={() => void cleanupLanSession(false)}
                         className="ui-focusable min-h-[44px] bg-[#282e3d] border-2 border-[#3c4459] font-pixel-display text-[10px] text-[#ded6c3] hover:text-white cursor-pointer"
                       >
-                        ENCERRAR / SAIR
+                        {tx('ENCERRAR / SAIR', 'CLOSE / LEAVE')}
                       </button>
                       {isHost ? (
                         <button
@@ -13940,8 +14075,8 @@ export default function App() {
                           <PixelPlayIcon size={10} />
                           <span>
                             {occupiedCount >= 2
-                              ? `INICIAR (${occupiedCount}P)`
-                              : 'AGUARDANDO AMIGOS (1/4)'}
+                              ? tx(`INICIAR (${occupiedCount}P)`, `START (${occupiedCount}P)`)
+                              : tx('AGUARDANDO AMIGOS (1/4)', 'WAITING FOR FRIENDS (1/4)')}
                           </span>
                         </button>
                       ) : (
@@ -13957,7 +14092,7 @@ export default function App() {
                               : 'bg-[#d9531e] border-[#ffaa5e] text-white'
                           }`}
                         >
-                          {localSlot?.ready ? 'PRONTO (AGUARDANDO...)' : 'ESTOU PRONTO'}
+                          {localSlot?.ready ? tx('PRONTO (AGUARDANDO...)', 'READY (WAITING...)') : tx('ESTOU PRONTO', 'READY UP')}
                         </button>
                       )}
                     </div>
@@ -13983,7 +14118,7 @@ export default function App() {
             >
               <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2 shrink-0">
                 <h2 className="font-comic-display text-[24px] sm:text-[28px] leading-none text-[#ff7878] drop-shadow-[2px_2px_0_#050608]">
-                  BATALHA SOLO · VS BOTS
+                  {tx('BATALHA SOLO · VS BOTS', 'SOLO BATTLE · VS BOTS')}
                 </h2>
                 <button
                   type="button"
@@ -13992,7 +14127,7 @@ export default function App() {
                     isMobile ? 'min-h-[42px]' : 'py-1.5'
                   }`}
                 >
-                  VOLTAR
+                  {tx('VOLTAR', 'BACK')}
                 </button>
               </div>
 
@@ -14017,12 +14152,12 @@ export default function App() {
                     };
                     return (
                       <div className="flex flex-col gap-1.5">
-                        <span className="font-pixel-ui text-[9px] text-[#ffd466]">SEU PERSONAGEM</span>
+                        <span className="font-pixel-ui text-[9px] text-[#ffd466]">{tx('SEU PERSONAGEM', 'YOUR CHARACTER')}</span>
                         <div className="flex items-center justify-center gap-2 py-1">
                           <button
                             type="button"
                             onClick={() => stepBattleChar(-1)}
-                            aria-label="Personagem anterior"
+                            aria-label={tx('Personagem anterior', 'Previous character')}
                             className="ui-focusable comic-carousel-btn w-9 h-14 bg-[#f7ebd0] hover:bg-[#ffd466] text-[#050608] font-comic-display text-[26px] leading-none flex items-center justify-center cursor-pointer"
                           >
                             &lsaquo;
@@ -14059,10 +14194,10 @@ export default function App() {
                                     <PixelLockIcon size={12} />
                                   </div>
                                   <span className="px-1.5 py-0.5 bg-[#050608]/90 text-[#ffd466] font-pixel-display text-[6.5px] leading-tight">
-                                    BLOQUEADO
+                                    {tx('BLOQUEADO', 'LOCKED')}
                                   </span>
                                   <span className="px-1 py-0.5 bg-[#141722]/90 border border-[#050608] text-[#e8dcc2] font-pixel-ui text-[6px] leading-tight">
-                                    CIDADE NV. 6
+                                    {tx('CIDADE NV. 6', 'CITY LV. 6')}
                                   </span>
                                 </div>
                               )}
@@ -14076,7 +14211,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => stepBattleChar(1)}
-                            aria-label="Próximo personagem"
+                            aria-label={tx('Próximo personagem', 'Next character')}
                             className="ui-focusable comic-carousel-btn w-9 h-14 bg-[#f7ebd0] hover:bg-[#ffd466] text-[#050608] font-comic-display text-[26px] leading-none flex items-center justify-center cursor-pointer"
                           >
                             &rsaquo;
@@ -14098,7 +14233,7 @@ export default function App() {
                                 title={
                                   cUnlocked
                                     ? c.name
-                                    : `${c.name} (Bloqueado — Cidade Nv. 6)`
+                                    : tx(`${c.name} (Bloqueado — Cidade Nv. 6)`, `${c.name} (Locked — City Lv. 6)`)
                                 }
                                 onClick={() => {
                                   if (cIdx !== currIdx) {
@@ -14129,9 +14264,9 @@ export default function App() {
                     <div className="grid grid-cols-3 gap-1">
                       {(
                         [
-                          { id: 'forest', label: 'FOGUEIRA' },
-                          { id: 'graveyard', label: 'CEMITÉRIO' },
-                          { id: 'city', label: 'CIDADE' },
+                          { id: 'forest', label: tx('FOGUEIRA', 'CAMPFIRE') },
+                          { id: 'graveyard', label: tx('CEMITÉRIO', 'GRAVEYARD') },
+                          { id: 'city', label: tx('CIDADE', 'CITY') },
                         ] as const
                       ).map((sc) => (
                         <button
@@ -14155,7 +14290,7 @@ export default function App() {
 
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-col gap-1">
-                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">BOTS ADVERSÁRIOS</span>
+                    <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">{tx('BOTS ADVERSÁRIOS', 'RIVAL BOTS')}</span>
                     <div className="grid grid-cols-3 gap-1">
                       {([1, 2, 3] as const).map((cnt) => (
                         <button
@@ -14178,15 +14313,15 @@ export default function App() {
 
                   <div className="flex flex-col gap-1">
                     <span className="font-pixel-ui text-[9px] text-[#b8b2a2]">
-                      PERFORMANCE DOS BOTS
+                      {tx('PERFORMANCE DOS BOTS', 'BOT DIFFICULTY')}
                     </span>
                     <div className="grid grid-cols-4 gap-1">
                       {(
                         [
-                          { id: 'easy', label: 'FÁCIL' },
-                          { id: 'medium', label: 'MÉDIO' },
-                          { id: 'hard', label: 'DIFÍCIL' },
-                          { id: 'extreme', label: 'EXTREMO' },
+                          { id: 'easy', label: tx('FÁCIL', 'EASY') },
+                          { id: 'medium', label: tx('MÉDIO', 'MEDIUM') },
+                          { id: 'hard', label: tx('DIFÍCIL', 'HARD') },
+                          { id: 'extreme', label: tx('EXTREMO', 'EXTREME') },
                         ] as const
                       ).map((lvl) => (
                         <button
@@ -14219,7 +14354,7 @@ export default function App() {
                           : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
                       }`}
                     >
-                      POR TEMPO (4S)
+                      {tx('POR TEMPO (4S)', 'TIMED (4S)')}
                     </button>
                     <button
                       type="button"
@@ -14270,7 +14405,7 @@ export default function App() {
                             : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
                         }`}
                       >
-                        PONTARIA MANUAL
+                        {tx('PONTARIA MANUAL', 'MANUAL AIM')}
                       </button>
                       <button
                         type="button"
@@ -14283,7 +14418,7 @@ export default function App() {
                             : 'bg-[#12151e] border-[#32384b] text-[#9fa6b8] hover:text-white'
                         }`}
                       >
-                        ALVO MAIS PRÓXIMO
+                        {tx('ALVO MAIS PRÓXIMO', 'NEAREST TARGET')}
                       </button>
                     </div>
                   )}
@@ -14298,7 +14433,7 @@ export default function App() {
                     isMobile ? 'min-h-[44px]' : 'py-2.5'
                   }`}
                 >
-                  VOLTAR
+                  {tx('VOLTAR', 'BACK')}
                 </button>
                 {(() => {
                   const battleCharLocked = !isCharacterUnlocked(
@@ -14313,7 +14448,7 @@ export default function App() {
                       onClick={() => {
                         if (battleCharLocked) {
                           soundEngine.playLockedRattle();
-                          showCheatToast('Conclua o Nível 6 da Cidade para liberar este personagem!');
+                          showCheatToast(tx('Conclua o Nível 6 da Cidade para liberar este personagem!', 'Clear City Level 6 to unlock this character!'));
                           return;
                         }
                         const seed = soloBattleConfig.seedText.trim() || generateRandomSeed();
@@ -14338,12 +14473,12 @@ export default function App() {
                       {battleCharLocked ? (
                         <>
                           <PixelLockIcon size={10} />
-                          <span>BLOQUEADO</span>
+                          <span>{tx('BLOQUEADO', 'LOCKED')}</span>
                         </>
                       ) : (
                         <>
                           <PixelPlayIcon size={10} />
-                          <span>INICIAR BATALHA</span>
+                          <span>{tx('INICIAR BATALHA', 'START BATTLE')}</span>
                         </>
                       )}
                     </button>
@@ -14371,10 +14506,13 @@ export default function App() {
                 <PixelWifiIcon size={22} />
               </div>
               <h2 className="font-comic-display text-[26px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608]">
-                REQUER APLICATIVO PC OU ANDROID
+                {tx('REQUER APLICATIVO PC OU ANDROID', 'REQUIRES PC OR ANDROID APP')}
               </h2>
               <p className="font-pixel-ui text-[10px] text-[#e8dcc2] leading-relaxed">
-                O Multiplayer LAN usa conexão direta pelo Wi-Fi ou Ponto de Acesso sem internet ou servidores externos. Para hospedar ou descobrir salas na rede local, abra a versão PC (.exe) ou Android (.apk) do jogo.
+                {tx(
+                  'O Multiplayer LAN usa conexão direta pelo Wi-Fi ou Ponto de Acesso sem internet ou servidores externos. Para hospedar ou descobrir salas na rede local, abra a versão PC (.exe) ou Android (.apk) do jogo.',
+                  'LAN Multiplayer uses a direct Wi-Fi or Hotspot connection with no internet or external servers. To host or discover rooms on your local network, open the PC (.exe) or Android (.apk) version of the game.'
+                )}
               </p>
               <button
                 type="button"
@@ -14382,7 +14520,7 @@ export default function App() {
                 onClick={() => setLanBrowserNoticeOpen(false)}
                 className="ui-focusable w-full min-h-[44px] bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer"
               >
-                ENTENDI
+                {tx('ENTENDI', 'GOT IT')}
               </button>
             </div>
           </div>
@@ -14402,11 +14540,11 @@ export default function App() {
               } bg-[#141722] px-6 py-5 flex flex-col items-center text-center min-w-[270px] gap-3 -rotate-1`}
             >
               <h2 className="font-comic-display text-[30px] leading-none text-[#dbeeff] drop-shadow-[2px_2px_0_#050608]">
-                {lanRoom?.transport === 'online' ? 'PARTIDA ONLINE' : 'PARTIDA LAN'}
+                {lanRoom?.transport === 'online' ? tx('PARTIDA ONLINE', 'ONLINE MATCH') : tx('PARTIDA LAN', 'LAN MATCH')}
               </h2>
               {lanPingMs !== null && (
                 <span className="comic-caption !bg-[#5ce1ff] px-2 py-0.5 font-pixel-ui text-[9px] tabular-nums rotate-1">
-                  {lanRoom?.transport === 'online' ? 'Sinal Online' : 'Sinal Wi-Fi'}: {lanPingMs} ms
+                  {lanRoom?.transport === 'online' ? tx('Sinal Online', 'Online Ping') : tx('Sinal Wi-Fi', 'Wi-Fi Ping')}: {lanPingMs} ms
                 </span>
               )}
               <div className="flex flex-col gap-2 w-full">
@@ -14416,21 +14554,21 @@ export default function App() {
                   onClick={() => setLanClientMenuOpen(false)}
                   className="ui-focusable min-h-[44px] bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer"
                 >
-                  VOLTAR AO JOGO
+                  {tx('VOLTAR AO JOGO', 'RESUME GAME')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowSettings(true)}
                   className="ui-focusable comic-btn min-h-[44px] bg-[#24293b] text-[#f7ebd0] font-pixel-ui text-[11px] cursor-pointer"
                 >
-                  CONFIGURAÇÕES
+                  {tx('CONFIGURAÇÕES', 'SETTINGS')}
                 </button>
                 <button
                   type="button"
                   onClick={() => void cleanupLanSession(true)}
                   className="ui-focusable comic-btn min-h-[44px] bg-[#4a161c] text-[#ffb8be] font-pixel-ui text-[11px] cursor-pointer"
                 >
-                  SAIR DA SALA
+                  {tx('SAIR DA SALA', 'LEAVE ROOM')}
                 </button>
               </div>
             </div>
@@ -14451,13 +14589,13 @@ export default function App() {
               } bg-[#141722] px-5 py-5 max-w-[420px] w-full flex flex-col items-center text-center gap-3 -rotate-1`}
             >
               <span className="comic-caption !bg-[#ffb74d] px-2 py-0.5 font-pixel-display text-[7.5px] rotate-2">
-                SINAL CAÍDO
+                {tx('SINAL CAÍDO', 'SIGNAL LOST')}
               </span>
               <h2 className="font-comic-display text-[30px] leading-none text-[#ffb74d] drop-shadow-[2px_2px_0_#050608]">
-                CONEXÃO PERDIDA
+                {tx('CONEXÃO PERDIDA', 'CONNECTION LOST')}
               </h2>
               <p className="font-pixel-ui text-[10px] text-[#e8dcc2] leading-relaxed">
-                {lanGuestDroppedAnim.lastValue} Seu personagem permaneceu caído na arena aguardando sua volta.
+                {lanGuestDroppedAnim.lastValue} {tx('Seu personagem permaneceu caído na arena aguardando sua volta.', 'Your character stayed downed in the arena waiting for your return.')}
               </p>
               <div className="grid grid-cols-2 gap-2.5 w-full">
                 <button
@@ -14465,7 +14603,7 @@ export default function App() {
                   onClick={() => void cleanupLanSession(true)}
                   className="ui-focusable comic-btn min-h-[44px] bg-[#24293b] text-[#f7ebd0] font-pixel-display text-[10px] cursor-pointer"
                 >
-                  SAIR
+                  {tx('SAIR', 'LEAVE')}
                 </button>
                 <button
                   type="button"
@@ -14482,7 +14620,7 @@ export default function App() {
                   }}
                   className="ui-focusable min-h-[44px] bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer"
                 >
-                  {lanConnecting ? 'VOLTANDO...' : 'RECONECTAR'}
+                  {lanConnecting ? tx('VOLTANDO...', 'REJOINING...') : tx('RECONECTAR', 'RECONNECT')}
                 </button>
               </div>
             </div>
@@ -14512,7 +14650,7 @@ export default function App() {
           >
             <img
               src="./assets/aistudio/LOADING_SCREEN_9d6790de.gif"
-              alt="Carregando o jogo"
+              alt={tx('Carregando o jogo', 'Loading game')}
               className="pixel-canvas w-[248px] sm:w-[372px] h-auto select-none pointer-events-none"
             />
           </div>

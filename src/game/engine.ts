@@ -25,6 +25,7 @@ import {
   readNormalizedGamepad,
   triggerGamepadRumble,
 } from './gamepad';
+import { setLanguage, tx } from './i18n';
 import { buildLanRoomToMatchSetup } from './lan';
 import {
   CHARACTER_LIST,
@@ -320,13 +321,13 @@ export function getFireStage(fuel: number): {
   label: string;
   radius: number;
 } {
-  if (fuel <= 0) return { id: 'extinguished', label: 'APAGADA', radius: 36 };
-  if (fuel <= 15) return { id: 'ember', label: 'BRASA', radius: 80 };
-  if (fuel <= 40) return { id: 'small', label: 'FOGO PEQUENO', radius: 196 };
-  if (fuel <= 50) return { id: 'light', label: 'FOGO LIGEIRO', radius: 260 };
-  if (fuel <= 70) return { id: 'medium', label: 'FOGO MÉDIO', radius: 336 };
-  if (fuel <= 80) return { id: 'sustainable', label: 'SUSTENTÁVEL', radius: 350 };
-  return { id: 'large', label: 'FOGO GRANDE', radius: 700 };
+  if (fuel <= 0) return { id: 'extinguished', label: tx('APAGADA', 'OUT'), radius: 36 };
+  if (fuel <= 15) return { id: 'ember', label: tx('BRASA', 'EMBER'), radius: 80 };
+  if (fuel <= 40) return { id: 'small', label: tx('FOGO PEQUENO', 'SMALL FIRE'), radius: 196 };
+  if (fuel <= 50) return { id: 'light', label: tx('FOGO LIGEIRO', 'BRISK FIRE'), radius: 260 };
+  if (fuel <= 70) return { id: 'medium', label: tx('FOGO MÉDIO', 'MEDIUM FIRE'), radius: 336 };
+  if (fuel <= 80) return { id: 'sustainable', label: tx('SUSTENTÁVEL', 'STEADY FIRE'), radius: 350 };
+  return { id: 'large', label: tx('FOGO GRANDE', 'BLAZING FIRE'), radius: 700 };
 }
 
 function createSeededRng(seed: number) {
@@ -594,6 +595,7 @@ export class GameEngine {
   private matchRng: () => number = createSeededRng(this.mapSeed);
   private activePresetId: string | null = null;
   private activeArenaName: string | null = null;
+  private activeArenaNameResolver: (() => string) | null = null;
   private activeStage = 1;
   private runRecorded = false;
   private usedWeaponsInCurrentRun = new Set<WeaponId>();
@@ -1258,13 +1260,13 @@ export class GameEngine {
     if (last.kind === 'custom' && last.layout) {
       this.loadPresetLayout({
         id: 'last_title',
-        name: 'Última Arena',
+        name: tx('Última Arena', 'Last Arena'),
         createdAt: 0,
         updatedAt: 0,
         layout: last.layout,
       });
       this.activePresetId = null;
-      this.activeArenaName = null;
+      this.setActiveArenaName(null);
       return;
     }
     this.seedText = last.seedText || this.seedText;
@@ -1479,7 +1481,18 @@ export class GameEngine {
     return this.seedText;
   }
 
+  private setActiveArenaName(nameOrResolver: string | null | (() => string)) {
+    if (typeof nameOrResolver === 'function') {
+      this.activeArenaNameResolver = nameOrResolver;
+      this.activeArenaName = nameOrResolver();
+    } else {
+      this.activeArenaNameResolver = null;
+      this.activeArenaName = nameOrResolver;
+    }
+  }
+
   public applySettings(next: GameSettings) {
+    setLanguage(next.language);
     this.settings = next;
     soundEngine.setAudioConfig({
       muted: next.muted,
@@ -1488,6 +1501,15 @@ export class GameEngine {
     });
     if (!next.screenShake) {
       this.screenShake = 0;
+    }
+    if (this.activeArenaNameResolver) {
+      this.activeArenaName = this.activeArenaNameResolver();
+    }
+    if (this.lastMatchSummary) {
+      this.lastMatchSummary = {
+        ...this.lastMatchSummary,
+        awards: this.computeMatchAwards(),
+      };
     }
     this.pushHud(true);
   }
@@ -1989,12 +2011,13 @@ export class GameEngine {
     this.seedText = cleanSeed;
     this.mapSeed = hashSeedString(cleanSeed);
     this.activePresetId = null;
-    this.activeArenaName =
+    this.setActiveArenaName(() =>
       scenario === 'graveyard'
-        ? 'Batalha · Cemitério'
+        ? tx('Batalha · Cemitério', 'Battle · Graveyard')
         : scenario === 'city'
-          ? 'Batalha · Cidade'
-          : 'Batalha · Floresta';
+          ? tx('Batalha · Cidade', 'Battle · City')
+          : tx('Batalha · Floresta', 'Battle · Forest')
+    );
 
     const targetCount = this.getBattlePlayerTargetCount();
     const centers = this.getBattleQuadrantCenters();
@@ -2386,12 +2409,14 @@ export class GameEngine {
       this.pushEditorUndoSnapshot();
     }
     this.activePresetId = null;
-    this.activeArenaName =
-      this.editorScenario === 'graveyard'
-        ? 'Cemitério Procedural'
-        : this.editorScenario === 'city'
-          ? 'Cidade'
-          : 'Mapa Procedural';
+    const scenarioForArenaName = this.editorScenario;
+    this.setActiveArenaName(() =>
+      scenarioForArenaName === 'graveyard'
+        ? tx('Cemitério Procedural', 'Procedural Graveyard')
+        : scenarioForArenaName === 'city'
+          ? tx('Cidade', 'City')
+          : tx('Mapa Procedural', 'Procedural Map')
+    );
     const cleanSeed = customSeed && customSeed.trim().length > 0 ? customSeed.trim() : generateRandomSeed();
     this.seedText = cleanSeed;
     this.mapSeed = hashSeedString(cleanSeed);
@@ -2718,7 +2743,7 @@ export class GameEngine {
   public clearEditorMap() {
     this.pushEditorUndoSnapshot();
     this.activePresetId = null;
-    this.activeArenaName = 'Arena Personalizada';
+    this.setActiveArenaName(() => tx('Arena Personalizada', 'Custom Arena'));
     if (this.editorSandboxRules.gameMode === 'battle') {
       this.width = BATTLE_ARENA_WIDTH;
       this.height = BATTLE_ARENA_HEIGHT;
@@ -3672,10 +3697,22 @@ export class GameEngine {
 
   public canStartCustomGame(): { valid: boolean; error?: string } {
     if (this.editorLightSources.length + this.editorCityStatues.length === 0) {
-      return { valid: false, error: 'O nível precisa ter pelo menos 1 fogueira, poste ou estátua!' };
+      return {
+        valid: false,
+        error: tx(
+          'O nível precisa ter pelo menos 1 fogueira, poste ou estátua!',
+          'The level needs at least 1 campfire, lamp post, or statue!'
+        ),
+      };
     }
     if (this.editorPlayerSpawns.length === 0) {
-      return { valid: false, error: 'O nível precisa ter pelo menos 1 posição de jogador!' };
+      return {
+        valid: false,
+        error: tx(
+          'O nível precisa ter pelo menos 1 posição de jogador!',
+          'The level needs at least 1 player spawn position!'
+        ),
+      };
     }
     if (this.editorSandboxRules.gameMode === 'battle') {
       return { valid: true };
@@ -3692,7 +3729,10 @@ export class GameEngine {
     if (!hasZombies) {
       return {
         valid: false,
-        error: 'Adicione Spawn de Zumbi, Spawn de Cova, Zumbi ou habilite Spawn nas Bordas!',
+        error: tx(
+          'Adicione Spawn de Zumbi, Spawn de Cova, Zumbi ou habilite Spawn nas Bordas!',
+          'Add a Zombie Spawn, Grave Spawn, Zombie, or enable Edge Spawning!'
+        ),
       };
     }
     return { valid: true };
@@ -4749,7 +4789,7 @@ export class GameEngine {
     }
     if (!st.headlightsOn && st.battery <= 0) {
       soundEngine.playHeadlightSwitch(false);
-      this.spawnFloatingText(st.carX, st.carY - 30, 'SEM BATERIA!', '#ff6b6b');
+      this.spawnFloatingText(st.carX, st.carY - 30, tx('SEM BATERIA!', 'NO BATTERY!'), '#ff6b6b');
       this.pushHud(true);
       return;
     }
@@ -4758,7 +4798,7 @@ export class GameEngine {
     this.spawnFloatingText(
       st.carX,
       st.carY - 30,
-      st.headlightsOn ? 'FARÓIS: ON' : 'FARÓIS: OFF',
+      st.headlightsOn ? tx('FARÓIS: ON', 'HEADLIGHTS: ON') : tx('FARÓIS: OFF', 'HEADLIGHTS: OFF'),
       st.headlightsOn ? '#ffe680' : '#9aa5b8'
     );
     this.pushHud(true);
@@ -4998,7 +5038,7 @@ export class GameEngine {
       if (st.battery <= 0) {
         st.headlightsOn = false;
         soundEngine.playHeadlightSwitch(false);
-        this.spawnFloatingText(st.carX, st.carY - 30, 'BATERIA ZERADA!', '#ff6b6b');
+        this.spawnFloatingText(st.carX, st.carY - 30, tx('BATERIA ZERADA!', 'BATTERY DEAD!'), '#ff6b6b');
         this.pushHud(true);
       }
     }
@@ -5020,10 +5060,10 @@ export class GameEngine {
           const missingBat = st.battery < legCfg.requiredBattery;
           const msg =
             missingGas && missingBat
-              ? 'FALTA GASOLINA E BATERIA!'
+              ? tx('FALTA GASOLINA E BATERIA!', 'NEED GAS & BATTERY!')
               : missingGas
-                ? 'FALTA GASOLINA PARA PARTIR!'
-                : 'FALTA BATERIA PARA PARTIR!';
+                ? tx('FALTA GASOLINA PARA PARTIR!', 'NEED GAS TO DEPART!')
+                : tx('FALTA BATERIA PARA PARTIR!', 'NEED BATTERY TO DEPART!');
           this.spawnFloatingText(st.carX, st.carY - 34, msg, '#ff8f4a');
         }
         return;
@@ -5036,7 +5076,7 @@ export class GameEngine {
         st.headlightFlickerTimer = 0.45;
         st.stallAlertTimer = 0.25;
         soundEngine.playCarHorn();
-        this.spawnFloatingText(st.carX, st.carY - 38, 'ENTRE NO CARRO!', '#ffe07d');
+        this.spawnFloatingText(st.carX, st.carY - 38, tx('ENTRE NO CARRO!', 'GET IN THE CAR!'), '#ffe07d');
         this.pushHud(true);
         return;
       }
@@ -5071,7 +5111,7 @@ export class GameEngine {
           this.spawnFloatingText(
             st.carX,
             st.carY - 32,
-            activePlayers.length > 1 ? `P${p.id} NO CARRO!` : 'A BORDO!',
+            activePlayers.length > 1 ? tx(`P${p.id} NO CARRO!`, `P${p.id} IN CAR!`) : tx('A BORDO!', 'ABOARD!'),
             '#9ef0b6'
           );
           this.pushHud(true);
@@ -5140,8 +5180,9 @@ export class GameEngine {
     this.editorLightSourceKind = 'campfire';
     soundEngine.unlock();
     this.activePresetId = null;
-    this.activeArenaName =
-      setup.mode === 'coop' ? `DLC 2 (${setup.coopPlayerCount}P Co-op)` : 'DLC 2';
+    this.setActiveArenaName(
+      setup.mode === 'coop' ? `DLC 2 (${setup.coopPlayerCount}P Co-op)` : 'DLC 2'
+    );
     this.activePlayerCount = setup.mode === 'coop' ? setup.coopPlayerCount : 1;
     this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
 
@@ -5363,7 +5404,7 @@ export class GameEngine {
     }
     const lead = this.players[0];
     if (lead) {
-      this.spawnFloatingText(lead.x, lead.y - 34, 'CHECKPOINT SALVO', '#7ee8fa');
+      this.spawnFloatingText(lead.x, lead.y - 34, tx('CHECKPOINT SALVO', 'CHECKPOINT SAVED'), '#7ee8fa');
     }
   }
 
@@ -5748,8 +5789,11 @@ export class GameEngine {
     this.editorLightSourceKind = 'campfire';
     soundEngine.unlock();
     this.activePresetId = null;
-    this.activeArenaName =
-      setup.mode === 'coop' ? `DLC 3 (${setup.coopPlayerCount}P Co-op)` : 'DLC 3 · Congestionamento';
+    this.setActiveArenaName(() =>
+      setup.mode === 'coop'
+        ? `DLC 3 (${setup.coopPlayerCount}P Co-op)`
+        : tx('DLC 3 · Congestionamento', 'DLC 3 · Gridlock')
+    );
     this.activePlayerCount = setup.mode === 'coop' ? setup.coopPlayerCount : 1;
     this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
 
@@ -5911,7 +5955,7 @@ export class GameEngine {
       this.floatingTexts.push({
         x: p.x,
         y: p.y - 30,
-        text: '+20s BOMBINHA',
+        text: tx('+20s BOMBINHA', '+20s INHALER'),
         color: '#5ce1ff',
         life: 1.0,
         maxLife: 1.0,
@@ -5923,7 +5967,7 @@ export class GameEngine {
       this.floatingTexts.push({
         x: p.x,
         y: p.y - 30,
-        text: '+45% LANTERNA',
+        text: tx('+45% LANTERNA', '+45% FLASHLIGHT'),
         color: '#7ee8fa',
         life: 1.0,
         maxLife: 1.0,
@@ -5935,7 +5979,7 @@ export class GameEngine {
       this.floatingTexts.push({
         x: p.x,
         y: p.y - 30,
-        text: '+1 CORAÇÃO',
+        text: tx('+1 CORAÇÃO', '+1 HEART'),
         color: '#ff5964',
         life: 1.0,
         maxLife: 1.0,
@@ -5969,10 +6013,10 @@ export class GameEngine {
       car.alarmActiveTimer = 7.0;
       st.hordeSideBias = 'right';
       st.hordeSideBiasTimer = 8.5;
-      st.activeAlarmLabel = 'ALARME! HORDA À DIREITA!';
+      st.activeAlarmLabel = tx('ALARME! HORDA À DIREITA!', 'ALARM! HORDE ON RIGHT!');
       st.activeAlarmTimer = 5.5;
       soundEngine.playDlc3CarAlarm();
-      this.spawnFloatingText(car.x, car.y - 42, 'ALARME DISPARADO!', '#ff8042');
+      this.spawnFloatingText(car.x, car.y - 42, tx('ALARME DISPARADO!', 'ALARM TRIGGERED!'), '#ff8042');
       // Always spawn alarm bursts from the right side of the DLC 3 corridor
       const burstCount = st.segment === 'forest_edge' ? 2 : 3;
       for (let i = 0; i < burstCount; i++) {
@@ -5998,7 +6042,7 @@ export class GameEngine {
       car.lootProgress = 0;
       car.alarmActiveTimer = 0;
       soundEngine.playDlc3CarIgnite();
-      this.spawnFloatingText(car.x, car.y - 30, 'PEGOU FOGO!', '#ff7828');
+      this.spawnFloatingText(car.x, car.y - 30, tx('PEGOU FOGO!', 'ON FIRE!'), '#ff7828');
       this.pushHud(true);
     }
   }
@@ -6183,7 +6227,7 @@ export class GameEngine {
         st.segment = segCfg.id;
         st.phase = 'segment_2_traffic';
         if (this.dlcRuntime) this.dlcRuntime.phase = 'segment_2_traffic';
-        this.spawnFloatingText(leadX, 160, 'MIOLO ENGARRAFADO!', '#ffd875');
+        this.spawnFloatingText(leadX, 160, tx('MIOLO ENGARRAFADO!', 'GRIDLOCK CORE!'), '#ffd875');
         this.pushHud(true);
       } else if (segCfg.id === 'city_entrance' && !this.dlc3BorderTriggered) {
         this.dlc3BorderTriggered = true;
@@ -6338,8 +6382,9 @@ export class GameEngine {
     this.editorLightSourceKind = 'campfire';
     soundEngine.unlock();
     this.activePresetId = null;
-    this.activeArenaName =
-      setup.mode === 'coop' ? `DLC 1 (${setup.coopPlayerCount}P Co-op)` : 'DLC 1';
+    this.setActiveArenaName(
+      setup.mode === 'coop' ? `DLC 1 (${setup.coopPlayerCount}P Co-op)` : 'DLC 1'
+    );
     this.activePlayerCount = setup.mode === 'coop' ? setup.coopPlayerCount : 1;
     this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
 
@@ -6742,8 +6787,10 @@ export class GameEngine {
       this.clearDlc3Checkpoint();
       this.activeDlcId = dlcId;
       this.startDlc3CorridorMatch(dlcSetup);
-      this.activeArenaName =
-        dlcSetup.mode === 'coop' ? `${def.title} (${dlcSetup.coopPlayerCount}P Co-op)` : def.title;
+      this.setActiveArenaName(() => {
+        const d = getDlcDefinition(dlcId);
+        return dlcSetup.mode === 'coop' ? `${d.title} (${dlcSetup.coopPlayerCount}P Co-op)` : d.title;
+      });
       this.dlcRuntime = {
         dlcId,
         phase: 'cutscene_intro',
@@ -6774,8 +6821,10 @@ export class GameEngine {
     if (dlcId === 'pines_2_dlc_2') {
       this.activeDlcId = dlcId;
       this.startDlc2RoadTripMatch(dlcSetup);
-      this.activeArenaName =
-        dlcSetup.mode === 'coop' ? `${def.title} (${dlcSetup.coopPlayerCount}P Co-op)` : def.title;
+      this.setActiveArenaName(() => {
+        const d = getDlcDefinition(dlcId);
+        return dlcSetup.mode === 'coop' ? `${d.title} (${dlcSetup.coopPlayerCount}P Co-op)` : d.title;
+      });
       this.dlcRuntime = {
         dlcId,
         phase: 'cutscene_intro',
@@ -6799,8 +6848,10 @@ export class GameEngine {
     if (dlcId === 'pines_2_dlc_1') {
       this.activeDlcId = dlcId;
       this.startDlc1CampgroundMatch(dlcSetup);
-      this.activeArenaName =
-        dlcSetup.mode === 'coop' ? `${def.title} (${dlcSetup.coopPlayerCount}P Co-op)` : def.title;
+      this.setActiveArenaName(() => {
+        const d = getDlcDefinition(dlcId);
+        return dlcSetup.mode === 'coop' ? `${d.title} (${dlcSetup.coopPlayerCount}P Co-op)` : d.title;
+      });
       this.dlcRuntime = {
         dlcId,
         phase: 'act1_camp',
@@ -6824,8 +6875,10 @@ export class GameEngine {
       this.startMatchFromSetup(dlcSetup);
     }
     this.activeDlcId = dlcId;
-    this.activeArenaName =
-      dlcSetup.mode === 'coop' ? `${def.title} (${dlcSetup.coopPlayerCount}P Co-op)` : def.title;
+    this.setActiveArenaName(() => {
+      const d = getDlcDefinition(dlcId);
+      return dlcSetup.mode === 'coop' ? `${d.title} (${dlcSetup.coopPlayerCount}P Co-op)` : d.title;
+    });
     this.dlcRuntime = {
       dlcId,
       phase: 'init',
@@ -6873,7 +6926,7 @@ export class GameEngine {
     this.persistLastTitleArena({ kind: 'forest', seedText: cleanSeed });
     this.generateProceduralEditorMap(cleanSeed, false, stage);
 
-    const areaTitle = `Fogueira · Nível ${stage}`;
+    const getAreaTitle = () => tx(`Fogueira · Nível ${stage}`, `Campfire · Level ${stage}`);
 
     const requestedBots =
       setup.selectedDlcId || this.lanRole !== 'none'
@@ -6890,7 +6943,7 @@ export class GameEngine {
         const charIds = this.resolveMatchCharactersWithBots(setup, totalCount, requestedBots);
         this.startMatchInternal(
           null,
-          `${areaTitle} (+${requestedBots} ${requestedBots === 1 ? 'Bot' : 'Bots'})`,
+          () => `${getAreaTitle()} (+${requestedBots} ${requestedBots === 1 ? 'Bot' : 'Bots'})`,
           totalCount,
           charIds,
           false,
@@ -6905,7 +6958,7 @@ export class GameEngine {
           !loadStageProgress().clearedStages.pines_2.includes(1);
         this.startMatchInternal(
           null,
-          areaTitle,
+          getAreaTitle,
           1,
           [setup.soloCharacter],
           false,
@@ -6919,7 +6972,7 @@ export class GameEngine {
       const charIds = this.resolveMatchCharactersWithBots(setup, count, requestedBots);
       this.startMatchInternal(
         null,
-        `${areaTitle} (${count}P Co-op)`,
+        () => `${getAreaTitle()} (${count}P Co-op)`,
         count,
         charIds,
         setup.friendlyFire,
@@ -6963,12 +7016,19 @@ export class GameEngine {
         ? setup.coopPlayerCount
         : (Math.max(1, Math.min(4, 1 + cityBots)) as 1 | 2 | 3 | 4);
     this.activePresetId = null;
-    this.activeArenaName =
+    this.setActiveArenaName(() =>
       setup.mode === 'coop'
-        ? `Cidade · Nível ${stage} (${setup.coopPlayerCount}P Co-op)`
+        ? tx(
+            `Cidade · Nível ${stage} (${setup.coopPlayerCount}P Co-op)`,
+            `City · Level ${stage} (${setup.coopPlayerCount}P Co-op)`
+          )
         : cityBots > 0
-          ? `Cidade · Nível ${stage} (+${cityBots} ${cityBots === 1 ? 'Bot' : 'Bots'})`
-          : `Cidade · Nível ${stage}`;
+          ? tx(
+              `Cidade · Nível ${stage} (+${cityBots} ${cityBots === 1 ? 'Bot' : 'Bots'})`,
+              `City · Level ${stage} (+${cityBots} ${cityBots === 1 ? 'Bot' : 'Bots'})`
+            )
+          : tx(`Cidade · Nível ${stage}`, `City · Level ${stage}`)
+    );
     this.activePlayerCount = cityTotalPlayers;
     this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
 
@@ -7098,7 +7158,12 @@ export class GameEngine {
       this.snowstormSoundTimer = 0.35;
       this.snowstormCooldownTimer = 0;
       soundEngine.playSnowstormGust();
-      this.spawnFloatingText(this.width / 2, 72, `CHUVA DE NEVE! (${hours}H)`, '#bae6fd');
+      this.spawnFloatingText(
+        this.width / 2,
+        72,
+        tx(`CHUVA DE NEVE! (${hours}H)`, `SNOWSTORM! (${hours}H)`),
+        '#bae6fd'
+      );
     } else {
       this.snowstormTimer = 0;
       this.snowstormIntensity = 0;
@@ -7147,12 +7212,19 @@ export class GameEngine {
         ? setup.coopPlayerCount
         : (Math.max(1, Math.min(4, 1 + graveBots)) as 1 | 2 | 3 | 4);
     this.activePresetId = null;
-    this.activeArenaName =
+    this.setActiveArenaName(() =>
       setup.mode === 'coop'
-        ? `Cemitério · Nível ${stage} (${setup.coopPlayerCount}P Co-op)`
+        ? tx(
+            `Cemitério · Nível ${stage} (${setup.coopPlayerCount}P Co-op)`,
+            `Graveyard · Level ${stage} (${setup.coopPlayerCount}P Co-op)`
+          )
         : graveBots > 0
-          ? `Cemitério · Nível ${stage} (+${graveBots} ${graveBots === 1 ? 'Bot' : 'Bots'})`
-          : `Cemitério · Nível ${stage}`;
+          ? tx(
+              `Cemitério · Nível ${stage} (+${graveBots} ${graveBots === 1 ? 'Bot' : 'Bots'})`,
+              `Graveyard · Level ${stage} (+${graveBots} ${graveBots === 1 ? 'Bot' : 'Bots'})`
+            )
+          : tx(`Cemitério · Nível ${stage}`, `Graveyard · Level ${stage}`)
+    );
     this.activePlayerCount = graveTotalPlayers;
     this.activeFriendlyFire = setup.mode === 'coop' ? setup.friendlyFire : false;
     const cleanSeed = setup.seedText.trim() || generateRandomSeed();
@@ -7431,7 +7503,7 @@ export class GameEngine {
     const totalPlayers = 1 + botCount;
     const virtualRoom: LanRoomState = {
       roomId: 'solo_battle',
-      hostName: 'VOCÊ',
+      hostName: tx('VOCÊ', 'YOU'),
       hostIps: ['127.0.0.1'],
       wsPort: 7777,
       map: {
@@ -7445,10 +7517,10 @@ export class GameEngine {
         stage: 1,
         title:
           opts.scenario === 'graveyard'
-            ? 'Cemitério'
+            ? tx('Cemitério', 'Graveyard')
             : opts.scenario === 'city'
-              ? 'Cidade'
-              : 'Fogueira',
+              ? tx('Cidade', 'City')
+              : tx('Fogueira', 'Campfire'),
         scenario: opts.scenario,
       },
       seedText: cleanSeed,
@@ -7473,7 +7545,7 @@ export class GameEngine {
           occupied,
           isHost: slotIdx === 0,
           sessionToken: `bot_${slotIdx}`,
-          name: slotIdx === 0 ? 'VOCÊ' : `${charName} (BOT)`,
+          name: slotIdx === 0 ? tx('VOCÊ', 'YOU') : `${charName} (BOT)`,
           colorId,
           weapon1: 'starter',
           ready: true,
@@ -7488,7 +7560,15 @@ export class GameEngine {
       this.players[i].isBot = true;
       this.players[i].botDifficulty = opts.botDifficulty;
     }
-    this.activeArenaName = `Batalha Solo · ${virtualRoom.map.title}`;
+    this.setActiveArenaName(() => {
+      const scen =
+        opts.scenario === 'graveyard'
+          ? tx('Cemitério', 'Graveyard')
+          : opts.scenario === 'city'
+            ? tx('Cidade', 'City')
+            : tx('Fogueira', 'Campfire');
+      return tx(`Batalha Solo · ${scen}`, `Solo Battle · ${scen}`);
+    });
     this.pushHud(true);
   }
 
@@ -7516,7 +7596,9 @@ export class GameEngine {
     this.activeMatchMode = 'battle';
     this.editorScenario = this.battleScenario;
     this.editorLightSourceKind = rules.lightSourceKind;
-    this.activeArenaName = arenaName ? `Batalha · ${arenaName}` : 'Batalha Personalizada';
+    this.setActiveArenaName(() =>
+      arenaName ? tx(`Batalha · ${arenaName}`, `Battle · ${arenaName}`) : tx('Batalha Personalizada', 'Custom Battle')
+    );
     this.activePresetId = presetId;
 
     this.seedText = setup.seedText.trim() || this.seedText || generateRandomSeed();
@@ -7609,7 +7691,7 @@ export class GameEngine {
       const isHuman = idx < humanCount && (this.lanRole !== 'none' || idx === 0);
       const label = isHuman
         ? humanCount === 1
-          ? 'VOCÊ'
+          ? tx('VOCÊ', 'YOU')
           : `P${playerId}`
         : `${PLAYER_COLORS[colorId]?.name ?? `BOT ${playerId}`} (BOT)`;
       this.battlePlayerNames.set(playerId, label);
@@ -7795,7 +7877,7 @@ export class GameEngine {
       : [setup.soloCharacter];
     this.startMatchInternal(
       presetId,
-      arenaName ?? 'Arena Personalizada',
+      () => arenaName ?? tx('Arena Personalizada', 'Custom Arena'),
       count,
       chars,
       effectiveCoop ? setup.friendlyFire : false,
@@ -7834,7 +7916,7 @@ export class GameEngine {
 
   private startMatchInternal(
     presetId: string | null,
-    arenaName: string,
+    arenaName: string | (() => string),
     playerCount: 1 | 2 | 3 | 4,
     characterIds: PlayerColorId[],
     friendlyFire: boolean,
@@ -7843,7 +7925,7 @@ export class GameEngine {
   ) {
     soundEngine.unlock();
     this.activePresetId = presetId;
-    this.activeArenaName = arenaName;
+    this.setActiveArenaName(arenaName);
     this.activePlayerCount = playerCount;
     this.activeFriendlyFire = friendlyFire;
     this.seedText = seedText;
@@ -8219,13 +8301,16 @@ export class GameEngine {
     this.activeMatchMode = 'battle';
     this.editorScenario = this.battleScenario;
     this.editorLightSourceKind = this.battleScenario === 'graveyard' ? 'lamp_post' : 'campfire';
-    const scenarioLabel =
-      this.battleScenario === 'city'
-        ? 'Cidade'
-        : this.battleScenario === 'graveyard'
-          ? 'Cemitério'
-          : 'Fogueira';
-    this.activeArenaName = `Batalha · ${scenarioLabel}`;
+    const battleScen = this.battleScenario;
+    this.setActiveArenaName(() => {
+      const scenarioLabel =
+        battleScen === 'city'
+          ? tx('Cidade', 'City')
+          : battleScen === 'graveyard'
+            ? tx('Cemitério', 'Graveyard')
+            : tx('Fogueira', 'Campfire');
+      return tx(`Batalha · ${scenarioLabel}`, `Battle · ${scenarioLabel}`);
+    });
     this.activePresetId = null;
 
     this.seedText = room.seedText || generateRandomSeed();
@@ -8513,7 +8598,7 @@ export class GameEngine {
     const occupiedSlots = room.slots.filter((s) => s.occupied);
     this.activePlayerCount = Math.max(2, Math.min(4, occupiedSlots.length)) as 2 | 3 | 4;
     this.activeFriendlyFire = room.friendlyFire;
-    this.activeArenaName = room.map.title;
+    this.setActiveArenaName(room.map.title);
     this.roundDurationSeconds = Math.max(60, room.durationMinutes * 60);
     this.roundElapsed = 0;
     this.dawnFactor = 0;
@@ -8617,7 +8702,7 @@ export class GameEngine {
           this.spawnFloatingText(
             p.x,
             p.y - 34,
-            `P${p.id} CAIU DA REDE`,
+            tx(`P${p.id} CAIU DA REDE`, `P${p.id} DISCONNECTED`),
             theme?.uiHex ?? '#ffb74d'
           );
         }
@@ -8630,7 +8715,7 @@ export class GameEngine {
         this.spawnFloatingText(
           p.x,
           p.y - 34,
-          `P${p.id} RECONECTOU!`,
+          tx(`P${p.id} RECONECTOU!`, `P${p.id} RECONNECTED!`),
           theme?.uiHex ?? '#78e08f'
         );
       }
@@ -9393,7 +9478,7 @@ export class GameEngine {
   }
 
   private formatTutorialActionButtonLabel(): string {
-    if (this.tutorialActiveDevice === 'touch') return 'MACHADO';
+    if (this.tutorialActiveDevice === 'touch') return tx('MACHADO', 'AXE');
     if (this.tutorialActiveDevice === 'gamepad') {
       const gp = this.activeGamepadStates[0];
       const bind = this.settings.gamepadBindings[0];
@@ -9408,7 +9493,7 @@ export class GameEngine {
   }
 
   private formatTutorialEmberButtonLabel(): string {
-    if (this.tutorialActiveDevice === 'touch') return 'BRASA';
+    if (this.tutorialActiveDevice === 'touch') return tx('BRASA', 'EMBER');
     if (this.tutorialActiveDevice === 'gamepad') {
       const gp = this.activeGamepadStates[0];
       const bind = this.settings.gamepadBindings[0];
@@ -10562,7 +10647,7 @@ export class GameEngine {
         life: 0.45,
         maxLife: 0.45,
       });
-      this.spawnFloatingText(this.previewPlayer.x, this.previewPlayer.y - 28, 'BRASA!', '#ffae42');
+      this.spawnFloatingText(this.previewPlayer.x, this.previewPlayer.y - 28, tx('BRASA!', 'EMBER!'), '#ffae42');
       this.pushHud(true);
       return;
     }
@@ -11314,7 +11399,7 @@ export class GameEngine {
                   Boolean(this.dlc2CutsceneDirector?.isSilenceBlackoutActive()) ||
                   Boolean(st.endingFrozenClock),
                 endingQuoteText: st.endingFrozenClock
-                  ? 'Essa é a história de como você morreu.'
+                  ? tx('Essa é a história de como você morreu.', 'This is the story of how you died.')
                   : null,
               };
             })()
@@ -11339,7 +11424,10 @@ export class GameEngine {
                 distanceProgress: st.distanceProgress,
                 nearCarCanLoot: Boolean(nearCar),
                 lootProgress: nearCar?.lootProgress ?? 0,
-                activeAlarmLabel: st.activeAlarmLabel,
+                activeAlarmLabel:
+                  st.activeAlarmTimer > 0
+                    ? tx('ALARME! HORDA À DIREITA!', 'ALARM! HORDE ON RIGHT!')
+                    : st.activeAlarmLabel,
                 activeAlarmTimer: st.activeAlarmTimer,
                 endingBlackoutActive: Boolean(this.dlc3CutsceneDirector?.isSilenceBlackoutActive()),
                 defeatDetail: st.defeatDetail,
@@ -12401,9 +12489,9 @@ export class GameEngine {
             bf.darkDamageTimer = 5.0;
             this.battleCampfireGraceTimers.set(bf.playerId, 6.0);
             soundEngine.playFireLevelUp();
-            this.spawnFloatingText(bf.x, bf.y - 34, 'BRASA ACESA!', '#ffcf70');
+            this.spawnFloatingText(bf.x, bf.y - 34, tx('BRASA ACESA!', 'EMBER LIT!'), '#ffcf70');
           }
-          this.spawnFloatingText(p.x, p.y - 30, 'RENASCEU!', '#78e08f');
+          this.spawnFloatingText(p.x, p.y - 30, tx('RENASCEU!', 'REBORN!'), '#78e08f');
           if (p.id === this.lanLocalPlayerId) {
             this.updateCamera(0, true);
           }
@@ -12435,7 +12523,7 @@ export class GameEngine {
           bf.lit = false;
           bf.darkDamageTimer = 5.0;
           soundEngine.playFireDecay();
-          this.spawnFloatingText(bf.x, bf.y - 34, 'FOGUEIRA APAGOU!', '#ff6b6b');
+          this.spawnFloatingText(bf.x, bf.y - 34, tx('FOGUEIRA APAGOU!', 'FIRE WENT OUT!'), '#ff6b6b');
           this.pushHud(true);
         }
       } else {
@@ -12487,7 +12575,7 @@ export class GameEngine {
               bf.darkDamageTimer = 0;
               owner.rekindles += 1;
               soundEngine.playFireLevelUp();
-              this.spawnFloatingText(bf.x, bf.y - 34, 'REACESA!', '#ffcf70');
+              this.spawnFloatingText(bf.x, bf.y - 34, tx('REACESA!', 'RELIT!'), '#ffcf70');
               this.pushHud(true);
             }
           } else if (owner.rekindleProgress > 0) {
@@ -12790,9 +12878,9 @@ export class GameEngine {
       if (king) {
         awards.push({
           id: 'arena_king',
-          label: 'Rei da Arena',
+          label: tx('Rei da Arena', 'Arena King'),
           playerId: king.playerId,
-          detail: `${king.kills} abates`,
+          detail: tx(`${king.kills} abates`, `${king.kills} kills`),
         });
       }
 
@@ -12800,9 +12888,9 @@ export class GameEngine {
       if (sharp) {
         awards.push({
           id: 'sharpshooter',
-          label: 'Atirador de Elite',
+          label: tx('Atirador de Elite', 'Sharpshooter'),
           playerId: sharp.playerId,
-          detail: `${sharp.damage} dano PvP`,
+          detail: tx(`${sharp.damage} dano PvP`, `${sharp.damage} PvP dmg`),
         });
       }
 
@@ -12813,9 +12901,9 @@ export class GameEngine {
       if (untouchable) {
         awards.push({
           id: 'untouchable',
-          label: 'Intocável',
+          label: tx('Intocável', 'Untouchable'),
           playerId: untouchable.playerId,
-          detail: `${untouchable.deaths} morte(s)`,
+          detail: tx(`${untouchable.deaths} morte(s)`, `${untouchable.deaths} death(s)`),
         });
       }
 
@@ -12825,9 +12913,9 @@ export class GameEngine {
       if (barrelHunter) {
         awards.push({
           id: 'barrel_hunter',
-          label: 'Caçador de Barris',
+          label: tx('Caçador de Barris', 'Barrel Hunter'),
           playerId: barrelHunter.playerId,
-          detail: `${barrelHunter.barrelsBroken} barris`,
+          detail: tx(`${barrelHunter.barrelsBroken} barris`, `${barrelHunter.barrelsBroken} barrels`),
         });
       }
 
@@ -12837,9 +12925,9 @@ export class GameEngine {
       if (flameKeeper) {
         awards.push({
           id: 'flame_keeper',
-          label: 'Guardião da Chama',
+          label: tx('Guardião da Chama', 'Flame Keeper'),
           playerId: flameKeeper.playerId,
-          detail: `${flameKeeper.campfireLitSeconds}s acesa`,
+          detail: tx(`${flameKeeper.campfireLitSeconds}s acesa`, `${flameKeeper.campfireLitSeconds}s lit`),
         });
       }
       return awards;
@@ -12861,9 +12949,9 @@ export class GameEngine {
     if (lumberjack) {
       awards.push({
         id: 'lumberjack_year',
-        label: 'Lenhador do ano',
+        label: tx('Lenhador do ano', 'Lumberjack of the Year'),
         playerId: lumberjack.id,
-        detail: `${Math.round(lumberjack.fuelDelivered)} comb.`,
+        detail: tx(`${Math.round(lumberjack.fuelDelivered)} comb.`, `${Math.round(lumberjack.fuelDelivered)} fuel`),
       });
     }
 
@@ -12871,9 +12959,9 @@ export class GameEngine {
     if (reaper) {
       awards.push({
         id: 'reaper',
-        label: 'Ceifador',
+        label: tx('Ceifador', 'Reaper'),
         playerId: reaper.id,
-        detail: `${reaper.kills} zumbis`,
+        detail: tx(`${reaper.kills} zumbis`, `${reaper.kills} zombies`),
       });
     }
 
@@ -12881,7 +12969,7 @@ export class GameEngine {
     if (angel) {
       awards.push({
         id: 'guardian_angel',
-        label: 'Anjo da guarda',
+        label: tx('Anjo da guarda', 'Guardian Angel'),
         playerId: angel.id,
         detail: `${angel.revives} revives`,
       });
@@ -12890,9 +12978,9 @@ export class GameEngine {
     if (this.lastFireOutBlamePlayerId !== null) {
       awards.push({
         id: 'short_fuse',
-        label: 'Pavio curto',
+        label: tx('Pavio curto', 'Short Fuse'),
         playerId: this.lastFireOutBlamePlayerId,
-        detail: 'Perto quando apagou',
+        detail: tx('Perto quando apagou', 'Nearby when it went out'),
       });
     }
 
@@ -12908,12 +12996,12 @@ export class GameEngine {
     if (traitor) {
       awards.push({
         id: 'traitor',
-        label: 'Traidor',
+        label: tx('Traidor', 'Traitor'),
         playerId: traitor.id,
         detail:
           traitor.sacrificedTeammates > 0
-            ? `${traitor.sacrificedTeammates} sacrifício(s)`
-            : `${traitor.friendlyFireDamage} dano aliado`,
+            ? tx(`${traitor.sacrificedTeammates} sacrifício(s)`, `${traitor.sacrificedTeammates} sacrifice(s)`)
+            : tx(`${traitor.friendlyFireDamage} dano aliado`, `${traitor.friendlyFireDamage} ally dmg`),
       });
     }
 
@@ -12923,9 +13011,9 @@ export class GameEngine {
     if (coward) {
       awards.push({
         id: 'coward',
-        label: 'Covarde',
+        label: tx('Covarde', 'Coward'),
         playerId: coward.id,
-        detail: `${Math.round(coward.idleNearFireSeconds)}s parado no fogo`,
+        detail: tx(`${Math.round(coward.idleNearFireSeconds)}s parado no fogo`, `${Math.round(coward.idleNearFireSeconds)}s idle by fire`),
       });
     }
 
@@ -12935,9 +13023,9 @@ export class GameEngine {
     if (himAgain) {
       awards.push({
         id: 'him_again',
-        label: 'Ele de novo?',
+        label: tx('Ele de novo?', 'Him Again?'),
         playerId: himAgain.id,
-        detail: `${himAgain.downedCount} queda(s)`,
+        detail: tx(`${himAgain.downedCount} queda(s)`, `${himAgain.downedCount} down(s)`),
       });
     }
 
@@ -14301,7 +14389,7 @@ export class GameEngine {
         const deflected = this.tryDeflectAcidSpitsInArc(p, 52);
         if (deflected > 0) {
           soundEngine.playPanClang();
-          this.spawnFloatingText(p.x, p.y - 32, 'DEVOLVIDO!', '#ffe066');
+          this.spawnFloatingText(p.x, p.y - 32, tx('DEVOLVIDO!', 'DEFLECTED!'), '#ffe066');
           const slotIdx = this.players.indexOf(p);
           if (slotIdx >= 0) this.rumblePlayerSlot(slotIdx, 75, 0.35, 0.2);
         }
@@ -15099,7 +15187,7 @@ export class GameEngine {
       p.reloadDuration = rechargeSeconds;
       p.reloadTimer = rechargeSeconds;
       soundEngine.playChainsawOverheat();
-      this.spawnFloatingText(p.x, p.y - 34, 'SOBREAQUECEU!', '#ff6b4a');
+      this.spawnFloatingText(p.x, p.y - 34, tx('SOBREAQUECEU!', 'OVERHEATED!'), '#ff6b4a');
       this.pushHud(true);
       for (let s = 0; s < 10; s++) {
         this.particles.push({
@@ -15276,7 +15364,7 @@ export class GameEngine {
           this.awardScore(helper, 50);
           soundEngine.playRevive();
           const theme = PLAYER_COLORS[downed.colorId];
-          this.spawnFloatingText(downed.x, downed.y - 32, `P${downed.id} REVIVIDO`, theme?.uiHex ?? '#78e08f');
+          this.spawnFloatingText(downed.x, downed.y - 32, tx(`P${downed.id} REVIVIDO`, `P${downed.id} REVIVED`), theme?.uiHex ?? '#78e08f');
           this.pushHud(true);
         }
       } else {
@@ -15371,7 +15459,7 @@ export class GameEngine {
     if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
       this.screenShake = Math.max(this.screenShake, 8.5);
     }
-    this.spawnFloatingText(st.x, st.y - 34, 'ESTÁTUA ESTILHAÇOU!', '#cbd5e1');
+    this.spawnFloatingText(st.x, st.y - 34, tx('ESTÁTUA ESTILHAÇOU!', 'STATUE SHATTERED!'), '#cbd5e1');
     for (let k = 0; k < 20; k++) {
       const ang = (k / 20) * Math.PI * 2 + Math.random() * 0.35;
       const spd = 48 + Math.random() * 115;
@@ -15418,7 +15506,7 @@ export class GameEngine {
             st.igniteProgress = 0;
             st.bounceTimer = 0.45;
             soundEngine.playFireDecay();
-            this.spawnFloatingText(st.x, st.y - 32, 'APAGOU!', '#94a3b8');
+            this.spawnFloatingText(st.x, st.y - 32, tx('APAGOU!', 'WENT OUT!'), '#94a3b8');
             this.pushHud(true);
             continue;
           }
@@ -15499,7 +15587,7 @@ export class GameEngine {
             igniter.rekindles += 1;
             this.awardScore(igniter, 150);
             soundEngine.playFireLevelUp();
-            this.spawnFloatingText(st.x, st.y - 36, 'ESTÁTUA ACESA!', '#ffcf70');
+            this.spawnFloatingText(st.x, st.y - 36, tx('ESTÁTUA ACESA!', 'STATUE LIT!'), '#ffcf70');
             for (let k = 0; k < 14; k++) {
               this.particles.push({
                 x: st.x + (Math.random() - 0.5) * 26,
@@ -15595,13 +15683,13 @@ export class GameEngine {
           nearStatue.bounceTimer = 0.45;
           p.rekindles += 1;
           this.awardScore(p, 150);
-          this.spawnFloatingText(nearStatue.x, nearStatue.y - 34, 'ACESA!', '#ffcf70');
+          this.spawnFloatingText(nearStatue.x, nearStatue.y - 34, tx('ACESA!', 'LIT!'), '#ffcf70');
         } else {
           nearStatue.lightFuel = Math.min(100, (nearStatue.lightFuel ?? 100) + 45);
           nearStatue.bounceTimer = 0.35;
           p.fuelDelivered += 25;
           this.awardScore(p, 45);
-          this.spawnFloatingText(nearStatue.x, nearStatue.y - 32, '+LUZ!', '#ff9c33');
+          this.spawnFloatingText(nearStatue.x, nearStatue.y - 32, tx('+LUZ!', '+LIGHT!'), '#ff9c33');
         }
         this.extinguishedTimer = 0;
         this.darknessDefeatTimer = 0;
@@ -15788,7 +15876,7 @@ export class GameEngine {
     this.autoTorchTriggered = false;
 
     this.triggerEmberExplosion(cx, cy, 2, carrier.id);
-    this.spawnFloatingText(cx, cy - 44, `SACRIFÍCIO P${downed.id}!`, '#47c8ff');
+    this.spawnFloatingText(cx, cy - 44, tx(`SACRIFÍCIO P${downed.id}!`, `SACRIFICE P${downed.id}!`), '#47c8ff');
     this.pushHud(true);
   }
 
@@ -15843,7 +15931,7 @@ export class GameEngine {
     if (deflected > 0) {
       clangPlayed = true;
       soundEngine.playPanClang();
-      this.spawnFloatingText(p.x, p.y - 32, 'DEVOLVIDO!', '#ffe066');
+      this.spawnFloatingText(p.x, p.y - 32, tx('DEVOLVIDO!', 'DEFLECTED!'), '#ffe066');
       if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 75, 0.35, 0.2);
     }
 
@@ -16454,7 +16542,7 @@ export class GameEngine {
                 );
                 soundEngine.playFlareSizzle();
                 if (!immuneCheat) {
-                  this.spawnFloatingText(pl.x, pl.y - 28, 'QUEIMOU!', '#ff7a4d');
+                  this.spawnFloatingText(pl.x, pl.y - 28, tx('QUEIMOU!', 'BURNED!'), '#ff7a4d');
                 }
               }
             } else if (ffActive && !immuneCheat) {
@@ -16493,7 +16581,7 @@ export class GameEngine {
           soundEngine.playBoltPin();
           this.spawnHitSparks(hitZombie.x, hitZombie.y - 14, '#8ee8ff');
           if (hitZombie.hp - dmg > 0) {
-            this.spawnFloatingText(hitZombie.x, hitZombie.y - 28, 'PREGADO!', '#8ee8ff');
+            this.spawnFloatingText(hitZombie.x, hitZombie.y - 28, tx('PREGADO!', 'PINNED!'), '#8ee8ff');
           }
         }
 
@@ -16512,7 +16600,7 @@ export class GameEngine {
             soundEngine.playBoltPin();
             this.spawnHitSparks(hitZombie.x, hitZombie.y - 14, '#ffd15c');
             if (hitZombie.hp - dmg > 0) {
-              this.spawnFloatingText(hitZombie.x, hitZombie.y - 28, 'PREGADO!', '#ffd15c');
+              this.spawnFloatingText(hitZombie.x, hitZombie.y - 28, tx('PREGADO!', 'PINNED!'), '#ffd15c');
             }
           }
         }
@@ -16589,7 +16677,7 @@ export class GameEngine {
           if (wasChargingSpit && hitZombie.hp > 0) {
             hitZombie.specialTimer = 0;
             hitZombie.attackCooldown = Math.max(hitZombie.attackCooldown ?? 0, 1.0);
-            this.spawnFloatingText(hitZombie.x, hitZombie.y - 28, 'INTERROMPIDO!', '#e2e8f0');
+            this.spawnFloatingText(hitZombie.x, hitZombie.y - 28, tx('INTERROMPIDO!', 'INTERRUPTED!'), '#e2e8f0');
           }
           if (bounced) {
             b.life = Math.min(Math.max(b.life, 0.14), 0.22);
@@ -16886,7 +16974,7 @@ export class GameEngine {
       }
       if (this.snowstormTimer <= 0) {
         this.snowstormCooldownTimer = (2.0 + this.matchRng() * 1.6) * hourSec;
-        this.spawnFloatingText(this.width / 2, 72, 'NEVASCA PASSOU', '#cfe6ff');
+        this.spawnFloatingText(this.width / 2, 72, tx('NEVASCA PASSOU', 'BLIZZARD PASSED'), '#cfe6ff');
       }
     } else {
       this.snowstormIntensity = Math.max(0, this.snowstormIntensity - dt * 0.55);
@@ -16897,7 +16985,7 @@ export class GameEngine {
           this.snowstormTimer = hours * hourSec;
           this.snowstormSoundTimer = 0.2;
           soundEngine.playSnowstormGust();
-          this.spawnFloatingText(this.width / 2, 72, `CHUVA DE NEVE! (${hours}H)`, '#bae6fd');
+          this.spawnFloatingText(this.width / 2, 72, tx(`CHUVA DE NEVE! (${hours}H)`, `SNOWSTORM! (${hours}H)`), '#bae6fd');
         } else {
           this.snowstormCooldownTimer = 28 + this.matchRng() * 22;
         }
@@ -17017,7 +17105,7 @@ export class GameEngine {
             z.knockY = (z.y >= car.y ? 1 : -1) * 210;
             soundEngine.playPanClang();
             this.spawnHitSparks(z.x, z.y - 12, '#ffb74d');
-            this.spawnFloatingText(z.x, z.y - 30, 'RESISTIU!', '#ffb74d');
+            this.spawnFloatingText(z.x, z.y - 30, tx('RESISTIU!', 'RESISTED!'), '#ffb74d');
           } else {
             z.hp = 0;
             z.hitFlash = 0;
@@ -17069,7 +17157,7 @@ export class GameEngine {
             if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
               this.screenShake = Math.max(this.screenShake, 20);
             }
-            this.spawnFloatingText(ex, ey - 32, 'IMPALA EXPLODIU!', '#ff6b4a');
+            this.spawnFloatingText(ex, ey - 32, tx('IMPALA EXPLODIU!', 'IMPALA EXPLODED!'), '#ff6b4a');
             this.lightPulses.push({
               x: ex,
               y: ey,
@@ -17210,7 +17298,7 @@ export class GameEngine {
           const dy = p.y - h.y;
           if (dx * dx + dy * dy <= r2) {
             this.damagePlayerByAmount(p, 1, h.x, h.y, h.ownerPlayerId);
-            this.spawnFloatingText(p.x, p.y - 28, 'QUEIMOU!', '#ff7a4d');
+            this.spawnFloatingText(p.x, p.y - 28, tx('QUEIMOU!', 'BURNED!'), '#ff7a4d');
           }
         }
       }
@@ -17967,7 +18055,7 @@ export class GameEngine {
     this.floatingTexts.push({
       x: fx,
       y: fy - 34,
-      text: stages > 1 ? `-${stages} ESTÁGIOS` : '-1 ESTÁGIO',
+      text: stages > 1 ? tx(`-${stages} ESTÁGIOS`, `-${stages} STAGES`) : tx('-1 ESTÁGIO', '-1 STAGE'),
       color: isSteam ? '#7cc4ff' : isBlast ? '#ff8c2b' : '#9eff45',
       life: 1.15,
       maxLife: 1.15,
@@ -18106,9 +18194,9 @@ export class GameEngine {
             if (st.headlightsOn && st.battery <= 0) {
               st.headlightsOn = false;
               soundEngine.playHeadlightSwitch(false);
-              this.spawnFloatingText(st.carX, st.carY - 30, 'BATERIA CORROÍDA!', '#9eff45');
+              this.spawnFloatingText(st.carX, st.carY - 30, tx('BATERIA CORROÍDA!', 'BATTERY CORRODED!'), '#9eff45');
             } else {
-              this.spawnFloatingText(st.carX, st.carY - 28, '-12% BATERIA', '#9eff45');
+              this.spawnFloatingText(st.carX, st.carY - 28, tx('-12% BATERIA', '-12% BATTERY'), '#9eff45');
             }
             this.spawnAcidSplash(s.x, s.y);
             soundEngine.playAcidSplash();
@@ -18409,7 +18497,7 @@ export class GameEngine {
     };
   }
 
-  private activateStarBlueFlameReward(tx: number, ty: number, statueId?: number) {
+  private activateStarBlueFlameReward(targetX: number, targetY: number, statueId?: number) {
     const isRedLine = this.isGraveyardEscalationActive() && this.graveyardStarsEarned >= 7;
     if (!isRedLine) {
       this.blueFlameTimer = Math.max(this.blueFlameTimer, STAR_BLUE_FLAME_DURATION);
@@ -18433,8 +18521,8 @@ export class GameEngine {
 
     soundEngine.playFireLevelUp();
     this.lightPulses.push({
-      x: tx,
-      y: ty,
+      x: targetX,
+      y: targetY,
       radius: 22,
       maxRadius: 215,
       life: 1.4,
@@ -18446,8 +18534,8 @@ export class GameEngine {
       const ang = (i / 24) * Math.PI * 2 + Math.random() * 0.2;
       const spd = 55 + Math.random() * 105;
       this.particles.push({
-        x: tx,
-        y: ty,
+        x: targetX,
+        y: targetY,
         z: 6,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
@@ -18470,9 +18558,9 @@ export class GameEngine {
       });
     }
     this.spawnFloatingText(
-      tx,
-      ty - 28,
-      isRedLine ? 'CHAMA VERMELHA 40s!' : 'CHAMA AZUL 40s!',
+      targetX,
+      targetY - 28,
+      isRedLine ? tx('CHAMA VERMELHA 40s!', 'RED FLAME 40s!') : tx('CHAMA AZUL 40s!', 'BLUE FLAME 40s!'),
       isRedLine ? '#ff5959' : '#5ce1ff'
     );
     this.pushHud(true);
@@ -18566,14 +18654,14 @@ export class GameEngine {
         z.damage = stats.damage;
       }
       if (newStarCount === 3) {
-        this.spawnFloatingText(this.editorCampfire.x, this.editorCampfire.y - 54, '+2 HP ZUMBIS!', '#ff7b54');
+        this.spawnFloatingText(this.editorCampfire.x, this.editorCampfire.y - 54, tx('+2 HP ZUMBIS!', '+2 ZOMBIE HP!'), '#ff7b54');
       } else {
-        this.spawnFloatingText(this.editorCampfire.x, this.editorCampfire.y - 54, '+1 HP / +1 DANO!', '#ff7b54');
+        this.spawnFloatingText(this.editorCampfire.x, this.editorCampfire.y - 54, tx('+1 HP / +1 DANO!', '+1 HP / +1 DMG!'), '#ff7b54');
       }
     } else if (newStarCount === 1) {
-      this.spawnFloatingText(this.editorCampfire.x, this.editorCampfire.y - 54, 'HORDAS DOMINANTES!', '#ffcf70');
+      this.spawnFloatingText(this.editorCampfire.x, this.editorCampfire.y - 54, tx('HORDAS DOMINANTES!', 'DOMINANT HORDES!'), '#ffcf70');
     } else if (newStarCount === 2) {
-      this.spawnFloatingText(this.editorCampfire.x, this.editorCampfire.y - 54, 'ZUMBIS VERMELHOS!', '#ff5959');
+      this.spawnFloatingText(this.editorCampfire.x, this.editorCampfire.y - 54, tx('ZUMBIS VERMELHOS!', 'RED ZOMBIES!'), '#ff5959');
     } else if (isFinal) {
       // 7/7 Stars: Red Line! All zombies turn bright glowing green with 5 HP and 4 damage
       this.graveyardStarsAllCompleteHoldTimer = 3.2;
@@ -18596,7 +18684,7 @@ export class GameEngine {
       this.spawnFloatingText(
         this.editorCampfire.x,
         this.editorCampfire.y - 58,
-        'LINHA VERMELHA! ZUMBIS VERDES!',
+        tx('LINHA VERMELHA! ZUMBIS VERDES!', 'RED LINE! GREEN ZOMBIES!'),
         '#7dff7a'
       );
     }
@@ -19452,17 +19540,17 @@ export class GameEngine {
           }
         } else if (dlc2) {
           if (dlc2.gas > 0) {
-            const tx = dlc2.carX - 24;
-            const ty = dlc2.carY;
-            const dx = tx - z.x;
-            const dy = ty - z.y;
+            const targetX = dlc2.carX - 24;
+            const targetY = dlc2.carY;
+            const dx = targetX - z.x;
+            const dy = targetY - z.y;
             const d = Math.hypot(dx, dy) || 1;
             if (d <= 30) {
               const steal = Math.min(dlc2.gas, 15);
               dlc2.gas = Math.max(0, dlc2.gas - steal);
               z.stolenFuel = Math.max(1, steal);
               z.specialTimer = 1;
-              this.spawnFloatingText(z.x, z.y - 24, 'ROUBOU GASOLINA!', '#ff9f43');
+              this.spawnFloatingText(z.x, z.y - 24, tx('ROUBOU GASOLINA!', 'STOLE GAS!'), '#ff9f43');
               soundEngine.playPickup(0);
               this.pushHud(true);
             } else {
@@ -19480,7 +19568,7 @@ export class GameEngine {
                 this.items.splice(gasIdx, 1);
                 z.stolenFuel = 15;
                 z.specialTimer = 1;
-                this.spawnFloatingText(z.x, z.y - 24, 'ROUBOU GALÃO!', '#ff9f43');
+                this.spawnFloatingText(z.x, z.y - 24, tx('ROUBOU GALÃO!', 'STOLE GAS CAN!'), '#ff9f43');
                 soundEngine.playPickup(0);
               } else {
                 z.vx = (dx / d) * z.speed;
@@ -19537,7 +19625,7 @@ export class GameEngine {
                     ? BRANCH_FUEL
                     : 15;
               z.specialTimer = 1;
-              this.spawnFloatingText(z.x, z.y - 22, 'ROUBOU ITEM!', '#ff9f43');
+              this.spawnFloatingText(z.x, z.y - 22, tx('ROUBOU ITEM!', 'STOLE ITEM!'), '#ff9f43');
               soundEngine.playPickup(0);
             } else {
               z.vx = (dx / d) * z.speed;
@@ -19553,7 +19641,7 @@ export class GameEngine {
               z.stolenWeaponId = targetWep.weaponId;
               z.stolenFuel = 15;
               z.specialTimer = 1;
-              this.spawnFloatingText(z.x, z.y - 22, 'ROUBOU ARMA!', '#ff9f43');
+              this.spawnFloatingText(z.x, z.y - 22, tx('ROUBOU ARMA!', 'STOLE WEAPON!'), '#ff9f43');
               soundEngine.playPickup(0);
             } else {
               z.vx = (dx / d) * z.speed;
@@ -19580,7 +19668,7 @@ export class GameEngine {
                 targetWoodpile.fuel -= take;
                 z.stolenFuel = Math.max(1, take);
                 z.specialTimer = branchCount;
-                this.spawnFloatingText(z.x, z.y - 22, 'ROUBOU LENHA!', '#ff9f43');
+                this.spawnFloatingText(z.x, z.y - 22, tx('ROUBOU LENHA!', 'STOLE WOOD!'), '#ff9f43');
                 soundEngine.playPickup(0);
                 this.pushHud(true);
               } else {
@@ -19875,7 +19963,7 @@ export class GameEngine {
               dlc2.headlightsOn = false;
               dlc2.headlightFlickerTimer = 0.6;
               soundEngine.playHeadlightSwitch(false);
-              this.spawnFloatingText(hx, hy - 30, 'FAROL APAGADO!', '#9cd3ff');
+              this.spawnFloatingText(hx, hy - 30, tx('FAROL APAGADO!', 'HEADLIGHTS OUT!'), '#9cd3ff');
               soundEngine.playAcidSplash();
               for (let i = 0; i < 14; i++) {
                 this.particles.push({
@@ -19978,7 +20066,7 @@ export class GameEngine {
                   targetBattleBf.lit = false;
                   targetBattleBf.darkDamageTimer = 2.0;
                 }
-                this.spawnFloatingText(targetBattleBf.x, targetBattleBf.y - 30, 'VAPOR!', '#9cd3ff');
+                this.spawnFloatingText(targetBattleBf.x, targetBattleBf.y - 30, tx('VAPOR!', 'STEAM!'), '#9cd3ff');
                 this.zombies = this.zombies.filter((other) => other.id !== z.id);
               } else if (targetCityStatue) {
                 targetCityStatue.lightFuel = Math.max(0, (targetCityStatue.lightFuel ?? 100) - 65);
@@ -19986,7 +20074,7 @@ export class GameEngine {
                   targetCityStatue.lit = false;
                   targetCityStatue.igniteProgress = 0;
                 }
-                this.spawnFloatingText(targetCityStatue.x, targetCityStatue.y - 30, 'VAPOR!', '#9cd3ff');
+                this.spawnFloatingText(targetCityStatue.x, targetCityStatue.y - 30, tx('VAPOR!', 'STEAM!'), '#9cd3ff');
                 this.zombies = this.zombies.filter((other) => other.id !== z.id);
               } else if (targetLightSource) {
                 this.downgradeCampfireStages(3, 'steam', targetLightSource.x, targetLightSource.y);
@@ -21240,7 +21328,7 @@ export class GameEngine {
           this.spawnFloatingText(
             p.x,
             p.y - 32,
-            `P${p.id} ABATIDO! (4S)`,
+            tx(`P${p.id} ABATIDO! (4S)`, `P${p.id} DOWN! (4S)`),
             theme?.uiHex ?? '#ff6b6b'
           );
         } else {
@@ -21250,7 +21338,7 @@ export class GameEngine {
           this.spawnFloatingText(
             p.x,
             p.y - 32,
-            `P${p.id} ELIMINADO!`,
+            tx(`P${p.id} ELIMINADO!`, `P${p.id} ELIMINATED!`),
             theme?.uiHex ?? '#ff6b6b'
           );
           const remainingSurvivors = this.players.filter((pl) => !pl.eliminated);
@@ -21277,7 +21365,7 @@ export class GameEngine {
         } else {
           p.downed = true;
           const theme = PLAYER_COLORS[p.colorId];
-          this.spawnFloatingText(p.x, p.y - 32, `P${p.id} CAIU`, theme?.uiHex ?? '#ff6b6b');
+          this.spawnFloatingText(p.x, p.y - 32, tx(`P${p.id} CAIU`, `P${p.id} FELL`), theme?.uiHex ?? '#ff6b6b');
         }
       } else {
         if (this.isDlc1Active() && this.getActiveDlc1Phase() === 'act2_cabin') {
@@ -21379,7 +21467,7 @@ export class GameEngine {
       });
     }
     const theme = PLAYER_COLORS[p.colorId];
-    this.spawnFloatingText(sx, sy - 38, `P${p.id} VIROU ESTÁTUA!`, theme?.uiHex ?? '#cfe2f5');
+    this.spawnFloatingText(sx, sy - 38, tx(`P${p.id} VIROU ESTÁTUA!`, `P${p.id} TURNED TO STATUE!`), theme?.uiHex ?? '#cfe2f5');
   }
 
   private damagePlayer(p: Player, attacker: Zombie, damageOverride?: number) {
@@ -21424,15 +21512,15 @@ export class GameEngine {
         );
       }
       soundEngine.playDlc3InhalerPuff();
-      feedbackText = '+20s BOMBINHA';
+      feedbackText = tx('+20s BOMBINHA', '+20s INHALER');
     } else if (kind === 'heart') {
       p.hp = Math.min(p.maxHp, p.hp + 1);
       soundEngine.playFireLevelUp();
-      feedbackText = '+1 VIDA';
+      feedbackText = tx('+1 VIDA', '+1 HEART');
     } else if (kind === 'gas_can') {
       p.carriedGasCans = (p.carriedGasCans ?? 0) + 1;
       soundEngine.playPickup(1);
-      feedbackText = '+1 GALÃO';
+      feedbackText = tx('+1 GALÃO', '+1 GAS CAN');
     } else if (kind === 'battery_cell') {
       if (this.isDlc3Active() && this.dlc3State) {
         this.dlc3State.battery = Math.min(
@@ -21440,16 +21528,16 @@ export class GameEngine {
           this.dlc3State.battery + 45
         );
         soundEngine.playPickup(1);
-        feedbackText = '+45% LANTERNA';
+        feedbackText = tx('+45% LANTERNA', '+45% FLASHLIGHT');
       } else {
         p.carriedBatteries = (p.carriedBatteries ?? 0) + 1;
         soundEngine.playPickup(1);
-        feedbackText = '+1 PILHA';
+        feedbackText = tx('+1 PILHA', '+1 BATTERY');
       }
     } else if (kind === 'car_fuse') {
       p.carriedFuses = (p.carriedFuses ?? 0) + 1;
       soundEngine.playPickup(2);
-      feedbackText = '+1 FUSÍVEL';
+      feedbackText = tx('+1 FUSÍVEL', '+1 FUSE');
     } else if (kind === 'trunk') {
       p.carriedTrunks += 1;
       soundEngine.playPickup(2);
@@ -22110,7 +22198,7 @@ export class GameEngine {
             this.spawnFloatingText(
               st.carX - 18,
               st.carY - 30,
-              st.gas >= st.maxGas && added === 0 ? 'TANQUE CHEIO' : '+25% GAS',
+              st.gas >= st.maxGas && added === 0 ? tx('TANQUE CHEIO', 'TANK FULL') : '+25% GAS',
               '#ff8f52'
             );
           } else if ((p.carriedFuses ?? 0) > 0) {
@@ -22124,7 +22212,7 @@ export class GameEngine {
             this.spawnFloatingText(
               st.carX + 18,
               st.carY - 30,
-              st.battery >= st.maxBattery && added === 0 ? 'BATERIA MAX' : '+32% BAT',
+              st.battery >= st.maxBattery && added === 0 ? tx('BATERIA MAX', 'MAX BATTERY') : '+32% BAT',
               '#ffe066'
             );
           } else if ((p.carriedBatteries ?? 0) > 0) {
@@ -22138,7 +22226,7 @@ export class GameEngine {
             this.spawnFloatingText(
               st.carX + 18,
               st.carY - 30,
-              st.battery >= st.maxBattery && added === 0 ? 'BATERIA MAX' : '+16% BAT',
+              st.battery >= st.maxBattery && added === 0 ? tx('BATERIA MAX', 'MAX BATTERY') : '+16% BAT',
               '#7ee8fa'
             );
           }
@@ -24612,7 +24700,9 @@ export class GameEngine {
       if (dlc3PromptCar) {
         const prx = Math.round(dlc3PromptCar.x - camX);
         const pry = Math.round(dlc3PromptCar.y - 34 - camY + Math.sin(this.time * 6) * 2);
-        const promptLabel = dlc3PromptCar.hasAlarm ? '[AÇÃO] ALARME!' : '[AÇÃO] PRESENTE';
+        const promptLabel = dlc3PromptCar.hasAlarm
+          ? tx('[AÇÃO] ALARME!', '[ACTION] ALARM!')
+          : tx('[AÇÃO] PRESENTE', '[ACTION] GIFT');
         const promptColor = dlc3PromptCar.hasAlarm ? '#ff9357' : '#ffe075';
         ctx.textAlign = 'center';
         ctx.fillStyle = '#090b10';

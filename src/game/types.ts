@@ -268,7 +268,10 @@ export interface MobileControlsConfig {
   controls: Record<MobileControlId, MobileControlSlotLayout>;
 }
 
+import { GameLanguage } from './i18n';
+
 export interface GameSettings {
+  language: GameLanguage;
   aimMode: AimMode;
   fullscreen: boolean;
   sfxVolume: number; // 0..1

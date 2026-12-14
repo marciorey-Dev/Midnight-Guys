@@ -1,4 +1,5 @@
 import Peer, { DataConnection } from 'peerjs';
+import { tx } from './i18n';
 import { getDefaultMatchSetup, PLAYER_COLORS } from './settings';
 import { normalizeInitialArmoryWeapon, normalizeRemoteArmoryWeapon } from './weapons';
 import {
@@ -164,7 +165,12 @@ async function startLanHostNative(meta: {
 }): Promise<LanHostStartedInfo> {
   const invoke = getTauriInvoke();
   if (!invoke) {
-    throw new Error('Hospedagem LAN disponível apenas no aplicativo PC (.exe) ou Android (.apk).');
+    throw new Error(
+      tx(
+        'Hospedagem LAN disponível apenas no aplicativo PC (.exe) ou Android (.apk).',
+        'LAN hosting is only available in the PC (.exe) or Android (.apk) app.'
+      )
+    );
   }
   return invoke<LanHostStartedInfo>('start_lan_host', { meta });
 }
@@ -220,7 +226,7 @@ export function createInitialLanSlots(
       connected: isHost,
       ready: isHost,
       sessionToken: isHost ? `host-${randomToken()}` : '',
-      name: isHost ? hostName : `Jogador ${idx + 1}`,
+      name: isHost ? hostName : tx(`Jogador ${idx + 1}`, `Player ${idx + 1}`),
       colorId: isHost ? hostColor : otherColors[idx - 1] ?? ALL_COLORS[idx],
       weapon1: isHost ? normalizeInitialArmoryWeapon(weapon1, 'starter') : 'starter',
       isHost,
@@ -230,18 +236,19 @@ export function createInitialLanSlots(
 }
 
 export function getSavedPlayerNickname(): string {
-  if (typeof window === 'undefined') return 'Sobrevivente';
+  const fallback = tx('Sobrevivente', 'Survivor');
+  if (typeof window === 'undefined') return fallback;
   try {
     const val = window.localStorage.getItem('midnight_guys_lan_nickname');
     if (val && val.trim().length > 0) return val.trim().slice(0, 14);
   } catch {
     // ignore storage failures
   }
-  return 'Sobrevivente';
+  return fallback;
 }
 
 export function savePlayerNickname(name: string): string {
-  const clean = (name || '').trim().slice(0, 14) || 'Sobrevivente';
+  const clean = (name || '').trim().slice(0, 14) || tx('Sobrevivente', 'Survivor');
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem('midnight_guys_lan_nickname', clean);
@@ -360,7 +367,7 @@ export class LanHostSession {
       const timer = window.setTimeout(() => {
         if (!settled) {
           settled = true;
-          reject(new Error('Tempo esgotado ao iniciar relay local.'));
+          reject(new Error(tx('Tempo esgotado ao iniciar relay local.', 'Timed out starting local relay.')));
         }
       }, 4500);
 
@@ -394,13 +401,13 @@ export class LanHostSession {
         if (!settled) {
           settled = true;
           window.clearTimeout(timer);
-          reject(new Error('Erro no servidor WebSocket local.'));
+          reject(new Error(tx('Erro no servidor WebSocket local.', 'Local WebSocket server error.')));
         }
       };
 
       ws.onclose = () => {
         if (!this.closed) {
-          this.callbacks.onError('Servidor LAN encerrado.');
+          this.callbacks.onError(tx('Servidor LAN encerrado.', 'LAN server closed.'));
         }
       };
     });
@@ -410,7 +417,12 @@ export class LanHostSession {
 
   private async startOnline(): Promise<LanRoomState> {
     if (!isWebRtcSupported()) {
-      throw new Error('Este navegador ou dispositivo não suporta WebRTC para salas online.');
+      throw new Error(
+        tx(
+          'Este navegador ou dispositivo não suporta WebRTC para salas online.',
+          'This browser or device does not support WebRTC for online rooms.'
+        )
+      );
     }
 
     let lastError: Error | null = null;
@@ -435,14 +447,14 @@ export class LanHostSession {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (msg === '__CODE_IN_USE__') {
-          lastError = new Error('Código em uso, tentando outro...');
+          lastError = new Error(tx('Código em uso, tentando outro...', 'Code in use, trying another...'));
           continue;
         }
         throw err instanceof Error ? err : new Error(msg);
       }
     }
 
-    throw lastError ?? new Error('Não foi possível abrir sala online no momento.');
+    throw lastError ?? new Error(tx('Não foi possível abrir sala online no momento.', 'Could not open an online room right now.'));
   }
 
   private openHostPeerWithCode(code: string): Promise<void> {
@@ -468,7 +480,10 @@ export class LanHostSession {
           if (this.peer === peer) this.peer = null;
           reject(
             new Error(
-              'Tempo esgotado ao conectar ao servidor de salas online. Verifique sua internet.'
+              tx(
+                'Tempo esgotado ao conectar ao servidor de salas online. Verifique sua internet.',
+                'Timed out connecting to the online room server. Check your internet connection.'
+              )
             )
           );
         }
@@ -520,7 +535,10 @@ export class LanHostSession {
           }
           reject(
             new Error(
-              'Falha ao registrar sala online no servidor WebRTC. Confira sua conexão com a internet.'
+              tx(
+                'Falha ao registrar sala online no servidor WebRTC. Confira sua conexão com a internet.',
+                'Failed to register online room on the WebRTC server. Check your internet connection.'
+              )
             )
           );
           return;
@@ -528,7 +546,12 @@ export class LanHostSession {
 
         if (!this.closed && errType !== 'peer-unavailable') {
           if (this.peerConns.size === 0 && (errType === 'network' || errType === 'server-error')) {
-            this.callbacks.onError('Conexão com o servidor de sinalização online perdida.');
+            this.callbacks.onError(
+              tx(
+                'Conexão com o servidor de sinalização online perdida.',
+                'Connection to the online signaling server was lost.'
+              )
+            );
           }
         }
       });
@@ -722,7 +745,7 @@ export class LanHostSession {
       const playerName =
         String(msg.name || '')
           .trim()
-          .slice(0, 14) || 'Amigo';
+          .slice(0, 14) || tx('Amigo', 'Friend');
 
       // Reconnect check by reserved sessionToken (especially mid-match Wi-Fi drop recovery)
       if (requestedToken) {
@@ -763,7 +786,10 @@ export class LanHostSession {
       if (this.room.inMatch) {
         this.sendRelay(connId, {
           type: 'join_rejected',
-          reason: 'A partida já começou. Apenas jogadores que caíram podem reconectar.',
+          reason: tx(
+            'A partida já começou. Apenas jogadores que caíram podem reconectar.',
+            'The match has already started. Only disconnected players can reconnect.'
+          ),
         });
         return;
       }
@@ -772,7 +798,7 @@ export class LanHostSession {
       if (!freeSlot) {
         this.sendRelay(connId, {
           type: 'join_rejected',
-          reason: 'A sala está cheia (4/4 jogadores).',
+          reason: tx('A sala está cheia (4/4 jogadores).', 'Room is full (4/4 players).'),
         });
         return;
       }
@@ -868,7 +894,7 @@ export class LanHostSession {
       slot.ready = false;
       slot.isMobile = false;
       slot.sessionToken = '';
-      slot.name = `Jogador ${slot.playerId}`;
+      slot.name = tx(`Jogador ${slot.playerId}`, `Player ${slot.playerId}`);
     } else {
       // Mid-match Wi-Fi drop: keep slot reserved and notify engine so character drops downed
       slot.connected = false;
@@ -893,7 +919,7 @@ export class LanHostSession {
     hostWeapon1?: WeaponId;
   }) {
     if (patch.hostName !== undefined) {
-      this.room.hostName = patch.hostName.trim().slice(0, 14) || 'Anfitrião';
+      this.room.hostName = patch.hostName.trim().slice(0, 14) || tx('Anfitrião', 'Host');
       this.room.slots[0].name = this.room.hostName;
     }
     if (patch.hostIsMobile !== undefined) {
@@ -932,7 +958,7 @@ export class LanHostSession {
     if (!slot || !slot.occupied) return;
     const connId = this.slotToConn.get(slotIndex);
     if (connId !== undefined) {
-      this.sendRelay(connId, { type: 'kicked', reason: 'Removido pelo anfitrião.' });
+      this.sendRelay(connId, { type: 'kicked', reason: tx('Removido pelo anfitrião.', 'Removed by host.') });
       this.connToSlot.delete(connId);
       this.slotToConn.delete(slotIndex);
     }
@@ -941,7 +967,7 @@ export class LanHostSession {
     slot.ready = false;
     slot.isMobile = false;
     slot.sessionToken = '';
-    slot.name = `Jogador ${slot.playerId}`;
+    slot.name = tx(`Jogador ${slot.playerId}`, `Player ${slot.playerId}`);
     this.syncBeaconAndBroadcast();
   }
 
@@ -971,7 +997,7 @@ export class LanHostSession {
         if (!s.connected) {
           s.occupied = false;
           s.sessionToken = '';
-          s.name = `Jogador ${s.playerId}`;
+          s.name = tx(`Jogador ${s.playerId}`, `Player ${s.playerId}`);
         }
         s.ready = false;
       }
@@ -986,7 +1012,7 @@ export class LanHostSession {
       window.clearTimeout(this.signalingReconnectTimer);
       this.signalingReconnectTimer = null;
     }
-    this.sendRelay(null, { type: 'room_closed', reason: 'O anfitrião encerrou a sala.' });
+    this.sendRelay(null, { type: 'room_closed', reason: tx('O anfitrião encerrou a sala.', 'The host closed the room.') });
     if (this.transport === 'online') {
       for (const fast of this.peerFastConns.values()) {
         try {
@@ -1154,7 +1180,7 @@ export class LanClientSession {
         }
         this.callbacks.onWelcome(room, assignedPlayerId, token);
       } else if (type === 'join_rejected') {
-        const reason = String(msg.reason || 'Entrada recusada pelo anfitrião.');
+        const reason = String(msg.reason || tx('Entrada recusada pelo anfitrião.', 'Join rejected by host.'));
         this.manualClose = true;
         onReject(reason);
       } else if (type === 'room_state') {
@@ -1175,7 +1201,7 @@ export class LanClientSession {
         if (type === 'room_closed') {
           saveLanReconnectInfo(null);
         }
-        this.callbacks.onDisconnected(String(msg.reason || 'Conexão encerrada.'));
+        this.callbacks.onDisconnected(String(msg.reason || tx('Conexão encerrada.', 'Connection closed.')));
         this.closeTransport();
       }
     } catch {
@@ -1258,7 +1284,14 @@ export class LanClientSession {
           } catch {
             // ignore
           }
-          reject(new Error(`Sem resposta de ${hostIp}:${wsPort}. Confira o Wi-Fi/Hotspot.`));
+          reject(
+            new Error(
+              tx(
+                `Sem resposta de ${hostIp}:${wsPort}. Confira o Wi-Fi/Hotspot.`,
+                `No response from ${hostIp}:${wsPort}. Check your Wi-Fi/Hotspot.`
+              )
+            )
+          );
         }
       }, 6000);
 
@@ -1305,7 +1338,14 @@ export class LanClientSession {
         if (!settled) {
           settled = true;
           window.clearTimeout(timer);
-          reject(new Error(`Não foi possível conectar em ${hostIp}:${wsPort}.`));
+          reject(
+            new Error(
+              tx(
+                `Não foi possível conectar em ${hostIp}:${wsPort}.`,
+                `Could not connect to ${hostIp}:${wsPort}.`
+              )
+            )
+          );
         }
       };
 
@@ -1315,7 +1355,12 @@ export class LanClientSession {
           this.pingInterval = null;
         }
         if (settled && !this.manualClose) {
-          this.callbacks.onDisconnected('Conexão Wi-Fi com o anfitrião foi perdida.');
+          this.callbacks.onDisconnected(
+            tx(
+              'Conexão Wi-Fi com o anfitrião foi perdida.',
+              'Wi-Fi connection to the host was lost.'
+            )
+          );
         }
       };
     });
@@ -1333,11 +1378,18 @@ export class LanClientSession {
   ): Promise<void> {
     const normalizedCode = normalizeOnlineRoomCode(rawRoomCode);
     if (!normalizedCode) {
-      return Promise.reject(new Error('Informe um código de sala válido (ex.: MG-4829A).'));
+      return Promise.reject(
+        new Error(tx('Informe um código de sala válido (ex.: MG-4829A).', 'Enter a valid room code (e.g. MG-4829A).'))
+      );
     }
     if (!isWebRtcSupported()) {
       return Promise.reject(
-        new Error('Este navegador ou dispositivo não suporta WebRTC para entrar em salas online.')
+        new Error(
+          tx(
+            'Este navegador ou dispositivo não suporta WebRTC para entrar em salas online.',
+            'This browser or device does not support WebRTC to join online rooms.'
+          )
+        )
       );
     }
 
@@ -1374,7 +1426,10 @@ export class LanClientSession {
 
       const timer = window.setTimeout(() => {
         failBeforeSettle(
-          `Tempo esgotado ao conectar na sala ${normalizedCode}. Confira o código ou se a rede bloqueou P2P.`
+          tx(
+            `Tempo esgotado ao conectar na sala ${normalizedCode}. Confira o código ou se a rede bloqueou P2P.`,
+            `Timed out connecting to room ${normalizedCode}. Check the code or if the network blocks P2P.`
+          )
         );
       }, 14000);
 
@@ -1437,17 +1492,25 @@ export class LanClientSession {
 
         conn.on('close', () => {
           if (!settled) {
-            failBeforeSettle(`Não foi possível entrar na sala ${normalizedCode}.`);
+            failBeforeSettle(
+              tx(`Não foi possível entrar na sala ${normalizedCode}.`, `Could not join room ${normalizedCode}.`)
+            );
           } else {
-            notifyLostAfterSettle('Conexão online com o anfitrião foi perdida.');
+            notifyLostAfterSettle(
+              tx('Conexão online com o anfitrião foi perdida.', 'Online connection to the host was lost.')
+            );
           }
         });
 
         conn.on('error', () => {
           if (!settled) {
-            failBeforeSettle(`Erro WebRTC ao conectar na sala ${normalizedCode}.`);
+            failBeforeSettle(
+              tx(`Erro WebRTC ao conectar na sala ${normalizedCode}.`, `WebRTC error connecting to room ${normalizedCode}.`)
+            );
           } else {
-            notifyLostAfterSettle('Conexão online com o anfitrião foi perdida.');
+            notifyLostAfterSettle(
+              tx('Conexão online com o anfitrião foi perdida.', 'Online connection to the host was lost.')
+            );
           }
         });
 
@@ -1455,10 +1518,15 @@ export class LanClientSession {
           if (state === 'failed' || state === 'closed') {
             if (!settled) {
               failBeforeSettle(
-                'A conexão P2P foi bloqueada pela rede/4G ou o anfitrião fechou a sala.'
+                tx(
+                  'A conexão P2P foi bloqueada pela rede/4G ou o anfitrião fechou a sala.',
+                  'The P2P connection was blocked by the network/4G or the host closed the room.'
+                )
               );
             } else {
-              notifyLostAfterSettle('Conexão online com o anfitrião foi perdida.');
+              notifyLostAfterSettle(
+                tx('Conexão online com o anfitrião foi perdida.', 'Online connection to the host was lost.')
+              );
             }
           }
         });
@@ -1469,15 +1537,25 @@ export class LanClientSession {
         if (!settled) {
           if (errType === 'peer-unavailable') {
             failBeforeSettle(
-              `Sala ${normalizedCode} não encontrada ou já foi encerrada pelo anfitrião.`
+              tx(
+                `Sala ${normalizedCode} não encontrada ou já foi encerrada pelo anfitrião.`,
+                `Room ${normalizedCode} was not found or was already closed by the host.`
+              )
             );
             return;
           }
           if (errType === 'network' || errType === 'server-error' || errType === 'socket-error') {
-            failBeforeSettle('Sem resposta do servidor de conexão online. Verifique sua internet.');
+            failBeforeSettle(
+              tx(
+                'Sem resposta do servidor de conexão online. Verifique sua internet.',
+                'No response from the online connection server. Check your internet connection.'
+              )
+            );
             return;
           }
-          failBeforeSettle(`Não foi possível conectar à sala ${normalizedCode}.`);
+          failBeforeSettle(
+            tx(`Não foi possível conectar à sala ${normalizedCode}.`, `Could not connect to room ${normalizedCode}.`)
+          );
         }
       });
     });

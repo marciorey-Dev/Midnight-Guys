@@ -1,3 +1,4 @@
+import { tx } from './i18n';
 import { GamepadBindings, GamepadFamily, GamepadProfile } from './types';
 
 export interface NormalizedGamepadState {
@@ -53,7 +54,7 @@ export function getShortGamepadName(id: string, family: GamepadFamily, index: nu
   if (clean.length > 0 && clean.length <= 24) return clean;
   if (family === 'xbox') return `Xbox #${index + 1}`;
   if (family === 'playstation') return `PlayStation #${index + 1}`;
-  return `Controle #${index + 1}`;
+  return tx(`Controle #${index + 1}`, `Controller #${index + 1}`);
 }
 
 export function getGamepadButtonLabel(
@@ -235,3 +236,12 @@ export const GAMEPAD_ACTION_FIELDS: Array<{ field: keyof GamepadBindings; label:
   { field: 'useEmber', label: 'Brasa' },
   { field: 'pause', label: 'Pausar' },
 ];
+
+export function getGamepadActionFields(): Array<{ field: keyof GamepadBindings; label: string }> {
+  return [
+    { field: 'shoot', label: tx('Atirar', 'Shoot') },
+    { field: 'action', label: tx('Ação', 'Action') },
+    { field: 'useEmber', label: tx('Brasa', 'Ember') },
+    { field: 'pause', label: tx('Pausar', 'Pause') },
+  ];
+}

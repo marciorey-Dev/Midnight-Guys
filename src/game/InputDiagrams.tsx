@@ -1,4 +1,5 @@
 import { getGamepadButtonLabel } from './gamepad';
+import { tx } from './i18n';
 import { formatKeyCode, PLAYER_COLORS } from './settings';
 import {
   GamepadBindings,
@@ -154,11 +155,13 @@ const KEY_LAYOUT: KeyDef[] = (() => {
   return keys;
 })();
 
-const ACTION_CALLOUT_META: Array<{ field: keyof PlayerKeybinds; label: string }> = [
-  { field: 'shoot', label: 'ATIRAR' },
-  { field: 'action', label: 'AÇÃO' },
-  { field: 'useEmber', label: 'BRASA' },
-];
+function getActionCalloutMeta(): Array<{ field: keyof PlayerKeybinds; label: string }> {
+  return [
+    { field: 'shoot', label: tx('ATIRAR', 'SHOOT') },
+    { field: 'action', label: tx('AÇÃO', 'ACTION') },
+    { field: 'useEmber', label: tx('BRASA', 'EMBER') },
+  ];
+}
 
 const KEY_OFFSET_Y = 6; // shift keyboard chassis slightly down to give 2 staggered top callout tiers room
 const SHIFTED_KEY_LAYOUT: KeyDef[] = KEY_LAYOUT.map((k) => ({
@@ -199,14 +202,15 @@ export function KeyboardDiagram({
   const activeHex = getThemeHex(selectedPlayer);
   const moveHex = '#4fd1ff'; // Distinct cyan for movement so it never collides with action colors (incl. P3 green)
 
+  const actionCalloutMeta = getActionCalloutMeta();
   const activeActionCodeSet = new Set<string>(
-    ACTION_CALLOUT_META.map((m) => activeKeys[m.field]).filter(Boolean)
+    actionCalloutMeta.map((m) => activeKeys[m.field]).filter(Boolean)
   );
   const moveCodes = [activeKeys.up, activeKeys.down, activeKeys.left, activeKeys.right];
   const activeMoveCodeSet = new Set<string>(moveCodes.filter(Boolean));
 
   // Build callouts strictly keeping row <= 1 on TOP and row >= 2 on BOTTOM
-  const rawCallouts = ACTION_CALLOUT_META.map((meta) => {
+  const rawCallouts = actionCalloutMeta.map((meta) => {
     const code = activeKeys[meta.field];
     const kd = SHIFTED_KEY_LAYOUT.find((k) => k.code === code);
     const text = `${meta.label}: ${formatKeyCode(code)}`;
@@ -280,7 +284,10 @@ export function KeyboardDiagram({
     <div className="pointer-events-none select-none bg-[#0d1017] border border-[#283044] p-2.5 flex flex-col gap-2">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
-          PRÉVIA VISUAL P{selectedPlayer + 1} (SOMENTE LEITURA)
+          {tx(
+            `PRÉVIA VISUAL P${selectedPlayer + 1} (SOMENTE LEITURA)`,
+            `VISUAL PREVIEW P${selectedPlayer + 1} (READ-ONLY)`
+          )}
         </span>
         <div className="flex items-center gap-3 flex-wrap">
           <span className="inline-flex items-center gap-1 font-pixel-ui text-[8px] text-white">
@@ -288,18 +295,18 @@ export function KeyboardDiagram({
               className="inline-block w-2.5 h-2.5 border"
               style={{ backgroundColor: activeHex, borderColor: activeHex }}
             />
-            AÇÕES P{selectedPlayer + 1} (4)
+            {tx(`AÇÕES P${selectedPlayer + 1} (4)`, `P${selectedPlayer + 1} ACTIONS (4)`)}
           </span>
           <span className="inline-flex items-center gap-1 font-pixel-ui text-[8px] text-[#c8f3ff]">
             <span
               className="inline-block w-2.5 h-2.5 border"
               style={{ backgroundColor: '#16333d', borderColor: moveHex }}
             />
-            MOVER P{selectedPlayer + 1} (4)
+            {tx(`MOVER P${selectedPlayer + 1} (4)`, `P${selectedPlayer + 1} MOVE (4)`)}
           </span>
           <span className="inline-flex items-center gap-1 font-pixel-ui text-[8px] text-[#8e96a8]">
             <span className="inline-block w-2.5 h-2.5 border border-[#4c556e] bg-transparent" />
-            OUTROS (P1–P4)
+            {tx('OUTROS (P1–P4)', 'OTHERS (P1–P4)')}
           </span>
         </div>
       </div>
@@ -307,7 +314,7 @@ export function KeyboardDiagram({
       <svg
         viewBox="0 0 714 252"
         className="w-full h-auto block"
-        aria-label="Diagrama visual do teclado"
+        aria-label={tx('Diagrama visual do teclado', 'Visual keyboard diagram')}
       >
         <defs>
           <marker
@@ -384,17 +391,22 @@ export function KeyboardDiagram({
                 stroke={strokeCol}
                 strokeWidth={strokeW}
               />
-              <text
-                x={k.x + k.w / 2}
-                y={k.y + k.h / 2 + 3}
-                textAnchor="middle"
-                fill={textCol}
-                fontSize={k.label.length > 3 ? '6.2' : '7.5'}
-                fontFamily="monospace"
-                fontWeight="bold"
-              >
-                {k.label}
-              </text>
+              {(() => {
+                const keyLabel = k.code === 'Space' ? tx('ESPAÇO', 'SPACE') : k.label;
+                return (
+                  <text
+                    x={k.x + k.w / 2}
+                    y={k.y + k.h / 2 + 3}
+                    textAnchor="middle"
+                    fill={textCol}
+                    fontSize={keyLabel.length > 3 ? '6.2' : '7.5'}
+                    fontFamily="monospace"
+                    fontWeight="bold"
+                  >
+                    {keyLabel}
+                  </text>
+                );
+              })()}
               {isOtherOwned && owner && (
                 <text
                   x={k.x + k.w - 2.5}
@@ -462,11 +474,11 @@ export function KeyboardDiagram({
       {/* Movement summary + any off-board keys (like Numpad) */}
       <div className="flex items-center justify-between flex-wrap gap-2 text-[9px] font-pixel-ui">
         <span style={{ color: moveHex }}>
-          P{selectedPlayer + 1} MOVER: {`${formatKeyCode(activeKeys.up)} / ${formatKeyCode(activeKeys.left)} / ${formatKeyCode(activeKeys.down)} / ${formatKeyCode(activeKeys.right)}`}
+          {tx(`P${selectedPlayer + 1} MOVER:`, `P${selectedPlayer + 1} MOVE:`)} {`${formatKeyCode(activeKeys.up)} / ${formatKeyCode(activeKeys.left)} / ${formatKeyCode(activeKeys.down)} / ${formatKeyCode(activeKeys.right)}`}
         </span>
         {unmappedOffBoard.length > 0 && (
           <span className="text-[#9fa6b8]">
-            Teclas extras: {unmappedOffBoard.map((u) => u.text).join(' · ')}
+            {tx('Teclas extras:', 'Extra keys:')} {unmappedOffBoard.map((u) => u.text).join(' · ')}
           </span>
         )}
       </div>
@@ -500,12 +512,14 @@ const CONTROLLER_BUTTON_POINTS: Record<number, ButtonPoint> = {
   11: { x: 334, y: 156, r: 14, side: 'right' }, // R3
 };
 
-const GAMEPAD_CALLOUT_META: Array<{ field: keyof GamepadBindings; label: string }> = [
-  { field: 'shoot', label: 'ATIRAR' },
-  { field: 'action', label: 'AÇÃO' },
-  { field: 'useEmber', label: 'BRASA' },
-  { field: 'pause', label: 'PAUSAR' },
-];
+function getGamepadCalloutMeta(): Array<{ field: keyof GamepadBindings; label: string }> {
+  return [
+    { field: 'shoot', label: tx('ATIRAR', 'SHOOT') },
+    { field: 'action', label: tx('AÇÃO', 'ACTION') },
+    { field: 'useEmber', label: tx('BRASA', 'EMBER') },
+    { field: 'pause', label: tx('PAUSAR', 'PAUSE') },
+  ];
+}
 
 export function ControllerDiagram({
   bindings,
@@ -535,12 +549,27 @@ export function ControllerDiagram({
     isStick?: boolean;
   }
 
+  const gamepadCalloutMeta = getGamepadCalloutMeta();
   const allCallouts: GpCallout[] = [
-    { id: 'move', text: 'MOVER: ANALÓG. E / D-PAD', tx: 222, ty: 114, side: 'left', isStick: true },
-    { id: 'aim', text: 'MIRAR: ANALÓG. D', tx: 334, ty: 156, side: 'right', isStick: true },
+    {
+      id: 'move',
+      text: tx('MOVER: ANALÓG. E / D-PAD', 'MOVE: L STICK / D-PAD'),
+      tx: 222,
+      ty: 114,
+      side: 'left',
+      isStick: true,
+    },
+    {
+      id: 'aim',
+      text: tx('MIRAR: ANALÓG. D', 'AIM: R STICK'),
+      tx: 334,
+      ty: 156,
+      side: 'right',
+      isStick: true,
+    },
   ];
 
-  for (const meta of GAMEPAD_CALLOUT_META) {
+  for (const meta of gamepadCalloutMeta) {
     const btnIdx = bindings[meta.field];
     const pt = CONTROLLER_BUTTON_POINTS[btnIdx];
     const tx = pt ? pt.x : 300;
@@ -583,7 +612,7 @@ export function ControllerDiagram({
   const placed = [...layoutColumn(leftList, 78), ...layoutColumn(rightList, 522)];
 
   const mappedBtnSet = new Map<number, string>();
-  for (const meta of GAMEPAD_CALLOUT_META) {
+  for (const meta of gamepadCalloutMeta) {
     mappedBtnSet.set(bindings[meta.field], meta.label);
   }
 
@@ -591,21 +620,21 @@ export function ControllerDiagram({
     <div className="pointer-events-none select-none bg-[#0d1017] border border-[#283044] p-2.5 flex flex-col gap-1.5">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
-          PRÉVIA DO CONTROLE P{selectedPlayer + 1} (
+          {tx(`PRÉVIA DO CONTROLE P${selectedPlayer + 1}`, `CONTROLLER PREVIEW P${selectedPlayer + 1}`)} (
           {effectiveFamily === 'xbox'
             ? 'XBOX'
             : effectiveFamily === 'playstation'
               ? 'PLAYSTATION'
-              : 'GENÉRICO'}
+              : tx('GENÉRICO', 'GENERIC')}
           )
         </span>
-        <span className="font-pixel-ui text-[8px] text-[#7f8799]">SOMENTE LEITURA</span>
+        <span className="font-pixel-ui text-[8px] text-[#7f8799]">{tx('SOMENTE LEITURA', 'READ-ONLY')}</span>
       </div>
 
       <svg
         viewBox="0 0 600 240"
         className="w-full h-auto block"
-        aria-label="Diagrama visual do controle"
+        aria-label={tx('Diagrama visual do controle', 'Visual controller diagram')}
       >
         <defs>
           <marker
@@ -826,13 +855,15 @@ export function ControllerDiagram({
   );
 }
 
-const MOBILE_CONTROL_LABELS: Record<MobileControlId, { short: string; color: string; baseR: number }> = {
-  move: { short: 'MOVER', color: '#4fd1ff', baseR: 34 },
-  shoot: { short: 'ATIRAR', color: '#ff8c3b', baseR: 21 },
-  action: { short: 'AÇÃO', color: '#ffd480', baseR: 16 },
-  ember: { short: 'BRASA', color: '#ffae42', baseR: 14 },
-  pause: { short: 'PAUSA', color: '#cfd6e6', baseR: 12 },
-};
+function getMobileControlLabels(): Record<MobileControlId, { short: string; color: string; baseR: number }> {
+  return {
+    move: { short: tx('MOVER', 'MOVE'), color: '#4fd1ff', baseR: 34 },
+    shoot: { short: tx('ATIRAR', 'SHOOT'), color: '#ff8c3b', baseR: 21 },
+    action: { short: tx('AÇÃO', 'ACTION'), color: '#ffd480', baseR: 16 },
+    ember: { short: tx('BRASA', 'EMBER'), color: '#ffae42', baseR: 14 },
+    pause: { short: tx('PAUSA', 'PAUSE'), color: '#cfd6e6', baseR: 12 },
+  };
+}
 
 export function MobileScreenDiagram({
   config,
@@ -845,6 +876,7 @@ export function MobileScreenDiagram({
   onSelectControl?: (id: MobileControlId) => void;
   playerColorId?: PlayerColorId;
 }) {
+  const mobileControlLabels = getMobileControlLabels();
   const themeHex = (PLAYER_COLORS[playerColorId] ?? PLAYER_COLORS.red).uiHex;
   const screenX = 36;
   const screenY = 18;
@@ -859,21 +891,21 @@ export function MobileScreenDiagram({
     <div className="select-none bg-[#0d1017] border border-[#283044] p-2.5 flex flex-col gap-1.5">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <span className="font-pixel-ui text-[9px] text-[#9fa6b8]">
-          PRÉVIA DA TELA DO CELULAR (TOQUE)
+          {tx('PRÉVIA DA TELA DO CELULAR (TOQUE)', 'MOBILE SCREEN PREVIEW (TOUCH)')}
         </span>
         <div className="flex items-center gap-2 font-pixel-ui text-[8px] text-[#8e96a8]">
           <span className="text-[#4fd1ff]">
-            {config.moveStyle === 'dpad' ? 'SETAS (D-PAD)' : 'ANALÓGICO'}
+            {config.moveStyle === 'dpad' ? tx('SETAS (D-PAD)', 'ARROWS (D-PAD)') : tx('ANALÓGICO', 'JOYSTICK')}
           </span>
           <span>·</span>
-          <span>OPACIDADE {Math.round(config.opacity * 100)}%</span>
+          <span>{tx('OPACIDADE', 'OPACITY')} {Math.round(config.opacity * 100)}%</span>
         </div>
       </div>
 
       <svg
         viewBox="0 0 600 300"
         className="w-full h-auto block"
-        aria-label="Diagrama visual da tela do celular"
+        aria-label={tx('Diagrama visual da tela do celular', 'Visual mobile screen diagram')}
       >
         <defs>
           <radialGradient id="mob-campfire-glow" cx="50%" cy="50%" r="50%">
@@ -980,7 +1012,7 @@ export function MobileScreenDiagram({
         {/* Positioned Touch Controls */}
         {controlIds.map((id) => {
           const layout = config.controls[id];
-          const meta = MOBILE_CONTROL_LABELS[id];
+          const meta = mobileControlLabels[id];
           const cx = screenX + (layout.x / 100) * screenW;
           const cy = screenY + (layout.y / 100) * screenH;
           const r = meta.baseR * layout.scale;
@@ -1123,11 +1155,16 @@ export function MobileScreenDiagram({
       <div className="flex items-center justify-between flex-wrap gap-2 text-[8.5px] font-pixel-ui text-[#9fa6b8]">
         <span>
           {selectedControl
-            ? `Selecionado: ${MOBILE_CONTROL_LABELS[selectedControl].short} (${Math.round(config.controls[selectedControl].scale * 100)}%)`
-            : 'Toque em EDITAR CONTROLES para mover, redimensionar e alternar Analógico/Setas'}
+            ? `${tx('Selecionado:', 'Selected:')} ${mobileControlLabels[selectedControl].short} (${Math.round(config.controls[selectedControl].scale * 100)}%)`
+            : tx(
+                'Toque em EDITAR CONTROLES para mover, redimensionar e alternar Analógico/Setas',
+                'Tap EDIT CONTROLS to move, resize, and toggle Joystick/D-Pad'
+              )}
         </span>
         <span className="text-[#ffcf70]">
-          {config.tapAnywhereShoot ? 'TOQUE LIVRE ATIVO · 4 BOTÕES' : '5 BOTÕES CONFIGURÁVEIS'}
+          {config.tapAnywhereShoot
+            ? tx('TOQUE LIVRE ATIVO · 4 BOTÕES', 'FREE-TAP ACTIVE · 4 BUTTONS')
+            : tx('5 BOTÕES CONFIGURÁVEIS', '5 CUSTOMIZABLE BUTTONS')}
         </span>
       </div>
     </div>

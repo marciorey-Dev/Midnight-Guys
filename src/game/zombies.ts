@@ -1,3 +1,4 @@
+import { isEnglish } from './i18n';
 import { EnemyKind, ZombieDefinition } from './types';
 
 export const DESIGN_ARENA_WIDTH = 480;
@@ -174,8 +175,98 @@ export function isValidEnemyKind(value: string): value is EnemyKind {
   return Object.prototype.hasOwnProperty.call(ZOMBIE_CATALOG, value);
 }
 
+const EN_ZOMBIE_COPY: Record<
+  EnemyKind,
+  {
+    name: string;
+    availableFromLabel?: string;
+    damageNote?: string;
+    behaviorNote: string;
+    drops: Array<{ label: string; conditionalNote?: string }>;
+  }
+> = {
+  normal: {
+    name: 'Walker',
+    availableFromLabel: '9 PM',
+    behaviorNote: 'Chases the nearest living player and forms the core of hordes starting at 9 PM.',
+    drops: [{ label: 'Zombie scraps' }, { label: 'Ammo' }],
+  },
+  runner: {
+    name: 'Runner',
+    availableFromLabel: '11 PM',
+    behaviorNote:
+      'Relentless sprinter: leans forward flailing its arms, punishes distracted players, and nearly matches anyone carrying a log or downed ally (61.6 px/s).',
+    drops: [{ label: 'Zombie scraps' }],
+  },
+  gnawer: {
+    name: 'Wood Gnawer',
+    availableFromLabel: '11 PM',
+    damageNote: '0* — steals firewood; if no firewood is left, starts attacking players (1 damage).',
+    behaviorNote:
+      'Small (3 HP), crouched with huge teeth and a sack on its back: sprints to the Woodpile or ground wood to steal fuel; if none is available, attacks the nearest player.',
+    drops: [{ label: 'Load of 3 to 5 firewood' }],
+  },
+  spitter: {
+    name: 'Spitter',
+    availableFromLabel: '1 AM',
+    behaviorNote:
+      'Hunchback with an acid-green throat: keeps ~100 px distance, retreats if approached, and telegraphs 0.8s before spitting acid (1 damage to player or -1 fire stage).',
+    drops: [{ label: 'Zombie scraps' }],
+  },
+  tracker: {
+    name: 'Tracker',
+    availableFromLabel: '3 AM',
+    behaviorNote:
+      'Hunched and sniffing with a protruding nose and one glowing yellow eye; ignores light and hunts the player farthest from the fire, punishing stragglers.',
+    drops: [
+      {
+        label: 'Bandage*',
+        conditionalNote: 'Conditional drop when the healing system is active.',
+      },
+    ],
+  },
+  brute: {
+    name: 'Brute',
+    availableFromLabel: '3 AM',
+    behaviorNote:
+      'Massive, stubborn, and slow to turn; has 9 HP, is immune to slingshot damage (knockback only), deals 2 damage, and drops a Log (100%) + rare item (20%).',
+    drops: [{ label: 'Log' }, { label: 'Rare item' }],
+  },
+  extinguisher: {
+    name: 'Extinguisher',
+    availableFromLabel: '5 AM',
+    damageNote: '0* — focused on putting out the light source; if extinguished, attacks players (1 damage).',
+    behaviorNote:
+      'Dark, soaked silhouette under a steaming wet blanket; skirts through shadows to douse the light source, and attacks players if everything goes dark.',
+    drops: [
+      {
+        label: 'Rare ember*',
+        conditionalNote: 'Rare chance to drop an Ember.',
+      },
+    ],
+  },
+};
+
+export function localizeZombieDefinition(def: ZombieDefinition): ZombieDefinition {
+  if (!isEnglish()) return def;
+  const tr = EN_ZOMBIE_COPY[def.id];
+  if (!tr) return def;
+  return {
+    ...def,
+    name: tr.name,
+    availableFromLabel: tr.availableFromLabel ?? def.availableFromLabel,
+    damageNote: tr.damageNote ?? def.damageNote,
+    behaviorNote: tr.behaviorNote,
+    drops: def.drops.map((d, idx) => ({
+      ...d,
+      label: tr.drops[idx]?.label ?? d.label,
+      conditionalNote: tr.drops[idx]?.conditionalNote ?? d.conditionalNote,
+    })),
+  };
+}
+
 export function getZombieDefinition(kind: EnemyKind): ZombieDefinition {
-  return ZOMBIE_CATALOG[kind] ?? ZOMBIE_CATALOG.normal;
+  return localizeZombieDefinition(ZOMBIE_CATALOG[kind] ?? ZOMBIE_CATALOG.normal);
 }
 
 export function getUnlockedZombieKindsAtHour(hourIndex: number): EnemyKind[] {
@@ -229,11 +320,13 @@ export function pickSpawnerZombieKind(pool: EnemyKind[], rng: () => number): Ene
 }
 
 export function getBuildModeZombieCatalog(): ZombieDefinition[] {
-  return ZOMBIE_LIST.filter((def) => def.availableInBuildMode);
+  return ZOMBIE_LIST.filter((def) => def.availableInBuildMode).map(localizeZombieDefinition);
 }
 
 export function getImplementedBuildZombies(): ZombieDefinition[] {
-  return ZOMBIE_LIST.filter((def) => def.availableInBuildMode && def.hasSpriteImplemented);
+  return ZOMBIE_LIST.filter((def) => def.availableInBuildMode && def.hasSpriteImplemented).map(
+    localizeZombieDefinition
+  );
 }
 
 export function rollItemDespawnSeconds(rng: () => number): number {

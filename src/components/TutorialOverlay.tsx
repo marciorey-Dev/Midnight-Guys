@@ -1,5 +1,6 @@
 import React from 'react';
 import { getGamepadButtonLabel } from '../game/gamepad';
+import { tx } from '../game/i18n';
 import { formatKeyCode } from '../game/settings';
 import type { GameSettings, TutorialHudState, TutorialInputAction } from '../game/types';
 
@@ -28,26 +29,26 @@ function getCutoutsForDevice(
     const actionLabel = getGamepadButtonLabel(bind?.action ?? 2, 'xbox', prof);
     const emberLabel = getGamepadButtonLabel(bind?.useEmber ?? 3, 'xbox', prof);
     return [
-      { id: 'move', keys: ['L'], word: 'MOVER', tilt: '-rotate-1' },
-      { id: 'shoot', keys: [shootLabel], word: 'ATIRAR', tilt: 'rotate-1' },
-      { id: 'action', keys: [actionLabel], word: 'AGIR', tilt: '-rotate-1' },
-      { id: 'ember', keys: [emberLabel], word: 'BRASA', tilt: 'rotate-2' },
+      { id: 'move', keys: ['L'], word: tx('MOVER', 'MOVE'), tilt: '-rotate-1' },
+      { id: 'shoot', keys: [shootLabel], word: tx('ATIRAR', 'SHOOT'), tilt: 'rotate-1' },
+      { id: 'action', keys: [actionLabel], word: tx('AGIR', 'ACT'), tilt: '-rotate-1' },
+      { id: 'ember', keys: [emberLabel], word: tx('BRASA', 'EMBER'), tilt: 'rotate-2' },
     ];
   }
 
   if (tutorial.activeInputDevice === 'touch') {
     return [
-      { id: 'move', keys: ['◎'], word: 'MOVER', tilt: '-rotate-1' },
-      { id: 'shoot', keys: ['●'], word: 'ATIRAR', tilt: 'rotate-1' },
-      { id: 'action', keys: ['✦'], word: 'AGIR', tilt: '-rotate-1' },
-      { id: 'ember', keys: ['▲'], word: 'BRASA', tilt: 'rotate-2' },
+      { id: 'move', keys: ['◎'], word: tx('MOVER', 'MOVE'), tilt: '-rotate-1' },
+      { id: 'shoot', keys: ['●'], word: tx('ATIRAR', 'SHOOT'), tilt: 'rotate-1' },
+      { id: 'action', keys: ['✦'], word: tx('AGIR', 'ACT'), tilt: '-rotate-1' },
+      { id: 'ember', keys: ['▲'], word: tx('BRASA', 'EMBER'), tilt: 'rotate-2' },
     ];
   }
 
   const p1 = settings.playerKeys[0];
   const moveLabel =
     p1?.up === 'KeyW' && p1?.left === 'KeyA' && p1?.down === 'KeyS' && p1?.right === 'KeyD'
-      ? ['WASD', 'SETAS']
+      ? ['WASD', tx('SETAS', 'ARROWS')]
       : [
           `${formatKeyCode(p1?.up ?? 'KeyW')}${formatKeyCode(p1?.left ?? 'KeyA')}${formatKeyCode(p1?.down ?? 'KeyS')}${formatKeyCode(p1?.right ?? 'KeyD')}`,
         ];
@@ -62,10 +63,10 @@ function getCutoutsForDevice(
   const emberLabel = [formatKeyCode(p1?.useEmber ?? 'KeyQ')];
 
   return [
-    { id: 'move', keys: moveLabel, word: 'MOVER', tilt: '-rotate-1' },
-    { id: 'shoot', keys: shootLabel, word: 'ATIRAR', tilt: 'rotate-1' },
-    { id: 'action', keys: actionLabel, word: 'AGIR', tilt: '-rotate-1' },
-    { id: 'ember', keys: emberLabel, word: 'BRASA', tilt: 'rotate-2' },
+    { id: 'move', keys: moveLabel, word: tx('MOVER', 'MOVE'), tilt: '-rotate-1' },
+    { id: 'shoot', keys: shootLabel, word: tx('ATIRAR', 'SHOOT'), tilt: 'rotate-1' },
+    { id: 'action', keys: actionLabel, word: tx('AGIR', 'ACT'), tilt: '-rotate-1' },
+    { id: 'ember', keys: emberLabel, word: tx('BRASA', 'EMBER'), tilt: 'rotate-2' },
   ];
 }
 
