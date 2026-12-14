@@ -9,7 +9,25 @@ const BAYER_4X4 = [
   [15, 7, 13, 5],
 ];
 
-const REMASTER_CHAR_KEYS: Array<Player['colorId']> = ['red', 'blue', 'green', 'gold', 'jessica'];
+const REMASTER_CHAR_KEYS: Array<Player['colorId']> = [
+  'red',
+  'blue',
+  'green',
+  'gold',
+  'jessica',
+  'asriel',
+  'couda',
+  'mike',
+  'jade',
+  'rin',
+];
+const REMASTER_WALK_CHAR_KEYS: ReadonlySet<Player['colorId']> = new Set([
+  'asriel',
+  'couda',
+  'mike',
+  'jade',
+  'rin',
+]);
 const REMASTER_WEAPON_KEYS = [
   'starter',
   'starter_reload',
@@ -86,6 +104,15 @@ function ensureRemasterAssetsLoaded() {
         key,
         preloadAndDecode(`./assets/remaster/characters/${key}.png`, notifyRemasterReady)
       );
+      if (REMASTER_WALK_CHAR_KEYS.has(id)) {
+        for (const walkIdx of [1, 2] as const) {
+          const walkKey = `${key}_walk${walkIdx}`;
+          remasterCharImages.set(
+            walkKey,
+            preloadAndDecode(`./assets/remaster/characters/${walkKey}.png`, notifyRemasterReady)
+          );
+        }
+      }
     }
   }
   for (const wk of REMASTER_WEAPON_KEYS) {
@@ -110,6 +137,11 @@ export function getCharacterCardPortraitPath(colorId: PlayerColorId): string {
     case 'green':
     case 'gold':
     case 'jessica':
+    case 'asriel':
+    case 'couda':
+    case 'mike':
+    case 'jade':
+    case 'rin':
     case 'red':
       return `./assets/remaster/portraits/${colorId}.png`;
     default:
@@ -3853,6 +3885,136 @@ const CHARACTER_SPRITE_PALETTES: Record<Player['colorId'], CharacterSpritePalett
     longHair: true,
     shorts: true,
   },
+  asriel: {
+    // ASRIEL — Blonde mohawk, shades, studded leather jacket over dark crimson shirt
+    hairLight: '#fff0b3',
+    hairMid: '#e3cc7d',
+    hairMidDark: '#bfa352',
+    hairDark: '#7a6328',
+    brow: '#261b12',
+    eyeIris: '#1f2633',
+    skinLight: '#f7d2b4',
+    skinMid: '#e8b691',
+    skinShade: '#c98e67',
+    skinOutline: '#7d3f21',
+    jacketLight: '#3c4c63',
+    jacketMid: '#243042',
+    jacketSleeve: '#1b2433',
+    jacketDark: '#0f141e',
+    jacketAccent: '#9c2d3f',
+    jacketZip: '#c8d6e8',
+    cuff: '#1f232e',
+    pantsLight: '#3d4554',
+    pantsMid: '#272c38',
+    pantsDark: '#13161d',
+    shoeLight: '#4f3b31',
+    shoeMid: '#362720',
+    shoeSole: '#1a120f',
+  },
+  couda: {
+    // COUDA — Dreadlocks, cyan/teal tactical vest, black armor pads & cargo pants
+    hairLight: '#4a3126',
+    hairMid: '#2e1d16',
+    hairMidDark: '#21130e',
+    hairDark: '#120a07',
+    brow: '#140c08',
+    eyeIris: '#3b6e3c',
+    skinLight: '#965438',
+    skinMid: '#7c4128',
+    skinShade: '#5e2e1b',
+    skinOutline: '#36170c',
+    jacketLight: '#49ebda',
+    jacketMid: '#24baa8',
+    jacketSleeve: '#222630',
+    jacketDark: '#11141c',
+    jacketAccent: '#2ee0c5',
+    jacketZip: '#6f7b91',
+    cuff: '#1a1e26',
+    pantsLight: '#343a47',
+    pantsMid: '#222630',
+    pantsDark: '#11141b',
+    shoeLight: '#465261',
+    shoeMid: '#262b36',
+    shoeSole: '#12151c',
+  },
+  mike: {
+    // MIKE — Orange backwards cap, goggles, dark scarf, mustard patched jacket, jeans
+    hairLight: '#5c3b24',
+    hairMid: '#3d2516',
+    hairMidDark: '#29170c',
+    hairDark: '#170c06',
+    brow: '#29170c',
+    eyeIris: '#364559',
+    skinLight: '#f7d1b2',
+    skinMid: '#e8b590',
+    skinShade: '#c98e67',
+    skinOutline: '#7d3e1e',
+    jacketLight: '#ebbd44',
+    jacketMid: '#c99724',
+    jacketSleeve: '#9c6f12',
+    jacketDark: '#573b08',
+    jacketAccent: '#e05824',
+    jacketZip: '#c7cdd9',
+    cuff: '#593c14',
+    pantsLight: '#4e6380',
+    pantsMid: '#33445c',
+    pantsDark: '#1a2433',
+    shoeLight: '#ede3cf',
+    shoeMid: '#29303d',
+    shoeSole: '#171a21',
+  },
+  jade: {
+    // JADE — Messy ginger hair, emerald eyes, headphones, purple hoodie & crossbody strap
+    hairLight: '#e0723b',
+    hairMid: '#bf4c1d',
+    hairMidDark: '#8f300c',
+    hairDark: '#591a05',
+    brow: '#6e2309',
+    eyeIris: '#249c5e',
+    skinLight: '#fae0c8',
+    skinMid: '#edc2a1',
+    skinShade: '#cf9874',
+    skinOutline: '#874b27',
+    jacketLight: '#c44cd9',
+    jacketMid: '#962eb8',
+    jacketSleeve: '#6f1d8c',
+    jacketDark: '#3b0c4d',
+    jacketAccent: '#f08242',
+    jacketZip: '#cfd6e3',
+    cuff: '#272a36',
+    pantsLight: '#454a57',
+    pantsMid: '#2c303b',
+    pantsDark: '#16181f',
+    shoeLight: '#e3e8f0',
+    shoeMid: '#733cb8',
+    shoeSole: '#241a38',
+  },
+  rin: {
+    // RIN — Dark hood, crimson bandana mask, dark hoodie with red chest harness
+    hairLight: '#4a3128',
+    hairMid: '#2e1d17',
+    hairMidDark: '#1f120e',
+    hairDark: '#120a07',
+    brow: '#1c110d',
+    eyeIris: '#334d6e',
+    skinLight: '#f7d1b2',
+    skinMid: '#e8b590',
+    skinShade: '#c98e67',
+    skinOutline: '#7d3e1e',
+    jacketLight: '#464c59',
+    jacketMid: '#2f3440',
+    jacketSleeve: '#222630',
+    jacketDark: '#13161d',
+    jacketAccent: '#b5283d',
+    jacketZip: '#8b94a8',
+    cuff: '#1a1d24',
+    pantsLight: '#363a42',
+    pantsMid: '#24272e',
+    pantsDark: '#12141a',
+    shoeLight: '#d9dde6',
+    shoeMid: '#b5283d',
+    shoeSole: '#1c1f26',
+  },
 };
 
 function tintHexTowardRootGreen(hex: string, amount: number): string {
@@ -3901,29 +4063,59 @@ function drawDetailedCharacterBody(
   if (rootGreen <= 0.01) {
     ensureRemasterAssetsLoaded();
     const viewKey = facingUp ? 'back' : 'front';
-    const remasterImg = remasterCharImages.get(`${colorId}_${viewKey}`);
+    const baseKey = `${colorId}_${viewKey}`;
+
+    // Use dedicated front/back walk animation sprites when available (new characters)
+    if (REMASTER_WALK_CHAR_KEYS.has(colorId) && Math.abs(step) > 0.25) {
+      const walkIdx = step > 0.25 ? 1 : 2;
+      const walkImg = remasterCharImages.get(`${baseKey}_walk${walkIdx}`);
+      if (walkImg && walkImg.complete && walkImg.naturalWidth > 0) {
+        const extraTopWorld = Math.max(0, (walkImg.naturalHeight - 60) * 0.5);
+        const bobWorld = Math.min(1, bodyBob);
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(
+          walkImg,
+          0,
+          0,
+          walkImg.naturalWidth,
+          walkImg.naturalHeight,
+          cx - 8,
+          by - 31 - extraTopWorld - bobWorld,
+          16,
+          walkImg.naturalHeight * 0.5
+        );
+        ctx.restore();
+        return;
+      }
+    }
+
+    const remasterImg = remasterCharImages.get(baseKey);
     if (remasterImg && remasterImg.complete && remasterImg.naturalWidth > 0) {
+      const extraSrcY = Math.max(0, remasterImg.naturalHeight - 60);
+      const extraTopWorld = extraSrcY * 0.5;
+      const splitSrcY = 44 + extraSrcY;
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       // Simple alternating leg walk cycle: left up/right down -> left down/right up
       const legLeftOff = step > 0.25 ? -2 : step < -0.25 ? 1 : 0;
       const legRightOff = step < -0.25 ? -2 : step > 0.25 ? 1 : 0;
       const baseLeftX = cx - 8;
-      const baseTopY = by - 31 - bodyBob;
-      const legBaseY = by - 9; // sy=44 in 32x60 PNG (top of legs, below jacket hem)
+      const baseTopY = by - 31 - extraTopWorld - bodyBob;
+      const legBaseY = by - 9; // sy=44+extraSrcY (top of legs, below jacket hem)
 
       // Stretch top row of thigh cleanly whenever a leg steps down so no gap opens below the jacket
       if (legLeftOff + bodyBob > 0) {
-        ctx.drawImage(remasterImg, 0, 44, 16, 2, baseLeftX, legBaseY - bodyBob, 8, legLeftOff + bodyBob + 1);
+        ctx.drawImage(remasterImg, 0, splitSrcY, 16, 2, baseLeftX, legBaseY - bodyBob, 8, legLeftOff + bodyBob + 1);
       }
       if (legRightOff + bodyBob > 0) {
-        ctx.drawImage(remasterImg, 16, 44, 16, 2, baseLeftX + 8, legBaseY - bodyBob, 8, legRightOff + bodyBob + 1);
+        ctx.drawImage(remasterImg, 16, splitSrcY, 16, 2, baseLeftX + 8, legBaseY - bodyBob, 8, legRightOff + bodyBob + 1);
       }
 
       // Draw left leg, right leg, then upper body on top so raised legs tuck smoothly under jacket hem
-      ctx.drawImage(remasterImg, 0, 44, 16, 16, baseLeftX, legBaseY + legLeftOff, 8, 8);
-      ctx.drawImage(remasterImg, 16, 44, 16, 16, baseLeftX + 8, legBaseY + legRightOff, 8, 8);
-      ctx.drawImage(remasterImg, 0, 0, 32, 44, baseLeftX, baseTopY, 16, 22);
+      ctx.drawImage(remasterImg, 0, splitSrcY, 16, 16, baseLeftX, legBaseY + legLeftOff, 8, 8);
+      ctx.drawImage(remasterImg, 16, splitSrcY, 16, 16, baseLeftX + 8, legBaseY + legRightOff, 8, 8);
+      ctx.drawImage(remasterImg, 0, 0, 32, splitSrcY, baseLeftX, baseTopY, 16, splitSrcY * 0.5);
       ctx.restore();
       return;
     }
@@ -7199,6 +7391,90 @@ export function drawCrosshair(
     drawOutlinedRect(ctx, -10, 7, 3, 3, hiCol);
     drawOutlinedRect(ctx, 7, 7, 3, 3, hiCol);
     drawOutlinedRect(ctx, -2, -2, 4, 4, hiCol);
+  } else if (colorId === 'asriel') {
+    // ASRIEL (REBELDE): Spiked punk mohawk crown & diagonal stud star reticle
+    drawOutlinedRect(ctx, -2, -18, 4, 6, hiCol);
+    drawOutlinedRect(ctx, -6, -15, 3, 4, mainCol);
+    drawOutlinedRect(ctx, 3, -15, 3, 4, mainCol);
+    // Side & bottom studded spikes
+    drawOutlinedRect(ctx, -16, -2, 6, 4, mainCol);
+    drawOutlinedRect(ctx, 10, -2, 6, 4, mainCol);
+    drawOutlinedRect(ctx, -2, 10, 4, 6, mainCol);
+    // Diagonal punk X-studs
+    const studs: Array<[number, number]> = [
+      [-11, -11], [8, -11], [-11, 8], [8, 8],
+    ];
+    for (const [sx, sy] of studs) {
+      drawOutlinedRect(ctx, sx, sy, 3, 3, hiCol);
+    }
+    drawOutlinedRect(ctx, -2, -2, 4, 4, hiCol);
+  } else if (colorId === 'couda') {
+    // COUDA (TÁTICO): Mil-spec HUD corner L-brackets + rangefinder ticks
+    // Top-left / Top-right / Bottom-left / Bottom-right L brackets
+    drawOutlinedRect(ctx, -15, -15, 7, 2, mainCol);
+    drawOutlinedRect(ctx, -15, -13, 2, 5, mainCol);
+    drawOutlinedRect(ctx, 8, -15, 7, 2, mainCol);
+    drawOutlinedRect(ctx, 13, -13, 2, 5, mainCol);
+    drawOutlinedRect(ctx, -15, 13, 7, 2, mainCol);
+    drawOutlinedRect(ctx, -15, 8, 2, 5, mainCol);
+    drawOutlinedRect(ctx, 8, 13, 7, 2, mainCol);
+    drawOutlinedRect(ctx, 13, 8, 2, 5, mainCol);
+    // Precision cardinal rangefinder ticks + hollow dot
+    drawOutlinedRect(ctx, -9, -1, 4, 2, hiCol);
+    drawOutlinedRect(ctx, 5, -1, 4, 2, hiCol);
+    drawOutlinedRect(ctx, -1, -9, 2, 4, hiCol);
+    drawOutlinedRect(ctx, -1, 5, 2, 4, hiCol);
+    drawOutlinedRect(ctx, -1, -1, 2, 2, mainCol);
+  } else if (colorId === 'mike') {
+    // MIKE (EXPLORADOR): Dual-lens goggle visor frame with top/bottom posts
+    // Left & right goggle rim arcs
+    drawOutlinedRect(ctx, -16, -9, 6, 2, mainCol);
+    drawOutlinedRect(ctx, -16, -7, 2, 14, mainCol);
+    drawOutlinedRect(ctx, -16, 7, 6, 2, mainCol);
+    drawOutlinedRect(ctx, 10, -9, 6, 2, mainCol);
+    drawOutlinedRect(ctx, 14, -7, 2, 14, mainCol);
+    drawOutlinedRect(ctx, 10, 7, 6, 2, mainCol);
+    // Inner visor notches + center bridge dot
+    drawOutlinedRect(ctx, -1, -15, 2, 6, hiCol);
+    drawOutlinedRect(ctx, -1, 9, 2, 6, hiCol);
+    drawOutlinedRect(ctx, -11, -1, 3, 2, hiCol);
+    drawOutlinedRect(ctx, 8, -1, 3, 2, hiCol);
+    drawOutlinedRect(ctx, -2, -2, 4, 4, hiCol);
+  } else if (colorId === 'jade') {
+    // JADE (BATEDORA): Twin headphone-cup side brackets + equalizer pulse reticle
+    drawOutlinedRect(ctx, -16, -7, 3, 14, mainCol);
+    drawOutlinedRect(ctx, -13, -10, 3, 4, hiCol);
+    drawOutlinedRect(ctx, -13, 6, 3, 4, hiCol);
+    drawOutlinedRect(ctx, 13, -7, 3, 14, mainCol);
+    drawOutlinedRect(ctx, 10, -10, 3, 4, hiCol);
+    drawOutlinedRect(ctx, 10, 6, 3, 4, hiCol);
+    // Top/bottom rhythm bars + diamond center
+    drawOutlinedRect(ctx, -2, -15, 4, 3, mainCol);
+    drawOutlinedRect(ctx, -1, -10, 2, 3, hiCol);
+    drawOutlinedRect(ctx, -2, 12, 4, 3, mainCol);
+    drawOutlinedRect(ctx, -1, 7, 2, 3, hiCol);
+    drawOutlinedRect(ctx, -2, -2, 4, 4, hiCol);
+  } else if (colorId === 'rin') {
+    // RIN (SOMBRA): Razor kunai diagonal blades + split stealth needles
+    const blades: Array<[number, number]> = [
+      [-14, -14], [-12, -12], [-10, -10], [-8, -8],
+      [11, -14], [9, -12], [7, -10], [5, -8],
+      [-14, 11], [-12, 9], [-10, 7], [-8, 5],
+      [11, 11], [9, 9], [7, 7], [5, 5],
+    ];
+    ctx.fillStyle = '#0b0e14';
+    for (const [bx, by2] of blades) {
+      ctx.fillRect(bx - 1, by2 - 1, 5, 5);
+    }
+    ctx.fillStyle = mainCol;
+    for (const [bx, by2] of blades) {
+      ctx.fillRect(bx, by2, 3, 3);
+    }
+    drawOutlinedRect(ctx, -15, -1, 5, 2, hiCol);
+    drawOutlinedRect(ctx, 10, -1, 5, 2, hiCol);
+    drawOutlinedRect(ctx, -1, -15, 2, 5, hiCol);
+    drawOutlinedRect(ctx, -1, 10, 2, 5, hiCol);
+    drawOutlinedRect(ctx, -1, -1, 2, 2, hiCol);
   } else {
     // JEAN (GUARDA): Tactical guard bracket crosshair (scaled ~48x48)
     drawOutlinedRect(ctx, -16, -2, 9, 4, mainCol);

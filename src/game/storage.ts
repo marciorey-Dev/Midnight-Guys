@@ -5,6 +5,7 @@ import {
   DlcId,
   DlcSlotNumber,
   PersistedGameData,
+  PlayerColorId,
   StageProgressData,
 } from './types';
 
@@ -727,9 +728,38 @@ export function isDurationChangeUnlocked(progress: StageProgressData): boolean {
   return isAreaCompleted('heart_3', progress);
 }
 
+export const VANGUARDA_CHEAT_STORAGE_KEY = 'mg_cheat_vanguarda';
+
+export function loadVanguardaCheat(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(VANGUARDA_CHEAT_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function isVanguardRosterUnlocked(
+  progress: StageProgressData,
+  vanguardaCheat = loadVanguardaCheat()
+): boolean {
+  if (vanguardaCheat) return true;
+  return Boolean(progress.clearedStages?.heart_3?.includes(6));
+}
+
+export function isCharacterUnlocked(
+  colorId: PlayerColorId,
+  progress: StageProgressData,
+  vanguardaCheat = loadVanguardaCheat()
+): boolean {
+  if (colorId === 'red' || colorId === 'blue' || colorId === 'green' || colorId === 'gold') {
+    return true;
+  }
+  return isVanguardRosterUnlocked(progress, vanguardaCheat);
+}
+
 export function isJessicaUnlocked(progress: StageProgressData): boolean {
-  if (progress.allUnlocked) return true;
-  return Boolean(progress.clearedDlcs?.pines_2?.includes(3));
+  return isVanguardRosterUnlocked(progress);
 }
 
 export function setAllCampaignStagesUnlocked(enabled: boolean): StageProgressData {

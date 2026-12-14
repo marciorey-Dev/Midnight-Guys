@@ -30,7 +30,17 @@ export function PixelHeart({
           ? '#f2c238'
           : colorId === 'jessica'
             ? '#ff7648'
-            : '#e0533c';
+            : colorId === 'asriel'
+              ? '#9fb8d4'
+              : colorId === 'couda'
+                ? '#2ee0c5'
+                : colorId === 'mike'
+                  ? '#f08224'
+                  : colorId === 'jade'
+                    ? '#b954eb'
+                    : colorId === 'rin'
+                      ? '#d9344f'
+                      : '#e0533c';
 
   const hiHex =
     colorId === 'blue'
@@ -41,7 +51,17 @@ export function PixelHeart({
           ? '#ffeb99'
           : colorId === 'jessica'
             ? '#ffc4ad'
-            : '#ff9494';
+            : colorId === 'asriel'
+              ? '#dcebff'
+              : colorId === 'couda'
+                ? '#a3fff0'
+                : colorId === 'mike'
+                  ? '#ffd09c'
+                  : colorId === 'jade'
+                    ? '#eabaff'
+                    : colorId === 'rin'
+                      ? '#ff9cae'
+                      : '#ff9494';
 
   return (
     <svg

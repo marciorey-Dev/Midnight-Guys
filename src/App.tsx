@@ -101,10 +101,12 @@ import {
   importArenaPresetsFromJson,
   isAreaUnlocked,
   isCampaignStageUnlocked,
+  isCharacterUnlocked,
   isDurationChangeUnlocked,
   loadArenaPresets,
   loadSeenUnlockedDlcs,
   loadStageProgress,
+  loadVanguardaCheat,
   loadWorldMapLitAreas,
   markDlcsSeenUnlocked,
   markWorldMapAreaLit,
@@ -112,6 +114,7 @@ import {
   saveArenaPreset,
   setAllCampaignStagesUnlocked,
   syncArenasFromFolder,
+  VANGUARDA_CHEAT_STORAGE_KEY,
 } from './game/storage';
 import emConstrucaoImg from './assets/images/em_construcao_loja_1797247808113.jpg';
 import {
@@ -554,6 +557,7 @@ type CheatId =
   | 'filme'
   | 'arsenal'
   | 'autoclick'
+  | 'vanguarda'
   | ExtraCheatId
   | 'nao_sei';
 
@@ -572,6 +576,7 @@ const CHEAT_CATALOG: Array<{
   { id: 'filme', code: 'filme', title: 'Cutscenes', hasToggle: true },
   { id: 'arsenal', code: 'arsenal', title: 'Todas Armas', hasToggle: true },
   { id: 'autoclick', code: 'autoclick', title: 'Auto Click', hasToggle: true },
+  { id: 'vanguarda', code: 'vanguarda', title: 'Personagens', hasToggle: true },
   ...EXTRA_CHEAT_LIST.map((c) => ({
     id: c.id,
     code: c.code,
@@ -1950,8 +1955,29 @@ export default function App() {
       return false;
     }
   });
+  const [vanguardaCheat, setVanguardaCheat] = useState<boolean>(() => loadVanguardaCheat());
   const [extraCheats, setExtraCheats] = useState<ExtraCheatsState>(() => loadExtraCheats());
   const [weaponUnlockRev, setWeaponUnlockRev] = useState(0);
+  const [soloBattleModalOpen, setSoloBattleModalOpen] = useState(false);
+  const [soloBattleConfig, setSoloBattleConfig] = useState<{
+    soloCharacter: PlayerColorId;
+    scenario: EditorScenario;
+    aimPolicy: BattleAimPolicy;
+    winRule: BattleWinRule;
+    durationMinutes: number;
+    botCount: 1 | 2 | 3;
+    botDifficulty: BotDifficulty;
+    seedText: string;
+  }>(() => ({
+    soloCharacter: matchSetup.soloCharacter,
+    scenario: 'forest',
+    aimPolicy: 'nearest',
+    winRule: 'timed',
+    durationMinutes: 5,
+    botCount: 3,
+    botDifficulty: matchSetup.botDifficulty ?? 'medium',
+    seedText: '',
+  }));
 
   const toggleAllUnlockedCheat = useCallback(() => {
     const current = Boolean(loadStageProgress().allUnlocked);
@@ -2149,6 +2175,57 @@ export default function App() {
     });
   }, [showCheatToast]);
 
+  const toggleVanguardaCheat = useCallback(() => {
+    setVanguardaCheat((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(VANGUARDA_CHEAT_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      if (!next) {
+        const progress = loadStageProgress();
+        const fallbackPool: PlayerColorId[] = ['red', 'blue', 'green', 'gold'];
+        setMatchSetup((setupPrev) => {
+          const safeSolo: PlayerColorId = isCharacterUnlocked(
+            setupPrev.soloCharacter,
+            progress,
+            false
+          )
+            ? setupPrev.soloCharacter
+            : 'red';
+          const safeCoop = [...setupPrev.coopCharacters] as [
+            PlayerColorId,
+            PlayerColorId,
+            PlayerColorId,
+            PlayerColorId,
+          ];
+          let changed = safeSolo !== setupPrev.soloCharacter;
+          for (let i = 0; i < 4; i++) {
+            if (!isCharacterUnlocked(safeCoop[i], progress, false)) {
+              safeCoop[i] = fallbackPool.find((c) => !safeCoop.includes(c)) ?? 'red';
+              changed = true;
+            }
+          }
+          return changed ? { ...setupPrev, soloCharacter: safeSolo, coopCharacters: safeCoop } : setupPrev;
+        });
+        setSoloBattleConfig((battlePrev) =>
+          isCharacterUnlocked(battlePrev.soloCharacter, progress, false)
+            ? battlePrev
+            : { ...battlePrev, soloCharacter: 'red' }
+        );
+      }
+      if (next) {
+        soundEngine.playFireLevelUp();
+        showCheatToast('Vanguarda ativado: todos os personagens liberados!');
+      } else {
+        soundEngine.playUiClick();
+        showCheatToast('Vanguarda desativado.');
+      }
+      return next;
+    });
+  }, [showCheatToast]);
+
   const toggleExtraCheat = useCallback(
     (id: ExtraCheatId) => {
       const meta = EXTRA_CHEAT_LIST.find((c) => c.id === id);
@@ -2184,6 +2261,7 @@ export default function App() {
       else if (id === 'filme') toggleFilmeCheat(!fromMenu);
       else if (id === 'arsenal') toggleAllWeaponsCheat();
       else if (id === 'autoclick') toggleAutoClickCheat();
+      else if (id === 'vanguarda') toggleVanguardaCheat();
       else if (id !== 'nao_sei') toggleExtraCheat(id);
     },
     [
@@ -2198,28 +2276,9 @@ export default function App() {
       toggleFilmeCheat,
       toggleInfiniteHealthCheat,
       toggleSnowmanMusicCheat,
+      toggleVanguardaCheat,
     ]
   );
-  const [soloBattleModalOpen, setSoloBattleModalOpen] = useState(false);
-  const [soloBattleConfig, setSoloBattleConfig] = useState<{
-    soloCharacter: PlayerColorId;
-    scenario: EditorScenario;
-    aimPolicy: BattleAimPolicy;
-    winRule: BattleWinRule;
-    durationMinutes: number;
-    botCount: 1 | 2 | 3;
-    botDifficulty: BotDifficulty;
-    seedText: string;
-  }>(() => ({
-    soloCharacter: matchSetup.soloCharacter,
-    scenario: 'forest',
-    aimPolicy: 'nearest',
-    winRule: 'timed',
-    durationMinutes: 5,
-    botCount: 3,
-    botDifficulty: matchSetup.botDifficulty ?? 'medium',
-    seedText: '',
-  }));
 
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'game_audio' | 'controls'>('game_audio');
@@ -3540,6 +3599,9 @@ export default function App() {
         } else if (nextBuf.endsWith('autoclick')) {
           cheatBufferRef.current = '';
           toggleAutoClickCheat();
+        } else if (nextBuf.endsWith('vanguarda')) {
+          cheatBufferRef.current = '';
+          toggleVanguardaCheat();
         } else if (
           nextBuf.endsWith('nao sei') ||
           nextBuf.endsWith('naosei') ||
@@ -4168,14 +4230,46 @@ export default function App() {
   const openMatchSetup = (mode: 'solo' | 'coop' | 'custom', preserveDlcId?: DlcId | null) => {
     setSetupSeedNote(null);
     setActiveCoopSlot(0);
+    const progress = loadStageProgress();
+    const fallbackPool: PlayerColorId[] = ['red', 'blue', 'green', 'gold'];
+    const sanitizeSetupChars = (prev: MatchSetupConfig, forceDlc3P1: boolean) => {
+      const safeSolo: PlayerColorId =
+        forceDlc3P1 || !isCharacterUnlocked(prev.soloCharacter, progress, vanguardaCheat)
+          ? forceDlc3P1
+            ? 'red'
+            : isCharacterUnlocked(prev.soloCharacter, progress, vanguardaCheat)
+              ? prev.soloCharacter
+              : 'red'
+          : prev.soloCharacter;
+      const safeCoop = [...prev.coopCharacters] as [
+        PlayerColorId,
+        PlayerColorId,
+        PlayerColorId,
+        PlayerColorId,
+      ];
+      if (forceDlc3P1) {
+        safeCoop[0] = 'red';
+      }
+      for (let i = 0; i < 4; i++) {
+        if (!isCharacterUnlocked(safeCoop[i], progress, vanguardaCheat)) {
+          safeCoop[i] = fallbackPool.find((c) => !safeCoop.includes(c)) ?? 'red';
+        }
+      }
+      return { safeSolo, safeCoop };
+    };
     if (mode === 'solo' || mode === 'coop') {
-      const progress = loadStageProgress();
       const durationUnlocked = isDurationChangeUnlocked(progress);
       setMatchSetup((prev) => {
         const areaDefaultDuration = prev.selectedAreaId === 'heart_3' ? 6 : 3;
+        const { safeSolo, safeCoop } = sanitizeSetupChars(
+          prev,
+          preserveDlcId === 'pines_2_dlc_3'
+        );
         return {
           ...prev,
           mode,
+          soloCharacter: safeSolo,
+          coopCharacters: safeCoop,
           coopBotCount:
             campaignBotsCheat && !preserveDlcId
               ? mode === 'coop'
@@ -4200,20 +4294,30 @@ export default function App() {
     } else if (mode === 'custom') {
       const editorBots = sandboxRules.coopBotCount ?? 0;
       if (editorBots > 0 && sandboxRules.gameMode !== 'battle') {
-        setMatchSetup((prev) => ({
-          ...prev,
-          mode: 'coop',
-          coopBotCount: editorBots,
-          selectedDlcId: undefined,
-          coopPlayerCount: Math.max(prev.coopPlayerCount, Math.min(4, 1 + editorBots)) as 2 | 3 | 4,
-          botDifficulty: sandboxRules.botDifficulty ?? prev.botDifficulty ?? 'medium',
-          seedText: generateRandomSeed(),
-        }));
+        setMatchSetup((prev) => {
+          const { safeSolo, safeCoop } = sanitizeSetupChars(prev, false);
+          return {
+            ...prev,
+            mode: 'coop',
+            soloCharacter: safeSolo,
+            coopCharacters: safeCoop,
+            coopBotCount: editorBots,
+            selectedDlcId: undefined,
+            coopPlayerCount: Math.max(prev.coopPlayerCount, Math.min(4, 1 + editorBots)) as 2 | 3 | 4,
+            botDifficulty: sandboxRules.botDifficulty ?? prev.botDifficulty ?? 'medium',
+            seedText: generateRandomSeed(),
+          };
+        });
       } else {
-        setMatchSetup((prev) => ({
-          ...prev,
-          selectedDlcId: undefined,
-        }));
+        setMatchSetup((prev) => {
+          const { safeSolo, safeCoop } = sanitizeSetupChars(prev, false);
+          return {
+            ...prev,
+            soloCharacter: safeSolo,
+            coopCharacters: safeCoop,
+            selectedDlcId: undefined,
+          };
+        });
       }
     }
     setSetupModalMode(mode);
@@ -4264,17 +4368,26 @@ export default function App() {
     }
 
     setMatchSetup((prev) => {
+      const botsEnabled =
+        setupModalMode === 'custom' || (campaignBotsCheat && !prev.selectedDlcId);
+      const activeBots = botsEnabled
+        ? Math.max(0, Math.min(prev.coopPlayerCount - 1, prev.coopBotCount ?? 0))
+        : 0;
+      const humanCoopCount = Math.max(1, prev.coopPlayerCount - activeBots);
+      if (activeCoopSlot >= humanCoopCount) {
+        return prev;
+      }
       const currentOwner = prev.coopCharacters
-        .slice(0, prev.coopPlayerCount)
+        .slice(0, humanCoopCount)
         .findIndex((c) => c === charId);
       if (currentOwner !== -1 && currentOwner !== activeCoopSlot) {
-        return prev; // Locked by another co-op player
+        return prev; // Locked by another human co-op player
       }
       const nextChars: [PlayerColorId, PlayerColorId, PlayerColorId, PlayerColorId] = [
         ...prev.coopCharacters,
       ];
-      // Swap out if slot > activeCoopSlot (beyond active count) also held it to keep 4 distinct
-      const hiddenDupIdx = nextChars.findIndex((c, i) => i >= prev.coopPlayerCount && c === charId);
+      // Swap out if slot beyond active human slots also held it to keep 4 distinct
+      const hiddenDupIdx = nextChars.findIndex((c, i) => i >= humanCoopCount && c === charId);
       if (hiddenDupIdx >= 0) {
         nextChars[hiddenDupIdx] = nextChars[activeCoopSlot];
       }
@@ -4298,20 +4411,21 @@ export default function App() {
       setupModalMode === 'custom' && isMobile && connectedGamepads.length === 0;
     const effectiveBots = isCustomTouchOnly ? (Math.max(1, bots) as 0 | 1 | 2 | 3) : bots;
     const minPlayers = Math.max(2, Math.min(4, 1 + effectiveBots)) as 2 | 3 | 4;
-    setMatchSetup((prev) => {
-      const nextCount = isCustomTouchOnly
+    const nextCount = isCustomTouchOnly
+      ? minPlayers
+      : (Math.max(matchSetup.coopPlayerCount, minPlayers) as 2 | 3 | 4);
+    const nextHumanCount = Math.max(1, nextCount - effectiveBots);
+    setMatchSetup((prev) => ({
+      ...prev,
+      coopBotCount: effectiveBots,
+      coopPlayerCount: isCustomTouchOnly
         ? minPlayers
-        : (Math.max(prev.coopPlayerCount, minPlayers) as 2 | 3 | 4);
-      return {
-        ...prev,
-        coopBotCount: effectiveBots,
-        coopPlayerCount: nextCount,
-      };
-    });
+        : (Math.max(prev.coopPlayerCount, minPlayers) as 2 | 3 | 4),
+    }));
     if (setupModalMode === 'custom') {
       updateSandboxRules((prev) => ({ ...prev, coopBotCount: effectiveBots }));
     }
-    if (activeCoopSlot >= minPlayers) {
+    if (activeCoopSlot >= nextHumanCount) {
       setActiveCoopSlot(0);
     }
   };
@@ -4336,9 +4450,33 @@ export default function App() {
     const engine = engineRef.current;
     if (!engine) return;
     const progress = loadStageProgress();
+    const activeDlc = matchSetup.selectedDlcId;
+    const isDlc3Setup = setupModalMode !== 'custom' && activeDlc === 'pines_2_dlc_3';
+    const isCoopStart =
+      matchSetup.mode === 'coop' && !(setupModalMode === 'custom' && sandboxRules.gameMode === 'battle');
+    const coopCount = Math.max(2, Math.min(4, matchSetup.coopPlayerCount));
+    const allowBotsForCheck = setupModalMode === 'custom' || (campaignBotsCheat && !activeDlc);
+    const activeCoopBots = isCoopStart && allowBotsForCheck
+      ? Math.max(0, Math.min(coopCount - 1, matchSetup.coopBotCount ?? 0))
+      : 0;
+    const humanCoopCount = isCoopStart ? Math.max(1, coopCount - activeCoopBots) : 1;
+    const hasLockedSelection = isCoopStart
+      ? matchSetup.coopCharacters
+          .slice(0, humanCoopCount)
+          .some(
+            (charId, idx) =>
+              !(isDlc3Setup && idx === 0 && charId === 'red') &&
+              !isCharacterUnlocked(charId, progress, vanguardaCheat)
+          )
+      : !(isDlc3Setup && matchSetup.soloCharacter === 'red') &&
+        !isCharacterUnlocked(matchSetup.soloCharacter, progress, vanguardaCheat);
+    if (hasLockedSelection) {
+      soundEngine.playLockedRattle();
+      showCheatToast('Conclua o Nível 6 da Cidade para liberar este personagem!');
+      return;
+    }
     const durationUnlocked = isDurationChangeUnlocked(progress);
     const hasDlcDurationCheat = dlcTimeCheat;
-    const activeDlc = matchSetup.selectedDlcId;
     const areaDefaultDuration = matchSetup.selectedAreaId === 'heart_3' ? 6 : 3;
     const allowBotsNow = setupModalMode === 'custom' || (campaignBotsCheat && !activeDlc);
     const preparedSetup: MatchSetupConfig = {
@@ -4389,8 +4527,13 @@ export default function App() {
     setSetupSeedNote(null);
     setActiveCoopSlot(0);
     setMatchSetup((prev) => {
-      const safeSoloChar: PlayerColorId =
-        prev.soloCharacter === 'jessica' ? 'red' : prev.soloCharacter;
+      const safeSoloChar: PlayerColorId = isCharacterUnlocked(
+        prev.soloCharacter,
+        progress,
+        vanguardaCheat
+      )
+        ? prev.soloCharacter
+        : 'red';
       const safeCoopChars = [...prev.coopCharacters] as [
         PlayerColorId,
         PlayerColorId,
@@ -4399,7 +4542,7 @@ export default function App() {
       ];
       const defaults: PlayerColorId[] = ['red', 'blue', 'green', 'gold'];
       for (let i = 0; i < safeCoopChars.length; i++) {
-        if (safeCoopChars[i] === 'jessica') {
+        if (!isCharacterUnlocked(safeCoopChars[i], progress, vanguardaCheat)) {
           safeCoopChars[i] =
             defaults.find((c, di) => di === i || !safeCoopChars.includes(c)) ?? 'red';
         }
@@ -4426,11 +4569,12 @@ export default function App() {
     areaId: 'clearing_1' | 'pines_2' | 'heart_3',
     dlcId: DlcId
   ) => {
+    const progress = loadStageProgress();
     setSetupSeedNote(null);
     setActiveCoopSlot(0);
     setMatchSetup((prev) => {
       const nextSoloChar: PlayerColorId =
-        dlcId === 'pines_2_dlc_3' || prev.soloCharacter === 'jessica'
+        dlcId === 'pines_2_dlc_3' || !isCharacterUnlocked(prev.soloCharacter, progress, vanguardaCheat)
           ? 'red'
           : prev.soloCharacter;
       const nextCoopChars = [...prev.coopCharacters] as [
@@ -4444,7 +4588,7 @@ export default function App() {
         nextCoopChars[0] = 'red';
       }
       for (let i = 0; i < 4; i++) {
-        if (nextCoopChars[i] === 'jessica') {
+        if (!isCharacterUnlocked(nextCoopChars[i], progress, vanguardaCheat)) {
           nextCoopChars[i] = fallbackPool.find((c) => !nextCoopChars.includes(c)) ?? 'red';
         }
       }
@@ -4619,9 +4763,16 @@ export default function App() {
       const onlineCode = transport === 'online' ? generateOnlineRoomCode() : undefined;
       const roomId =
         onlineCode ?? `MG-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const safeHostColor: PlayerColorId = isCharacterUnlocked(
+        matchSetup.soloCharacter,
+        stageProgress,
+        vanguardaCheat
+      )
+        ? matchSetup.soloCharacter
+        : 'red';
       const slots = createInitialLanSlots(
         cleanNick,
-        matchSetup.soloCharacter,
+        safeHostColor,
         matchSetup.soloWeapon ?? 'starter',
         isMobile
       );
@@ -4704,6 +4855,7 @@ export default function App() {
       matchSetup.seedText,
       matchSetup.soloCharacter,
       matchSetup.soloWeapon,
+      vanguardaCheat,
     ]
   );
 
@@ -4795,10 +4947,18 @@ export default function App() {
       });
 
       try {
+        const stageProgress = loadStageProgress();
+        const safePreferredColor: PlayerColorId = isCharacterUnlocked(
+          matchSetup.soloCharacter,
+          stageProgress,
+          vanguardaCheat
+        )
+          ? matchSetup.soloCharacter
+          : 'red';
         await client.connect({
           name: cleanNick,
           sessionToken: reconnectToken,
-          preferredColor: matchSetup.soloCharacter,
+          preferredColor: safePreferredColor,
           weapon1: matchSetup.soloWeapon ?? 'starter',
           isMobile,
         });
@@ -4810,7 +4970,7 @@ export default function App() {
         setLanConnecting(false);
       }
     },
-    [isMobile, lanNickname, matchSetup.soloCharacter, matchSetup.soloWeapon]
+    [isMobile, lanNickname, matchSetup.soloCharacter, matchSetup.soloWeapon, vanguardaCheat]
   );
 
   const handleJoinLanRoom = useCallback(
@@ -8519,6 +8679,8 @@ export default function App() {
                   toggleAllWeaponsCheat();
                 } else if (normalized === 'autoclick' || normalized === 'auto click') {
                   toggleAutoClickCheat();
+                } else if (normalized === 'vanguarda') {
+                  toggleVanguardaCheat();
                 } else if (
                   normalized === 'nao sei' ||
                   normalized === 'naosei' ||
@@ -8620,9 +8782,11 @@ export default function App() {
                                     ? allWeaponsCheat
                                     : cheat.id === 'autoclick'
                                       ? autoClickCheat
-                                      : cheat.id !== 'nao_sei'
-                                        ? Boolean(extraCheats[cheat.id])
-                                        : false;
+                                      : cheat.id === 'vanguarda'
+                                        ? vanguardaCheat
+                                        : cheat.id !== 'nao_sei'
+                                          ? Boolean(extraCheats[cheat.id])
+                                          : false;
                   return (
                     <div
                       key={cheat.id}
@@ -8815,6 +8979,21 @@ export default function App() {
                 ? 6
                 : 3
               : matchSetup.durationMinutes;
+          const isDlc3LockedFlowGlobal =
+            matchSetup.selectedDlcId === 'pines_2_dlc_3' && setupModalMode !== 'custom';
+          const humanCoopCountGlobal = effectiveCoop
+            ? Math.max(1, effectiveCoopCount - coopBots)
+            : 1;
+          const hasLockedCharSelected = effectiveCoop
+            ? matchSetup.coopCharacters
+                .slice(0, humanCoopCountGlobal)
+                .some(
+                  (charId, idx) =>
+                    !(isDlc3LockedFlowGlobal && idx === 0 && charId === 'red') &&
+                    !isCharacterUnlocked(charId, editorStageProgress, vanguardaCheat)
+                )
+            : !(isDlc3LockedFlowGlobal && matchSetup.soloCharacter === 'red') &&
+              !isCharacterUnlocked(matchSetup.soloCharacter, editorStageProgress, vanguardaCheat);
 
           return (
           <div
@@ -9173,32 +9352,49 @@ export default function App() {
                     const prevIdx = (currentIdx - 1 + totalChars) % totalChars;
                     const nextIdx = (currentIdx + 1) % totalChars;
 
+                    const isBotSlotActive = effectiveCoop && isBotSlotIdx(activeCoopSlot);
+                    const humanCoopCount = effectiveCoop
+                      ? Math.max(1, effectiveCoopCount - coopBots)
+                      : 1;
+
                     const getCharMeta = (char: (typeof CHARACTER_LIST)[number]) => {
                       const displayChar =
                         isDlc3LockedFlow && char.id === 'red' ? PLAYER_COLORS.jessica : char;
                       const soloSelected = !effectiveCoop && matchSetup.soloCharacter === char.id;
                       const coopOwnerIdx = effectiveCoop
                         ? matchSetup.coopCharacters
-                            .slice(0, effectiveCoopCount)
+                            .slice(0, humanCoopCount)
                             .findIndex((c) => c === char.id)
                         : -1;
+                      const isUnlocked =
+                        (isDlc3LockedFlow && char.id === 'red') ||
+                        isCharacterUnlocked(char.id, editorStageProgress, vanguardaCheat);
                       const isLockedByOtherCoop =
-                        effectiveCoop && coopOwnerIdx !== -1 && coopOwnerIdx !== activeCoopSlot;
+                        effectiveCoop &&
+                        !isBotSlotActive &&
+                        coopOwnerIdx !== -1 &&
+                        coopOwnerIdx !== activeCoopSlot;
                       const isDlc3ForcedP1 = isDlc3ForcedSlot && char.id !== 'red';
-                      const isDisabled = isLockedByOtherCoop || isDlc3ForcedP1;
+                      const isDisabled = isBotSlotActive || isLockedByOtherCoop || isDlc3ForcedP1;
                       const badgeLabel = !effectiveCoop
                         ? soloSelected
                           ? 'P1'
                           : null
                         : coopOwnerIdx !== -1
-                          ? isBotSlotIdx(coopOwnerIdx)
-                            ? `B${coopOwnerIdx + 1}`
-                            : `P${coopOwnerIdx + 1}`
+                          ? `P${coopOwnerIdx + 1}`
                           : null;
-                      return { displayChar, isDisabled, badgeLabel, coopOwnerIdx, soloSelected };
+                      return {
+                        displayChar,
+                        isDisabled,
+                        isUnlocked,
+                        badgeLabel,
+                        coopOwnerIdx,
+                        soloSelected,
+                      };
                     };
 
                     const selectChar = (charId: PlayerColorId) => {
+                      if (isBotSlotActive) return;
                       if (isCustomBattle) {
                         setMatchSetup((prev) => ({ ...prev, soloCharacter: charId }));
                       } else {
@@ -9207,7 +9403,7 @@ export default function App() {
                     };
 
                     const cycleCharacter = (dir: -1 | 1) => {
-                      if (isDlc3ForcedSlot) return;
+                      if (isDlc3ForcedSlot || isBotSlotActive) return;
                       for (let step = 1; step < totalChars; step += 1) {
                         const candidate =
                           CHARACTER_LIST[(currentIdx + dir * step + totalChars * 2) % totalChars];
@@ -9231,7 +9427,11 @@ export default function App() {
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="font-pixel-ui text-[9px] text-[#ffd466]">
                             {effectiveCoop
-                              ? `PERSONAGEM · P${activeCoopSlot + 1}${isBotSlotIdx(activeCoopSlot) ? ' (BOT)' : ''}`
+                              ? `PERSONAGEM · ${
+                                  isBotSlotActive
+                                    ? `B${activeCoopSlot + 1} (ALEATÓRIO)`
+                                    : `P${activeCoopSlot + 1}`
+                                }`
                               : 'PERSONAGEM'}
                           </span>
 
@@ -9245,17 +9445,30 @@ export default function App() {
                                   <button
                                     key={idx}
                                     type="button"
+                                    title={
+                                      slotIsBot
+                                        ? `Bot B${idx + 1}: escolhe personagem aleatório no início da partida`
+                                        : `Jogador P${idx + 1}`
+                                    }
                                     onClick={() => setActiveCoopSlot(idx)}
                                     className={`ui-focusable px-2 py-0.5 font-pixel-display text-[9px] border-2 border-[#050608] cursor-pointer flex items-center gap-1 ${
                                       activeSlot
-                                        ? 'bg-[#ffcf70] text-[#050608] shadow-[2px_2px_0_#050608]'
-                                        : 'bg-[#1c2030] text-[#c7cedf] hover:text-white'
+                                        ? slotIsBot
+                                          ? 'bg-[#c084fc] text-[#050608] shadow-[2px_2px_0_#050608]'
+                                          : 'bg-[#ffcf70] text-[#050608] shadow-[2px_2px_0_#050608]'
+                                        : slotIsBot
+                                          ? 'bg-[#2a1936] text-[#e9c8ff] hover:text-white'
+                                          : 'bg-[#1c2030] text-[#c7cedf] hover:text-white'
                                     }`}
                                   >
-                                    <span
-                                      className="inline-block w-2 h-2 border border-[#050608]"
-                                      style={{ backgroundColor: charColor }}
-                                    />
+                                    {slotIsBot ? (
+                                      <PixelDiceIcon size={9} />
+                                    ) : (
+                                      <span
+                                        className="inline-block w-2 h-2 border border-[#050608]"
+                                        style={{ backgroundColor: charColor }}
+                                      />
+                                    )}
                                     {slotIsBot ? `B${idx + 1}` : `P${idx + 1}`}
                                   </button>
                                 );
@@ -9265,6 +9478,34 @@ export default function App() {
                         </div>
 
                         {/* Carousel Stage */}
+                        {isBotSlotActive ? (
+                          <div className="relative flex items-center justify-center py-1.5 select-none">
+                            <div
+                              className="comic-panel comic-halftone-dark relative flex flex-col items-center bg-[#1c2131] p-2.5 w-[178px] -rotate-1"
+                              style={{
+                                boxShadow: '5px 5px 0 #050608, 0 0 0 2px #c084fc',
+                              }}
+                            >
+                              <div className="absolute top-0 left-0 right-0 h-1.5 border-b-2 border-[#050608] bg-[#c084fc]" />
+                              <span className="comic-badge-pop absolute -top-2.5 -left-2 z-10 px-2 py-0.5 font-pixel-display text-[8px] leading-none text-[#050608] border-2 border-[#050608] shadow-[2px_2px_0_#050608] bg-[#c084fc] -rotate-6">
+                                B{activeCoopSlot + 1}
+                              </span>
+                              <div className="w-full aspect-square bg-[#0b0e16]/85 border-2 border-[#050608] flex flex-col items-center justify-center gap-2 px-2 text-center mt-1">
+                                <div className="p-2.5 bg-[#2a1936] border-2 border-[#050608] text-[#e9c8ff] shadow-[2px_2px_0_#050608]">
+                                  <PixelDiceIcon size={26} />
+                                </div>
+                                <span className="font-pixel-ui text-[7.5px] text-[#e9c8ff] leading-snug">
+                                  ESCOLHE PERSONAGEM ALEATÓRIO AO INICIAR
+                                </span>
+                              </div>
+                              <div className="comic-caption w-[108%] -mb-1 mt-1.5 py-1 px-2 text-center rotate-1">
+                                <span className="font-comic-display text-[20px] sm:text-[22px] leading-none tracking-wide block truncate text-[#050608]">
+                                  ALEATÓRIO
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
                         <div
                           onKeyDown={(e) => {
                             if (e.key === 'ArrowLeft') {
@@ -9306,7 +9547,9 @@ export default function App() {
                             className={`hidden sm:flex relative flex-col items-center justify-center w-[76px] md:w-[84px] aspect-[4/4.4] bg-[#0e111a] border-2 border-[#050608] shadow-[3px_3px_0_#050608] p-1 -rotate-6 comic-peek-card overflow-hidden shrink-0 ${
                               prevMeta.isDisabled
                                 ? 'opacity-30 grayscale cursor-not-allowed'
-                                : 'opacity-60 grayscale hover:grayscale-0 hover:-rotate-2 cursor-pointer'
+                                : !prevMeta.isUnlocked
+                                  ? 'opacity-45 grayscale hover:opacity-75 hover:-rotate-2 cursor-pointer'
+                                  : 'opacity-60 grayscale hover:grayscale-0 hover:-rotate-2 cursor-pointer'
                             }`}
                           >
                             <div className="w-full flex-1 min-h-0 flex items-end justify-center overflow-hidden">
@@ -9315,6 +9558,11 @@ export default function App() {
                                 className="w-full h-full"
                               />
                             </div>
+                            {!prevMeta.isUnlocked && (
+                              <span className="absolute top-0.5 left-0.5 p-0.5 bg-[#0e111a]/90 text-[#ffd466] border border-[#050608]">
+                                <PixelLockIcon size={8} />
+                              </span>
+                            )}
                             {prevMeta.badgeLabel && (
                               <span
                                 className="absolute top-0.5 right-0.5 px-1 font-pixel-display text-[6.5px] leading-tight text-[#050608] border border-[#050608]"
@@ -9336,7 +9584,9 @@ export default function App() {
                                   : ''
                             }`}
                             style={{
-                              boxShadow: `5px 5px 0 #050608, 0 0 0 2px ${currMeta.displayChar.uiHex}`,
+                              boxShadow: `5px 5px 0 #050608, 0 0 0 2px ${
+                                currMeta.isUnlocked ? currMeta.displayChar.uiHex : '#4b5368'
+                              }`,
                             }}
                           >
                             {/* Top Player Accent Strip */}
@@ -9354,11 +9604,26 @@ export default function App() {
                               </span>
                             )}
 
-                            <div className="w-full aspect-square bg-[#0b0e16]/85 border-2 border-[#050608] overflow-hidden flex items-end justify-center mt-1">
+                            <div className="relative w-full aspect-square bg-[#0b0e16]/85 border-2 border-[#050608] overflow-hidden flex items-end justify-center mt-1">
                               <CharacterPortrait
                                 colorId={currMeta.displayChar.id}
-                                className="w-full h-full"
+                                className={`w-full h-full ${
+                                  currMeta.isUnlocked ? '' : 'grayscale brightness-75 opacity-75'
+                                }`}
                               />
+                              {!currMeta.isUnlocked && (
+                                <div className="absolute inset-0 bg-[#050608]/45 flex flex-col items-center justify-center gap-1 px-2 text-center">
+                                  <div className="p-1.5 bg-[#141722]/95 border-2 border-[#050608] text-[#ffd466] shadow-[2px_2px_0_#050608]">
+                                    <PixelLockIcon size={14} />
+                                  </div>
+                                  <span className="px-1.5 py-0.5 bg-[#050608]/90 text-[#ffd466] font-pixel-display text-[7px] leading-tight">
+                                    BLOQUEADO
+                                  </span>
+                                  <span className="px-1 py-0.5 bg-[#141722]/90 border border-[#050608] text-[#e8dcc2] font-pixel-ui text-[6.5px] leading-tight">
+                                    CIDADE NV. 6
+                                  </span>
+                                </div>
+                              )}
                             </div>
 
                             <div className="comic-caption w-[108%] -mb-1 mt-1.5 py-1 px-2 text-center rotate-1">
@@ -9384,7 +9649,9 @@ export default function App() {
                             className={`hidden sm:flex relative flex-col items-center justify-center w-[76px] md:w-[84px] aspect-[4/4.4] bg-[#0e111a] border-2 border-[#050608] shadow-[3px_3px_0_#050608] p-1 rotate-6 comic-peek-card overflow-hidden shrink-0 ${
                               nextMeta.isDisabled
                                 ? 'opacity-30 grayscale cursor-not-allowed'
-                                : 'opacity-60 grayscale hover:grayscale-0 hover:rotate-2 cursor-pointer'
+                                : !nextMeta.isUnlocked
+                                  ? 'opacity-45 grayscale hover:opacity-75 hover:rotate-2 cursor-pointer'
+                                  : 'opacity-60 grayscale hover:grayscale-0 hover:rotate-2 cursor-pointer'
                             }`}
                           >
                             <div className="w-full flex-1 min-h-0 flex items-end justify-center overflow-hidden">
@@ -9393,6 +9660,11 @@ export default function App() {
                                 className="w-full h-full"
                               />
                             </div>
+                            {!nextMeta.isUnlocked && (
+                              <span className="absolute top-0.5 left-0.5 p-0.5 bg-[#0e111a]/90 text-[#ffd466] border border-[#050608]">
+                                <PixelLockIcon size={8} />
+                              </span>
+                            )}
                             {nextMeta.badgeLabel && (
                               <span
                                 className="absolute top-0.5 right-0.5 px-1 font-pixel-display text-[6.5px] leading-tight text-[#050608] border border-[#050608]"
@@ -9418,9 +9690,11 @@ export default function App() {
                             &rsaquo;
                           </button>
                         </div>
+                        )}
 
                         {/* Quick-jump Character Indicator Strip */}
-                        <div className="flex items-center justify-center gap-2 pt-0.5">
+                        {!isBotSlotActive && (
+                        <div className="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
                           {CHARACTER_LIST.map((char, charIdx) => {
                             const meta = getCharMeta(char);
                             const isCurrent = char.id === currChar.id;
@@ -9429,7 +9703,11 @@ export default function App() {
                                 key={char.id}
                                 type="button"
                                 disabled={meta.isDisabled}
-                                title={meta.displayChar.name}
+                                title={
+                                  meta.isUnlocked
+                                    ? meta.displayChar.name
+                                    : `${meta.displayChar.name} (Bloqueado — Cidade Nv. 6)`
+                                }
                                 aria-label={meta.displayChar.name}
                                 onClick={() => {
                                   if (!meta.isDisabled && charIdx !== currentIdx) {
@@ -9442,15 +9720,26 @@ export default function App() {
                                     ? 'w-9 h-5 shadow-[2px_2px_0_#050608] -translate-y-0.5 text-[#050608]'
                                     : meta.isDisabled
                                       ? 'w-5 h-4 opacity-35 grayscale cursor-not-allowed'
-                                      : 'w-6 h-4 opacity-80 hover:opacity-100 cursor-pointer'
+                                      : !meta.isUnlocked
+                                        ? 'w-5 h-4 opacity-50 grayscale hover:opacity-80 cursor-pointer text-[#050608]'
+                                        : 'w-6 h-4 opacity-80 hover:opacity-100 cursor-pointer'
                                 }`}
                                 style={{ backgroundColor: meta.displayChar.uiHex }}
                               >
-                                {meta.badgeLabel ? meta.badgeLabel : isCurrent ? '•' : ''}
+                                {!meta.isUnlocked && !isCurrent ? (
+                                  <PixelLockIcon size={8} />
+                                ) : meta.badgeLabel ? (
+                                  meta.badgeLabel
+                                ) : isCurrent ? (
+                                  '•'
+                                ) : (
+                                  ''
+                                )}
                               </button>
                             );
                           })}
                         </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -9543,7 +9832,10 @@ export default function App() {
                     const activeCharId = effectiveCoop
                       ? matchSetup.coopCharacters[activeCoopSlot] ?? matchSetup.soloCharacter
                       : matchSetup.soloCharacter;
-                    const p1ColorHex = PLAYER_COLORS[activeCharId]?.uiHex ?? '#e0533c';
+                    const isBotWeaponSlot = effectiveCoop && isBotSlotIdx(activeCoopSlot);
+                    const p1ColorHex = isBotWeaponSlot
+                      ? '#c084fc'
+                      : PLAYER_COLORS[activeCharId]?.uiHex ?? '#e0533c';
 
                     void weaponUnlockRev;
                     const safeWeaponId = isArmoryWeaponUnlocked(selectedW1)
@@ -9555,7 +9847,9 @@ export default function App() {
                       <div className="flex flex-col gap-2">
                         <div className="flex items-center justify-between gap-2 shrink-0">
                           <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
-                            {effectiveCoop ? `ARMA · P${activeCoopSlot + 1}` : 'ARMA'}
+                            {effectiveCoop
+                              ? `ARMA · ${isBotWeaponSlot ? `B${activeCoopSlot + 1}` : `P${activeCoopSlot + 1}`}`
+                              : 'ARMA'}
                           </span>
                           {isDlc3FixedWeapon && (
                             <span className="font-pixel-ui text-[7.5px] text-[#5ce1ff]">
@@ -9788,12 +10082,23 @@ export default function App() {
                   type="button"
                   data-default-focus="true"
                   onClick={handleStartFromSetupModal}
-                  className={`ui-focusable w-full bg-[#ff6b21] text-[#fff8e7] font-pixel-display text-[11px] pixel-btn cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap ${
-                    isMobile ? 'min-h-[44px]' : 'py-2.5'
-                  }`}
+                  className={`ui-focusable w-full font-pixel-display text-[11px] flex items-center justify-center gap-2 whitespace-nowrap ${
+                    hasLockedCharSelected
+                      ? 'bg-[#262b3b] border-2 border-[#050608] text-[#9fa6b8] cursor-not-allowed'
+                      : 'bg-[#ff6b21] text-[#fff8e7] pixel-btn cursor-pointer'
+                  } ${isMobile ? 'min-h-[44px]' : 'py-2.5'}`}
                 >
-                  <PixelPlayIcon size={10} />
-                  <span>JOGAR</span>
+                  {hasLockedCharSelected ? (
+                    <>
+                      <PixelLockIcon size={10} />
+                      <span>BLOQUEADO</span>
+                    </>
+                  ) : (
+                    <>
+                      <PixelPlayIcon size={10} />
+                      <span>JOGAR</span>
+                    </>
+                  )}
                 </button>
               </div>
             </div>
@@ -11699,6 +12004,12 @@ export default function App() {
                       onClick={() => {
                         engineRef.current?.returnToTitle();
                         if (hud.activeMatchMode === 'battle') {
+                          const progress = loadStageProgress();
+                          setSoloBattleConfig((prev) =>
+                            isCharacterUnlocked(prev.soloCharacter, progress, vanguardaCheat)
+                              ? prev
+                              : { ...prev, soloCharacter: 'red' }
+                          );
                           setSoloBattleModalOpen(true);
                         } else if (hud.activeMatchMode === 'coop') {
                           openMatchSetup('coop');
@@ -12908,8 +13219,16 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => {
+                            const progress = loadStageProgress();
                             setSoloBattleConfig((prev) => ({
                               ...prev,
+                              soloCharacter: isCharacterUnlocked(
+                                prev.soloCharacter,
+                                progress,
+                                vanguardaCheat
+                              )
+                                ? prev.soloCharacter
+                                : 'red',
                               seedText: generateRandomSeed(),
                             }));
                             setSoloBattleModalOpen(true);
@@ -13493,7 +13812,7 @@ export default function App() {
                           <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
                             SEU PERSONAGEM E ARMA (P{localSlot.playerId})
                           </span>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             {CHARACTER_LIST.map((char) => {
                               const takenByOther = lanRoom.slots.some(
                                 (s) =>
@@ -13501,13 +13820,20 @@ export default function App() {
                                   s.playerId !== localSlot.playerId &&
                                   s.colorId === char.id
                               );
+                              const isUnlocked = isCharacterUnlocked(
+                                char.id,
+                                editorStageProgress,
+                                vanguardaCheat
+                              );
+                              const isDisabled = !isUnlocked || (takenByOther && !isHost);
                               const active = localSlot.colorId === char.id;
                               return (
                                 <button
                                   key={char.id}
                                   type="button"
-                                  disabled={takenByOther && !isHost}
+                                  disabled={isDisabled}
                                   onClick={() => {
+                                    if (!isUnlocked) return;
                                     if (isHost) {
                                       lanHostRef.current?.updateHostLobbyConfig({
                                         hostColorId: char.id,
@@ -13517,15 +13843,21 @@ export default function App() {
                                     }
                                   }}
                                   style={{ backgroundColor: char.uiHex }}
-                                  className={`w-7 h-7 border-2 ${
+                                  className={`w-7 h-7 border-2 flex items-center justify-center ${
                                     active
                                       ? 'border-white scale-110 cursor-pointer'
-                                      : takenByOther && !isHost
-                                        ? 'border-black opacity-25 grayscale cursor-not-allowed'
+                                      : isDisabled
+                                        ? 'border-black opacity-25 grayscale cursor-not-allowed text-[#050608]'
                                         : 'border-black opacity-75 hover:opacity-100 cursor-pointer'
                                   }`}
-                                  title={char.name}
-                                />
+                                  title={
+                                    isUnlocked
+                                      ? char.name
+                                      : `${char.name} (Bloqueado — Cidade Nv. 6)`
+                                  }
+                                >
+                                  {!isUnlocked && <PixelLockIcon size={9} />}
+                                </button>
                               );
                             })}
                           </div>
@@ -13673,6 +14005,11 @@ export default function App() {
                       CHARACTER_LIST.findIndex((c) => c.id === soloBattleConfig.soloCharacter)
                     );
                     const currChar = CHARACTER_LIST[currIdx];
+                    const isCurrUnlocked = isCharacterUnlocked(
+                      currChar.id,
+                      editorStageProgress,
+                      vanguardaCheat
+                    );
                     const stepBattleChar = (dir: -1 | 1) => {
                       setBattleCharDir(dir < 0 ? 'right' : 'left');
                       const next = CHARACTER_LIST[(currIdx + dir + totalChars) % totalChars];
@@ -13700,15 +14037,35 @@ export default function App() {
                                   : ''
                             }`}
                             style={{
-                              boxShadow: `5px 5px 0 #050608, 0 0 0 2px ${currChar.uiHex}`,
+                              boxShadow: `5px 5px 0 #050608, 0 0 0 2px ${
+                                isCurrUnlocked ? currChar.uiHex : '#4b5368'
+                              }`,
                             }}
                           >
                             <div
                               className="absolute top-0 left-0 right-0 h-1.5 border-b-2 border-[#050608]"
                               style={{ backgroundColor: currChar.uiHex }}
                             />
-                            <div className="w-full aspect-square bg-[#0b0e16]/85 border-2 border-[#050608] overflow-hidden flex items-end justify-center mt-1">
-                              <CharacterPortrait colorId={currChar.id} className="w-full h-full" />
+                            <div className="relative w-full aspect-square bg-[#0b0e16]/85 border-2 border-[#050608] overflow-hidden flex items-end justify-center mt-1">
+                              <CharacterPortrait
+                                colorId={currChar.id}
+                                className={`w-full h-full ${
+                                  isCurrUnlocked ? '' : 'grayscale brightness-75 opacity-75'
+                                }`}
+                              />
+                              {!isCurrUnlocked && (
+                                <div className="absolute inset-0 bg-[#050608]/45 flex flex-col items-center justify-center gap-1 px-1.5 text-center">
+                                  <div className="p-1 bg-[#141722]/95 border-2 border-[#050608] text-[#ffd466] shadow-[2px_2px_0_#050608]">
+                                    <PixelLockIcon size={12} />
+                                  </div>
+                                  <span className="px-1.5 py-0.5 bg-[#050608]/90 text-[#ffd466] font-pixel-display text-[6.5px] leading-tight">
+                                    BLOQUEADO
+                                  </span>
+                                  <span className="px-1 py-0.5 bg-[#141722]/90 border border-[#050608] text-[#e8dcc2] font-pixel-ui text-[6px] leading-tight">
+                                    CIDADE NV. 6
+                                  </span>
+                                </div>
+                              )}
                             </div>
                             <div className="comic-caption w-[108%] -mb-1 mt-1 py-0.5 px-2 text-center rotate-1">
                               <span className="font-comic-display text-[19px] leading-none block truncate text-[#050608]">
@@ -13725,26 +14082,41 @@ export default function App() {
                             &rsaquo;
                           </button>
                         </div>
-                        <div className="flex items-center justify-center gap-1.5">
+                        <div className="flex items-center justify-center gap-1.5 flex-wrap">
                           {CHARACTER_LIST.map((c, cIdx) => {
                             const active = c.id === currChar.id;
+                            const cUnlocked = isCharacterUnlocked(
+                              c.id,
+                              editorStageProgress,
+                              vanguardaCheat
+                            );
                             return (
                               <button
                                 key={c.id}
                                 type="button"
                                 aria-label={c.name}
-                                title={c.name}
+                                title={
+                                  cUnlocked
+                                    ? c.name
+                                    : `${c.name} (Bloqueado — Cidade Nv. 6)`
+                                }
                                 onClick={() => {
                                   if (cIdx !== currIdx) {
                                     setBattleCharDir(cIdx > currIdx ? 'left' : 'right');
                                     setSoloBattleConfig((prev) => ({ ...prev, soloCharacter: c.id }));
                                   }
                                 }}
-                                className={`ui-focusable border-2 border-[#050608] cursor-pointer transition-all ${
-                                  active ? 'w-7 h-4 shadow-[2px_2px_0_#050608] -translate-y-0.5' : 'w-4 h-3.5 opacity-70 hover:opacity-100'
+                                className={`ui-focusable border-2 border-[#050608] cursor-pointer transition-all flex items-center justify-center ${
+                                  active
+                                    ? 'w-7 h-4 shadow-[2px_2px_0_#050608] -translate-y-0.5'
+                                    : cUnlocked
+                                      ? 'w-4 h-3.5 opacity-70 hover:opacity-100'
+                                      : 'w-4 h-3.5 opacity-45 grayscale hover:opacity-80 text-[#050608]'
                                 }`}
                                 style={{ backgroundColor: c.uiHex }}
-                              />
+                              >
+                                {!cUnlocked && !active && <PixelLockIcon size={7} />}
+                              </button>
                             );
                           })}
                         </div>
@@ -13928,30 +14300,55 @@ export default function App() {
                 >
                   VOLTAR
                 </button>
-                <button
-                  type="button"
-                  data-default-focus="true"
-                  onClick={() => {
-                    const seed = soloBattleConfig.seedText.trim() || generateRandomSeed();
-                    setSoloBattleConfig((prev) => ({ ...prev, seedText: seed }));
-                    const nextCfg = {
-                      ...soloBattleConfig,
-                      aimPolicy: isMobile ? 'nearest' : soloBattleConfig.aimPolicy,
-                      seedText: seed,
-                    };
-                    runHalftoneTransition(() => {
-                      setSoloBattleModalOpen(false);
-                      setLanModalOpen(false);
-                      engineRef.current?.startSoloBattleMatch(nextCfg);
-                    });
-                  }}
-                  className={`ui-focusable bg-[#d9531e] text-[#fff8e7] font-pixel-display text-[10px] pixel-btn cursor-pointer flex items-center justify-center gap-2 ${
-                    isMobile ? 'min-h-[44px]' : 'py-2.5'
-                  }`}
-                >
-                  <PixelPlayIcon size={10} />
-                  <span>INICIAR BATALHA</span>
-                </button>
+                {(() => {
+                  const battleCharLocked = !isCharacterUnlocked(
+                    soloBattleConfig.soloCharacter,
+                    editorStageProgress,
+                    vanguardaCheat
+                  );
+                  return (
+                    <button
+                      type="button"
+                      data-default-focus="true"
+                      onClick={() => {
+                        if (battleCharLocked) {
+                          soundEngine.playLockedRattle();
+                          showCheatToast('Conclua o Nível 6 da Cidade para liberar este personagem!');
+                          return;
+                        }
+                        const seed = soloBattleConfig.seedText.trim() || generateRandomSeed();
+                        setSoloBattleConfig((prev) => ({ ...prev, seedText: seed }));
+                        const nextCfg = {
+                          ...soloBattleConfig,
+                          aimPolicy: isMobile ? 'nearest' : soloBattleConfig.aimPolicy,
+                          seedText: seed,
+                        };
+                        runHalftoneTransition(() => {
+                          setSoloBattleModalOpen(false);
+                          setLanModalOpen(false);
+                          engineRef.current?.startSoloBattleMatch(nextCfg);
+                        });
+                      }}
+                      className={`ui-focusable font-pixel-display text-[10px] flex items-center justify-center gap-2 ${
+                        battleCharLocked
+                          ? 'bg-[#262b3b] border-2 border-[#050608] text-[#9fa6b8] cursor-not-allowed'
+                          : 'bg-[#d9531e] text-[#fff8e7] pixel-btn cursor-pointer'
+                      } ${isMobile ? 'min-h-[44px]' : 'py-2.5'}`}
+                    >
+                      {battleCharLocked ? (
+                        <>
+                          <PixelLockIcon size={10} />
+                          <span>BLOQUEADO</span>
+                        </>
+                      ) : (
+                        <>
+                          <PixelPlayIcon size={10} />
+                          <span>INICIAR BATALHA</span>
+                        </>
+                      )}
+                    </button>
+                  );
+                })()}
               </div>
             </div>
           </div>

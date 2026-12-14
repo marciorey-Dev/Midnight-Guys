@@ -202,7 +202,17 @@ export interface ArenaPreset {
   layout: ArenaPresetLayout;
 }
 
-export type PlayerColorId = 'red' | 'blue' | 'green' | 'gold' | 'jessica';
+export type PlayerColorId =
+  | 'red'
+  | 'blue'
+  | 'green'
+  | 'gold'
+  | 'jessica'
+  | 'asriel'
+  | 'couda'
+  | 'mike'
+  | 'jade'
+  | 'rin';
 
 export type HatStyle = 'cap' | 'beanie' | 'hood' | 'ranger';
 

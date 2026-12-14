@@ -27,6 +27,7 @@ import {
 } from './gamepad';
 import { buildLanRoomToMatchSetup } from './lan';
 import {
+  CHARACTER_LIST,
   formatKeyCode,
   generateRandomSeed,
   getDefaultMatchSetup,
@@ -6874,22 +6875,19 @@ export class GameEngine {
 
     const areaTitle = `Fogueira · Nível ${stage}`;
 
-    const requestedBots = setup.selectedDlcId
-      ? 0
-      : Math.max(
-          0,
-          Math.min(setup.mode === 'coop' ? setup.coopPlayerCount - 1 : 3, setup.coopBotCount ?? 0)
-        );
+    const requestedBots =
+      setup.selectedDlcId || this.lanRole !== 'none'
+        ? 0
+        : Math.max(
+            0,
+            Math.min(setup.mode === 'coop' ? setup.coopPlayerCount - 1 : 3, setup.coopBotCount ?? 0)
+          );
 
     if (setup.mode === 'solo') {
       this.activeMatchMode = 'solo';
       if (requestedBots > 0) {
-        const palette: PlayerColorId[] = ['red', 'blue', 'green', 'gold'];
-        const charIds = [
-          setup.soloCharacter,
-          ...palette.filter((c) => c !== setup.soloCharacter),
-        ].slice(0, 1 + requestedBots);
         const totalCount = Math.max(2, Math.min(4, 1 + requestedBots)) as 2 | 3 | 4;
+        const charIds = this.resolveMatchCharactersWithBots(setup, totalCount, requestedBots);
         this.startMatchInternal(
           null,
           `${areaTitle} (+${requestedBots} ${requestedBots === 1 ? 'Bot' : 'Bots'})`,
@@ -6918,11 +6916,12 @@ export class GameEngine {
     } else {
       const count = setup.coopPlayerCount;
       this.activeMatchMode = 'coop';
+      const charIds = this.resolveMatchCharactersWithBots(setup, count, requestedBots);
       this.startMatchInternal(
         null,
         `${areaTitle} (${count}P Co-op)`,
         count,
-        setup.coopCharacters.slice(0, count),
+        charIds,
         setup.friendlyFire,
         effectiveDurationMinutes,
         cleanSeed
@@ -7018,11 +7017,8 @@ export class GameEngine {
     this.matchLightSources = [];
 
     const count = this.activePlayerCount;
-    const cityPalette: PlayerColorId[] = ['red', 'blue', 'green', 'gold'];
-    const charIds =
-      setup.mode === 'coop'
-        ? setup.coopCharacters.slice(0, count)
-        : [setup.soloCharacter, ...cityPalette.filter((c) => c !== setup.soloCharacter)].slice(0, count);
+    const effectiveCityBots = this.lanRole === 'none' ? cityBots : 0;
+    const charIds = this.resolveMatchCharactersWithBots(setup, count, effectiveCityBots);
     const spawns = [
       { x: this.width - 148, y: 146 },
       { x: this.width - 196, y: 122 },
@@ -7239,11 +7235,8 @@ export class GameEngine {
     ];
 
     const count = this.activePlayerCount;
-    const gravePalette: PlayerColorId[] = ['red', 'blue', 'green', 'gold'];
-    const charIds =
-      setup.mode === 'coop'
-        ? setup.coopCharacters.slice(0, count)
-        : [setup.soloCharacter, ...gravePalette.filter((c) => c !== setup.soloCharacter)].slice(0, count);
+    const effectiveGraveBots = this.lanRole === 'none' ? graveBots : 0;
+    const charIds = this.resolveMatchCharactersWithBots(setup, count, effectiveGraveBots);
     const spawns = getCardinalSpawnsAround(480, 270);
     const list: Player[] = [];
     for (let i = 0; i < count; i++) {
@@ -7343,6 +7336,49 @@ export class GameEngine {
     }
   }
 
+  private pickRandomBotCharacters(
+    count: number,
+    usedIds: Iterable<PlayerColorId>
+  ): PlayerColorId[] {
+    if (count <= 0) return [];
+    const used = new Set<PlayerColorId>(usedIds);
+    const pool = CHARACTER_LIST.map((c) => c.id).filter((id) => !used.has(id));
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    const picked: PlayerColorId[] = [];
+    const allIds = CHARACTER_LIST.map((c) => c.id);
+    for (let i = 0; i < count; i++) {
+      if (pool[i]) {
+        picked.push(pool[i]);
+      } else {
+        picked.push(allIds[Math.floor(Math.random() * allIds.length)]);
+      }
+    }
+    return picked;
+  }
+
+  private resolveMatchCharactersWithBots(
+    setup: MatchSetupConfig,
+    totalCount: number,
+    requestedBots: number
+  ): PlayerColorId[] {
+    const safeTotal = Math.max(1, Math.min(4, totalCount));
+    const effectiveBots =
+      this.lanRole === 'none' && !setup.selectedDlcId
+        ? Math.max(0, Math.min(safeTotal - 1, requestedBots))
+        : 0;
+    const humanCount = safeTotal - effectiveBots;
+    const humanChars: PlayerColorId[] =
+      setup.mode === 'coop'
+        ? setup.coopCharacters.slice(0, humanCount)
+        : [setup.soloCharacter];
+    const botNeeded = Math.max(0, safeTotal - humanChars.length);
+    const botChars = botNeeded > 0 ? this.pickRandomBotCharacters(botNeeded, humanChars) : [];
+    return [...humanChars, ...botChars].slice(0, safeTotal);
+  }
+
   private applyCoopBotsFromSetup(setup: MatchSetupConfig) {
     this.botAiState.clear();
     if (this.lanRole !== 'none' || this.activeMatchMode === 'battle' || this.isDlc1Active()) return;
@@ -7391,7 +7427,7 @@ export class GameEngine {
     this.isCustomBattleActive = false;
 
     const palette: PlayerColorId[] = ['red', 'blue', 'green', 'gold'];
-    const botColors = palette.filter((c) => c !== opts.soloCharacter).slice(0, botCount);
+    const botColors = this.pickRandomBotCharacters(botCount, [opts.soloCharacter]);
     const totalPlayers = 1 + botCount;
     const virtualRoom: LanRoomState = {
       roomId: 'solo_battle',
@@ -7521,17 +7557,16 @@ export class GameEngine {
     this.lastFireOutBlamePlayerId = null;
 
     const palette: PlayerColorId[] = ['red', 'blue', 'green', 'gold'];
+    const effectiveHumanCount =
+      this.lanRole !== 'none' ? Math.min(totalPlayers, humanCount) : 1;
     const baseHumans =
-      setup.mode === 'coop' ? setup.coopCharacters.slice(0, humanCount) : [setup.soloCharacter];
-    const used = new Set<PlayerColorId>(baseHumans);
-    const charOrder: PlayerColorId[] = [...baseHumans];
-    for (const c of palette) {
-      if (charOrder.length >= totalPlayers) break;
-      if (!used.has(c)) {
-        used.add(c);
-        charOrder.push(c);
-      }
-    }
+      setup.mode === 'coop' && this.lanRole !== 'none'
+        ? setup.coopCharacters.slice(0, effectiveHumanCount)
+        : [setup.soloCharacter];
+    const charOrder: PlayerColorId[] = [
+      ...baseHumans,
+      ...this.pickRandomBotCharacters(Math.max(0, totalPlayers - baseHumans.length), baseHumans),
+    ];
 
     const obs = this.editorObstacles.map((o) => ({
       ...o,
@@ -7756,7 +7791,7 @@ export class GameEngine {
         ) as 2 | 3 | 4)
       : 1;
     const chars = effectiveCoop
-      ? setup.coopCharacters.slice(0, count)
+      ? this.resolveMatchCharactersWithBots(setup, count, sandboxBots)
       : [setup.soloCharacter];
     this.startMatchInternal(
       presetId,

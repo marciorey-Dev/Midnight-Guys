@@ -85,6 +85,71 @@ export const PLAYER_COLORS: Record<PlayerColorId, PlayerColorTheme> = {
     hatHighlight: '#e85d35',
     uiHex: '#ff7648',
   },
+  asriel: {
+    id: 'asriel',
+    name: 'ASRIEL',
+    archetype: 'REBELDE',
+    hatStyle: 'cap',
+    top: '#2b394d',
+    front: '#17202e',
+    highlight: '#e3cf86',
+    hatTop: '#e3cf86',
+    hatFront: '#a8924d',
+    hatHighlight: '#fff1b8',
+    uiHex: '#9fb8d4',
+  },
+  couda: {
+    id: 'couda',
+    name: 'COUDA',
+    archetype: 'TÁTICO',
+    hatStyle: 'hood',
+    top: '#24b8a6',
+    front: '#136b61',
+    highlight: '#5cf2df',
+    hatTop: '#242933',
+    hatFront: '#14171f',
+    hatHighlight: '#3f4759',
+    uiHex: '#2ee0c5',
+  },
+  mike: {
+    id: 'mike',
+    name: 'MIKE',
+    archetype: 'EXPLORADOR',
+    hatStyle: 'cap',
+    top: '#cfa028',
+    front: '#856010',
+    highlight: '#f2c952',
+    hatTop: '#d45824',
+    hatFront: '#87310f',
+    hatHighlight: '#f57e42',
+    uiHex: '#f08224',
+  },
+  jade: {
+    id: 'jade',
+    name: 'JADE',
+    archetype: 'BATEDORA',
+    hatStyle: 'hood',
+    top: '#9d3dc7',
+    front: '#5c1d78',
+    highlight: '#d678ff',
+    hatTop: '#c95628',
+    hatFront: '#7d2f12',
+    hatHighlight: '#f07846',
+    uiHex: '#b954eb',
+  },
+  rin: {
+    id: 'rin',
+    name: 'RIN',
+    archetype: 'SOMBRA',
+    hatStyle: 'hood',
+    top: '#343945',
+    front: '#1c2029',
+    highlight: '#525b6e',
+    hatTop: '#9c2235',
+    hatFront: '#59101c',
+    hatHighlight: '#d93852',
+    uiHex: '#d9344f',
+  },
 };
 
 export const CHARACTER_LIST: PlayerColorTheme[] = [
@@ -92,6 +157,12 @@ export const CHARACTER_LIST: PlayerColorTheme[] = [
   PLAYER_COLORS.blue,
   PLAYER_COLORS.green,
   PLAYER_COLORS.gold,
+  PLAYER_COLORS.jessica,
+  PLAYER_COLORS.asriel,
+  PLAYER_COLORS.couda,
+  PLAYER_COLORS.mike,
+  PLAYER_COLORS.jade,
+  PLAYER_COLORS.rin,
 ];
 
 export const ZOMBIE_SCORE_VALUES: Record<EnemyKind, number> = {
@@ -633,7 +704,13 @@ function isValidCharId(val: unknown): val is PlayerColorId {
     val === 'red' ||
     val === 'blue' ||
     val === 'green' ||
-    val === 'gold'
+    val === 'gold' ||
+    val === 'jessica' ||
+    val === 'asriel' ||
+    val === 'couda' ||
+    val === 'mike' ||
+    val === 'jade' ||
+    val === 'rin'
   );
 }
 
