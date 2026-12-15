@@ -2,12 +2,20 @@ import Peer, { DataConnection } from 'peerjs';
 import { tx } from './i18n';
 import { getDefaultMatchSetup, PLAYER_COLORS } from './settings';
 import { normalizeInitialArmoryWeapon, normalizeRemoteArmoryWeapon } from './weapons';
+import { packFastWorldSnapshot, unpackWorldSnapshot } from './netCodec';
 import {
   DiscoveredLanRoom,
+  Dlc2State,
+  Dlc3State,
   LanClientInputFrame,
+  LanConnectionQuality,
+  LanConnectionRoute,
+  LanFxEvent,
   LanLobbySlot,
   LanMapSelection,
+  LanObstacleDelta,
   LanRoomState,
+  LanSoundEvent,
   LanWorldSnapshot,
   MatchModifierId,
   MultiplayerTransport,
@@ -18,13 +26,38 @@ import {
 const ONLINE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ONLINE_PEER_PREFIX = 'midnightguys-v1-';
 
-const PUBLIC_ICE_SERVERS: RTCIceServer[] = [
+const PUBLIC_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
   { urls: 'stun:stun3.l.google.com:19302' },
   { urls: 'stun:global.stun.twilio.com:3478' },
 ];
+
+export function buildIceServers(): RTCIceServer[] {
+  const servers: RTCIceServer[] = [...PUBLIC_STUN_SERVERS];
+  try {
+    const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+    const rawUrls = env?.VITE_TURN_URLS?.trim();
+    if (rawUrls) {
+      const urls = rawUrls
+        .split(',')
+        .map((u) => u.trim())
+        .filter((u) => u.length > 0 && /^(turns?:)/i.test(u));
+      if (urls.length > 0) {
+        const turnServer: RTCIceServer = { urls };
+        const username = env?.VITE_TURN_USERNAME?.trim();
+        const credential = env?.VITE_TURN_CREDENTIAL?.trim();
+        if (username) turnServer.username = username;
+        if (credential) turnServer.credential = credential;
+        servers.push(turnServer);
+      }
+    }
+  } catch {
+    // Fallback silently to public STUN servers
+  }
+  return servers;
+}
 
 export function isWebRtcSupported(): boolean {
   return (
@@ -60,9 +93,9 @@ export function onlineCodeToPeerId(code: string): string {
 }
 
 const FAST_CHANNEL_ID = 7;
-const FAST_CHANNEL_MAX_MSG_BYTES = 14500;
-const FAST_DC_MAX_BUFFER_BYTES = 20480;
-const RELIABLE_DC_MAX_BUFFER_BYTES = 32768;
+const FAST_CHANNEL_MAX_MSG_BYTES = 14800;
+const FAST_DC_MAX_BUFFER_BYTES = 24576;
+const RELIABLE_DC_MAX_BUFFER_BYTES = 49152;
 
 function decodeChannelPayload(data: unknown): string | null {
   if (typeof data === 'string') return data;
@@ -322,6 +355,8 @@ export class LanHostSession {
   private signalingReconnectTimer: number | null = null;
   private connToSlot = new Map<number, number>();
   private slotToConn = new Map<number, number>();
+  private clientAckObstacleRev = new Map<number, number>();
+  private clientAckFxId = new Map<number, number>();
   private callbacks: LanHostCallbacks;
   private closed = false;
 
@@ -463,7 +498,7 @@ export class LanHostSession {
       const peer = new Peer(peerId, {
         debug: 0,
         config: {
-          iceServers: PUBLIC_ICE_SERVERS,
+          iceServers: buildIceServers(),
         },
       });
       this.peer = peer;
@@ -635,8 +670,8 @@ export class LanHostSession {
     skipIfCongested = false,
     preferFastUnreliable = false
   ) {
+    const encoded = JSON.stringify(payload);
     if (this.transport === 'online') {
-      const encoded = JSON.stringify(payload);
       const canUseFast = preferFastUnreliable && encoded.length <= FAST_CHANNEL_MAX_MSG_BYTES;
       const sendToTarget = (cid: number, conn: DataConnection) => {
         if (canUseFast) {
@@ -680,13 +715,55 @@ export class LanHostSession {
     }
 
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(
-      JSON.stringify({
-        type: '__relay',
-        toConnId,
-        raw: JSON.stringify(payload),
-      })
-    );
+    // Fast prefix routing avoids double JSON wrapping and full JSON parsing in the Rust LAN relay
+    if (toConnId !== null) {
+      this.ws.send(`T:${toConnId}|${encoded}`);
+    } else if (preferFastUnreliable) {
+      this.ws.send(`R:${encoded}`);
+    } else {
+      this.ws.send(`C:${encoded}`);
+    }
+  }
+
+  public getConnectedClientAcks(): Array<{ connId: number; playerId: number; ackObstacleRev: number; ackFxId: number }> {
+    const out: Array<{ connId: number; playerId: number; ackObstacleRev: number; ackFxId: number }> = [];
+    for (const [slotIdx, connId] of this.slotToConn.entries()) {
+      const slot = this.room.slots[slotIdx];
+      if (!slot || slot.isHost || !slot.occupied || !slot.connected) continue;
+      out.push({
+        connId,
+        playerId: slot.playerId,
+        ackObstacleRev: this.clientAckObstacleRev.get(slot.playerId) ?? 0,
+        ackFxId: this.clientAckFxId.get(slot.playerId) ?? 0,
+      });
+    }
+    return out;
+  }
+
+  public resetClientAcks() {
+    this.clientAckObstacleRev.clear();
+    this.clientAckFxId.clear();
+  }
+
+  public sendObstacleSync(delta: LanObstacleDelta, targetConnId: number | null = null) {
+    this.sendRelay(targetConnId, { type: 'obstacle_sync', delta }, false, false);
+  }
+
+  public sendFxBatch(events: LanFxEvent[], targetConnId: number | null = null) {
+    if (events.length === 0) return;
+    this.sendRelay(targetConnId, { type: 'fx_batch', events }, false, false);
+  }
+
+  public sendSoundBatch(sounds: LanSoundEvent[], targetConnId: number | null = null) {
+    if (sounds.length === 0) return;
+    this.sendRelay(targetConnId, { type: 'sound_batch', sounds }, false, false);
+  }
+
+  public sendDlcState(
+    patch: { dlc2State?: Dlc2State | null; dlc3State?: Dlc3State | null },
+    targetConnId: number | null = null
+  ) {
+    this.sendRelay(targetConnId, { type: 'dlc_state', ...patch }, false, false);
   }
 
   private hasMobilePlayerInRoom(): boolean {
@@ -837,8 +914,28 @@ export class LanHostSession {
     if (type === 'input') {
       const frame = msg.frame as LanClientInputFrame | undefined;
       if (frame) {
+        if (typeof frame.ackObstacleRev === 'number') {
+          const prevRev = this.clientAckObstacleRev.get(slot.playerId) ?? 0;
+          if (frame.ackObstacleRev > prevRev) {
+            this.clientAckObstacleRev.set(slot.playerId, frame.ackObstacleRev);
+          }
+        }
+        if (typeof frame.ackFxId === 'number') {
+          const prevFx = this.clientAckFxId.get(slot.playerId) ?? 0;
+          if (frame.ackFxId > prevFx) {
+            this.clientAckFxId.set(slot.playerId, frame.ackFxId);
+          }
+        }
+        if (frame.requestResync && this.room.inMatch) {
+          this.callbacks.onRequestSyncToConn(connId, slot.playerId);
+        }
         this.callbacks.onClientInput(slot.playerId, frame);
       }
+      return;
+    }
+
+    if (type === 'request_resync' && this.room.inMatch) {
+      this.callbacks.onRequestSyncToConn(connId, slot.playerId);
       return;
     }
 
@@ -973,6 +1070,7 @@ export class LanHostSession {
 
   public beginMatchBroadcast() {
     this.room.inMatch = true;
+    this.resetClientAcks();
     this.syncBeaconAndBroadcast();
     this.sendRelay(null, { type: 'match_start', room: this.cloneRoom() });
   }
@@ -981,13 +1079,14 @@ export class LanHostSession {
     const isCriticalState =
       targetConnId !== null ||
       Boolean(snapshot.obstacles) ||
+      Boolean(snapshot.obstacleDelta) ||
       snapshot.status !== 'PLAYING';
-    this.sendRelay(
-      targetConnId,
-      { type: 'snapshot', snapshot },
-      !isCriticalState,
-      !isCriticalState
-    );
+    if (isCriticalState) {
+      this.sendRelay(targetConnId, { type: 'snapshot', snapshot }, false, false);
+      return;
+    }
+    const packed = packFastWorldSnapshot(snapshot);
+    this.sendRelay(null, { type: 'snap2', payload: packed }, true, true);
   }
 
   public returnToLobbyBroadcast() {
@@ -1061,8 +1160,13 @@ export interface LanClientCallbacks {
   onRoomUpdate: (room: LanRoomState) => void;
   onMatchStart: (room: LanRoomState) => void;
   onSnapshot: (snapshot: LanWorldSnapshot) => void;
+  onObstacleSync?: (delta: LanObstacleDelta) => void;
+  onFxBatch?: (events: LanFxEvent[]) => void;
+  onSoundBatch?: (sounds: LanSoundEvent[]) => void;
+  onDlcState?: (patch: { dlc2State?: Dlc2State | null; dlc3State?: Dlc3State | null }) => void;
   onReturnLobby: (room: LanRoomState) => void;
   onPingUpdate: (pingMs: number) => void;
+  onConnectionQuality?: (quality: LanConnectionQuality) => void;
   onDisconnected: (reason: string) => void;
 }
 
@@ -1078,11 +1182,22 @@ export class LanClientSession {
   private target: LanClientTarget;
   private callbacks: LanClientCallbacks;
   private pingInterval: number | null = null;
+  private statsInterval: number | null = null;
+  private iceDisconnectTimer: number | null = null;
   private manualClose = false;
+  private route: LanConnectionRoute = 'unknown';
+  private smoothedPingMs: number | null = null;
+  private lastPingMs: number | null = null;
+  private jitterMs = 0;
+  private lastSnapSeq = 0;
+  private snapReceivedCount = 0;
+  private snapDroppedCount = 0;
+  private lastQualityEmitAt = 0;
 
   constructor(target: LanClientTarget, callbacks: LanClientCallbacks) {
     this.target = target;
     this.callbacks = callbacks;
+    this.route = target.transport === 'lan' ? 'lan' : 'unknown';
   }
 
   public getTransport(): MultiplayerTransport {
@@ -1186,15 +1301,53 @@ export class LanClientSession {
       } else if (type === 'room_state') {
         this.callbacks.onRoomUpdate(msg.room as LanRoomState);
       } else if (type === 'match_start') {
+        this.lastSnapSeq = 0;
+        this.snapReceivedCount = 0;
+        this.snapDroppedCount = 0;
         this.callbacks.onMatchStart(msg.room as LanRoomState);
+      } else if (type === 'snap2') {
+        const snap = unpackWorldSnapshot(msg.payload);
+        if (snap) {
+          this.recordSnapshotSeq(snap.seq);
+          this.callbacks.onSnapshot(snap);
+        }
       } else if (type === 'snapshot') {
-        this.callbacks.onSnapshot(msg.snapshot as LanWorldSnapshot);
+        const snap = unpackWorldSnapshot(msg.snapshot);
+        if (snap) {
+          this.recordSnapshotSeq(snap.seq);
+          this.callbacks.onSnapshot(snap);
+        }
+      } else if (type === 'obstacle_sync') {
+        const delta = msg.delta as LanObstacleDelta | undefined;
+        if (delta) this.callbacks.onObstacleSync?.(delta);
+      } else if (type === 'fx_batch') {
+        const events = msg.events as LanFxEvent[] | undefined;
+        if (Array.isArray(events) && events.length > 0) this.callbacks.onFxBatch?.(events);
+      } else if (type === 'sound_batch') {
+        const sounds = msg.sounds as LanSoundEvent[] | undefined;
+        if (Array.isArray(sounds) && sounds.length > 0) this.callbacks.onSoundBatch?.(sounds);
+      } else if (type === 'dlc_state') {
+        this.callbacks.onDlcState?.({
+          dlc2State: msg.dlc2State as Dlc2State | null | undefined,
+          dlc3State: msg.dlc3State as Dlc3State | null | undefined,
+        });
       } else if (type === 'return_lobby') {
         this.callbacks.onReturnLobby(msg.room as LanRoomState);
       } else if (type === 'pong') {
         const sentTs = Number(msg.ts || 0);
         if (sentTs > 0) {
-          this.callbacks.onPingUpdate(Math.max(1, Date.now() - sentTs));
+          const rtt = Math.max(1, Date.now() - sentTs);
+          if (this.lastPingMs !== null) {
+            const diff = Math.abs(rtt - this.lastPingMs);
+            this.jitterMs = Math.round(this.jitterMs * 0.72 + diff * 0.28);
+          }
+          this.lastPingMs = rtt;
+          this.smoothedPingMs =
+            this.smoothedPingMs === null
+              ? rtt
+              : Math.round(this.smoothedPingMs * 0.65 + rtt * 0.35);
+          this.callbacks.onPingUpdate(this.smoothedPingMs);
+          this.emitQuality(false);
         }
       } else if (type === 'kicked' || type === 'room_closed') {
         this.manualClose = true;
@@ -1209,10 +1362,108 @@ export class LanClientSession {
     }
   }
 
+  private recordSnapshotSeq(seq: number) {
+    if (this.lastSnapSeq > 0 && seq > this.lastSnapSeq) {
+      const gap = seq - this.lastSnapSeq - 1;
+      if (gap > 0 && gap < 30) {
+        this.snapDroppedCount += gap;
+      }
+      this.snapReceivedCount += 1;
+    } else if (this.lastSnapSeq === 0) {
+      this.snapReceivedCount = 1;
+    }
+    if (seq > this.lastSnapSeq) {
+      this.lastSnapSeq = seq;
+    }
+    // Keep loss estimate responsive to the recent window
+    if (this.snapReceivedCount + this.snapDroppedCount > 120) {
+      this.snapReceivedCount = Math.floor(this.snapReceivedCount * 0.5);
+      this.snapDroppedCount = Math.floor(this.snapDroppedCount * 0.5);
+    }
+    this.emitQuality(false);
+  }
+
+  private emitQuality(force: boolean) {
+    if (!this.callbacks.onConnectionQuality) return;
+    const now = performance.now();
+    if (!force && now - this.lastQualityEmitAt < 900) return;
+    this.lastQualityEmitAt = now;
+    const total = this.snapReceivedCount + this.snapDroppedCount;
+    const lossPct = total > 4 ? Math.min(99, Math.round((this.snapDroppedCount / total) * 100)) : 0;
+    const ping = this.smoothedPingMs;
+    const degraded = Boolean((ping !== null && ping >= 170) || lossPct >= 8 || this.jitterMs >= 65);
+    this.callbacks.onConnectionQuality({
+      transport: this.target.transport,
+      route: this.route,
+      pingMs: ping,
+      jitterMs: this.jitterMs,
+      lossPct,
+      resyncing: false,
+      degraded,
+    });
+  }
+
+  public requestResync() {
+    this.sendRaw({ type: 'request_resync' }, false, false);
+  }
+
+  private startWebRtcStatsPolling() {
+    if (this.statsInterval !== null) {
+      window.clearInterval(this.statsInterval);
+    }
+    const poll = async () => {
+      if (!this.dc || this.manualClose) return;
+      const pc = getPeerConnection(this.dc);
+      if (!pc || typeof pc.getStats !== 'function') return;
+      try {
+        const stats = await pc.getStats();
+        let selectedPair: RTCStats | null = null;
+        const candidates = new Map<string, { candidateType?: string }>();
+        stats.forEach((report) => {
+          if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
+            candidates.set(report.id, report as { candidateType?: string });
+          } else if (report.type === 'candidate-pair') {
+            const pair = report as { state?: string; nominated?: boolean; selected?: boolean };
+            if (pair.selected || (pair.nominated && pair.state === 'succeeded')) {
+              selectedPair = report;
+            }
+          }
+        });
+        if (selectedPair) {
+          const p = selectedPair as { localCandidateId?: string; remoteCandidateId?: string };
+          const local = p.localCandidateId ? candidates.get(p.localCandidateId) : undefined;
+          const remote = p.remoteCandidateId ? candidates.get(p.remoteCandidateId) : undefined;
+          const nextRoute: LanConnectionRoute =
+            local?.candidateType === 'relay' || remote?.candidateType === 'relay'
+              ? 'relay'
+              : 'direct';
+          if (nextRoute !== this.route) {
+            this.route = nextRoute;
+            this.emitQuality(true);
+          }
+        }
+      } catch {
+        // ignore transient stats failures
+      }
+    };
+    void poll();
+    this.statsInterval = window.setInterval(() => {
+      void poll();
+    }, 3000);
+  }
+
   private closeTransport() {
     if (this.pingInterval !== null) {
       window.clearInterval(this.pingInterval);
       this.pingInterval = null;
+    }
+    if (this.statsInterval !== null) {
+      window.clearInterval(this.statsInterval);
+      this.statsInterval = null;
+    }
+    if (this.iceDisconnectTimer !== null) {
+      window.clearTimeout(this.iceDisconnectTimer);
+      this.iceDisconnectTimer = null;
     }
     if (this.ws) {
       try {
@@ -1397,7 +1648,7 @@ export class LanClientSession {
       const peer = new Peer({
         debug: 0,
         config: {
-          iceServers: PUBLIC_ICE_SERVERS,
+          iceServers: buildIceServers(),
         },
       });
       this.peer = peer;
@@ -1482,7 +1733,8 @@ export class LanClientSession {
             if (this.dc && this.dc.open) {
               this.sendRaw({ type: 'ping', ts: Date.now() }, true, true);
             }
-          }, 2000);
+          }, 1500);
+          this.startWebRtcStatsPolling();
         });
 
         conn.on('data', (raw) => {
@@ -1515,6 +1767,27 @@ export class LanClientSession {
         });
 
         conn.on('iceStateChanged', (state) => {
+          if (state === 'connected' || state === 'completed') {
+            if (this.iceDisconnectTimer !== null) {
+              window.clearTimeout(this.iceDisconnectTimer);
+              this.iceDisconnectTimer = null;
+            }
+            this.startWebRtcStatsPolling();
+            return;
+          }
+          if (state === 'disconnected' && settled) {
+            if (this.iceDisconnectTimer === null) {
+              this.iceDisconnectTimer = window.setTimeout(() => {
+                this.iceDisconnectTimer = null;
+                if (!this.manualClose) {
+                  notifyLostAfterSettle(
+                    tx('Conexão online com o anfitrião foi perdida.', 'Online connection to the host was lost.')
+                  );
+                }
+              }, 8000);
+            }
+            return;
+          }
           if (state === 'failed' || state === 'closed') {
             if (!settled) {
               failBeforeSettle(
@@ -1571,10 +1844,12 @@ export class LanClientSession {
     this.sendRaw({ type: 'update_slot', ...patch });
   }
 
-  public sendInput(frame: LanClientInputFrame, isHeartbeatOnly = false) {
-    const hasDiscreteSlotChange =
-      typeof frame.selectSlot === 'number' && frame.selectSlot >= 0 && frame.selectSlot <= 3;
-    if (hasDiscreteSlotChange) {
+  public sendInput(frame: LanClientInputFrame, isHeartbeatOnly = false, forceReliable = false) {
+    const hasDiscreteAction =
+      forceReliable ||
+      Boolean(frame.requestResync) ||
+      (typeof frame.selectSlot === 'number' && frame.selectSlot >= 0 && frame.selectSlot <= 3);
+    if (hasDiscreteAction) {
       this.sendRaw({ type: 'input', frame }, false, false);
       return;
     }

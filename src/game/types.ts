@@ -1177,6 +1177,7 @@ export interface HudSnapshot {
   lanRole?: LanRole;
   lanLocalPlayerId?: number;
   lanDisconnectedPlayerIds?: number[];
+  lanConnection?: LanConnectionQuality;
   battleConfig?: {
     aimPolicy: BattleAimPolicy;
     winRule: BattleWinRule;
@@ -1379,11 +1380,65 @@ export interface LanClientInputFrame {
   actionDown: boolean;
   useEmberCount?: number;
   selectSlot?: number | null;
+  ackObstacleRev?: number;
+  ackFxId?: number;
+  requestResync?: boolean;
+  clientTs?: number;
 }
 
 export interface LanSoundEvent {
   method: string;
   args: unknown[];
+}
+
+export type LanFxKind =
+  | 'muzzle'
+  | 'explosion'
+  | 'ember_pulse'
+  | 'fire_burst'
+  | 'hit_spark'
+  | 'acid_splash'
+  | 'statue_shatter'
+  | 'statue_ignite'
+  | 'boss_fx'
+  | 'dlc_fx'
+  | 'screen_shake'
+  | 'death_bones'
+  | 'floating_text';
+
+export interface LanFxEvent {
+  id: number;
+  kind: LanFxKind;
+  x: number;
+  y: number;
+  angle?: number;
+  radius?: number;
+  color?: string;
+  weaponId?: WeaponId;
+  power?: number;
+  blue?: boolean;
+  text?: string;
+  count?: number;
+}
+
+export interface LanObstacleDelta {
+  rev: number;
+  mode: 'full' | 'delta';
+  obstacles?: Obstacle[];
+  upserted?: Obstacle[];
+  removedIndices?: number[];
+}
+
+export type LanConnectionRoute = 'lan' | 'direct' | 'relay' | 'unknown';
+
+export interface LanConnectionQuality {
+  transport: MultiplayerTransport;
+  route: LanConnectionRoute;
+  pingMs: number | null;
+  jitterMs: number;
+  lossPct: number;
+  resyncing: boolean;
+  degraded: boolean;
 }
 
 export interface LanMatchInitPayload {
@@ -1509,4 +1564,11 @@ export interface LanWorldSnapshot {
     finaleElapsed?: number;
     epilogueBlackoutTimer?: number;
   } | null;
+  dlc2State?: Dlc2State | null;
+  dlc3State?: Dlc3State | null;
+  hostTime?: number;
+  ackInputByPlayer?: Record<number, number>;
+  lastFxId?: number;
+  fxEvents?: LanFxEvent[];
+  obstacleDelta?: LanObstacleDelta;
 }

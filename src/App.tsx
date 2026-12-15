@@ -188,6 +188,7 @@ import {
 } from './game/lan';
 import type {
   DiscoveredLanRoom,
+  LanConnectionQuality,
   LanMapSelection,
   LanRoomState,
   MultiplayerTransport,
@@ -777,7 +778,7 @@ function StageNodeButton({
         key={shakeTick ? `shake-${shakeTick}` : 'idle'}
         className={`flex flex-col items-center ${shaking ? 'animate-locked-shake' : ''}`}
       >
-      <div className="relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center">
+      <div className="relative w-[clamp(58px,min(18dvh,23vw),96px)] h-[clamp(58px,min(18dvh,23vw),96px)] flex items-center justify-center">
         {areaType === 'graveyard' ? (
           <svg
             viewBox="0 0 64 64"
@@ -1101,7 +1102,7 @@ function DlcStageNodeButton({
       }`}
     >
       <div
-        className={`relative w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] flex items-center justify-center transition-all duration-300 ease-out ${
+        className={`relative w-[clamp(58px,min(18dvh,23vw),96px)] h-[clamp(58px,min(18dvh,23vw),96px)] flex items-center justify-center transition-all duration-300 ease-out ${
           unlocked ? 'brightness-90 group-hover:brightness-120' : 'brightness-75'
         } ${animateUnlock ? 'animate-dlc-unlock' : ''}`}
       >
@@ -1709,13 +1710,17 @@ function DirectArenaLevelSelector({
       <button
         type="button"
         onClick={onBack}
-        className="ui-focusable comic-btn absolute top-4 left-4 z-40 px-4 py-2.5 bg-[#191d2b] text-[#f7ebd0] hover:text-white font-pixel-display text-[11px] cursor-pointer flex items-center gap-2 -rotate-1 hover:rotate-0"
+        className={`ui-focusable comic-btn absolute z-40 bg-[#191d2b] text-[#f7ebd0] hover:text-white font-pixel-display cursor-pointer flex items-center gap-2 -rotate-1 hover:rotate-0 ${
+          isMobile
+            ? 'top-2.5 left-2.5 px-3 py-1.5 text-[10px]'
+            : 'top-4 left-4 px-4 py-2.5 text-[11px]'
+        }`}
       >
         <span>&larr; {tx('VOLTAR', 'BACK')}</span>
       </button>
 
       {alertMsg && (
-        <div className="comic-caption comic-halftone-paper absolute top-16 left-1/2 -translate-x-1/2 px-5 py-2 z-[70] font-pixel-ui text-[11px] -rotate-1 text-center">
+        <div className="comic-caption comic-halftone-paper absolute top-14 sm:top-16 left-1/2 -translate-x-1/2 px-4 sm:px-5 py-1.5 sm:py-2 z-[70] font-pixel-ui text-[10px] sm:text-[11px] -rotate-1 text-center">
           {alertMsg}
         </div>
       )}
@@ -1725,21 +1730,35 @@ function DirectArenaLevelSelector({
         <div
           data-nav-scope={!stageModalAnim.closing ? 'active' : undefined}
           onClick={() => setSelectedNodeForStages(null)}
-          className={`absolute inset-0 flex flex-col items-center justify-center bg-[#050608]/68 z-50 p-4 overflow-y-auto ${
+          className={`absolute inset-0 flex flex-col items-center justify-center bg-[#050608]/68 z-50 overflow-y-auto ${
+            isMobile ? 'p-2' : 'p-4'
+          } ${
             stageModalAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
           }`}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`px-4 py-3 flex flex-col items-center gap-5 ${
+            className={`flex flex-col items-center ${
+              isMobile ? 'px-2.5 py-1.5 gap-2.5' : 'px-4 py-3 gap-5'
+            } ${
               stageModalAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
             }`}
           >
-            <span className="comic-caption px-3 py-1 font-comic-display text-[26px] sm:text-[30px] leading-none tracking-wider uppercase -rotate-1">
+            <span
+              className={`comic-caption leading-none tracking-wider uppercase -rotate-1 font-comic-display ${
+                isMobile ? 'px-2.5 py-0.5 text-[21px]' : 'px-3 py-1 text-[26px] sm:text-[30px]'
+              }`}
+            >
               {stageModalNode.name}
             </span>
 
-            <div className="grid grid-cols-3 gap-x-5 gap-y-4 sm:gap-x-7 sm:gap-y-5">
+            <div
+              className={`grid grid-cols-3 ${
+                isMobile
+                  ? 'gap-x-3 gap-y-2'
+                  : 'gap-x-5 gap-y-4 sm:gap-x-7 sm:gap-y-5'
+              }`}
+            >
               {Array.from({ length: 6 }, (_, i) => i + 1).map((stageNum) => {
                 const isStageUnlocked =
                   stageModalNode.enabled &&
@@ -2575,6 +2594,7 @@ export default function App() {
   const [lanError, setLanError] = useState<string | null>(null);
   const [lanNotice, setLanNotice] = useState<string | null>(null);
   const [lanPingMs, setLanPingMs] = useState<number | null>(null);
+  const [lanConnectionQuality, setLanConnectionQuality] = useState<LanConnectionQuality | null>(null);
   const [lanClientMenuOpen, setLanClientMenuOpen] = useState(false);
   const [lanGuestDroppedModal, setLanGuestDroppedModal] = useState<string | null>(null);
   const [lanSavedReconnect, setLanSavedReconnect] = useState<SavedLanReconnectInfo | null>(() =>
@@ -3220,28 +3240,70 @@ export default function App() {
 
     let lastSig = '';
     let lastSendAt = 0;
+    let prevShooting = false;
+    let prevEmber = 0;
+    const lastObsPushByConn = new Map<number, { rev: number; at: number }>();
 
     const timer = window.setInterval(() => {
       const engine = engineRef.current;
       if (!engine) return;
       if (isHostInMatch && lanHostRef.current) {
+        const host = lanHostRef.current;
         const snap = engine.exportLanSnapshot(false);
-        lanHostRef.current.broadcastWorldSnapshot(snap);
+        host.broadcastWorldSnapshot(snap);
+
+        // Reliably deliver FX events, sounds, and DLC 2/3 state updates off the fast snapshot path
+        const reliable = engine.drainLanReliableEvents(false);
+        if (reliable.fxEvents.length > 0) {
+          host.sendFxBatch(reliable.fxEvents);
+        }
+        if (reliable.sounds.length > 0) {
+          host.sendSoundBatch(reliable.sounds);
+        }
+        if (reliable.hasDlcPatch) {
+          host.sendDlcState({
+            dlc2State: reliable.dlc2State,
+            dlc3State: reliable.dlc3State,
+          });
+        }
+
+        // Guarantee obstacle sync per client via explicit revision ACK
+        const currentRev = engine.getLanObstacleRev();
+        const nowMs = performance.now();
+        let cachedFullPayload: ReturnType<typeof engine.getLanObstacleFullPayload> | null = null;
+        for (const c of host.getConnectedClientAcks()) {
+          if (c.ackObstacleRev < currentRev) {
+            const last = lastObsPushByConn.get(c.connId);
+            if (!last || last.rev < currentRev || nowMs - last.at >= 520) {
+              if (!cachedFullPayload) {
+                cachedFullPayload = engine.getLanObstacleFullPayload();
+              }
+              host.sendObstacleSync(cachedFullPayload, c.connId);
+              lastObsPushByConn.set(c.connId, { rev: currentRev, at: nowMs });
+            }
+          }
+        }
       } else if (isClientInMatch && lanClientRef.current && engine.getStatus() === 'PLAYING') {
         const preview = engine.sampleLocalLanClientInput(false);
         const aimQ = preview.shooting
-          ? Math.round(preview.aimAngle * 25) / 25
+          ? Math.round(preview.aimAngle * 33) / 33
           : Math.round(preview.aimAngle * 10) / 10;
-        const sig = `${preview.moveX},${preview.moveY},${aimQ},${preview.shooting ? 1 : 0},${preview.actionDown ? 1 : 0},${preview.useEmberCount ?? 0}`;
+        const emberCount = preview.useEmberCount ?? 0;
+        const sig = `${preview.moveX},${preview.moveY},${aimQ},${preview.shooting ? 1 : 0},${preview.actionDown ? 1 : 0},${emberCount}`;
         const now = performance.now();
         const changed = sig !== lastSig;
+        const shootRisingEdge = preview.shooting && !prevShooting;
+        const emberTriggered = emberCount !== prevEmber;
         const heartbeatDue =
           now - lastSendAt >= heartbeatMs && !lanClientRef.current.isInputCongested();
         if (changed || heartbeatDue) {
           const frame = engine.sampleLocalLanClientInput(true);
-          lanClientRef.current.sendInput(frame, !changed);
+          const forceReliable = shootRisingEdge || emberTriggered || Boolean(frame.requestResync);
+          lanClientRef.current.sendInput(frame, !changed && !forceReliable, forceReliable);
           lastSig = sig;
           lastSendAt = now;
+          prevShooting = preview.shooting;
+          prevEmber = emberCount;
         }
       }
     }, intervalMs);
@@ -4868,9 +4930,15 @@ export default function App() {
         },
         onRequestSyncToConn: (connId) => {
           const eng = engineRef.current;
-          if (!eng || !lanHostRef.current) return;
+          const host = lanHostRef.current;
+          if (!eng || !host) return;
           const snap = eng.exportLanSnapshot(true);
-          lanHostRef.current.broadcastWorldSnapshot(snap, connId);
+          host.broadcastWorldSnapshot(snap, connId);
+          host.sendObstacleSync(eng.getLanObstacleFullPayload(), connId);
+          const dlc = eng.drainLanReliableEvents(true);
+          if (dlc.hasDlcPatch) {
+            host.sendDlcState({ dlc2State: dlc.dlc2State, dlc3State: dlc.dlc3State }, connId);
+          }
         },
         onError: (msg) => {
           setLanError(msg);
@@ -4977,6 +5045,18 @@ export default function App() {
         onSnapshot: (snap) => {
           engineRef.current?.applyLanWorldSnapshot(snap);
         },
+        onObstacleSync: (delta) => {
+          engineRef.current?.applyLanObstacleSync(delta);
+        },
+        onFxBatch: (events) => {
+          engineRef.current?.applyLanFxBatch(events);
+        },
+        onSoundBatch: (sounds) => {
+          engineRef.current?.applyLanSoundBatch(sounds);
+        },
+        onDlcState: (patch) => {
+          engineRef.current?.applyLanDlcState(patch);
+        },
         onReturnLobby: (room) => {
           setLanRoom(room);
           setLanClientMenuOpen(false);
@@ -4987,6 +5067,10 @@ export default function App() {
         },
         onPingUpdate: (ms) => {
           setLanPingMs(ms);
+        },
+        onConnectionQuality: (q) => {
+          setLanConnectionQuality(q);
+          engineRef.current?.setLanConnectionQuality(q);
         },
         onDisconnected: (reason) => {
           const eng = engineRef.current;
@@ -5118,6 +5202,11 @@ export default function App() {
     host.beginMatchBroadcast();
     const initialSnap = engine.exportLanSnapshot(true);
     host.broadcastWorldSnapshot(initialSnap);
+    host.sendObstacleSync(engine.getLanObstacleFullPayload());
+    const initDlc = engine.drainLanReliableEvents(true);
+    if (initDlc.hasDlcPatch) {
+      host.sendDlcState({ dlc2State: initDlc.dlc2State, dlc3State: initDlc.dlc3State });
+    }
   }, [autoClickCheat, extraCheats, infiniteHealthCheat, showCheatToast]);
 
   const handleReturnLanLobby = useCallback(() => {
@@ -5319,6 +5408,8 @@ export default function App() {
     (settings.uiScaleMode ?? 'auto') === 'auto'
       ? autoUiScale
       : clampUiScale(settings.uiScale ?? 1, isMobile);
+  const isMobileLandscape = isMobile && viewportSize.width >= viewportSize.height;
+  const isShortMobile = isMobile && viewportSize.height <= 460;
   const desktopSidebarBaseWidth = 244;
   const mobileRightSafe = isMobile ? 'calc(max(env(safe-area-inset-right, 0px), 34px) + 14px)' : undefined;
   const mobileLeftSafe = isMobile ? 'calc(max(env(safe-area-inset-left, 0px), 12px) + 10px)' : undefined;
@@ -7695,11 +7786,39 @@ export default function App() {
             style={isMobile ? { top: mobileTopSafe, right: mobileRightSafe } : undefined}
             className="absolute top-3 right-3 flex items-center gap-2 z-20 pointer-events-auto"
           >
-            {hud.lanRole === 'client' && lanPingMs !== null && isPlaying && (
-              <span className="comic-hud-chip px-1.5 py-0.5 bg-[#0f131d]/92 font-pixel-ui text-[8.5px] text-[#5ce1ff] tabular-nums">
-                {lanPingMs}ms
-              </span>
-            )}
+            {hud.lanRole === 'client' && lanPingMs !== null && isPlaying && (() => {
+              const q = lanConnectionQuality ?? hud.lanConnection;
+              const routeLabel =
+                q?.route === 'lan'
+                  ? 'LAN'
+                  : q?.route === 'relay'
+                    ? 'TURN'
+                    : q?.route === 'direct'
+                      ? 'P2P'
+                      : null;
+              const toneClass =
+                (q?.lossPct ?? 0) >= 12 || lanPingMs >= 220
+                  ? 'text-[#ff6b6b]'
+                  : (q?.degraded || lanPingMs >= 130)
+                    ? 'text-[#ffcf70]'
+                    : 'text-[#5ce1ff]';
+              return (
+                <span
+                  className={`comic-hud-chip px-1.5 py-0.5 bg-[#0f131d]/92 font-pixel-ui text-[8.5px] tabular-nums flex items-center gap-1 ${toneClass}`}
+                  title={
+                    q
+                      ? `RTT ${lanPingMs}ms | Jitter ${q.jitterMs}ms | Loss ${q.lossPct}%`
+                      : `${lanPingMs}ms`
+                  }
+                >
+                  {routeLabel && <span className="opacity-75 text-[7px]">{routeLabel}</span>}
+                  <span>{lanPingMs}ms</span>
+                  {q && q.lossPct >= 5 && (
+                    <span className="text-[7px] text-[#ff8f4a]">-{q.lossPct}%</span>
+                  )}
+                </span>
+              );
+            })()}
 
             {settings.showFps && (
               <span className="comic-hud-chip px-1.5 py-0.5 bg-[#0f131d]/92 font-pixel-ui text-[8.5px] text-[#86d49c]">
@@ -8490,22 +8609,28 @@ export default function App() {
           !lanBrowserNoticeOpen && (
           <div
             data-nav-scope={!isLevelMapOpen ? 'active' : undefined}
-            className={`pointer-events-auto absolute inset-0 flex items-center justify-start bg-gradient-to-r from-[#050608]/82 via-[#050608]/28 to-transparent z-25 overflow-y-auto py-4 transition-opacity duration-200 ${
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-start bg-gradient-to-r from-[#050608]/82 via-[#050608]/28 to-transparent z-25 overflow-y-auto transition-opacity duration-200 ${
+              isShortMobile ? 'py-2 pb-10' : 'py-4'
+            } ${
               isLevelMapOpen ? 'opacity-0 pointer-events-none' : 'opacity-100 comic-fade-in'
             }`}
           >
             <div
               style={isMobile ? { paddingLeft: mobileLeftSafe } : undefined}
-              className={`flex flex-col items-start text-left max-w-[420px] w-full ${
-                isMobile ? 'pl-5 pr-4' : 'pl-10 sm:pl-14 md:pl-20 pr-6'
+              className={`flex flex-col items-start text-left w-full ${
+                isMobile
+                  ? 'max-w-[440px] pl-5 pr-4'
+                  : 'max-w-[540px] pl-10 sm:pl-14 md:pl-20 pr-6'
               }`}
             >
               <div className="comic-title-pop">
                 <h1
-                  className={`font-comic-display comic-title-ink comic-cover-float flex flex-col gap-1.5 sm:gap-2.5 leading-[0.98] text-[#ffd466] -rotate-2 select-none ${
+                  className={`font-pixel-display pixel-title-ink comic-cover-float flex flex-col leading-[1.15] text-[#ffd466] -rotate-2 select-none ${
                     isMobile
-                      ? 'text-[clamp(3.1rem,11vw,4.3rem)]'
-                      : 'text-[66px] sm:text-[78px] md:text-[92px]'
+                      ? isShortMobile
+                        ? 'gap-1.5 text-[clamp(1.6rem,4.8vw,2.25rem)]'
+                        : 'gap-2 text-[clamp(1.7rem,6.8vw,2.45rem)]'
+                      : 'gap-2 sm:gap-2.5 text-[32px] sm:text-[42px] md:text-[50px]'
                   }`}
                 >
                   <span>MIDNIGHT</span>
@@ -8515,15 +8640,23 @@ export default function App() {
 
               <div
                 className={`${
-                  isMobile ? 'mt-5 gap-2.5 max-w-[235px]' : 'mt-7 gap-3 max-w-[265px]'
+                  isMobile
+                    ? isShortMobile
+                      ? 'mt-3.5 gap-2 max-w-[228px]'
+                      : 'mt-5 gap-2.5 max-w-[240px]'
+                    : 'mt-7 gap-3 max-w-[265px]'
                 } flex flex-col items-stretch w-full`}
               >
                 <button
                   type="button"
                   data-default-focus="true"
                   onClick={() => openLevelMap('solo')}
-                  className={`ui-focusable comic-btn comic-menu-tilt comic-stagger-in comic-d-1 w-full px-6 bg-[#ff6b21] hover:bg-[#ff7f36] text-[#fff8e7] font-pixel-display tracking-wide cursor-pointer whitespace-nowrap text-left flex items-center justify-between ${
-                    isMobile ? 'min-h-[48px] py-3 text-[12px]' : 'py-3.5 text-[13px]'
+                  className={`ui-focusable comic-btn comic-menu-tilt comic-stagger-in comic-d-1 w-full px-5 sm:px-6 bg-[#ff6b21] hover:bg-[#ff7f36] text-[#fff8e7] font-pixel-display tracking-wide cursor-pointer whitespace-nowrap text-left flex items-center justify-between ${
+                    isMobile
+                      ? isShortMobile
+                        ? 'min-h-[40px] py-2 text-[11px]'
+                        : 'min-h-[46px] py-2.5 text-[12px]'
+                      : 'py-3.5 text-[13px]'
                   }`}
                 >
                   <span>{tx('JOGAR SOLO', 'PLAY SOLO')}</span>
@@ -8544,8 +8677,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleOpenLanCentral}
-                  className={`ui-focusable comic-btn comic-menu-tilt comic-stagger-in comic-d-3 w-full px-6 bg-[#172336] hover:bg-[#21334d] text-[#d6eeff] font-pixel-display tracking-wide cursor-pointer whitespace-nowrap text-left flex items-center justify-between ${
-                    isMobile ? 'min-h-[46px] py-2.5 text-[11px]' : 'py-3 text-[11px]'
+                  className={`ui-focusable comic-btn comic-menu-tilt comic-stagger-in comic-d-3 w-full px-5 sm:px-6 bg-[#172336] hover:bg-[#21334d] text-[#d6eeff] font-pixel-display tracking-wide cursor-pointer whitespace-nowrap text-left flex items-center justify-between ${
+                    isMobile
+                      ? isShortMobile
+                        ? 'min-h-[38px] py-2 text-[10.5px]'
+                        : 'min-h-[44px] py-2.5 text-[11px]'
+                      : 'py-3 text-[11px]'
                   }`}
                 >
                   <span>MULTIPLAYER</span>
@@ -8556,8 +8693,12 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setCutsceneGalleryOpen(true)}
-                    className={`ui-focusable comic-btn comic-menu-tilt comic-stagger-in comic-d-4 w-full px-6 bg-[#311c48] hover:bg-[#412661] text-[#f4ddff] font-pixel-display tracking-wide cursor-pointer whitespace-nowrap text-left flex items-center justify-between ${
-                      isMobile ? 'min-h-[44px] py-2.5 text-[11px]' : 'py-2.5 text-[11px]'
+                    className={`ui-focusable comic-btn comic-menu-tilt comic-stagger-in comic-d-4 w-full px-5 sm:px-6 bg-[#311c48] hover:bg-[#412661] text-[#f4ddff] font-pixel-display tracking-wide cursor-pointer whitespace-nowrap text-left flex items-center justify-between ${
+                      isMobile
+                        ? isShortMobile
+                          ? 'min-h-[36px] py-1.5 text-[10px]'
+                          : 'min-h-[42px] py-2 text-[11px]'
+                        : 'py-2.5 text-[11px]'
                     }`}
                   >
                     <span>{tx('FILME', 'MOVIE')}</span>
@@ -8565,12 +8706,16 @@ export default function App() {
                   </button>
                 )}
 
-                <div className={`mt-1.5 flex items-center gap-2.5 w-full comic-stagger-in comic-d-5 ${isMobile ? '' : ''}`}>
+                <div className={`${isShortMobile ? 'mt-0.5' : 'mt-1.5'} flex items-center gap-2.5 w-full comic-stagger-in comic-d-5`}>
                   <button
                     type="button"
                     onClick={() => setShowSettings(true)}
                     className={`ui-focusable comic-btn flex-1 px-4 bg-[#191d2b]/95 hover:bg-[#262c42] text-[#f7ebd0] font-pixel-ui cursor-pointer whitespace-nowrap text-center ${
-                      isMobile ? 'min-h-[44px] py-2.5 text-[11px]' : 'py-2.5 text-[11px]'
+                      isMobile
+                        ? isShortMobile
+                          ? 'min-h-[36px] py-1.5 text-[10.5px]'
+                          : 'min-h-[42px] py-2 text-[11px]'
+                        : 'py-2.5 text-[11px]'
                     }`}
                   >
                     {tx('OPÇÕES', 'OPTIONS')}
@@ -8599,7 +8744,7 @@ export default function App() {
 
             {/* Bottom-left creator credit & version (secret cheat dialog button) + dev links */}
             <div
-              style={isMobile ? { bottom: mobileBottomSafe, left: mobileLeftSafe } : undefined}
+              style={isMobile ? { bottom: isShortMobile ? 'calc(max(env(safe-area-inset-bottom, 0px), 4px) + 6px)' : mobileBottomSafe, left: mobileLeftSafe } : undefined}
               className="pointer-events-auto absolute bottom-4 left-4 flex items-center gap-1.5 flex-wrap max-w-[70vw]"
             >
               <button
@@ -9079,20 +9224,28 @@ export default function App() {
           return (
           <div
             data-nav-scope={!setupModalAnim.closing ? 'active' : undefined}
-            className={`pointer-events-auto fixed inset-0 flex items-center justify-center bg-[#050608]/86 backdrop-blur-[2px] px-3 sm:px-5 py-3 sm:py-5 z-50 overflow-y-auto ${
+            className={`pointer-events-auto fixed inset-0 flex items-center justify-center bg-[#050608]/86 backdrop-blur-[2px] z-50 overflow-y-auto ${
+              isMobile ? 'px-2 py-1' : 'px-3 sm:px-5 py-3 sm:py-5'
+            } ${
               setupModalAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
             }`}
           >
             <div
               className={`comic-panel comic-halftone-dark ${
                 setupModalAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
-              } w-full max-w-[780px] max-h-[calc(100dvh-24px)] sm:max-h-[calc(100dvh-40px)] bg-[#141722] px-3.5 sm:px-5 py-3 sm:py-3.5 flex flex-col gap-2.5 min-h-0`}
+              } w-full bg-[#141722] flex flex-col min-h-0 ${
+                isMobile
+                  ? 'max-w-[760px] max-h-[calc(100%-8px)] px-2.5 py-2 gap-1.5'
+                  : 'max-w-[780px] max-h-[calc(100%-32px)] px-3.5 sm:px-5 py-3 sm:py-3.5 gap-2.5'
+              }`}
             >
               {/* Clean Comic Header */}
-              <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2 shrink-0">
-                <div className="flex items-center gap-2.5 min-w-0">
+              <div className={`flex items-center justify-between gap-2 border-b-[3px] border-[#050608] shrink-0 ${isMobile ? 'pb-1.5' : 'pb-2'}`}>
+                <div className="flex items-center gap-2 min-w-0">
                   <span
-                    className={`comic-caption px-2 py-0.5 font-pixel-display text-[8px] -rotate-2 shrink-0 ${
+                    className={`comic-caption font-pixel-display -rotate-2 shrink-0 ${
+                      isMobile ? 'px-1.5 py-0.5 text-[7px]' : 'px-2 py-0.5 text-[8px]'
+                    } ${
                       isCustomBattle
                         ? '!bg-[#e63946] !text-[#fff8e7]'
                         : effectiveCoop
@@ -9102,9 +9255,11 @@ export default function App() {
                   >
                     {isCustomBattle ? 'PVP' : effectiveCoop ? 'CO-OP' : 'SOLO'}
                   </span>
-                  <div className="flex flex-col min-w-0">
+                  <div className={`flex min-w-0 ${isMobileLandscape ? 'items-baseline gap-2' : 'flex-col'}`}>
                     <h2
-                      className={`font-comic-display text-[22px] sm:text-[26px] leading-none tracking-wide ${
+                      className={`font-comic-display leading-none tracking-wide truncate ${
+                        isMobile ? 'text-[19px]' : 'text-[22px] sm:text-[26px]'
+                      } ${
                         isCustomBattle
                           ? 'text-[#ff7878]'
                           : effectiveCoop
@@ -9121,7 +9276,7 @@ export default function App() {
                             : tx('SELEÇÃO DE PARTIDA', 'MATCH SETUP')}
                     </h2>
                     {setupModalMode !== 'custom' && (
-                      <span className="font-pixel-ui text-[8.5px] text-[#e8dcc2] truncate mt-0.5">
+                      <span className={`font-pixel-ui text-[#e8dcc2] truncate ${isMobile ? 'text-[8px]' : 'text-[8.5px] mt-0.5'}`}>
                         {selectedAreaLabel}
                       </span>
                     )}
@@ -9134,7 +9289,9 @@ export default function App() {
                       setSandboxModalTab(isCustomBattle ? 'rules' : 'zombies');
                       setShowSandboxModal(true);
                     }}
-                    className="comic-btn px-2.5 py-1.5 bg-[#361c38] text-[#f4dcff] hover:text-white font-pixel-ui text-[8.5px] cursor-pointer flex items-center gap-1"
+                    className={`comic-btn bg-[#361c38] text-[#f4dcff] hover:text-white font-pixel-ui cursor-pointer flex items-center gap-1 shrink-0 ${
+                      isMobile ? 'px-2 py-1 text-[8px]' : 'px-2.5 py-1.5 text-[8.5px]'
+                    }`}
                   >
                     <PixelGearIcon size={11} />
                     <span>{isCustomBattle ? tx('REGRAS & BOTS', 'RULES & BOTS') : tx('REGRAS & HORDAS', 'RULES & HORDES')}</span>
@@ -9143,11 +9300,19 @@ export default function App() {
               </div>
 
               {/* Compact Centered Body */}
-              <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col">
-              <div className="w-full flex flex-col gap-3 py-0.5">
-              <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.5fr)_minmax(220px,1fr)] gap-3 sm:gap-4 items-center">
+              <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col justify-center">
+              <div className={`w-full flex flex-col ${isMobile ? 'gap-1.5 py-0' : 'gap-3 py-0.5'}`}>
+              <div
+                className={`grid items-center ${
+                  isMobileLandscape
+                    ? 'grid-cols-[minmax(0,1.28fr)_minmax(185px,1fr)] gap-2.5'
+                    : isMobile
+                      ? 'grid-cols-1 gap-2'
+                      : 'grid-cols-1 md:grid-cols-[minmax(0,1.5fr)_minmax(220px,1fr)] gap-3 sm:gap-4'
+                }`}
+              >
                 {/* Left Column: Team & Character Carousel */}
-                <div className="flex flex-col gap-2.5 min-w-0">
+                <div className={`flex flex-col min-w-0 ${isMobile ? 'gap-1.5' : 'gap-2.5'}`}>
                   {/* Custom Mode Sub-toggle */}
                   {setupModalMode === 'custom' && !isCustomBattle && (
                     <div className="grid grid-cols-2 gap-1.5">
@@ -9157,7 +9322,7 @@ export default function App() {
                           setMatchSetup((prev) => ({ ...prev, mode: 'solo', coopBotCount: 0 }));
                           updateSandboxRules((prev) => ({ ...prev, coopBotCount: 0 }));
                         }}
-                        className={`ui-focusable comic-panel-sm ${isMobile ? 'min-h-[44px]' : 'py-1.5'} font-pixel-display text-[9px] cursor-pointer ${
+                        className={`ui-focusable comic-panel-sm ${isMobile ? 'min-h-[34px] py-1' : 'py-1.5'} font-pixel-display text-[9px] cursor-pointer ${
                           matchSetup.mode === 'solo'
                             ? 'bg-[#ff6b21] text-white'
                             : 'bg-[#1c2030] text-[#b8bfd4] hover:text-white'
@@ -9183,7 +9348,7 @@ export default function App() {
                           });
                           updateSandboxRules((prev) => ({ ...prev, coopBotCount: nextBots }));
                         }}
-                        className={`ui-focusable comic-panel-sm ${isMobile ? 'min-h-[44px]' : 'py-1.5'} font-pixel-display text-[9px] cursor-pointer ${
+                        className={`ui-focusable comic-panel-sm ${isMobile ? 'min-h-[34px] py-1' : 'py-1.5'} font-pixel-display text-[9px] cursor-pointer ${
                           matchSetup.mode === 'coop'
                             ? 'bg-[#215999] text-white'
                             : 'bg-[#1c2030] text-[#b8bfd4] hover:text-white'
@@ -9503,10 +9668,11 @@ export default function App() {
                     const prevMeta = getCharMeta(prevChar);
                     const nextMeta = getCharMeta(nextChar);
 
+                    const showMobilePeeks = !isMobile || (isMobileLandscape && viewportSize.width >= 700);
                     return (
-                      <div className="flex flex-col gap-2">
+                      <div className={`flex flex-col ${isMobile ? 'gap-1' : 'gap-2'}`}>
                         <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="font-pixel-ui text-[9px] text-[#ffd466]">
+                          <span className={`font-pixel-ui text-[#ffd466] ${isMobile ? 'text-[8px]' : 'text-[9px]'}`}>
                             {effectiveCoop
                               ? `${tx('PERSONAGEM', 'CHARACTER')} · ${
                                   isBotSlotActive
@@ -9563,9 +9729,15 @@ export default function App() {
 
                         {/* Carousel Stage */}
                         {isBotSlotActive ? (
-                          <div className="relative flex items-center justify-center py-1.5 select-none">
+                          <div className={`relative flex items-center justify-center select-none ${isMobile ? 'py-0.5' : 'py-1.5'}`}>
                             <div
-                              className="comic-panel comic-halftone-dark relative flex flex-col items-center bg-[#1c2131] p-2.5 w-[178px] -rotate-1"
+                              className={`comic-panel comic-halftone-dark relative flex flex-col items-center bg-[#1c2131] -rotate-1 ${
+                                isMobile
+                                  ? isMobileLandscape
+                                    ? 'p-1.5 w-[118px]'
+                                    : 'p-2 w-[136px]'
+                                  : 'p-2.5 w-[178px]'
+                              }`}
                               style={{
                                 boxShadow: '5px 5px 0 #050608, 0 0 0 2px #c084fc',
                               }}
@@ -9574,16 +9746,16 @@ export default function App() {
                               <span className="comic-badge-pop absolute -top-2.5 -left-2 z-10 px-2 py-0.5 font-pixel-display text-[8px] leading-none text-[#050608] border-2 border-[#050608] shadow-[2px_2px_0_#050608] bg-[#c084fc] -rotate-6">
                                 B{activeCoopSlot + 1}
                               </span>
-                              <div className="w-full aspect-square bg-[#0b0e16]/85 border-2 border-[#050608] flex flex-col items-center justify-center gap-2 px-2 text-center mt-1">
-                                <div className="p-2.5 bg-[#2a1936] border-2 border-[#050608] text-[#e9c8ff] shadow-[2px_2px_0_#050608]">
-                                  <PixelDiceIcon size={26} />
+                              <div className="w-full aspect-square bg-[#0b0e16]/85 border-2 border-[#050608] flex flex-col items-center justify-center gap-1.5 px-1.5 text-center mt-1">
+                                <div className={`${isMobile ? 'p-1.5' : 'p-2.5'} bg-[#2a1936] border-2 border-[#050608] text-[#e9c8ff] shadow-[2px_2px_0_#050608]`}>
+                                  <PixelDiceIcon size={isMobile ? 20 : 26} />
                                 </div>
-                                <span className="font-pixel-ui text-[7.5px] text-[#e9c8ff] leading-snug">
-                                  {tx('ESCOLHE PERSONAGEM ALEATÓRIO AO INICIAR', 'PICKS RANDOM CHARACTER ON START')}
+                                <span className={`font-pixel-ui text-[#e9c8ff] leading-tight ${isMobile ? 'text-[6.5px]' : 'text-[7.5px]'}`}>
+                                  {tx('ALEATÓRIO AO INICIAR', 'RANDOM ON START')}
                                 </span>
                               </div>
-                              <div className="comic-caption w-[108%] -mb-1 mt-1.5 py-1 px-2 text-center rotate-1">
-                                <span className="font-comic-display text-[20px] sm:text-[22px] leading-none tracking-wide block truncate text-[#050608]">
+                              <div className={`comic-caption w-[108%] -mb-1 text-center rotate-1 ${isMobile ? 'mt-1 py-0.5 px-1.5' : 'mt-1.5 py-1 px-2'}`}>
+                                <span className={`font-comic-display leading-none tracking-wide block truncate text-[#050608] ${isMobile ? 'text-[15px]' : 'text-[20px] sm:text-[22px]'}`}>
                                   {tx('ALEATÓRIO', 'RANDOM')}
                                 </span>
                               </div>
@@ -9600,7 +9772,7 @@ export default function App() {
                               cycleCharacter(1);
                             }
                           }}
-                          className="relative flex items-center justify-center gap-1.5 sm:gap-2.5 py-1.5 select-none"
+                          className={`relative flex items-center justify-center select-none ${isMobile ? 'gap-1.5 py-0.5' : 'gap-1.5 sm:gap-2.5 py-1.5'}`}
                         >
                           {/* Previous Arrow */}
                           <button
@@ -9608,16 +9780,17 @@ export default function App() {
                             disabled={isDlc3ForcedSlot}
                             onClick={() => cycleCharacter(-1)}
                             aria-label={tx('Personagem anterior', 'Previous character')}
-                            className={`ui-focusable comic-carousel-btn shrink-0 flex items-center justify-center font-comic-display text-[26px] leading-none ${
+                            className={`ui-focusable comic-carousel-btn shrink-0 flex items-center justify-center font-comic-display leading-none ${
                               isDlc3ForcedSlot
                                 ? 'bg-[#141722] text-[#4b5368] cursor-not-allowed opacity-50'
                                 : 'bg-[#f7ebd0] hover:bg-[#ffd466] text-[#050608] cursor-pointer'
-                            } ${isMobile ? 'w-10 h-14' : 'w-9 h-14'}`}
+                            } ${isMobile ? 'w-9 h-11 text-[22px]' : 'w-9 h-14 text-[26px]'}`}
                           >
                             &lsaquo;
                           </button>
 
                           {/* Left Peek Card */}
+                          {showMobilePeeks && (
                           <button
                             type="button"
                             disabled={prevMeta.isDisabled}
@@ -9628,7 +9801,9 @@ export default function App() {
                               }
                             }}
                             aria-label={tx(`Selecionar ${prevMeta.displayChar.name}`, `Select ${prevMeta.displayChar.name}`)}
-                            className={`hidden sm:flex relative flex-col items-center justify-center w-[76px] md:w-[84px] aspect-[4/4.4] bg-[#0e111a] border-2 border-[#050608] shadow-[3px_3px_0_#050608] p-1 -rotate-6 comic-peek-card overflow-hidden shrink-0 ${
+                            className={`hidden sm:flex relative flex-col items-center justify-center aspect-[4/4.4] bg-[#0e111a] border-2 border-[#050608] shadow-[3px_3px_0_#050608] p-1 -rotate-6 comic-peek-card overflow-hidden shrink-0 ${
+                              isMobile ? 'w-[58px]' : 'w-[76px] md:w-[84px]'
+                            } ${
                               prevMeta.isDisabled
                                 ? 'opacity-30 grayscale cursor-not-allowed'
                                 : !prevMeta.isUnlocked
@@ -9656,11 +9831,18 @@ export default function App() {
                               </span>
                             )}
                           </button>
+                          )}
 
                           {/* Active Featured Comic Poster Card */}
                           <div
                             key={`${activeCoopSlot}-${currMeta.displayChar.id}`}
-                            className={`comic-panel comic-halftone-warm relative flex flex-col items-center bg-[#1c2131] p-2 sm:p-2.5 w-[158px] sm:w-[178px] shrink-0 -rotate-1 ${
+                            className={`comic-panel comic-halftone-warm relative flex flex-col items-center bg-[#1c2131] shrink-0 -rotate-1 ${
+                              isMobile
+                                ? isMobileLandscape
+                                  ? 'p-1.5 w-[118px]'
+                                  : 'p-1.5 w-[138px]'
+                                : 'p-2 sm:p-2.5 w-[158px] sm:w-[178px]'
+                            } ${
                               charCarouselDir === 'left'
                                 ? 'comic-carousel-in-left'
                                 : charCarouselDir === 'right'
@@ -9696,23 +9878,25 @@ export default function App() {
                                 }`}
                               />
                               {!currMeta.isUnlocked && (
-                                <div className="absolute inset-0 bg-[#050608]/45 flex flex-col items-center justify-center gap-1 px-2 text-center">
-                                  <div className="p-1.5 bg-[#141722]/95 border-2 border-[#050608] text-[#ffd466] shadow-[2px_2px_0_#050608]">
-                                    <PixelLockIcon size={14} />
+                                <div className="absolute inset-0 bg-[#050608]/45 flex flex-col items-center justify-center gap-1 px-1.5 text-center">
+                                  <div className="p-1 bg-[#141722]/95 border-2 border-[#050608] text-[#ffd466] shadow-[2px_2px_0_#050608]">
+                                    <PixelLockIcon size={isMobile ? 12 : 14} />
                                   </div>
-                                  <span className="px-1.5 py-0.5 bg-[#050608]/90 text-[#ffd466] font-pixel-display text-[7px] leading-tight">
+                                  <span className="px-1 py-0.5 bg-[#050608]/90 text-[#ffd466] font-pixel-display text-[6.5px] leading-tight">
                                     {tx('BLOQUEADO', 'LOCKED')}
                                   </span>
-                                  <span className="px-1 py-0.5 bg-[#141722]/90 border border-[#050608] text-[#e8dcc2] font-pixel-ui text-[6.5px] leading-tight">
+                                  <span className="px-1 py-0.5 bg-[#141722]/90 border border-[#050608] text-[#e8dcc2] font-pixel-ui text-[6px] leading-tight">
                                     {tx('CIDADE NV. 6', 'CITY LV. 6')}
                                   </span>
                                 </div>
                               )}
                             </div>
 
-                            <div className="comic-caption w-[108%] -mb-1 mt-1.5 py-1 px-2 text-center rotate-1">
+                            <div className={`comic-caption w-[108%] -mb-1 text-center rotate-1 ${isMobile ? 'mt-1 py-0.5 px-1.5' : 'mt-1.5 py-1 px-2'}`}>
                               <span
-                                className="font-comic-display text-[20px] sm:text-[22px] leading-none tracking-wide block truncate text-[#050608]"
+                                className={`font-comic-display leading-none tracking-wide block truncate text-[#050608] ${
+                                  isMobile ? 'text-[16px]' : 'text-[20px] sm:text-[22px]'
+                                }`}
                               >
                                 {currMeta.displayChar.name}
                               </span>
@@ -9720,6 +9904,7 @@ export default function App() {
                           </div>
 
                           {/* Right Peek Card */}
+                          {showMobilePeeks && (
                           <button
                             type="button"
                             disabled={nextMeta.isDisabled}
@@ -9730,7 +9915,9 @@ export default function App() {
                               }
                             }}
                             aria-label={tx(`Selecionar ${nextMeta.displayChar.name}`, `Select ${nextMeta.displayChar.name}`)}
-                            className={`hidden sm:flex relative flex-col items-center justify-center w-[76px] md:w-[84px] aspect-[4/4.4] bg-[#0e111a] border-2 border-[#050608] shadow-[3px_3px_0_#050608] p-1 rotate-6 comic-peek-card overflow-hidden shrink-0 ${
+                            className={`hidden sm:flex relative flex-col items-center justify-center aspect-[4/4.4] bg-[#0e111a] border-2 border-[#050608] shadow-[3px_3px_0_#050608] p-1 rotate-6 comic-peek-card overflow-hidden shrink-0 ${
+                              isMobile ? 'w-[58px]' : 'w-[76px] md:w-[84px]'
+                            } ${
                               nextMeta.isDisabled
                                 ? 'opacity-30 grayscale cursor-not-allowed'
                                 : !nextMeta.isUnlocked
@@ -9758,6 +9945,7 @@ export default function App() {
                               </span>
                             )}
                           </button>
+                          )}
 
                           {/* Next Arrow */}
                           <button
@@ -9765,11 +9953,11 @@ export default function App() {
                             disabled={isDlc3ForcedSlot}
                             onClick={() => cycleCharacter(1)}
                             aria-label={tx('Próximo personagem', 'Next character')}
-                            className={`ui-focusable comic-carousel-btn shrink-0 flex items-center justify-center font-comic-display text-[26px] leading-none ${
+                            className={`ui-focusable comic-carousel-btn shrink-0 flex items-center justify-center font-comic-display leading-none ${
                               isDlc3ForcedSlot
                                 ? 'bg-[#141722] text-[#4b5368] cursor-not-allowed opacity-50'
                                 : 'bg-[#f7ebd0] hover:bg-[#ffd466] text-[#050608] cursor-pointer'
-                            } ${isMobile ? 'w-10 h-14' : 'w-9 h-14'}`}
+                            } ${isMobile ? 'w-9 h-11 text-[22px]' : 'w-9 h-14 text-[26px]'}`}
                           >
                             &rsaquo;
                           </button>
@@ -9778,7 +9966,7 @@ export default function App() {
 
                         {/* Quick-jump Character Indicator Strip */}
                         {!isBotSlotActive && (
-                        <div className="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+                        <div className={`flex items-center justify-center flex-wrap ${isMobile ? 'gap-1 pt-0' : 'gap-1.5 pt-0.5'}`}>
                           {CHARACTER_LIST.map((char, charIdx) => {
                             const meta = getCharMeta(char);
                             const isCurrent = char.id === currChar.id;
@@ -9801,12 +9989,20 @@ export default function App() {
                                 }}
                                 className={`ui-focusable relative border-2 border-[#050608] transition-all flex items-center justify-center font-pixel-display text-[7px] ${
                                   isCurrent
-                                    ? 'w-9 h-5 shadow-[2px_2px_0_#050608] -translate-y-0.5 text-[#050608]'
+                                    ? isMobile
+                                      ? 'w-7 h-4 shadow-[2px_2px_0_#050608] -translate-y-0.5 text-[#050608]'
+                                      : 'w-9 h-5 shadow-[2px_2px_0_#050608] -translate-y-0.5 text-[#050608]'
                                     : meta.isDisabled
-                                      ? 'w-5 h-4 opacity-35 grayscale cursor-not-allowed'
+                                      ? isMobile
+                                        ? 'w-4 h-3.5 opacity-35 grayscale cursor-not-allowed'
+                                        : 'w-5 h-4 opacity-35 grayscale cursor-not-allowed'
                                       : !meta.isUnlocked
-                                        ? 'w-5 h-4 opacity-50 grayscale hover:opacity-80 cursor-pointer text-[#050608]'
-                                        : 'w-6 h-4 opacity-80 hover:opacity-100 cursor-pointer'
+                                        ? isMobile
+                                          ? 'w-4 h-3.5 opacity-50 grayscale hover:opacity-80 cursor-pointer text-[#050608]'
+                                          : 'w-5 h-4 opacity-50 grayscale hover:opacity-80 cursor-pointer text-[#050608]'
+                                        : isMobile
+                                          ? 'w-5 h-3.5 opacity-80 hover:opacity-100 cursor-pointer'
+                                          : 'w-6 h-4 opacity-80 hover:opacity-100 cursor-pointer'
                                 }`}
                                 style={{ backgroundColor: meta.displayChar.uiHex }}
                               >
@@ -9931,22 +10127,26 @@ export default function App() {
                     const def = getWeaponDefinition(safeWeaponId);
 
                     return (
-                      <div className="flex flex-col gap-2">
+                      <div className={`flex flex-col ${isMobile ? 'gap-1' : 'gap-2'}`}>
                         <div className="flex items-center justify-between gap-2 shrink-0">
-                          <span className="font-pixel-ui text-[9px] text-[#ffcf70]">
+                          <span className={`font-pixel-ui text-[#ffcf70] ${isMobile ? 'text-[8px]' : 'text-[9px]'}`}>
                             {effectiveCoop
                               ? `${tx('ARMA', 'WEAPON')} · ${isBotWeaponSlot ? `B${activeCoopSlot + 1}` : `P${activeCoopSlot + 1}`}`
                               : tx('ARMA', 'WEAPON')}
                           </span>
                           {isDlc3FixedWeapon && (
-                            <span className="font-pixel-ui text-[7.5px] text-[#5ce1ff]">
+                            <span className="font-pixel-ui text-[7px] text-[#5ce1ff]">
                               {tx('ARMAS NOS CARROS', 'WEAPONS IN CARS')}
                             </span>
                           )}
                         </div>
 
                         <div
-                          className="comic-panel comic-halftone-dark relative bg-[#1c2131] px-2 sm:px-3 py-2.5 sm:py-3 flex items-center gap-2 sm:gap-2.5 rotate-1"
+                          className={`comic-panel comic-halftone-dark relative bg-[#1c2131] flex items-center rotate-1 ${
+                            isMobile
+                              ? 'px-2 py-2 gap-1.5'
+                              : 'px-2 sm:px-3 py-2.5 sm:py-3 gap-2 sm:gap-2.5'
+                          }`}
                           style={{
                             boxShadow: `5px 5px 0 #050608, 0 0 0 2px ${p1ColorHex}`,
                           }}
@@ -9965,24 +10165,34 @@ export default function App() {
                               isDlc3FixedWeapon
                                 ? 'bg-[#141722] text-[#4b5368] cursor-not-allowed opacity-50'
                                 : 'bg-[#f7ebd0] hover:bg-[#ffd466] text-[#050608] cursor-pointer'
-                            } ${isMobile ? 'min-w-[38px] min-h-[44px] h-[56px]' : 'w-8 h-[56px]'}`}
+                            } ${isMobile ? 'w-8 h-11' : 'w-8 h-[56px]'}`}
                           >
                             &lsaquo;
                           </button>
 
                           <div
                             key={`${activeCoopSlot}-${safeWeaponId}`}
-                            className={`flex flex-col items-center justify-center flex-1 min-w-0 gap-1.5 pt-1 ${
+                            className={`flex flex-col items-center justify-center flex-1 min-w-0 pt-1 ${
+                              isMobile ? 'gap-1' : 'gap-1.5'
+                            } ${
                               weaponSwapDir !== 'none' ? 'comic-weapon-pop' : ''
                             }`}
                           >
-                            <div className="w-full max-w-[116px] sm:max-w-[138px] aspect-[64/44] flex items-center justify-center bg-[#0b0e16]/75 border-2 border-[#050608] p-1">
+                            <div
+                              className={`w-full aspect-[64/44] flex items-center justify-center bg-[#0b0e16]/75 border-2 border-[#050608] p-1 ${
+                                isMobile ? 'max-w-[96px]' : 'max-w-[116px] sm:max-w-[138px]'
+                              }`}
+                            >
                               <WeaponIconPreview
                                 weaponId={safeWeaponId}
                                 className="w-full h-full object-contain"
                               />
                             </div>
-                            <span className="comic-caption px-2 py-0.5 font-comic-display text-[17px] sm:text-[18px] leading-none truncate max-w-full tracking-wide -rotate-1">
+                            <span
+                              className={`comic-caption px-2 py-0.5 font-comic-display leading-none truncate max-w-full tracking-wide -rotate-1 ${
+                                isMobile ? 'text-[14px]' : 'text-[17px] sm:text-[18px]'
+                              }`}
+                            >
                               {def.name}
                             </span>
                           </div>
@@ -9996,7 +10206,7 @@ export default function App() {
                               isDlc3FixedWeapon
                                 ? 'bg-[#141722] text-[#4b5368] cursor-not-allowed opacity-50'
                                 : 'bg-[#f7ebd0] hover:bg-[#ffd466] text-[#050608] cursor-pointer'
-                            } ${isMobile ? 'min-w-[38px] min-h-[44px] h-[56px]' : 'w-8 h-[56px]'}`}
+                            } ${isMobile ? 'w-8 h-11' : 'w-8 h-[56px]'}`}
                           >
                             &rsaquo;
                           </button>
@@ -10012,9 +10222,13 @@ export default function App() {
               {/* Same-Line Duration & Seed Row */}
               {!isCustomBattle && (
                 <div
-                  className={`grid grid-cols-1 ${
-                    setupModalMode !== 'custom' && showDurationButtons ? 'sm:grid-cols-2' : ''
-                  } gap-3 items-end border-t border-[#262c3d] pt-2.5`}
+                  className={`grid items-end border-t border-[#262c3d] ${
+                    isMobileLandscape
+                      ? `${setupModalMode !== 'custom' && showDurationButtons ? 'grid-cols-2' : 'grid-cols-1'} gap-2 pt-1.5`
+                      : `grid-cols-1 ${
+                          setupModalMode !== 'custom' && showDurationButtons ? 'sm:grid-cols-2' : ''
+                        } ${isMobile ? 'gap-2 pt-1.5' : 'gap-3 pt-2.5'}`
+                  }`}
                 >
                   {/* Duration Selector */}
                   {showDurationButtons && (
@@ -10033,7 +10247,7 @@ export default function App() {
                           onClick={() =>
                             updateSandboxRules((prev) => ({ ...prev, endlessSurvival: false }))
                           }
-                          className={`ui-focusable ${isMobile ? 'min-h-[44px]' : 'py-1.5'} px-2.5 bg-[#38181b] border-2 border-[#ff5959] text-[#ffcf70] font-pixel-ui text-[9px] flex items-center justify-between cursor-pointer`}
+                          className={`ui-focusable ${isMobile ? 'min-h-[34px] py-1' : 'py-1.5'} px-2.5 bg-[#38181b] border-2 border-[#ff5959] text-[#ffcf70] font-pixel-ui text-[9px] flex items-center justify-between cursor-pointer`}
                         >
                           <span>{tx('MODO INFINITO', 'ENDLESS MODE')}</span>
                           <span className="text-[8px] text-[#ded6c3]">{tx('TROCAR', 'SWITCH')}</span>
@@ -10063,7 +10277,7 @@ export default function App() {
                                   if (isLockedDuration) return;
                                   setMatchSetup((prev) => ({ ...prev, durationMinutes: mins }));
                                 }}
-                                className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[9px] border-2 tabular-nums ${
+                                className={`ui-focusable ${isMobile ? 'min-h-[34px] py-1' : 'py-1.5'} font-pixel-ui text-[9px] border-2 tabular-nums ${
                                   isActiveDuration
                                     ? 'bg-[#d9531e] border-[#ffaa5e] text-white'
                                     : isLockedDuration
@@ -10082,7 +10296,7 @@ export default function App() {
                               onClick={() =>
                                 updateSandboxRules((prev) => ({ ...prev, endlessSurvival: true }))
                               }
-                              className={`ui-focusable ${isMobile ? 'min-h-[40px]' : 'py-1.5'} font-pixel-ui text-[10px] border-2 cursor-pointer bg-[#12151e] border-[#32384b] text-[#ff8585] hover:border-[#ff5959] hover:text-white`}
+                              className={`ui-focusable ${isMobile ? 'min-h-[34px] py-1' : 'py-1.5'} font-pixel-ui text-[10px] border-2 cursor-pointer bg-[#12151e] border-[#32384b] text-[#ff8585] hover:border-[#ff5959] hover:text-white`}
                             >
                               &infin;
                             </button>
@@ -10113,7 +10327,7 @@ export default function App() {
                           placeholder="Seed..."
                           maxLength={24}
                           className={`ui-focusable flex-1 min-w-0 px-2.5 bg-[#0e1017] border-2 border-[#32384b] text-[#f5efe0] font-pixel-ui text-[10px] outline-none focus:border-[#ffcf70] ${
-                            isMobile ? 'min-h-[44px]' : 'py-1.5'
+                            isMobile ? 'min-h-[34px] py-1' : 'py-1.5'
                           }`}
                         />
                         <button
@@ -10122,7 +10336,7 @@ export default function App() {
                           title={tx('Colar seed', 'Paste seed')}
                           aria-label={tx('Colar seed', 'Paste seed')}
                           className={`ui-focusable bg-[#1c2230] border-2 border-[#3a435c] text-[#ded6c3] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1 ${
-                            isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
+                            isMobile ? 'min-w-[36px] min-h-[34px]' : 'px-2 py-1.5'
                           }`}
                         >
                           <PixelCopyIcon size={12} />
@@ -10135,7 +10349,7 @@ export default function App() {
                           title={tx('Gerar seed', 'Generate seed')}
                           aria-label={tx('Gerar seed', 'Generate seed')}
                           className={`ui-focusable bg-[#18261e] border-2 border-[#2b4737] text-[#86d49c] hover:text-white font-pixel-ui text-[9px] cursor-pointer flex items-center justify-center gap-1 ${
-                            isMobile ? 'min-w-[44px] min-h-[44px]' : 'px-2 py-1.5'
+                            isMobile ? 'min-w-[36px] min-h-[34px]' : 'px-2 py-1.5'
                           }`}
                         >
                           <PixelDiceIcon size={12} />
@@ -10149,7 +10363,7 @@ export default function App() {
               </div>
 
               {/* Fixed Bottom Footer for Thumb Access */}
-              <div className="shrink-0 pt-2 border-t-[3px] border-[#050608] grid grid-cols-2 gap-2.5">
+              <div className={`shrink-0 border-t-[3px] border-[#050608] grid grid-cols-2 ${isMobile ? 'pt-1.5 gap-2' : 'pt-2 gap-2.5'}`}>
                 <button
                   type="button"
                   onClick={() => {
@@ -10160,7 +10374,7 @@ export default function App() {
                     }
                   }}
                   className={`ui-focusable comic-btn w-full bg-[#24293b] font-pixel-display text-[10px] text-[#f7ebd0] hover:text-white cursor-pointer ${
-                    isMobile ? 'min-h-[44px]' : 'py-2.5'
+                    isMobile ? 'min-h-[38px] py-1.5' : 'py-2.5'
                   }`}
                 >
                   {tx('VOLTAR', 'BACK')}
@@ -10173,7 +10387,7 @@ export default function App() {
                     hasLockedCharSelected
                       ? 'bg-[#262b3b] border-2 border-[#050608] text-[#9fa6b8] cursor-not-allowed'
                       : 'bg-[#ff6b21] text-[#fff8e7] pixel-btn cursor-pointer'
-                  } ${isMobile ? 'min-h-[44px]' : 'py-2.5'}`}
+                  } ${isMobile ? 'min-h-[38px] py-1.5' : 'py-2.5'}`}
                 >
                   {hasLockedCharSelected ? (
                     <>
@@ -10455,24 +10669,26 @@ export default function App() {
         {settingsAnim.rendered && (
           <div
             data-nav-scope={!settingsAnim.closing ? 'active' : undefined}
-            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#040509]/82 px-3 sm:px-4 py-2 sm:py-3 overflow-y-auto z-50 ${
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#040509]/82 overflow-y-auto z-50 ${
+              isMobile ? 'px-2 py-1.5' : 'px-3 sm:px-4 py-2 sm:py-3'
+            } ${
               settingsAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
             }`}
           >
             <div
               className={`comic-panel comic-scope comic-halftone-dark ${
                 settingsAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
-              } bg-[#141722] px-3.5 sm:px-5 py-3 sm:py-3.5 w-full max-h-[96%] flex flex-col gap-2.5 ${
-                isMobile ? 'max-w-[620px]' : 'max-w-[880px]'
+              } bg-[#141722] w-full max-h-[97%] flex flex-col ${
+                isMobile ? 'max-w-[680px] px-3 py-2 gap-1.5' : 'max-w-[880px] px-3.5 sm:px-5 py-3 sm:py-3.5 gap-2.5'
               }`}
             >
               {/* HQ Issue Header */}
-              <div className="flex items-center justify-between border-b-[3px] border-[#050608] pb-2 shrink-0 gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
+              <div className={`flex items-center justify-between border-b-[3px] border-[#050608] shrink-0 gap-2 ${isMobile ? 'pb-1.5' : 'pb-2'}`}>
+                <div className="flex items-center gap-2 min-w-0">
                   <span className="comic-caption comic-halftone-paper px-2 py-0.5 font-pixel-display text-[7px] -rotate-2 shrink-0">
                     MANUAL
                   </span>
-                  <h2 className="font-comic-display text-[26px] sm:text-[32px] leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608] truncate">
+                  <h2 className={`font-comic-display leading-none text-[#ffd466] drop-shadow-[2px_2px_0_#050608] truncate ${isMobile ? 'text-[22px]' : 'text-[26px] sm:text-[32px]'}`}>
                     {tx('CONFIGURAÇÕES', 'SETTINGS')}
                   </h2>
                 </div>
@@ -13018,17 +13234,21 @@ export default function App() {
         {lanModalAnim.rendered && (
           <div
             data-nav-scope={!lanModalAnim.closing ? 'active' : undefined}
-            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 px-3 sm:px-5 py-3 z-[55] overflow-y-auto ${
+            className={`pointer-events-auto absolute inset-0 flex items-center justify-center bg-[#06080d]/92 z-[55] overflow-y-auto ${
+              isMobile ? 'px-2 py-1.5' : 'px-3 sm:px-5 py-3'
+            } ${
               lanModalAnim.closing ? 'comic-backdrop-out' : 'comic-backdrop-in'
             }`}
           >
             <div
               className={`comic-panel comic-scope comic-halftone-dark ${
                 lanModalAnim.closing ? 'comic-modal-out' : 'comic-modal-pop'
-              } bg-[#141722] px-4 sm:px-6 py-4 w-full max-w-[740px] max-h-[94%] flex flex-col gap-3`}
+              } bg-[#141722] w-full max-w-[740px] flex flex-col ${
+                isMobile ? 'px-3 py-2.5 max-h-[97%] gap-2' : 'px-4 sm:px-6 py-4 max-h-[94%] gap-3'
+              }`}
             >
               {/* Header */}
-              <div className="flex items-center justify-between gap-2 border-b-[3px] border-[#050608] pb-2.5 shrink-0">
+              <div className={`flex items-center justify-between gap-2 border-b-[3px] border-[#050608] shrink-0 ${isMobile ? 'pb-1.5' : 'pb-2.5'}`}>
                 <div className="flex items-center gap-2.5">
                   <span
                     className={`comic-caption px-2 py-0.5 font-pixel-display text-[7.5px] -rotate-2 ${

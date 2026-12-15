@@ -152,6 +152,10 @@ import {
   GroundWeaponDrop,
   HudSnapshot,
   LanClientInputFrame,
+  LanConnectionQuality,
+  LanFxEvent,
+  LanFxKind,
+  LanObstacleDelta,
   LanRole,
   LanRoomState,
   LanSnapshotBullet,
@@ -889,11 +893,20 @@ export class GameEngine {
   private lanLastEmberCount = new Map<number, number>();
   private lanDisconnectedPlayers = new Set<number>();
   private lanPendingSounds: LanSoundEvent[] = [];
+  private lanPendingFx: LanFxEvent[] = [];
+  private lanNextFxId = 1;
+  private lanClientLastFxId = 0;
+  private lanClientSeenFxIds = new Set<number>();
+  private lanClientFxActive = false;
+  private lanAckInputByPlayer = new Map<number, number>();
+  private lanClientConnectionQuality: LanConnectionQuality | null = null;
   private lanSnapshotSeq = 0;
   private lanObstacleRev = 1;
   private lanClientLastObstacleRev = 0;
   private lanHostLastWoodpileSig = '';
   private lanHostLastStatueSig = '';
+  private lanHostLastDlc2Sig = '';
+  private lanHostLastDlc3Sig = '';
   private lanHadActiveChestProgress = false;
   private chestSwapTimers = new Map<number, { playerId: number; elapsed: number }>();
   private chestRelockKeys = new Set<string>();
@@ -905,6 +918,23 @@ export class GameEngine {
     number,
     { x: number; y: number; vx: number; vy: number; facingAngle?: number; recvTime: number }
   >();
+  private lanClientPlayerBuffers = new Map<
+    number,
+    Array<{ x: number; y: number; vx: number; vy: number; aimAngle: number; hostTime: number; recvTime: number }>
+  >();
+  private lanClientZombieBuffers = new Map<
+    number,
+    Array<{ x: number; y: number; vx: number; vy: number; facingAngle?: number; hostTime: number; recvTime: number }>
+  >();
+  private lanClientSnapGapMs = 55;
+  private lanClientSnapJitterMs = 12;
+  private lanClientPrevSnapRecvAt = 0;
+  private lanClientHostClockOffset = 0;
+  private lanClientHasClockOffset = false;
+  private lanClientLastResyncReqAt = 0;
+  private lanClientObstacleBehindSince = 0;
+  private lanClientInputHistory: Array<{ seq: number; dx: number; dy: number; dt: number }> = [];
+  private lanClientLocalShotFxCooldown = 0;
   private lanClientDarknessSecondsLeft: number | null = null;
   private lanClientClockText: string | null = null;
   private lanClientIsEndlessClock = false;
@@ -4381,6 +4411,12 @@ export class GameEngine {
           life: 0.75,
           maxLife: 0.75,
         });
+        this.emitLanFx('dlc_fx', this.dlc1CabinExterior.doorX, this.dlc1CabinExterior.doorY, {
+          radius: 220,
+          color: '#ffd875',
+          count: 18,
+          power: 9,
+        });
       }
       this.dlc1DoorAlertTimer = 0;
       soundEngine.playDlcDoorOpen();
@@ -4652,6 +4688,12 @@ export class GameEngine {
         maxRadius: 96,
         life: 0.55,
         maxLife: 0.55,
+      });
+      this.emitLanFx('dlc_fx', barrier.x, barrier.y, {
+        radius: 96,
+        color: '#c29b61',
+        count: 12,
+        power: 6,
       });
       for (let k = 0; k < 10; k++) {
         this.particles.push({
@@ -6067,6 +6109,11 @@ export class GameEngine {
       maxRadius: 210,
       life: 0.65,
       maxLife: 0.65,
+    });
+    this.emitLanFx('explosion', car.x, car.y, {
+      radius: 210,
+      power: 14,
+      count: 26,
     });
     for (let i = 0; i < 22; i++) {
       const ang = (i / 22) * Math.PI * 2 + this.matchRng() * 0.4;
@@ -8272,10 +8319,30 @@ export class GameEngine {
     this.lanLastEmberCount.clear();
     this.lanDisconnectedPlayers.clear();
     this.lanPendingSounds = [];
+    this.lanPendingFx = [];
+    this.lanNextFxId = 1;
+    this.lanClientLastFxId = 0;
+    this.lanClientSeenFxIds.clear();
+    this.lanClientFxActive = false;
+    this.lanAckInputByPlayer.clear();
+    this.lanClientConnectionQuality = null;
     this.lanSnapshotSeq = 0;
     this.lanClientLastObstacleRev = 0;
+    this.lanHostLastDlc2Sig = '';
+    this.lanHostLastDlc3Sig = '';
     this.lanClientTargetPlayers.clear();
     this.lanClientTargetZombies.clear();
+    this.lanClientPlayerBuffers.clear();
+    this.lanClientZombieBuffers.clear();
+    this.lanClientSnapGapMs = 55;
+    this.lanClientSnapJitterMs = 12;
+    this.lanClientPrevSnapRecvAt = 0;
+    this.lanClientHostClockOffset = 0;
+    this.lanClientHasClockOffset = false;
+    this.lanClientLastResyncReqAt = 0;
+    this.lanClientObstacleBehindSince = 0;
+    this.lanClientInputHistory = [];
+    this.lanClientLocalShotFxCooldown = 0;
     this.lanClientDarknessSecondsLeft = null;
     this.lanClientClockText = null;
     this.lanClientIsEndlessClock = false;
@@ -8652,6 +8719,12 @@ export class GameEngine {
     );
     if (!isOutOfOrder) {
       this.lanRemoteInputs.set(playerId, { frame, receivedAtMs: nowMs });
+      if (typeof frame.seq === 'number') {
+        const prevAck = this.lanAckInputByPlayer.get(playerId) ?? 0;
+        if (frame.seq > prevAck) {
+          this.lanAckInputByPlayer.set(playerId, frame.seq);
+        }
+      }
     }
     if (this.status !== 'PLAYING') return;
     const p = this.players.find((pl) => pl.id === playerId);
@@ -8723,6 +8796,466 @@ export class GameEngine {
     }
   }
 
+  private emitLanFx(
+    kind: LanFxKind,
+    x: number,
+    y: number,
+    extra?: Omit<LanFxEvent, 'id' | 'kind' | 'x' | 'y'>
+  ) {
+    if (this.lanRole !== 'host') return;
+    const ev: LanFxEvent = {
+      id: this.lanNextFxId++,
+      kind,
+      x: Math.round(x * 10) / 10,
+      y: Math.round(y * 10) / 10,
+      ...extra,
+    };
+    this.lanPendingFx.push(ev);
+    if (this.lanPendingFx.length > 72) {
+      this.lanPendingFx.splice(0, this.lanPendingFx.length - 72);
+    }
+  }
+
+  public getLanObstacleRev(): number {
+    return this.lanObstacleRev;
+  }
+
+  public getLanObstacleFullPayload(): LanObstacleDelta {
+    return {
+      rev: this.lanObstacleRev,
+      mode: 'full',
+      obstacles: this.obstacles.map((o) => ({ ...o })),
+    };
+  }
+
+  public setLanConnectionQuality(quality: LanConnectionQuality | null) {
+    this.lanClientConnectionQuality = quality;
+    if (this.lanRole === 'client') {
+      this.pushHud(false);
+    }
+  }
+
+  public drainLanReliableEvents(forceDlc = false): {
+    fxEvents: LanFxEvent[];
+    sounds: LanSoundEvent[];
+    dlc2State?: Dlc2State | null;
+    dlc3State?: Dlc3State | null;
+    hasDlcPatch: boolean;
+  } {
+    const fxEvents = this.lanPendingFx.splice(0, this.lanPendingFx.length);
+    let sounds: LanSoundEvent[] = [];
+    if (this.lanPendingSounds.length > 0) {
+      const batch = this.lanPendingSounds.splice(0, this.lanPendingSounds.length);
+      const seen = new Set<string>();
+      for (const ev of batch) {
+        const key = `${ev.method}:${JSON.stringify(ev.args)}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          sounds.push(ev);
+          if (sounds.length >= 16) break;
+        }
+      }
+    }
+
+    let hasDlcPatch = false;
+    let dlc2State: Dlc2State | null | undefined;
+    let dlc3State: Dlc3State | null | undefined;
+
+    if (this.dlc2State) {
+      const d2 = this.dlc2State;
+      const sig = `${d2.leg}:${d2.phase}:${Math.round(d2.carX)}:${Math.round(d2.carY)}:${Math.round(d2.carHp)}:${Math.round(d2.gas)}:${Math.round(d2.battery)}:${d2.headlightsOn ? 1 : 0}:${d2.stalledWaitingResources ? 1 : 0}:${d2.readyToBoard ? 1 : 0}:${d2.boardedPlayerIds.join(',')}:${Math.round(d2.endingBlackoutTimer * 10)}`;
+      if (forceDlc || sig !== this.lanHostLastDlc2Sig) {
+        this.lanHostLastDlc2Sig = sig;
+        dlc2State = {
+          ...d2,
+          boardedPlayerIds: [...d2.boardedPlayerIds],
+          christmasHouses: d2.christmasHouses.map((h) => ({ ...h })),
+          gasPumps: d2.gasPumps.map((g) => ({ ...g })),
+          roadsideStatue: d2.roadsideStatue ? { ...d2.roadsideStatue } : null,
+          exitArchway: d2.exitArchway ? { ...d2.exitArchway } : null,
+        };
+        hasDlcPatch = true;
+      }
+    } else if (this.lanHostLastDlc2Sig !== '' || forceDlc) {
+      if (this.lanHostLastDlc2Sig !== '') {
+        this.lanHostLastDlc2Sig = '';
+        dlc2State = null;
+        hasDlcPatch = true;
+      }
+    }
+
+    if (this.dlc3State) {
+      const d3 = this.dlc3State;
+      const carsSig = d3.cars
+        .map((c) => `${c.id}:${c.state}:${Math.round(c.hp)}:${c.hasPresent ? 1 : 0}:${Math.round(c.alarmActiveTimer)}:${Math.round(c.burnTimer)}:${Math.round(c.lootProgress * 10)}`)
+        .join(',');
+      const sig = `${d3.phase}:${d3.segment}:${Math.round(d3.breathSeconds)}:${Math.round(d3.battery)}:${d3.endingLanternLit ? 1 : 0}:${Math.round(d3.endingBlackoutTimer * 10)}:${d3.activeAlarmLabel ?? ''}:${carsSig}`;
+      if (forceDlc || sig !== this.lanHostLastDlc3Sig) {
+        this.lanHostLastDlc3Sig = sig;
+        dlc3State = {
+          ...d3,
+          cars: d3.cars.map((c) => ({ ...c })),
+          streetLamps: d3.streetLamps.map((l) => ({ ...l })),
+          foreshadowStatue: { ...d3.foreshadowStatue },
+        };
+        hasDlcPatch = true;
+      }
+    } else if (this.lanHostLastDlc3Sig !== '' || forceDlc) {
+      if (this.lanHostLastDlc3Sig !== '') {
+        this.lanHostLastDlc3Sig = '';
+        dlc3State = null;
+        hasDlcPatch = true;
+      }
+    }
+
+    return { fxEvents, sounds, dlc2State, dlc3State, hasDlcPatch };
+  }
+
+  public applyLanObstacleSync(delta: LanObstacleDelta) {
+    if (this.lanRole !== 'client') return;
+    if (delta.rev < this.lanClientLastObstacleRev) return;
+    if (delta.mode === 'full' && Array.isArray(delta.obstacles)) {
+      this.obstacles = delta.obstacles.map((o) => ({ ...o }));
+      this.lanClientLastObstacleRev = delta.rev;
+      this.lanClientObstacleBehindSince = 0;
+      this.rebuildActiveGroundCanvas();
+      return;
+    }
+    if (delta.mode === 'delta') {
+      const removed = new Set(delta.removedIndices ?? []);
+      if (removed.size > 0) {
+        this.obstacles = this.obstacles.filter((_, idx) => !removed.has(idx));
+      }
+      if (delta.upserted && delta.upserted.length > 0) {
+        for (const next of delta.upserted) {
+          const idx = this.obstacles.findIndex(
+            (o) => o.kind === next.kind && Math.abs(o.x - next.x) < 1 && Math.abs(o.y - next.y) < 1
+          );
+          if (idx >= 0) this.obstacles[idx] = { ...next };
+          else this.obstacles.push({ ...next });
+        }
+      }
+      this.lanClientLastObstacleRev = delta.rev;
+      this.lanClientObstacleBehindSince = 0;
+      this.rebuildActiveGroundCanvas();
+    }
+  }
+
+  public applyLanSoundBatch(sounds: LanSoundEvent[]) {
+    if (this.lanRole !== 'client') return;
+    for (const s of sounds) {
+      soundEngine.playRemoteEvent(s.method, s.args);
+    }
+  }
+
+  public applyLanDlcState(patch: { dlc2State?: Dlc2State | null; dlc3State?: Dlc3State | null }) {
+    if (this.lanRole !== 'client') return;
+    let shouldRebuild = false;
+    if (patch.dlc2State !== undefined) {
+      const prevPhase = this.dlc2State?.phase ?? null;
+      this.dlc2State = patch.dlc2State
+        ? {
+            ...patch.dlc2State,
+            boardedPlayerIds: [...patch.dlc2State.boardedPlayerIds],
+            christmasHouses: patch.dlc2State.christmasHouses.map((h) => ({ ...h })),
+            gasPumps: patch.dlc2State.gasPumps.map((g) => ({ ...g })),
+            roadsideStatue: patch.dlc2State.roadsideStatue ? { ...patch.dlc2State.roadsideStatue } : null,
+            exitArchway: patch.dlc2State.exitArchway ? { ...patch.dlc2State.exitArchway } : null,
+          }
+        : null;
+      if (this.dlc2State) this.activeDlcId = 'pines_2_dlc_2';
+      if (prevPhase !== (this.dlc2State?.phase ?? null)) shouldRebuild = true;
+    }
+    if (patch.dlc3State !== undefined) {
+      const prevPhase = this.dlc3State?.phase ?? null;
+      this.dlc3State = patch.dlc3State
+        ? {
+            ...patch.dlc3State,
+            cars: patch.dlc3State.cars.map((c) => ({ ...c })),
+            streetLamps: patch.dlc3State.streetLamps.map((l) => ({ ...l })),
+            foreshadowStatue: { ...patch.dlc3State.foreshadowStatue },
+          }
+        : null;
+      if (this.dlc3State) this.activeDlcId = 'pines_2_dlc_3';
+      if (prevPhase !== (this.dlc3State?.phase ?? null)) shouldRebuild = true;
+    }
+    if (shouldRebuild) {
+      this.rebuildActiveGroundCanvas();
+    }
+    this.pushHud(true);
+  }
+
+  public applyLanFxBatch(events: LanFxEvent[]) {
+    if (this.lanRole !== 'client') return;
+    this.lanClientFxActive = true;
+    for (const ev of events) {
+      if (this.lanClientSeenFxIds.has(ev.id)) continue;
+      this.lanClientSeenFxIds.add(ev.id);
+      if (ev.id > this.lanClientLastFxId) {
+        this.lanClientLastFxId = ev.id;
+      }
+      if (this.lanClientSeenFxIds.size > 400) {
+        const pruneTarget = this.lanClientLastFxId - 200;
+        for (const id of this.lanClientSeenFxIds) {
+          if (id < pruneTarget) this.lanClientSeenFxIds.delete(id);
+        }
+      }
+      this.spawnClientFxVisual(ev);
+    }
+  }
+
+  private spawnClientFxVisual(ev: LanFxEvent) {
+    const x = ev.x;
+    const y = ev.y;
+    switch (ev.kind) {
+      case 'muzzle': {
+        const angle = ev.angle ?? 0;
+        const w = ev.weaponId ?? 'starter';
+        const isShotgun = w === 'shotgun';
+        const isQuiet = w === 'bow' || w === 'slingshot' || w === 'crossbow';
+        const count = ev.count ?? (isShotgun ? 12 : isQuiet ? 3 : 6);
+        const cone = isShotgun ? 0.65 : 0.55;
+        for (let i = 0; i < count; i++) {
+          const spread = angle + (Math.random() - 0.5) * cone + (w === 'bow' || w === 'slingshot' ? Math.PI : 0);
+          const spd = isShotgun ? 90 + Math.random() * 170 : isQuiet ? 35 + Math.random() * 55 : 55 + Math.random() * 120;
+          this.particles.push({
+            x,
+            y,
+            z: 2,
+            vx: Math.cos(spread) * spd,
+            vy: Math.sin(spread) * spd,
+            vz: Math.random() * 26,
+            color:
+              w === 'flaregun'
+                ? i < 2 ? '#fff59c' : '#ff7a4d'
+                : w === 'crossbow'
+                  ? i % 2 === 0 ? '#9be8b4' : '#dbe6f5'
+                  : isQuiet
+                    ? '#dbe6f5'
+                    : isShotgun
+                      ? i < 4 ? '#fff4b0' : i < 9 ? '#ff9329' : '#c9d1de'
+                      : i < 3 ? '#fff3a1' : '#ff8c2b',
+            size: isShotgun && i < 4 ? 4 : 2,
+            life: isShotgun ? 0.22 : 0.16,
+            maxLife: 0.24,
+            kind: isQuiet ? 'spark' : isShotgun && i >= 9 ? 'smoke' : 'muzzle',
+          });
+        }
+        if (ev.power && this.settings.screenShake && this.activeMatchMode !== 'battle') {
+          this.screenShake = Math.max(this.screenShake, Math.min(8, ev.power));
+        }
+        break;
+      }
+      case 'explosion': {
+        const radius = ev.radius ?? 140;
+        const count = ev.count ?? 28;
+        this.lightPulses.push({
+          x,
+          y,
+          radius: 22,
+          maxRadius: radius,
+          life: 0.55,
+          maxLife: 0.55,
+          blue: Boolean(ev.blue),
+        });
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2 + Math.random() * 0.35;
+          const spd = 70 + Math.random() * 195;
+          const isSmoke = i >= count * 0.68;
+          this.particles.push({
+            x: x + (Math.random() - 0.5) * 14,
+            y: y + (Math.random() - 0.5) * 12,
+            z: 6 + Math.random() * 14,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd * 0.85,
+            vz: 42 + Math.random() * 75,
+            color: isSmoke ? '#4e5563' : i % 3 === 0 ? '#fff59c' : i % 2 === 0 ? '#ff8c2b' : '#e04226',
+            size: isSmoke ? 4 : i % 3 === 0 ? 4 : 3,
+            life: isSmoke ? 0.52 : 0.34 + Math.random() * 0.18,
+            maxLife: 0.55,
+            kind: isSmoke ? 'smoke' : 'ember',
+          });
+        }
+        if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
+          this.screenShake = Math.max(this.screenShake, ev.power ?? 12);
+        }
+        break;
+      }
+      case 'ember_pulse': {
+        const isBlue = Boolean(ev.blue);
+        const radius = ev.radius ?? (isBlue ? EMBER_PULSE_RADIUS * 2 : EMBER_PULSE_RADIUS);
+        const count = isBlue ? 42 : 26;
+        this.lightPulses.push({
+          x,
+          y,
+          radius: 28,
+          maxRadius: radius,
+          life: isBlue ? 1.05 : 0.75,
+          maxLife: isBlue ? 1.05 : 0.75,
+          blue: isBlue,
+        });
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2 + Math.random() * 0.2;
+          const spd = (90 + Math.random() * 185) * (isBlue ? 1.45 : 1);
+          this.particles.push({
+            x,
+            y: y - 8,
+            z: 6,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd * 0.82,
+            vz: 38 + Math.random() * 56,
+            color: isBlue
+              ? i % 2 === 0 ? '#7ce8ff' : '#3ba8ff'
+              : i % 3 === 0 ? '#fff08a' : '#ff8c2b',
+            size: isBlue ? 4 : 3,
+            life: 0.46 + Math.random() * 0.24,
+            maxLife: 0.7,
+            kind: 'ember',
+          });
+        }
+        if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
+          this.screenShake = Math.max(this.screenShake, ev.power ?? (isBlue ? 16 : 10));
+        }
+        break;
+      }
+      case 'fire_burst':
+      case 'boss_fx':
+      case 'dlc_fx': {
+        const isBoss = ev.kind === 'boss_fx';
+        const radius = ev.radius ?? (isBoss ? 140 : 105);
+        this.lightPulses.push({
+          x,
+          y,
+          radius: 18,
+          maxRadius: radius,
+          life: isBoss ? 0.65 : 0.48,
+          maxLife: isBoss ? 0.65 : 0.48,
+          blue: Boolean(ev.blue),
+        });
+        const count = ev.count ?? (isBoss ? 22 : 14);
+        const col = ev.color ?? (ev.blue ? '#7ce8ff' : '#ff8c2b');
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2 + Math.random() * 0.35;
+          const spd = 48 + Math.random() * (isBoss ? 150 : 95);
+          this.particles.push({
+            x,
+            y: y - 4,
+            z: 6 + Math.random() * 10,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd * 0.8,
+            vz: 30 + Math.random() * 48,
+            color: i % 2 === 0 ? col : '#fff3b0',
+            size: isBoss ? 4 : 3,
+            life: 0.36 + Math.random() * 0.22,
+            maxLife: 0.58,
+            kind: i % 4 === 0 ? 'smoke' : 'ember',
+          });
+        }
+        if (ev.power && this.settings.screenShake && this.activeMatchMode !== 'battle') {
+          this.screenShake = Math.max(this.screenShake, ev.power);
+        }
+        break;
+      }
+      case 'statue_shatter': {
+        for (let k = 0; k < 20; k++) {
+          const ang = (k / 20) * Math.PI * 2 + Math.random() * 0.35;
+          const spd = 48 + Math.random() * 115;
+          this.particles.push({
+            x: x + (Math.random() - 0.5) * 16,
+            y: y - 6 + (Math.random() - 0.5) * 12,
+            z: 6 + Math.random() * 14,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd * 0.72,
+            vz: 45 + Math.random() * 55,
+            color: k % 3 === 0 ? '#9aa5ba' : k % 2 === 0 ? '#6a7485' : '#3a424f',
+            size: k % 2 === 0 ? 4 : 3,
+            life: 0.52 + Math.random() * 0.22,
+            maxLife: 0.74,
+            kind: k % 4 === 0 ? 'smoke' : 'wood',
+          });
+        }
+        if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
+          this.screenShake = Math.max(this.screenShake, ev.power ?? 8.5);
+        }
+        break;
+      }
+      case 'statue_ignite': {
+        this.lightPulses.push({
+          x,
+          y,
+          radius: 20,
+          maxRadius: ev.radius ?? 150,
+          life: 0.65,
+          maxLife: 0.65,
+          blue: Boolean(ev.blue),
+        });
+        break;
+      }
+      case 'hit_spark': {
+        const color = ev.color ?? '#ffd15c';
+        for (let i = 0; i < 5; i++) {
+          this.particles.push({
+            x,
+            y,
+            z: 6,
+            vx: (Math.random() - 0.5) * 120,
+            vy: (Math.random() - 0.5) * 120,
+            vz: 28 + Math.random() * 40,
+            color,
+            size: 2,
+            life: 0.25 + Math.random() * 0.15,
+            maxLife: 0.4,
+            kind: 'spark',
+          });
+        }
+        break;
+      }
+      case 'acid_splash': {
+        const color = ev.color ?? '#66ff33';
+        for (let i = 0; i < 8; i++) {
+          this.particles.push({
+            x,
+            y,
+            z: 4 + Math.random() * 6,
+            vx: (Math.random() - 0.5) * 120,
+            vy: (Math.random() - 0.5) * 100,
+            vz: 24 + Math.random() * 36,
+            color: i % 2 === 0 ? color : '#b8ff4d',
+            size: 3,
+            life: 0.32 + Math.random() * 0.14,
+            maxLife: 0.46,
+            kind: 'blood',
+          });
+        }
+        break;
+      }
+      case 'death_bones': {
+        const dummy = { x, y } as Player;
+        this.spawnPlayerDeathBones(dummy);
+        break;
+      }
+      case 'screen_shake': {
+        if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
+          this.screenShake = Math.max(this.screenShake, ev.power ?? 8);
+        }
+        break;
+      }
+      case 'floating_text': {
+        if (ev.text) {
+          this.floatingTexts.push({
+            x,
+            y,
+            text: ev.text,
+            color: ev.color ?? '#fff59c',
+            life: 1.0,
+            maxLife: 1.0,
+          });
+        }
+        break;
+      }
+    }
+  }
+
   public exportLanSnapshot(forceObstacles = false): LanWorldSnapshot {
     this.lanSnapshotSeq += 1;
     const activeScenario: EditorScenario = this.activeMatchMode === 'graveyard'
@@ -8752,10 +9285,9 @@ export class GameEngine {
     this.lanHadActiveChestProgress = hasChestProgressNow;
     const shouldIncludeObstacles =
       forceObstacles ||
-      this.lanClientLastObstacleRev !== this.lanObstacleRev ||
       hasFleeingSnowman ||
       hasActiveChestProgress;
-    if (shouldIncludeObstacles) {
+    if (forceObstacles) {
       this.lanClientLastObstacleRev = this.lanObstacleRev;
     }
 
@@ -8999,6 +9531,26 @@ export class GameEngine {
                 : undefined,
           }
         : undefined,
+      dlc2State: forceObstacles && this.dlc2State ? {
+        ...this.dlc2State,
+        boardedPlayerIds: [...this.dlc2State.boardedPlayerIds],
+        christmasHouses: this.dlc2State.christmasHouses.map((h) => ({ ...h })),
+        gasPumps: this.dlc2State.gasPumps.map((g) => ({ ...g })),
+        roadsideStatue: this.dlc2State.roadsideStatue ? { ...this.dlc2State.roadsideStatue } : null,
+        exitArchway: this.dlc2State.exitArchway ? { ...this.dlc2State.exitArchway } : null,
+      } : undefined,
+      dlc3State: forceObstacles && this.dlc3State ? {
+        ...this.dlc3State,
+        cars: this.dlc3State.cars.map((c) => ({ ...c })),
+        streetLamps: this.dlc3State.streetLamps.map((l) => ({ ...l })),
+        foreshadowStatue: { ...this.dlc3State.foreshadowStatue },
+      } : undefined,
+      hostTime: Math.round(this.time * 1000) / 1000,
+      ackInputByPlayer:
+        this.lanAckInputByPlayer.size > 0
+          ? Object.fromEntries(this.lanAckInputByPlayer.entries())
+          : undefined,
+      lastFxId: this.lanNextFxId - 1,
     };
   }
 
@@ -9008,11 +9560,37 @@ export class GameEngine {
       if (snap.obstacles && snap.obstacleRev > this.lanClientLastObstacleRev) {
         this.obstacles = snap.obstacles.map((o) => ({ ...o }));
         this.lanClientLastObstacleRev = snap.obstacleRev;
+        this.lanClientObstacleBehindSince = 0;
         this.rebuildActiveGroundCanvas();
       }
       return;
     }
     this.lanSnapshotSeq = snap.seq;
+
+    const nowRecvMs = performance.now();
+    if (this.lanClientPrevSnapRecvAt > 0) {
+      const gapMs = Math.max(12, Math.min(250, nowRecvMs - this.lanClientPrevSnapRecvAt));
+      const diff = Math.abs(gapMs - this.lanClientSnapGapMs);
+      this.lanClientSnapGapMs = this.lanClientSnapGapMs * 0.8 + gapMs * 0.2;
+      this.lanClientSnapJitterMs = this.lanClientSnapJitterMs * 0.8 + diff * 0.2;
+    }
+    this.lanClientPrevSnapRecvAt = nowRecvMs;
+    const hostTime = typeof snap.hostTime === 'number' ? snap.hostTime : this.time;
+    const offsetSample = this.time - hostTime;
+    if (!this.lanClientHasClockOffset || Math.abs(offsetSample - this.lanClientHostClockOffset) > 1.2) {
+      this.lanClientHostClockOffset = offsetSample;
+      this.lanClientHasClockOffset = true;
+    } else {
+      this.lanClientHostClockOffset = this.lanClientHostClockOffset * 0.92 + offsetSample * 0.08;
+    }
+
+    if (snap.obstacleRev > this.lanClientLastObstacleRev && !snap.obstacles) {
+      if (this.lanClientObstacleBehindSince === 0) {
+        this.lanClientObstacleBehindSince = nowRecvMs;
+      }
+    } else if (snap.obstacleRev <= this.lanClientLastObstacleRev) {
+      this.lanClientObstacleBehindSince = 0;
+    }
 
     const prevStatus = this.status;
     const prevShowOverlay = this.showGameOverOverlay;
@@ -9155,8 +9733,16 @@ export class GameEngine {
     this.thrownDynamites = snap.thrownDynamites.map((d) => ({ ...d }));
     this.redImpalas = snap.redImpalas.map((car) => ({ ...car }));
     this.descendingStars = snap.descendingStars.map((ds) => ({ ...ds }));
-    this.lightPulses = snap.lightPulses.map((lp) => ({ ...lp }));
-    this.floatingTexts = snap.floatingTexts.map((ft) => ({ ...ft }));
+    if (snap.dlc2State !== undefined || snap.dlc3State !== undefined) {
+      this.applyLanDlcState({ dlc2State: snap.dlc2State, dlc3State: snap.dlc3State });
+    }
+    if (snap.fxEvents && snap.fxEvents.length > 0) {
+      this.applyLanFxBatch(snap.fxEvents);
+    }
+    if (!this.lanClientFxActive) {
+      this.lightPulses = snap.lightPulses.map((lp) => ({ ...lp }));
+      this.floatingTexts = snap.floatingTexts.map((ft) => ({ ...ft }));
+    }
     this.lanDisconnectedPlayers = new Set(snap.disconnectedPlayerIds ?? []);
 
     this.bullets = snap.bullets.map((b) => ({
@@ -9234,10 +9820,31 @@ export class GameEngine {
           aimAngle: sp.aimAngle,
           recvTime: this.time,
         });
+        let pBuf = this.lanClientPlayerBuffers.get(sp.id);
+        if (!pBuf) {
+          pBuf = [];
+          this.lanClientPlayerBuffers.set(sp.id, pBuf);
+        }
+        pBuf.push({
+          x: sp.x,
+          y: sp.y,
+          vx: sp.vx,
+          vy: sp.vy,
+          aimAngle: sp.aimAngle,
+          hostTime,
+          recvTime: this.time,
+        });
+        if (pBuf.length > 8) pBuf.splice(0, pBuf.length - 8);
+      }
+      const ackSeq = snap.ackInputByPlayer?.[this.lanLocalPlayerId];
+      if (typeof ackSeq === 'number' && ackSeq > 0) {
+        while (this.lanClientInputHistory.length > 0 && this.lanClientInputHistory[0].seq <= ackSeq) {
+          this.lanClientInputHistory.shift();
+        }
       }
     }
 
-    // Smoothly interpolate zombies with velocity dead-reckoning
+    // Smoothly interpolate zombies with multi-sample jitter buffer + velocity dead-reckoning
     const prevZombiesById = new Map<number, Zombie>();
     for (const z of this.zombies) {
       prevZombiesById.set(z.id, z);
@@ -9246,7 +9853,9 @@ export class GameEngine {
       number,
       { x: number; y: number; vx: number; vy: number; facingAngle?: number; recvTime: number }
     >();
+    const activeZIds = new Set<number>();
     this.zombies = snap.zombies.map((sz) => {
+      activeZIds.add(sz.id);
       const existing = prevZombiesById.get(sz.id);
       const dist = existing ? Math.hypot(sz.x - existing.x, sz.y - existing.y) : 999;
       nextTargets.set(sz.id, {
@@ -9257,17 +9866,32 @@ export class GameEngine {
         facingAngle: sz.facingAngle,
         recvTime: this.time,
       });
+      let zBuf = this.lanClientZombieBuffers.get(sz.id);
+      if (!zBuf) {
+        zBuf = [];
+        this.lanClientZombieBuffers.set(sz.id, zBuf);
+      }
+      zBuf.push({
+        x: sz.x,
+        y: sz.y,
+        vx: sz.vx,
+        vy: sz.vy,
+        facingAngle: sz.facingAngle,
+        hostTime,
+        recvTime: this.time,
+      });
+      if (zBuf.length > 8) zBuf.splice(0, zBuf.length - 8);
       return {
         id: sz.id,
         kind: sz.kind,
-        x: existing && dist < 84 ? existing.x : sz.x,
-        y: existing && dist < 84 ? existing.y : sz.y,
+        x: existing && dist < 120 ? existing.x : sz.x,
+        y: existing && dist < 120 ? existing.y : sz.y,
         vx: sz.vx,
         vy: sz.vy,
         hp: sz.hp,
         maxHp: sz.maxHp,
         speed: 60,
-        facingAngle: existing && dist < 84 ? existing.facingAngle : sz.facingAngle,
+        facingAngle: existing && dist < 120 ? existing.facingAngle : sz.facingAngle,
         walkPhase: existing ? existing.walkPhase : sz.walkPhase,
         hitFlash: sz.hitFlash,
         knockX: 0,
@@ -9289,11 +9913,17 @@ export class GameEngine {
       };
     });
     this.lanClientTargetZombies = nextTargets;
+    for (const id of this.lanClientZombieBuffers.keys()) {
+      if (!activeZIds.has(id)) {
+        this.lanClientZombieBuffers.delete(id);
+      }
+    }
 
     if (snap.obstacles) {
       this.obstacles = snap.obstacles.map((o) => ({ ...o }));
       if (snap.obstacleRev !== this.lanClientLastObstacleRev) {
         this.lanClientLastObstacleRev = snap.obstacleRev;
+        this.lanClientObstacleBehindSince = 0;
         this.rebuildActiveGroundCanvas();
       }
     }
@@ -9410,6 +10040,15 @@ export class GameEngine {
 
     void consumeTransient;
 
+    const nowMs = performance.now();
+    const needsResync =
+      this.lanClientObstacleBehindSince > 0 &&
+      nowMs - this.lanClientObstacleBehindSince > 900 &&
+      nowMs - this.lanClientLastResyncReqAt > 1800;
+    if (needsResync && consumeTransient) {
+      this.lanClientLastResyncReqAt = nowMs;
+    }
+
     return {
       seq: this.lanLocalInputSeq,
       moveX: Math.round(ix * 50) / 50,
@@ -9419,6 +10058,10 @@ export class GameEngine {
       shooting,
       actionDown,
       useEmberCount: this.lanLocalEmberSeq,
+      ackObstacleRev: this.lanClientLastObstacleRev,
+      ackFxId: this.lanClientLastFxId,
+      requestResync: needsResync && consumeTransient ? true : undefined,
+      clientTs: consumeTransient ? Math.round(nowMs) : undefined,
     };
   }
 
@@ -11280,6 +11923,7 @@ export class GameEngine {
       lanRole: this.lanRole,
       lanLocalPlayerId: this.lanLocalPlayerId,
       lanDisconnectedPlayerIds: Array.from(this.lanDisconnectedPlayers),
+      lanConnection: this.lanClientConnectionQuality ?? undefined,
       battleConfig:
         this.activeMatchMode === 'battle'
           ? {
@@ -11628,12 +12272,50 @@ export class GameEngine {
       if (this.status === 'PLAYING') {
         this.pollGamepads();
       }
-      const remoteAlpha = 1 - Math.exp(-18 * clampedDt);
+      const remoteAlpha = 1 - Math.exp(-16 * clampedDt);
       const localFrame = this.status === 'PLAYING' ? this.sampleLocalLanClientInput(false) : null;
       const isLocalMoving = Boolean(
         localFrame && Math.hypot(localFrame.moveX, localFrame.moveY) > 0.08
       );
-      const localReconcileAlpha = 1 - Math.exp(-(isLocalMoving ? 2.5 : 8.5) * clampedDt);
+      const localReconcileAlpha = 1 - Math.exp(-(isLocalMoving ? 3.5 : 10.5) * clampedDt);
+      const interpDelaySec = Math.max(
+        0.045,
+        Math.min(0.16, (this.lanClientSnapGapMs * 1.25 + this.lanClientSnapJitterMs * 1.4) / 1000)
+      );
+      const renderHostTime = this.lanClientHasClockOffset
+        ? this.time - this.lanClientHostClockOffset - interpDelaySec
+        : this.time - interpDelaySec;
+      if (this.lanClientLocalShotFxCooldown > 0) {
+        this.lanClientLocalShotFxCooldown = Math.max(0, this.lanClientLocalShotFxCooldown - clampedDt);
+      }
+
+      const sampleBuffer = <T extends { x: number; y: number; vx: number; vy: number; hostTime: number; recvTime: number }>(
+        buf: T[] | undefined
+      ): { x: number; y: number; sample: T } | null => {
+        if (!buf || buf.length === 0) return null;
+        if (buf.length === 1) {
+          const only = buf[0];
+          const dtEx = Math.min(0.09, Math.max(0, this.time - only.recvTime));
+          return { x: only.x + only.vx * dtEx, y: only.y + only.vy * dtEx, sample: only };
+        }
+        // Find bracketing samples around renderHostTime
+        for (let i = 0; i < buf.length - 1; i++) {
+          const a = buf[i];
+          const b = buf[i + 1];
+          if (renderHostTime >= a.hostTime && renderHostTime <= b.hostTime) {
+            const span = b.hostTime - a.hostTime;
+            const alpha = span > 0.0001 ? Math.max(0, Math.min(1, (renderHostTime - a.hostTime) / span)) : 1;
+            return {
+              x: a.x + (b.x - a.x) * alpha,
+              y: a.y + (b.y - a.y) * alpha,
+              sample: alpha > 0.5 ? b : a,
+            };
+          }
+        }
+        const latest = buf[buf.length - 1];
+        const dtEx = Math.min(0.085, Math.max(0, this.time - latest.recvTime));
+        return { x: latest.x + latest.vx * dtEx, y: latest.y + latest.vy * dtEx, sample: latest };
+      };
 
       for (const p of this.players) {
         const tgt = this.lanClientTargetPlayers.get(p.id);
@@ -11645,27 +12327,80 @@ export class GameEngine {
           else if (p.carriedTrunks === 1) speedMult = TRUNK_SPEED_PENALTY;
           else if (p.carryingPlayerId !== null) speedMult = RESCUE_CARRY_SPEED_FACTOR;
           if (p.chainsawActive) speedMult *= 0.85;
-          p.x = Math.max(36, Math.min(this.width - 36, p.x + localFrame.moveX * baseSpeed * speedMult * clampedDt));
-          p.y = Math.max(44, Math.min(this.height - 36, p.y + localFrame.moveY * baseSpeed * speedMult * clampedDt));
+          const stepDx = localFrame.moveX * baseSpeed * speedMult * clampedDt;
+          const stepDy = localFrame.moveY * baseSpeed * speedMult * clampedDt;
+          p.x = Math.max(36, Math.min(this.width - 36, p.x + stepDx));
+          p.y = Math.max(44, Math.min(this.height - 36, p.y + stepDy));
           this.resolveSolidCollisions(p, 10, true);
+          if (Math.hypot(stepDx, stepDy) > 0.01) {
+            this.lanClientInputHistory.push({
+              seq: this.lanLocalInputSeq,
+              dx: stepDx,
+              dy: stepDy,
+              dt: clampedDt,
+            });
+            if (this.lanClientInputHistory.length > 90) {
+              this.lanClientInputHistory.shift();
+            }
+          }
           if (localFrame.hasExplicitAim) {
             p.aimAngle = localFrame.aimAngle;
           } else if (Math.hypot(localFrame.moveX, localFrame.moveY) > 0.1) {
             p.aimAngle = Math.atan2(localFrame.moveY, localFrame.moveX);
           }
+          // Optimistic local muzzle flash + subtle recoil so shots feel instantaneous on guest
+          const activeWep = p.slots[p.activeWeaponSlot] ?? 'starter';
+          const wepDef = getWeaponDefinition(activeWep);
+          if (
+            localFrame.shooting &&
+            p.reloadTimer <= 0 &&
+            this.lanClientLocalShotFxCooldown <= 0 &&
+            (activeWep === 'starter' ||
+              activeWep === 'shotgun' ||
+              activeWep === 'flaregun' ||
+              activeWep === 'crossbow' ||
+              activeWep === 'bow' ||
+              activeWep === 'slingshot')
+          ) {
+            const muzzleDist = activeWep === 'bow' || activeWep === 'crossbow' || activeWep === 'slingshot' ? 22 : 24;
+            const mx = p.x + Math.cos(p.aimAngle) * muzzleDist;
+            const my = p.y - 14 + Math.sin(p.aimAngle) * muzzleDist;
+            p.recoilOffset = Math.max(p.recoilOffset, activeWep === 'shotgun' ? 6.5 : 4.2);
+            this.spawnClientFxVisual({
+              id: -1,
+              kind: 'muzzle',
+              x: mx,
+              y: my,
+              angle: p.aimAngle,
+              weaponId: activeWep,
+              count: activeWep === 'shotgun' ? 6 : 3,
+              power: activeWep === 'shotgun' ? 3.5 : 1.5,
+            });
+            this.lanClientLocalShotFxCooldown = Math.max(0.18, Math.min(0.95, (wepDef.reloadSeconds ?? 0.35) * 0.65));
+          }
           if (tgt) {
-            const predOffset = isLocalMoving
-              ? Math.min(0.08, Math.max(0, this.time - tgt.recvTime))
-              : 0;
-            const authX = tgt.x + tgt.vx * predOffset;
-            const authY = tgt.y + tgt.vy * predOffset;
+            let pendingDx = 0;
+            let pendingDy = 0;
+            for (const h of this.lanClientInputHistory) {
+              pendingDx += h.dx;
+              pendingDy += h.dy;
+            }
+            const clampedPredMag = Math.hypot(pendingDx, pendingDy);
+            if (clampedPredMag > 90) {
+              const scale = 90 / clampedPredMag;
+              pendingDx *= scale;
+              pendingDy *= scale;
+            }
+            const authX = tgt.x + pendingDx;
+            const authY = tgt.y + pendingDy;
             const errX = authX - p.x;
             const errY = authY - p.y;
             const err = Math.hypot(errX, errY);
-            if (err > 145) {
-              p.x = authX;
-              p.y = authY;
-            } else if (err > 8) {
+            if (err > 155) {
+              p.x = tgt.x;
+              p.y = tgt.y;
+              this.lanClientInputHistory = [];
+            } else if (err > 6) {
               p.x += errX * localReconcileAlpha;
               p.y += errY * localReconcileAlpha;
             }
@@ -11673,42 +12408,74 @@ export class GameEngine {
           if (Math.hypot(localFrame.moveX, localFrame.moveY) > 0.1) {
             p.walkPhase += clampedDt * 12;
           }
-        } else if (tgt) {
-          const extrapT = Math.min(0.065, Math.max(0, this.time - tgt.recvTime));
-          const tx = Math.max(36, Math.min(this.width - 36, tgt.x + tgt.vx * extrapT));
-          const ty = Math.max(44, Math.min(this.height - 36, tgt.y + tgt.vy * extrapT));
-          const dx = tx - p.x;
-          const dy = ty - p.y;
-          if (Math.hypot(dx, dy) > 84) {
-            p.x = tx;
-            p.y = ty;
-          } else {
-            p.x += dx * remoteAlpha;
-            p.y += dy * remoteAlpha;
-          }
-          p.aimAngle = tgt.aimAngle;
-          if (p.alive && Math.hypot(p.vx, p.vy) > 12) {
-            p.walkPhase += clampedDt * 12;
+        } else {
+          const sampled = sampleBuffer(this.lanClientPlayerBuffers.get(p.id));
+          if (sampled) {
+            const tx = Math.max(36, Math.min(this.width - 36, sampled.x));
+            const ty = Math.max(44, Math.min(this.height - 36, sampled.y));
+            const dx = tx - p.x;
+            const dy = ty - p.y;
+            if (Math.hypot(dx, dy) > 135) {
+              p.x = tx;
+              p.y = ty;
+            } else {
+              p.x += dx * remoteAlpha;
+              p.y += dy * remoteAlpha;
+            }
+            p.aimAngle = sampled.sample.aimAngle;
+            if (p.alive && Math.hypot(sampled.sample.vx, sampled.sample.vy) > 12) {
+              p.walkPhase += clampedDt * 12;
+            }
+          } else if (tgt) {
+            const extrapT = Math.min(0.065, Math.max(0, this.time - tgt.recvTime));
+            const tx = Math.max(36, Math.min(this.width - 36, tgt.x + tgt.vx * extrapT));
+            const ty = Math.max(44, Math.min(this.height - 36, tgt.y + tgt.vy * extrapT));
+            const dx = tx - p.x;
+            const dy = ty - p.y;
+            if (Math.hypot(dx, dy) > 120) {
+              p.x = tx;
+              p.y = ty;
+            } else {
+              p.x += dx * remoteAlpha;
+              p.y += dy * remoteAlpha;
+            }
+            p.aimAngle = tgt.aimAngle;
           }
         }
       }
       for (const z of this.zombies) {
-        const tgt = this.lanClientTargetZombies.get(z.id);
-        if (tgt) {
-          const extrapT = z.emergeTimer <= 0 ? Math.min(0.065, Math.max(0, this.time - tgt.recvTime)) : 0;
-          const tx = tgt.x + tgt.vx * extrapT;
-          const ty = tgt.y + tgt.vy * extrapT;
-          const dx = tx - z.x;
-          const dy = ty - z.y;
-          if (Math.hypot(dx, dy) > 84) {
-            z.x = tx;
-            z.y = ty;
+        const sampled = z.emergeTimer <= 0 ? sampleBuffer(this.lanClientZombieBuffers.get(z.id)) : null;
+        if (sampled) {
+          const dx = sampled.x - z.x;
+          const dy = sampled.y - z.y;
+          if (Math.hypot(dx, dy) > 130) {
+            z.x = sampled.x;
+            z.y = sampled.y;
           } else {
             z.x += dx * remoteAlpha;
             z.y += dy * remoteAlpha;
           }
-          if (tgt.facingAngle !== undefined) {
-            z.facingAngle = tgt.facingAngle;
+          if (sampled.sample.facingAngle !== undefined) {
+            z.facingAngle = sampled.sample.facingAngle;
+          }
+        } else {
+          const tgt = this.lanClientTargetZombies.get(z.id);
+          if (tgt) {
+            const extrapT = z.emergeTimer <= 0 ? Math.min(0.065, Math.max(0, this.time - tgt.recvTime)) : 0;
+            const tx = tgt.x + tgt.vx * extrapT;
+            const ty = tgt.y + tgt.vy * extrapT;
+            const dx = tx - z.x;
+            const dy = ty - z.y;
+            if (Math.hypot(dx, dy) > 120) {
+              z.x = tx;
+              z.y = ty;
+            } else {
+              z.x += dx * remoteAlpha;
+              z.y += dy * remoteAlpha;
+            }
+            if (tgt.facingAngle !== undefined) {
+              z.facingAngle = tgt.facingAngle;
+            }
           }
         }
         if (z.emergeTimer <= 0 && Math.hypot(z.vx, z.vy) > 8) {
@@ -11763,6 +12530,7 @@ export class GameEngine {
       }
       this.updateCamera(clampedDt);
       this.updateParticles(clampedDt);
+      this.updateBoneDebris(clampedDt);
       this.updateLightPulses(clampedDt);
       this.updateFloatingTexts(clampedDt);
       this.pushHud(false);
@@ -15460,6 +16228,7 @@ export class GameEngine {
       this.screenShake = Math.max(this.screenShake, 8.5);
     }
     this.spawnFloatingText(st.x, st.y - 34, tx('ESTÁTUA ESTILHAÇOU!', 'STATUE SHATTERED!'), '#cbd5e1');
+    this.emitLanFx('statue_shatter', st.x, st.y, { power: 8.5 });
     for (let k = 0; k < 20; k++) {
       const ang = (k / 20) * Math.PI * 2 + Math.random() * 0.35;
       const spd = 48 + Math.random() * 115;
@@ -15588,6 +16357,8 @@ export class GameEngine {
             this.awardScore(igniter, 150);
             soundEngine.playFireLevelUp();
             this.spawnFloatingText(st.x, st.y - 36, tx('ESTÁTUA ACESA!', 'STATUE LIT!'), '#ffcf70');
+            this.emitLanFx('statue_ignite', st.x, st.y, { radius: 145, color: '#ffcf70' });
+            this.emitLanFx('fire_burst', st.x, st.y, { radius: 110, color: '#ff8c29', count: 14 });
             for (let k = 0; k < 14; k++) {
               this.particles.push({
                 x: st.x + (Math.random() - 0.5) * 26,
@@ -15768,6 +16539,11 @@ export class GameEngine {
       life: isBlue ? 1.05 : 0.75,
       maxLife: isBlue ? 1.05 : 0.75,
       blue: isBlue,
+    });
+    this.emitLanFx('ember_pulse', ox, oy, {
+      radius: pulseRadius,
+      blue: isBlue,
+      power: multiplier === 2 ? 18 : 10,
     });
 
     const count = isBlue ? 46 : 28;
@@ -16103,6 +16879,7 @@ export class GameEngine {
 
     if (weaponId === 'flaregun') {
       soundEngine.playFlaregunShoot();
+      this.emitLanFx('muzzle', mx, my, { angle: p.aimAngle, weaponId: 'flaregun', count: 6, power: 2.5 });
       p.recoilOffset = 4.6;
       if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 50, 0.22, 0.14);
       if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
@@ -16147,6 +16924,7 @@ export class GameEngine {
 
     if (weaponId === 'slingshot') {
       soundEngine.playSlingshotShoot();
+      this.emitLanFx('muzzle', mx, my, { angle: p.aimAngle, weaponId: 'slingshot', count: 3 });
       p.recoilOffset = 2.6;
       if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 25, 0.12, 0.05);
 
@@ -16189,6 +16967,7 @@ export class GameEngine {
 
     if (weaponId === 'bow') {
       soundEngine.playBowShoot();
+      this.emitLanFx('muzzle', mx, my, { angle: p.aimAngle, weaponId: 'bow', count: 3 });
       p.recoilOffset = 3.2;
       if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 35, 0.14, 0.06);
 
@@ -16227,6 +17006,7 @@ export class GameEngine {
 
     if (weaponId === 'crossbow') {
       soundEngine.playCrossbowShoot();
+      this.emitLanFx('muzzle', mx, my, { angle: p.aimAngle, weaponId: 'crossbow', count: 4, power: 2.5 });
       p.recoilOffset = 6.0;
       this.applyPreparedWeaponRecoil(p, 'crossbow');
       if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 70, 0.28, 0.18);
@@ -16270,6 +17050,7 @@ export class GameEngine {
 
     if (weaponId === 'shotgun') {
       soundEngine.playShotgunShoot();
+      this.emitLanFx('muzzle', mx, my, { angle: p.aimAngle, weaponId: 'shotgun', count: 12, power: 7 });
       p.recoilOffset = 9.2;
       this.applyPreparedWeaponRecoil(p, 'shotgun');
       if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 120, 0.45, 0.55);
@@ -16323,6 +17104,7 @@ export class GameEngine {
     }
 
     soundEngine.playShot();
+    this.emitLanFx('muzzle', mx, my, { angle: p.aimAngle, weaponId: 'starter', count: 6, power: 3.5 });
     p.recoilOffset = 6.4;
     if (pSlotIdx >= 0) this.rumblePlayerSlot(pSlotIdx, 55, 0.22, 0.12);
     if (this.settings.screenShake && this.activeMatchMode !== 'battle') {
@@ -17158,6 +17940,7 @@ export class GameEngine {
               this.screenShake = Math.max(this.screenShake, 20);
             }
             this.spawnFloatingText(ex, ey - 32, tx('IMPALA EXPLODIU!', 'IMPALA EXPLODED!'), '#ff6b4a');
+            this.emitLanFx('explosion', ex, ey, { radius: 165, power: 18, count: 30 });
             this.lightPulses.push({
               x: ex,
               y: ey,
@@ -17439,6 +18222,11 @@ export class GameEngine {
       life: 0.38,
       maxLife: 0.38,
       blue: false,
+    });
+    this.emitLanFx('explosion', d.x, d.y, {
+      radius: radius + 24,
+      power: 12,
+      count: 26,
     });
 
     for (let i = 0; i < 26; i++) {
@@ -18091,6 +18879,7 @@ export class GameEngine {
   }
 
   private spawnAcidSplash(x: number, y: number, color = '#66ff33') {
+    this.emitLanFx('acid_splash', x, y, { color });
     for (let i = 0; i < 8; i++) {
       this.particles.push({
         x,
@@ -18520,6 +19309,13 @@ export class GameEngine {
     }
 
     soundEngine.playFireLevelUp();
+    this.emitLanFx('fire_burst', targetX, targetY, {
+      radius: 215,
+      blue: !isRedLine,
+      color: isRedLine ? '#ff4a4a' : '#7ce8ff',
+      count: 24,
+      power: 6,
+    });
     this.lightPulses.push({
       x: targetX,
       y: targetY,
@@ -22753,6 +23549,7 @@ export class GameEngine {
   }
 
   private spawnHitSparks(x: number, y: number, color: string) {
+    this.emitLanFx('hit_spark', x, y, { color });
     for (let i = 0; i < 5; i++) {
       this.particles.push({
         x,
@@ -22771,6 +23568,7 @@ export class GameEngine {
   }
 
   private spawnFloatingText(x: number, y: number, text: string, color: string) {
+    this.emitLanFx('floating_text', x, y, { text, color });
     this.floatingTexts.push({
       x,
       y,
@@ -22794,6 +23592,7 @@ export class GameEngine {
   }
 
   private spawnPlayerDeathBones(p: Player) {
+    this.emitLanFx('death_bones', p.x, p.y);
     const pieces: Array<{ kind: BonePieceKind; minSpd: number; maxSpd: number; vz: number }> = [
       { kind: 'skull', minSpd: 65, maxSpd: 120, vz: 95 },
       { kind: 'thorax', minSpd: 45, maxSpd: 90, vz: 75 },

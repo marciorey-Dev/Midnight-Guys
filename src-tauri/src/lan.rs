@@ -5,7 +5,7 @@ use std::net::{IpAddr, SocketAddr, UdpSocket as StdUdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, UdpSocket};
-use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, RwLock};
+use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, RwLock};
 use tokio_tungstenite::tungstenite::Message;
 
 const DEFAULT_WS_PORT_START: u16 = 7777;
@@ -79,9 +79,28 @@ impl LanManager {
     }
 }
 
+struct ClientPipe {
+    reliable_tx: mpsc::UnboundedSender<Message>,
+    latest_snapshot: Arc<Mutex<Option<Message>>>,
+    snapshot_notify: Arc<Notify>,
+}
+
+impl ClientPipe {
+    fn send_reliable(&self, msg: Message) {
+        let _ = self.reliable_tx.send(msg);
+    }
+
+    fn send_snapshot_drop_oldest(&self, msg: Message) {
+        if let Ok(mut slot) = self.latest_snapshot.lock() {
+            *slot = Some(msg);
+        }
+        self.snapshot_notify.notify_one();
+    }
+}
+
 struct RelayHub {
     host_tx: Option<mpsc::UnboundedSender<Message>>,
-    clients: HashMap<u64, mpsc::UnboundedSender<Message>>,
+    clients: HashMap<u64, ClientPipe>,
     next_conn_id: u64,
 }
 
@@ -223,11 +242,46 @@ pub async fn start_lan_host(
                                 };
                                 let (mut ws_sink, mut ws_read) = ws_stream.split();
                                 let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+                                let latest_snapshot = Arc::new(Mutex::new(None::<Message>));
+                                let snapshot_notify = Arc::new(Notify::new());
+                                let writer_latest = Arc::clone(&latest_snapshot);
+                                let writer_notify = Arc::clone(&snapshot_notify);
+                                let mut writer_shutdown = conn_shutdown.clone();
 
                                 let writer_task = tauri::async_runtime::spawn(async move {
-                                    while let Some(msg) = rx.recv().await {
-                                        if ws_sink.send(msg).await.is_err() {
-                                            break;
+                                    let mut ping_tick = tokio::time::interval(Duration::from_secs(4));
+                                    ping_tick.tick().await;
+                                    loop {
+                                        tokio::select! {
+                                            biased;
+                                            _ = writer_shutdown.changed() => {
+                                                if *writer_shutdown.borrow() {
+                                                    break;
+                                                }
+                                            }
+                                            maybe_msg = rx.recv() => {
+                                                match maybe_msg {
+                                                    Some(msg) => {
+                                                        if ws_sink.send(msg).await.is_err() {
+                                                            break;
+                                                        }
+                                                    }
+                                                    None => break,
+                                                }
+                                            }
+                                            _ = writer_notify.notified() => {
+                                                let snap_msg = writer_latest.lock().ok().and_then(|mut s| s.take());
+                                                if let Some(msg) = snap_msg {
+                                                    if ws_sink.send(msg).await.is_err() {
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            _ = ping_tick.tick() => {
+                                                if ws_sink.send(Message::Ping(Vec::new().into())).await.is_err() {
+                                                    break;
+                                                }
+                                            }
                                         }
                                     }
                                 });
@@ -251,28 +305,60 @@ pub async fn start_lan_host(
                                                 break;
                                             }
                                             if let Message::Text(raw_text) = msg {
-                                                let text = raw_text.to_string();
+                                                let text = raw_text.as_str();
                                                 if !is_host && assigned_conn_id.is_none() {
-                                                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-                                                        if v.get("type").and_then(|t| t.as_str()) == Some("__host_register") {
-                                                            is_host = true;
-                                                            {
-                                                                let mut guard = hub_conn.lock().await;
-                                                                guard.host_tx = Some(tx.clone());
-                                                            }
-                                                            let _ = tx.send(Message::text(r#"{"type":"__host_registered"}"#));
-                                                            continue;
+                                                    if text.contains("\"__host_register\"") {
+                                                        is_host = true;
+                                                        {
+                                                            let mut guard = hub_conn.lock().await;
+                                                            guard.host_tx = Some(tx.clone());
                                                         }
+                                                        let _ = tx.send(Message::text(r#"{"type":"__host_registered"}"#));
+                                                        continue;
                                                     }
                                                     let mut guard = hub_conn.lock().await;
                                                     let cid = guard.next_conn_id;
                                                     guard.next_conn_id += 1;
-                                                    guard.clients.insert(cid, tx.clone());
+                                                    guard.clients.insert(
+                                                        cid,
+                                                        ClientPipe {
+                                                            reliable_tx: tx.clone(),
+                                                            latest_snapshot: Arc::clone(&latest_snapshot),
+                                                            snapshot_notify: Arc::clone(&snapshot_notify),
+                                                        },
+                                                    );
                                                     assigned_conn_id = Some(cid);
                                                 }
 
                                                 if is_host {
-                                                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                                                    // Fast zero-parse prefix routing for hot-path LAN traffic
+                                                    if let Some(payload) = text.strip_prefix("R:") {
+                                                        if !payload.is_empty() {
+                                                            let guard = hub_conn.lock().await;
+                                                            for pipe in guard.clients.values() {
+                                                                pipe.send_snapshot_drop_oldest(Message::text(payload.to_string()));
+                                                            }
+                                                        }
+                                                    } else if let Some(payload) = text.strip_prefix("C:") {
+                                                        if !payload.is_empty() {
+                                                            let guard = hub_conn.lock().await;
+                                                            for pipe in guard.clients.values() {
+                                                                pipe.send_reliable(Message::text(payload.to_string()));
+                                                            }
+                                                        }
+                                                    } else if let Some(rest) = text.strip_prefix("T:") {
+                                                        if let Some((cid_str, payload)) = rest.split_once('|') {
+                                                            if let Ok(target_id) = cid_str.parse::<u64>() {
+                                                                if !payload.is_empty() {
+                                                                    let guard = hub_conn.lock().await;
+                                                                    if let Some(pipe) = guard.clients.get(&target_id) {
+                                                                        pipe.send_reliable(Message::text(payload.to_string()));
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    } else if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
+                                                        // Legacy __relay JSON envelope fallback
                                                         if v.get("type").and_then(|t| t.as_str()) == Some("__relay") {
                                                             let raw_payload = v
                                                                 .get("raw")
@@ -285,12 +371,12 @@ pub async fn start_lan_host(
                                                             let to_conn = v.get("toConnId").and_then(|id| id.as_u64());
                                                             let guard = hub_conn.lock().await;
                                                             if let Some(target_id) = to_conn {
-                                                                if let Some(client_tx) = guard.clients.get(&target_id) {
-                                                                    let _ = client_tx.send(Message::text(raw_payload));
+                                                                if let Some(pipe) = guard.clients.get(&target_id) {
+                                                                    pipe.send_reliable(Message::text(raw_payload));
                                                                 }
                                                             } else {
-                                                                for client_tx in guard.clients.values() {
-                                                                    let _ = client_tx.send(Message::text(raw_payload.clone()));
+                                                                for pipe in guard.clients.values() {
+                                                                    pipe.send_reliable(Message::text(raw_payload.clone()));
                                                                 }
                                                             }
                                                         }
